@@ -57,7 +57,7 @@ make test
 ### Running the Application
 
 ```bash
-./binaries/search
+docker run --rm -v "$PROJECT_TMP_DIR/go/bin:/app:ro" alpine:latest /app/search
 ```
 
 Access at http://localhost:64580

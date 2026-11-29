@@ -15,7 +15,6 @@ The inventory follows the root help order:
 | `alerts update` | Update alert | Update alert |
 | `answer` | Direct answer | Direct answer |
 | `autocomplete` | Autocomplete | Autocomplete |
-| `autodiscover` | Autodiscover | Autodiscover |
 | `bangs` | Bangs | Bangs |
 | `categories` | Categories | Categories |
 | `engines` | Engines | Engines |
@@ -26,12 +25,9 @@ The inventory follows the root help order:
 | `preferences` | Preferences | Preferences |
 | `preferences set` | Update preferences | Update preferences |
 | `related` | Related searches | Related searches |
-| `scheduler history` | Scheduler history | Scheduler history |
-| `scheduler list` | Scheduler task list | Scheduler task list |
-| `scheduler run` | Run scheduler task | Run scheduler task |
-| `scheduler show` | Scheduler task details | Scheduler task details |
 | `search` | Search | Search |
 | `server-config` | Server configuration | Server configuration |
+| `status` | Status | Status |
 | `widget` | Widget data | Widget data |
 | `widgets` | Widgets | Widgets |
 

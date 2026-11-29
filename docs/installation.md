@@ -119,11 +119,18 @@ Install and start the managed systemd service:
 sudo search --service --install
 ```
 
+The server also installs native services on Linux hosts running OpenRC, runit,
+s6, or SysVinit, and on macOS (launchd), FreeBSD (rc.d), and Windows (Service
+Control Manager). `search --service --install` detects the host manager and
+installs, enables, and starts the service. When system privileges are
+unavailable, Linux uses a systemd user service and macOS uses a LaunchAgent;
+platforms without a user service manager report that limitation.
+
 ## First Run
 
 For the Docker command above, access the web interface at `http://172.17.0.1:64580`. A binary installation prints its selected URL when it starts.
 
-On first run, Search auto-generates `server.yml` with defaults and stores the random operator token in the private `secrets.yml` file. The startup banner shows the server URL and where to find the token. No setup wizard or admin account is required.
+On first run, Search auto-generates `server.yml` with defaults and stores the random operator token in the private `secrets.yml` file. The startup banner shows the server URL, startup time, any known Tor/I2P addresses, and the configured SMTP host and port; the first-run token is disclosed once. No setup wizard or admin account is required.
 
 ## Installable Browser App
 
@@ -133,7 +140,10 @@ development origins. The worker caches static assets and eligible public pages;
 it does not promise that every search or private page works offline. After a
 page loads, it stores the current language's offline title and message so a
 later network failure can show a translated fallback. The worker synthesizes
-that fallback; Search does not publish a static `/offline.html` page.
+that fallback; Search does not publish a static `/offline.html` page. Eligible
+public information pages are cached separately for the current theme, language,
+and consent choice, so offline pages keep the same shared layout and privacy
+banner state as the corresponding online view.
 
 ## Upgrading
 
@@ -160,14 +170,14 @@ search --update yes
 Or manually:
 
 ```bash
-# Stop the service
-sudo systemctl stop search
+# Stop the service through the detected host manager
+sudo search --service stop
 
 # Download new version
 curl -q -LSsfO https://github.com/apimgr/search/releases/latest/download/search-linux-amd64
 chmod +x search-linux-amd64
 sudo mv search-linux-amd64 /usr/local/bin/search
 
-# Start the service
-sudo systemctl start search
+# Start the service through the detected host manager
+sudo search --service start
 ```

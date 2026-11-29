@@ -49,11 +49,15 @@ OpenAPI descriptions. Their key suffixes are generated from the English
 source text; keep the keys unchanged and translate the corresponding values.
 The `email.templates` section contains the default email subject and body for
 each event. Preserve all `{variable}` placeholders exactly. The `client.cli`
-section contains client help text and table headers; command names, flags,
-protocol values, and other literal syntax remain unchanged. The `offline`
-section supplies the service worker's translated offline title, heading, and
-message; each page stores these strings with its resolved language and text
-direction for use when a later navigation cannot reach the server.
+section contains client help text and table headers; `client_cli.shell.*`
+contains client shell integration help and generated-completion descriptions;
+`server_cli.*` contains server CLI output and completion descriptions. The
+`component_gallery.*` section labels the debug component gallery. Command
+names, flags, protocol values, and other literal syntax remain unchanged. The
+`offline` section supplies the service worker's translated offline title,
+heading, and message; each page stores these strings with its resolved
+language and text direction for use when a later navigation cannot reach the
+server.
 
 ## Translation rules
 

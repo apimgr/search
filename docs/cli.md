@@ -24,6 +24,11 @@ terminal support. A non-empty `NO_COLOR` disables colors unless explicitly
 overridden with `--color=yes`. The shared `--lang` option selects a supported
 language, and `--shell` prints shell integration instructions.
 
+`search --status` includes the Tor lifecycle summary and, when configured,
+the I2P eepsite lifecycle. I2P reports the exact state token `disabled`,
+`no_provider`, `starting`, `building`, `running` (with its provider), or
+`error`; the public `.b32.i2p` address follows only when running.
+
 ### Shell Completions
 
 Both binaries include their completion generators. `--shell completions`
@@ -31,9 +36,11 @@ prints a script to standard output, and `--shell init` prints the command to
 load that script in the current shell. Omitting the shell name detects it from
 `$SHELL`.
 
-Supported shells are Bash, Zsh, Fish, POSIX `sh`, `dash`, `ksh`, PowerShell,
-and PowerShell Core (`pwsh`). POSIX shells receive basic completion
-candidates; the other shells use their native completion interfaces.
+Programmable completions are available for Bash, Zsh, Fish, PowerShell, and
+PowerShell Core (`pwsh`). POSIX `sh`, `dash`, and `ksh` do not support
+programmable completion; requesting a completion script for one returns a
+usage error with exit code 2. Their `init` command prints a comment-only safe
+no-op, so evaluating it has no effect.
 
 ```bash
 # Evaluate the detected shell's init command in the current shell
@@ -112,6 +119,11 @@ search --service --uninstall
 search --service --help
 ```
 
+Service help also reports whether a service is installed, its running/stopped/
+disabled state, whether it is configured for autostart, and the PID when one is
+available. If the host service manager cannot provide that status, the output
+states that status is unavailable rather than guessing.
+
 `--service --uninstall` prompts for confirmation, then removes the service and
 deletes its configuration, data, cache, logs, backups, PID file, and
 server-created system user/group. The server binary remains installed. Use
@@ -129,12 +141,16 @@ search --maintenance backup --include-ssl --include-data
 
 # Verify the newest backup without restoring it
 search --maintenance backup test
+# Also verifies any present daily/hourly incrementals against their bases.
+# Encrypted archives read SEARCH_BACKUP_PASSWORD or prompt in the terminal.
 
 # Verify a specific backup
 search --maintenance backup test /path/to/backup.tar.gz.enc
 
 # Restore from backup
 search --maintenance restore /path/to/backup.tar.gz
+# Without a filename, restores the newest full backup after typed confirmation.
+# Encrypted restore reads SEARCH_BACKUP_PASSWORD or prompts in the terminal.
 
 # Rotate a server secret
 search --maintenance secret rotate installation_secret
@@ -182,9 +198,31 @@ search --maintenance scheduler enable backup_hourly
 search --maintenance scheduler disable backup_hourly
 search --maintenance scheduler history backup_daily
 
+# Manage the coordinated-disclosure PGP keypair
+search --maintenance pgp generate
+search --maintenance pgp rotate
+search --maintenance pgp publish
+search --maintenance pgp export public [path]
+search --maintenance pgp export private <path>
+search --maintenance pgp import <file>
+search --maintenance pgp delete
+
 # Show maintenance help
 search --maintenance --help
 ```
+
+Scheduler maintenance uses the local configuration and shared scheduler
+database. `run` executes the same task code in the maintenance process with the
+same task lock and persisted history; it does not start the recurring scheduler
+loop. Enabled-state changes are written to `yaml.d/maintenance.yml` and applied
+by the running server on its next configuration reload.
+
+PGP rotation keeps the retired encrypted private key in
+`{config_dir}/security/pgp.priv.old.asc.enc` for 30 days for already-issued
+notifications and public-key fetches. A second PGP rotation during that period
+replaces the earlier `.old` key with the key being retired and starts a new
+30-day grace period. Stored reports are re-encrypted transactionally during
+rotation.
 
 Encryption-key rotation re-encrypts owner and linked API token copies,
 AES-encrypted security reports and contacts, QR short-link destinations, and
@@ -232,10 +270,14 @@ search --update check
 search --update yes
 
 # Update channels (stable | beta | devel)
-# Legacy channel aliases daily, rolling, dev, and development normalize to devel
 search --update branch beta
 search --update branch devel
 ```
+
+After a successful update, the server restarts through its installed service
+manager when a service is present; a standalone process re-executes itself.
+Update checks are unprivileged. Installing requires write access to the binary;
+run system installs with the appropriate elevated account.
 
 ### Tor Management
 
@@ -275,10 +317,13 @@ Updating a report can move its status forward, set a researcher-visible
 comment, expected disclosure date, or severity. Disclosing a report writes its
 acknowledgment row in the same database transaction.
 
-Scheduler status and task execution require a running server and the operator
-token from `secrets.yml`. Enabling or disabling a task updates its `enabled`
-setting under `server.scheduler` in `yaml.d/maintenance.yml`; required tasks
-cannot be disabled.
+Scheduler status and task execution use the local configuration and shared
+scheduler database; no running server or operator token is required. `run`
+executes the task in the maintenance process with the same database lock and
+history as a server run. Enabling or disabling a skippable task updates its
+`enabled` setting under `server.scheduler.tasks` in `yaml.d/maintenance.yml`,
+and the running server applies the change on its next configuration reload.
+Required tasks cannot be disabled.
 
 ## CLI Client
 
@@ -321,8 +366,9 @@ On macOS, remove the quarantine attribute after installing with
 ### Configuration
 
 The client stores settings in `~/.config/apimgr/search/cli.yml` with owner-only
-permissions. On first launch, it opens a setup wizard when a terminal or local
-display is available.
+permissions. It creates the file on first run with sane defaults, without
+replacing an existing configuration. On first launch, it opens a setup wizard
+when a terminal or local display is available.
 
 ```yaml
 server:
@@ -331,6 +377,7 @@ server:
   timeout: 30s
 auth:
   token: ""
+  token_file: ""
 display:
   # auto, gui, or tui
   mode: auto
@@ -338,6 +385,15 @@ output:
   # table, json, or plain
   format: table
   color: auto
+logging:
+  level: warn
+  file: ""
+  rotate: weekly,50MB
+  keep: none
+cache:
+  enabled: true
+  ttl: 5m
+  max_size: 100MB
 defaults:
   page: 1
   limit: 20
@@ -347,9 +403,17 @@ update:
   channel: stable
 ```
 
-Set `auth.token` for operator-only commands. Public searches do not require a
-token. The client also accepts `--server`, `--token`, `--output`, `--page`, and
-`--limit` flags.
+Set `auth.token` for operator-only commands, or set `auth.token_file` to read
+the token from a protected file. Public searches do not require a token. The
+client also accepts `--server`, `--token`, `--token-file`, `--output`, `--page`,
+and `--limit` flags. Explicit token flags take precedence over
+`SEARCH_TOKEN`, which takes precedence over the configured token-file and
+token values.
+
+CLI logs use the server's default rotation policy: rotate at 00:00 UTC Monday
+or when the file reaches 50 MB, whichever comes first. `keep: none` deletes
+rotated files immediately; compression is disabled. The response cache defaults
+to a five-minute TTL and a 100 MB maximum.
 
 On first launch, the setup wizard selects the native GUI for a local display
 and the TUI for a terminal session. SSH and Mosh sessions use the TUI even when
@@ -371,6 +435,11 @@ With `update.auto: true`, the client installs an available update automatically
 only when it is running non-interactively. Interactive runs ask before
 installing.
 
+Update lifecycle audit events are written to `cli.log` and stderr as UTC
+audit-format lines. A successful update event is recorded by the new process
+after it starts; checksum failures and enforced minimum-version refusals are
+recorded at the decision point. The client sends no telemetry.
+
 ### Basic Usage
 
 ```bash
@@ -387,6 +456,18 @@ search-cli --output json "privacy"
 search-cli
 ```
 
+`--version` prints the actual binary name and a stable build metadata block:
+
+```text
+search-cli 1.2.3 (abc1234)
+Built: 2026-11-28T12:00:00Z
+Go: go1.26.0
+OS/Arch: linux/amd64
+```
+
+When a server is configured, the output also includes its address and version
+compatibility result after the build metadata.
+
 ### GUI and TUI Modes
 
 The optional `search-cli-gui` release artifact includes the native GUI on
@@ -397,32 +478,34 @@ opens the GUI by default. SSH and Mosh sessions use the TUI. Set
 explicitly. BSD builds use the TUI because the native GUI backend is not
 available there.
 
+Without a terminal or local display, running with no command returns a usage
+error (exit code 2); configure `server.primary` or pass a command instead.
+
 The GUI and TUI each provide a screen or view for every server-facing CLI leaf
 command, in the same order as `search-cli --help`. Select a command, fill its
 structured fields, and run it; the interface displays the command output or
 validation error. This includes search, health, configuration, preferences,
-alerts, scheduler, and the other API-backed commands. The GUI uses the
+alerts, and the other API-backed commands. The GUI uses the
 operating system's light or dark theme. The TUI adapts to terminal size and
 provides keyboard help with `?`; use `j`/`k` to choose a command, Enter to open
 it, and Tab to move between its fields and the Run action.
 
-### Scheduler Management
+#### Exit Codes
 
-Scheduler commands require the server operator token configured for the CLI.
-Tasks that the server marks as required cannot be enabled or disabled.
+Errors go to standard error. The client returns the shared exit codes for the
+specific failure type:
 
-```bash
-search-cli scheduler list
-search-cli scheduler show token_cleanup
-search-cli scheduler history token_cleanup
-search-cli scheduler run backup_daily
-```
-
-The client can inspect tasks and trigger a run. Change a task's enabled state
-with the server's local `search --maintenance scheduler enable|disable` command,
-which writes `server.scheduler.tasks.<id>.enabled` in the configuration.
-
-Results support `table`, `json`, and `plain` output through `--output`.
+| Code | Meaning |
+|------|---------|
+| `0` | Success |
+| `1` | General runtime error |
+| `2` | Usage error, including unsupported programmable-completion shells |
+| `65` | Invalid input rejected by the server (`VALIDATION_FAILED`) |
+| `66` | Requested resource or input file not found |
+| `69` | Server connection or required capability unavailable |
+| `74` | Client file or device I/O failure |
+| `77` | Authentication or permission denied |
+| `78` | Invalid or missing client configuration |
 
 ### TUI Mode
 

@@ -142,22 +142,35 @@ server. `PORT` and `LISTEN` are also checked at every startup; only
 
 ### Reddit Search
 
-Reddit search uses Reddit's OAuth API and is disabled by default. To enable it,
-register an application with Reddit and configure its credentials and your
-Reddit username in the top-level `engines` section:
+Reddit search uses Reddit's OAuth API. It becomes available automatically when
+all required credentials are present; operators cannot manually enable or
+disable a search engine. A legacy `engines.<id>.enabled` key is ignored with
+one warning and preserved in its source file. Register an application with
+Reddit. Put the public client ID and contact username in `yaml.d/app.yml`:
+
+Request and receive explicit approval before accessing Reddit's Data API.
+Before configuring credentials, review Reddit's current [developer access and
+usage information](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data)
+and [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy)
+for eligibility, approval, commercial-use, and rate-limit terms.
 
 ```yaml
 engines:
   reddit:
-    enabled: true
     client_id: ""
-    client_secret: ""
     contact_username: ""
 ```
 
+Put the OAuth client secret in `secrets.yml`:
+
+```yaml
+engines:
+  reddit:
+    client_secret: ""
+```
+
 The username is sent in the API User-Agent as Reddit's contact identifier.
-Reddit API access is subject to Reddit's terms; the free API allowance is for
-eligible non-commercial use, and commercial use requires a separate agreement.
+When any required OAuth value is missing, Reddit is omitted from searches.
 Search requests use the authenticated API only.
 
 ### Server Settings
@@ -191,7 +204,7 @@ server:
 
 ### Cross-Origin Resource Sharing (CORS)
 
-`server.cors.allowed_origins` is the canonical allow-list. The default `["*"]` allows every origin; credentials are not emitted with a wildcard origin even though `allow_credentials` defaults to `true`. Add explicit origins to allow credentialed browser requests. A single empty-string entry disables CORS headers. `server.web.cors` is retained as a legacy fallback when the canonical list is empty; `DOMAIN`, trusted reverse-proxy hosts, and the `*` fallback are then incorporated as specified in AI.md PART 16.
+`server.cors.allowed_origins` is the allow-list. The default `["*"]` allows every origin; credentials are not emitted with a wildcard origin even though `allow_credentials` defaults to `true`. Add explicit origins to allow credentialed browser requests. A single empty-string entry disables CORS headers; otherwise `DOMAIN` and trusted reverse-proxy hosts are incorporated as specified in AI.md PART 16.
 
 ```yaml
 server:
@@ -218,10 +231,14 @@ server:
         - "search.example.com"
       staging: false
       challenge: http-01
-    dns01:
-      provider: ""
-      credentials_encrypted: ""
+      dns_provider: ""
+      dns_credentials: {}
 ```
+
+For DNS-01, set `dns_provider` to any provider supported by lego and put its
+flat environment-variable-to-string credential map in `dns_credentials`.
+Credential values are encrypted at rest in `secrets.yml`; see AI.md PART 15
+for the provider and credential contract.
 
 ### Rate Limiting
 
@@ -335,8 +352,18 @@ enabled; the server creates the SAM session and stream-forward connection on
 separate sockets. It does not configure an i2pd server tunnel. The destination
 key is stored as one SAM private-key base64 line under the data directory,
 reused across restarts, and created with owner-only file permissions.
+The public address is atomically stored separately at
+`{data_dir}/i2p/site/hostname` with mode `0644`; that file contains only the
+derived `.b32.i2p` hostname. A managed `i2pd` uses the first available packaged
+reseed certificate directory (`/usr/share/i2pd/certificates`,
+`/var/lib/i2pd/certificates`, then `/usr/local/share/i2pd/certificates`). If no
+directory is available, the managed provider stays unavailable and logs the
+reseed verification reason; an external SAM provider is unaffected.
 I2P settings are stored in `server.yml` under `server.i2p`; its address is omitted from
 `/api/autodiscover` unless `server.i2p.expose` is true.
+When a persisted I2P destination is available, email templates receive it as
+`{i2p_address}` and `http://{i2p_address}` as `{i2p_url}`; both remain empty
+before the destination is available or when I2P is disabled.
 
 ```yaml
 server:
@@ -507,8 +534,9 @@ file on first run. CLI flags override environment values where both exist.
 
 `DOMAIN` supplies the primary public hostname for generated URLs. The saved
 `server.fqdn` value is informational and does not override hostname resolution.
-If no hostname or public IP can be resolved, the server omits the public URL
-and logs one warning; it never substitutes `localhost`.
+If no hostname or public IP assigned to a local interface can be resolved,
+the server omits the public URL and logs one warning; it never substitutes
+`localhost`.
 
 When `server.notifications.email.smtp.host` is empty on first run, Search probes
 local SMTP servers on ports 25, 465, and 587. It tries loopback, the Docker
@@ -532,7 +560,9 @@ the server reads overrides at send time and falls back to its embedded default
 when an override is missing or invalid. Delete an override to restore the
 default. Run `search --maintenance email test --dry-run` to preview and validate
 all templates without sending, or `search --maintenance email test` to send a
-test message when SMTP is available.
+test message when SMTP is available. The `security_report_status` template is
+the researcher-facing status notice; its available data is limited to the
+tracking ID and status and never includes submitted report content.
 
 `PID_FILE` is read on each startup. Containers never create or check a server
 PID file, and `server.pidfile: false` disables PID-file handling outside
@@ -622,8 +652,9 @@ These values are used only to seed a new `server.yml`:
 
 `server.backup.encryption_password` is stored in `secrets.yml` and supplies
 the key for CLI and scheduled backup creation. Backup creation never prompts.
-Restoring an encrypted archive prompts for its password; the configured
-backup password is not used for restore.
+Restoring or testing an encrypted archive reads `SEARCH_BACKUP_PASSWORD` when
+set, otherwise it prompts in the terminal. The configured backup password is
+not used for restore or test.
 
 ```yaml
 # secrets.yml
@@ -631,6 +662,11 @@ server:
   backup:
     encryption_password: "{strong_password}"
 ```
+
+Backup retention values are validated without preventing startup. Invalid or
+negative values use their defaults (`max_backups: 1`; optional keep counts: 0).
+Falsey optional keep counts disable that bucket. Values above the recommended
+warning thresholds are accepted and logged.
 
 ### Terminal variables
 
@@ -704,26 +740,22 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `engines.bing.categories[1]` | `images` |
 | `engines.bing.categories[2]` | `news` |
 | `engines.bing.categories[3]` | `videos` |
-| `engines.bing.enabled` | `true` |
 | `engines.bing.priority` | `80` |
 | `engines.bing.timeout` | `10` |
 | `engines.bing.weight` | `1` |
 | `engines.brave.categories[0]` | `general` |
 | `engines.brave.categories[1]` | `images` |
 | `engines.brave.categories[2]` | `news` |
-| `engines.brave.enabled` | `true` |
 | `engines.brave.priority` | `75` |
 | `engines.brave.timeout` | `10` |
 | `engines.brave.weight` | `1` |
 | `engines.duckduckgo.categories[0]` | `general` |
 | `engines.duckduckgo.categories[1]` | `images` |
-| `engines.duckduckgo.enabled` | `true` |
 | `engines.duckduckgo.priority` | `100` |
 | `engines.duckduckgo.timeout` | `10` |
 | `engines.duckduckgo.weight` | `1` |
 | `engines.github.categories[0]` | `general` |
 | `engines.github.categories[1]` | `it` |
-| `engines.github.enabled` | `true` |
 | `engines.github.priority` | `50` |
 | `engines.github.timeout` | `10` |
 | `engines.github.weight` | `0.8` |
@@ -731,31 +763,26 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `engines.google.categories[1]` | `images` |
 | `engines.google.categories[2]` | `news` |
 | `engines.google.categories[3]` | `videos` |
-| `engines.google.enabled` | `true` |
 | `engines.google.priority` | `90` |
 | `engines.google.timeout` | `10` |
 | `engines.google.weight` | `1` |
 | `engines.reddit.categories[0]` | `general` |
 | `engines.reddit.categories[1]` | `social` |
-| `engines.reddit.enabled` | `false` |
 | `engines.reddit.priority` | `45` |
 | `engines.reddit.timeout` | `10` |
 | `engines.reddit.weight` | `0.7` |
 | `engines.stackoverflow.categories[0]` | `general` |
 | `engines.stackoverflow.categories[1]` | `it` |
-| `engines.stackoverflow.enabled` | `true` |
 | `engines.stackoverflow.priority` | `55` |
 | `engines.stackoverflow.timeout` | `10` |
 | `engines.stackoverflow.weight` | `0.8` |
 | `engines.wikipedia.categories[0]` | `general` |
-| `engines.wikipedia.enabled` | `true` |
 | `engines.wikipedia.priority` | `60` |
 | `engines.wikipedia.timeout` | `10` |
 | `engines.wikipedia.weight` | `0.5` |
 | `engines.yahoo.categories[0]` | `general` |
 | `engines.yahoo.categories[1]` | `images` |
 | `engines.yahoo.categories[2]` | `news` |
-| `engines.yahoo.enabled` | `true` |
 | `engines.yahoo.priority` | `65` |
 | `engines.yahoo.timeout` | `10` |
 | `engines.yahoo.weight` | `1` |
@@ -775,7 +802,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `search.opensearch.contact` | `` |
 | `search.opensearch.description` | `` |
 | `search.opensearch.enabled` | `true` |
-| `search.opensearch.image` | `/static/img/favicon.png` |
+| `search.opensearch.image` | `/static/images/favicon-32.png` |
 | `search.opensearch.long_name` | `` |
 | `search.opensearch.short_name` | `` |
 | `search.opensearch.tags` | `search privacy metasearch` |
@@ -1141,11 +1168,15 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.rate_limit.read.window` | `60` |
 | `server.rate_limit.write.requests` | `10` |
 | `server.rate_limit.write.window` | `60` |
-| `server.restore.max_archive_size` | `1G` |
-| `server.restore.max_expanded_size` | `4G` |
-| `server.restore.max_file_size` | `512M` |
-| `server.restore.max_files` | `10000` |
-| `server.restore.max_ratio` | `100` |
+| `server.restore.max_archive_size` | `20GB` |
+| `server.restore.max_expanded_size` | `50GB` |
+| `server.restore.max_files` | `1000000` |
+| `server.restore.max_path_length` | `4096` bytes |
+| `server.import.max_archive_size` | `1G` |
+| `server.import.max_expanded_size` | `4G` |
+| `server.import.max_files` | `10000` |
+| `server.import.max_file_size` | `512M` |
+| `server.import.max_ratio` | `100` |
 | `server.scheduler.catch_up_window` | `1h` |
 | `server.scheduler.tasks.backup_daily.enabled` | `true` |
 | `server.scheduler.tasks.backup_daily.schedule` | `0 2 * * *` |
@@ -1202,7 +1233,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.seo.canonical` | `true` |
 | `server.seo.default_description` | `A privacy-respecting metasearch engine` |
 | `server.seo.default_title` | `Search` |
-| `server.seo.enabled` | `true` |
 | `server.seo.keywords[0]` | `search` |
 | `server.seo.keywords[1]` | `privacy` |
 | `server.seo.keywords[2]` | `metasearch` |
@@ -1212,7 +1242,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.seo.opengraph.image` | `` |
 | `server.seo.opengraph.site_name` | `Search` |
 | `server.seo.opengraph.type` | `website` |
-| `server.seo.sitemap` | `false` |
 | `server.seo.title_separator` | ` - ` |
 | `server.seo.twitter.card` | `summary` |
 | `server.seo.twitter.creator` | `` |
@@ -1220,12 +1249,11 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.seo.twitter.site` | `` |
 | `server.ssl.auto_tls` | `false` |
 | `server.ssl.cert` | `` |
-| `server.ssl.dns01.credentials_encrypted` | `<redacted>` |
-| `server.ssl.dns01.provider` | `` |
-| `server.ssl.dns01.validated_at` | `` |
 | `server.ssl.enabled` | `false` |
 | `server.ssl.key` | `<redacted>` |
 | `server.ssl.letsencrypt.challenge` | `` |
+| `server.ssl.letsencrypt.dns_credentials` | `{}` |
+| `server.ssl.letsencrypt.dns_provider` | `` |
 | `server.ssl.letsencrypt.email` | `` |
 | `server.ssl.letsencrypt.enabled` | `false` |
 | `server.ssl.letsencrypt.staging` | `false` |
@@ -1258,20 +1286,19 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.update.branch` | `stable` |
 | `server.update.defer_days` | `0` |
 | `server.user` | `search` |
-| `server.web.announcements.enabled` | `true` |
-| `server.web.cookie_consent.message` | `This site uses cookies for functionality and analytics.` |
-| `server.web.cookie_consent.policy_url` | `/server/privacy` |
-| `server.web.cors` | `*` |
-| `server.web.robots.allow[0]` | `/` |
-| `server.web.robots.allow[1]` | `/api` |
-| `server.web.security.contact` | `` |
-| `server.web.security.expires` | one year after initialization (UTC; generated dynamically) |
-| `server.web.security.keyservers[0]` | `https://keys.openpgp.org` |
-| `server.web.security.publish_pgp_key` | `true` |
-| `server.web.security.report_url` | `https://github.com/apimgr/search/security/advisories/new` |
+| `server.privacy.consent.message` | default disclosure text |
+| `server.privacy.consent.policy.url` | `/server/privacy` |
+| `web.announcements.enabled` | `true` |
+| `web.robots.allow[0]` | `/` |
+| `web.robots.allow[1]` | `/api` |
+| `web.security.contact` | `` |
+| `web.security.expires` | one year after initialization (UTC; generated dynamically) |
+| `web.security.keyservers[0]` | `https://keys.openpgp.org` |
+| `web.security.publish_pgp_key` | `true` |
+| `web.security.report_url` | `https://github.com/apimgr/search/security/advisories/new` |
 | `tor.contact_email` | `` |
 | `tor.onion_address` | `` |
 | `web.csp.frame_src_extra` | `` |
 | `web.headers.honor_dnt` | `false` |
 
-Cookie consent is always enabled because the server uses essential cookies for owner tokens, CSRF protection, and preferences. The legacy `server.web.cookie_consent.enabled` setting is removed during migration.
+Cookie consent is always enabled because the server uses essential cookies for owner tokens, CSRF protection, and preferences.

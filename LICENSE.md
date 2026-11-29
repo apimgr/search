@@ -28,6 +28,11 @@ GeoIP City database attribution: <a href="https://db-ip.com/">IP Geolocation by 
 
 | Library | Version | License | Copyright |
 |---------|---------|---------|-----------|
+| axe-core (`tests/e2e/vendor/axe.min.js`) | v4.10.3 | MPL-2.0 | 2015-2025 Deque Systems, Inc. |
+| GraphiQL (`src/server/static/vendor/graphiql/`) | v6.0.1 | MIT | 2021 GraphQL Contributors |
+| Monaco Editor (`src/server/static/vendor/graphiql/`) | v0.57.0 | MIT | 2016-present Microsoft Corporation |
+| monaco-graphql (`src/server/static/vendor/graphiql/`) | v2.0.1 | MIT | 2021 GraphQL Contributors |
+| Swagger UI (`src/server/static/vendor/swagger-ui/`) | v5.36.0 | Apache-2.0 | See bundled LICENSE |
 | filippo.io/edwards25519 | v1.2.0 | BSD-3-Clause | 2009 The Go Authors |
 | github.com/ProtonMail/gopenpgp/v2 | v2.10.0 | MIT | 2020 Proton AG |
 | github.com/alicebob/miniredis/v2 | v2.38.0 | MIT | 2014 Harmen |
@@ -72,7 +77,7 @@ GeoIP City database attribution: <a href="https://db-ip.com/">IP Geolocation by 
 
 ### Go Package License Inventory
 
-The following package-level inventory is generated from `go-licenses csv ./...`. Each row links to the upstream license file used for the reported SPDX identifier. `modernc.org/mathutil` was reported as unknown by the scanner; its checked-in module `LICENSE` and `AUTHORS` identify BSD-3-Clause and copyright 2014 The mathutil Authors.
+The following package-level inventory is generated from `go-licenses csv ./src/...`. Each row links to the upstream license file used for the reported SPDX identifier. `modernc.org/mathutil` was reported as unknown by the scanner; its checked-in module `LICENSE` and `AUTHORS` identify BSD-3-Clause and copyright 2014 The mathutil Authors.
 
 | Package | SPDX license | Upstream license |
 |---------|--------------|------------------|

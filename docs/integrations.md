@@ -20,7 +20,7 @@ curl -q -LSsf https://scour.li/api/autodiscover
 | `name` | Project name |
 | `version` | Running server version |
 | `api.current_version` | Current API version prefix (`v1`) |
-| `urls` | Public origin resolved for the request |
+| `urls` | Public origins: the request origin first, followed by configured `DOMAIN` entries and learned reverse-proxy hosts, deduplicated |
 | `onion`, `i2p` | Hidden-service addresses, only when explicitly exposed |
 | `cli_versions` | Verified CLI binaries by platform, each with `version` and `sha256` |
 | `cli_min_version` | Minimum supported `search-cli` version; empty means no minimum |
@@ -32,7 +32,7 @@ list. The CLI carries its own configuration.
 To let a server distribute CLI updates, provision the release artifacts in
 `{data_dir}/cli/`: `search-cli-{os}-{arch}[.exe]`, `version.txt`, and
 `sha256.txt`. The server recomputes each binary's SHA-256 before publishing it
-or serving `GET https://scour.li/cli/binaries/search-cli-{os}-{arch}`. Set
+or serving `GET https://scour.li/api/v1/cli/binaries/search-cli-{os}-{arch}`. Set
 `cli.binary_download.dir` in `yaml.d/maintenance.yml` to override the directory,
 or set `cli.binary_download.require_auth: true` there to require the operator
 Bearer token. Downloads are public by default. `update.cli_min_version` in the
@@ -150,6 +150,14 @@ bearer token. Configure `server.metrics.auth.tokens.prometheus` for Prometheus,
 `server.metrics.auth.tokens.grafana` for the dashboard, and
 `server.metrics.auth.tokens.loki` for recent logs. Keep all metrics endpoints
 internal and do not expose them through a public reverse proxy.
+The Grafana dashboard's titles, descriptions, and query legends use the
+request's selected language (`?lang=`, the `lang` cookie, then
+`Accept-Language`).
+The Prometheus output includes live search-cache hits, misses, size, bytes, and
+evictions under the fixed `cache="search"` label, plus search duration by
+category and engine request/error counters. Optional system and Go runtime
+series are omitted when their corresponding `include_system` or
+`include_runtime` setting is false.
 
 ```yaml
 # prometheus.yml scrape config
@@ -208,8 +216,8 @@ The server renders connection instructions and the current tool list at
 `MCP-Protocol-Version: 2026-07-28`, a matching `Mcp-Method` header, and the
 same protocol version under `params._meta["io.modelcontextprotocol/protocolVersion"]`.
 Calls to `tools/call`, `resources/read`, and `prompts/get` also require a
-matching `Mcp-Name` header. Legacy `initialize` handshakes and other protocol
-revisions receive `UnsupportedProtocolVersionError`; MCP has no session ID.
+matching `Mcp-Name` header. `initialize` handshakes and other protocol revisions
+receive `UnsupportedProtocolVersionError`; MCP has no session ID.
 See the [MCP specification](https://modelcontextprotocol.io/specification).
 
 ## Discovery and web standards
@@ -241,5 +249,5 @@ configuration.
 
 Search serves a `/.well-known/security.txt` file for responsible disclosure.
 Operators configure the contact and PGP publication settings under
-`server.web.security` in `server.yml`. Manage the keypair with
+`web.security` in `yaml.d/web.yml`. Manage the keypair with
 `search --maintenance pgp`; see [Security](security.md) for details.

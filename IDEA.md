@@ -26,7 +26,7 @@ resource_label_plural: alerts
 
 `search` aggregates results from primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) plus specialized engines (Wikipedia, YouTube, Reddit, StackOverflow, GitHub, Hacker News, arXiv, PubMed, OpenStreetMap). The full feature inventory lives in `### Features` below. Wolfram Alpha, Qwant, Mojeek, and Startpage are not implemented as search engines — Wolfram Alpha's page is JS-rendered with no open API without a key, Qwant's public API is hard-blocked by DataDome anti-bot (403 CAPTCHA on every request), Mojeek returns an explicit bot-block 403 and only offers a paid commercial Search API, and Startpage serves an Anubis proof-of-work anti-bot challenge page with no public API at all; all four were removed entirely rather than kept as dead code.
 
-Reddit search uses its OAuth API and requires a registered Reddit application, its client ID and secret, and the operator's Reddit username in `server.yml`. The operator is responsible for eligibility under Reddit's API terms; the current free API allowance is limited to eligible non-commercial use, and commercial use requires a separate Reddit agreement. Reddit search is disabled by default until those settings are configured. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
+Reddit search uses its OAuth API and requires a registered Reddit application, its client ID and secret, and the operator's Reddit username. Store engine settings in `yaml.d/app.yml` and the OAuth client secret in `secrets.yml`. Reddit requires explicit approval before API access; commercial use requires written permission and a contract. Review Reddit's current [developer access policy](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data) and [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) for eligibility, terms, and rate limits. Reddit becomes available automatically when those settings are configured; there is no manual engine enable/disable setting. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
 
 **Non-goals:**
 - No proxying through other metasearch engines — we hit primary sources directly.
@@ -67,7 +67,7 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 
 | External service | Trusted for | Failure mode |
 |------------------|-------------|--------------|
-| Primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) | Web/image/video/news/maps results | Engine health monitor disables on consecutive failures; failover to remaining engines; results cached briefly to mask transient outages |
+| Primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) | Web/image/video/news/maps results | Engine health monitor marks providers unavailable after consecutive failures; failover to remaining providers; results cached briefly to mask transient outages |
 | Specialized engines (Wikipedia, YouTube, PeerTube, Reddit, StackOverflow, GitHub, HN, arXiv, PubMed, OpenStreetMap) | Domain-specific search/answers | Same as above |
 | Instant-answer providers (Open-Meteo, Nominatim, Frankfurter, Wiktionary, ip-location-db, etc.) | Read-only widget data; conversion requests send currency codes, not amounts | Validate bounded responses; skip the widget on failure and never block main search |
 | RIPEstat Data API for `asn:` answers | Current public registration and RIS routing observations; data may be delayed or incomplete | Bounded JSON only; a failed core AS overview fails that direct answer, while unavailable optional prefixes, neighbors, history, or registry details are omitted; observed path positions do not prove commercial relationships. Operators using RIPEstat commercially must contact RIPE NCC. |
@@ -155,7 +155,7 @@ The following inventory records the API surface implemented by this project, inc
 | GET | `/api/v1/server/swagger` | None | OpenAPI document | No body; returns generated OpenAPI JSON |
 | GET | `/api/swagger` | None | OpenAPI document alias | No body; returns the same OpenAPI JSON |
 | GET, POST | `/api/v1/server/graphql` | Bearer token for private fields | GraphQL endpoint | Read-only GraphQL queries; GET takes query parameters, POST accepts JSON or the explorer's URL-encoded form (HTML response) |
-| GET, POST | `/api/graphql` | Bearer token for private fields | GraphQL compatibility alias | Same query behavior and responses as the versioned endpoint |
+| GET, POST | `/api/graphql` | Bearer token for private fields | Unversioned GraphQL alias for the current API version | Same query behavior and responses as the versioned endpoint |
 | GET | `/api/v1/server/preferences/tokens` | Owner token | List linked tokens | No body; returns token metadata, never plaintext tokens |
 | POST | `/api/v1/server/preferences/tokens` | Owner token | Create linked token | Client name/scopes; returns plaintext token once and metadata |
 | POST | `/api/v1/server/preferences/tokens/primary/reveal`, `/api/v1/server/preferences/tokens/primary/rotate` | Owner token | Reveal or rotate primary token | Confirmation fields; returns token once |
@@ -165,18 +165,14 @@ The following inventory records the API surface implemented by this project, inc
 | POST | `/api/v1/server/preferences/tokens/{id}/rotate` | Owner token | Rotate linked token | Confirmation fields; returns replacement plaintext token once |
 | GET | `/api/v1/favicon` | None | Privacy-preserving favicon proxy | URL parameter; returns proxied image; GraphQL exposes the canonical URL and metadata without fetching image bytes |
 | GET, POST | `/api/v1/alerts` | None | List or create accountless alerts | GET filters; POST query/email/webhook settings; returns alert or signed manage link |
-| GET, PATCH, DELETE | `/api/v1/alerts/{token}` | Signed alert token | Read, update or delete an alert | GET reads; PATCH updates; DELETE removes; returns alert state or action result |
-| POST | `/api/v1/alerts/{token}/pause` | Signed alert token | Pause an alert | No body; returns updated alert state |
+| GET, DELETE | `/api/v1/alerts/{token}` | Signed alert token | Read or delete an alert | GET reads; DELETE removes; returns alert state or deletion status |
+| PATCH | `/api/v1/alerts/{token}` | Signed alert token | Update alert settings or pause state | Settings fields or `{"paused": true|false}`; settings updates return alert details and pause-only updates return the paused state |
 | GET | `/api/v1/alerts/{token}/rss` | Signed RSS token | Read alert RSS feed | Token in path; returns RSS XML |
 | GET | `/api/v1/server/status`, `/api/v1/server/config` | Operator bearer token | Read operator status or safe configuration | No body; returns status/configuration without secrets |
 | POST | `/api/v1/server/config/contact/webhooks` | Operator bearer token | Configure contact webhooks | Webhook configuration; returns save status |
 | GET | `/api/v1/server/geoip/ips`, `/api/v1/server/geoip/ips.txt` | None | Lookup requester or supplied IP | Optional IP query; returns GeoIP data as JSON or text |
 | GET | `/api/v1/server/geoip/ips/{ip}` | None | Lookup an IP address | IP path; returns GeoIP data |
 | GET | `/api/v1/server/geoip/ips/{ip}.txt` | None | Plain-text IP lookup | IP path; returns GeoIP fields as text |
-| GET | `/api/v1/server/scheduler/tasks` | Operator bearer token | List scheduled tasks | No body; returns task states |
-| GET | `/api/v1/server/scheduler/tasks/{task}` | Operator bearer token | Read a scheduled task | Task ID; returns task state |
-| GET | `/api/v1/server/scheduler/tasks/{task}/history` | Operator bearer token | Read task run history | Task ID; returns recent run history |
-| POST | `/api/v1/server/scheduler/tasks/{task}/run` | Operator bearer token | Trigger a scheduled task | Task ID; returns trigger status |
 
 ---
 
@@ -203,7 +199,7 @@ The following inventory records the API surface implemented by this project, inc
 - **Engine Rotation**: Distribute requests to avoid rate limiting and detection
 - **Multiple Query Strategies**: Multiple query approaches per engine with automatic fallback
 - **Cached Results Fallback**: Serve stale results if all engines are temporarily down
-- **Self-Healing**: Automatically re-enable recovered engines
+- **Self-Healing**: Automatically restore recovered providers to the available result pool
 
 #### Privacy & Security
 
@@ -1815,7 +1811,7 @@ Quick redirects to specific sites/engines. 500+ bangs implemented across categor
 - **Bang Autocomplete**: Suggestions as you type `!`
 - **Bang Categories**: Organize bangs by type (search, shopping, dev, etc.)
 
-Local-engine bang availability is dynamic and depends only on this server's local engine configuration and health state. A built-in bang associated with one of this server's search engines is available only while that engine is enabled and eligible for search under the engine health monitor. When the engine is disabled or in cooldown after repeated failures, the bang is omitted from the available-bangs API, autocomplete, and bang tools, and parsing it does not trigger its shortcut. It becomes available again when the engine is re-enabled and its health monitor permits searches. The shortcut's configured action is retained while available; the remote destination is never probed. All surfaces use the same live local-engine availability state. Bangs with no associated local engine remain unaffected.
+Local-engine bang availability is dynamic and depends only on this server's provider prerequisites and health state. Operators cannot manually enable or disable registered engines. A built-in bang associated with one of this server's search engines is available only while that engine's required credentials are configured and its health monitor permits searches. When an engine is unavailable or in cooldown after repeated failures, the bang is omitted from the available-bangs API, autocomplete, and bang tools, and parsing it does not trigger its shortcut. The health monitor restores availability after successful checks. The shortcut's configured action is retained while available; the remote destination is never probed. All surfaces use the same live local-engine availability state. Bangs with no associated local engine remain unaffected.
 
 #### Keyboard Shortcuts
 
@@ -2021,6 +2017,32 @@ Cross-device preference export and import live on the separate `/server/preferen
 - Swipe gestures for video previews
 - Bottom sheet for preferences on mobile
 
+### UI components
+
+Project feature components use the shared token, layer, and logical-property
+rules from AI.md. Their styles live in `components.css`; page placement belongs
+in `public.css`. Every class below is a block, element, modifier, or state hook
+used by these features.
+
+| Component | Block and elements | Variants | States |
+|-----------|-------------------|----------|--------|
+| Search form and suggestions | `.search-form`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
+| Search categories and controls | `.search-categories`, `.search-engines`, `.category-tabs`, `.filter-btn`, `.category-tab`, `.category-link`, `.cat-icon`, `.tab-icon`, `.tab-text`, `.header-search`, `.header-search-input`, `.header-search-btn`, `.subheader`, `.subheader-form`, `.subheader-input`, `.subheader-btn`, `.subheader-adv-btn`, `.advanced-search-trigger`, `.advanced-search-modal`, `.advanced-search-header`, `.advanced-search-title`, `.advanced-search-content`, `.advanced-search-group`, `.advanced-search-group--half`, `.advanced-search-label`, `.advanced-search-control`, `.advanced-search-row`, `.advanced-search-preview`, `.advanced-search-preview-label`, `.advanced-search-preview-value`, `.advanced-search-footer`, `.advanced-search-fallback`, `.advanced-search-fallback-title`, `.advanced-search-fallback-label`, `.advanced-search-fallback-control`, `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link`, `.results-density-compact`, `.results-density-spacious` | Current category | `[aria-current="page"]`, `[aria-selected="true"]`, expanded, collapsed, `.filter-btn[aria-pressed="true"]` |
+| Search results and pagination | `.results-list`, `.result`, `.result-item`, `.result-body`, `.result-title`, `.result-url`, `.result-url-text`, `.result-description`, `.result-date`, `.result-meta`, `.result-engine`, `.result-favicon`, `.result-favicon-image`, `.result-favicon-placeholder`, `.result-link`, `.search-info`, `.search-info-sep`, `.pagination`, `.end-of-results`, `.loading-more`, `.infinite-scroll-trigger`, `.create-alert-link` | Result density | Loading, empty, end-of-results, `.is-keyboard-selected` |
+| Shared section-card heading | `.section-card-title` | None | None |
+| Related answers and knowledge results | `.instant-answer-box`, `.instant-answer-header`, `.instant-answer-title`, `.instant-answer-content`, `.instant-answer-source`, `.instant-answer-emphasis`, `.instant-answer-emphasis-muted`, `.people-also-ask`, `.paa-title`, `.paa-item`, `.paa-question`, `.paa-answer`, `.paa-link`, `.paa-arrow`, `.related-searches`, `.related-list`, `.related-item`, `.related-title`, `.related-icon`, `.wiki-result`, `.wiki-title`, `.wiki-content`, `.wiki-extract`, `.wiki-section`, `.wiki-link`, `.wiki-thumb`, `.wiki-infobox`, `.wiki-field-name`, `.wiki-field-value`, `.wiki-toc`, `.wiki-toc-title`, `.wiki-toc-list`, `.wiki-section-summary`, `.wiki-section-content`, `.wiki-language`, `.wiki-language-label`, `.wiki-language-select`, `.wiki-placeholder` | None | Expanded, collapsed, unavailable |
+| Image results and preview | `.image-results`, `.image-result`, `.image-result-link`, `.image-result-image`, `.image-result-info`, `.image-source`, `.image-title`, `.image-thumb-wrap`, `.image-placeholder`, `.image-preview-dialog`, `.image-preview-header`, `.image-preview-title`, `.image-preview-figure`, `.image-preview-image`, `.image-preview-caption`, `.image-preview-actions`, `.image-preview-link` | None | Open, closed, loading, unavailable |
+| Video results and preview | `.video-results`, `.video-result`, `.video-info`, `.video-title`, `.video-description`, `.video-meta`, `.video-engine`, `.video-duration`, `.video-thumbnail-container`, `.video-thumbnail-link`, `.video-thumbnail`, `.video-play-overlay`, `.video-placeholder`, `.video-preview-container`, `.video-preview-container--inline`, `.video-preview-video`, `.video-preview-progress`, `.video-preview-progress-fill` | None | `.is-visible`, `.video-preview-container--inline`, Playing, paused, loading, unavailable |
+| News and feed results | `.news-widget`, `.news-item`, `.news-title`, `.news-source`, `.rss-widget`, `.rss-item`, `.rss-title`, `.rss-source` | None | Loading, empty, error |
+| Homepage widget shell | `.widgets-section`, `.widget-grid`, `.widget`, `.widget-header`, `.widget-title`, `.widget-content`, `.widget-loading`, `.widget-menu`, `.widget-collapse`, `.widget-dropdown-menu`, `.widget-add-btn`, `.widget-settings-btn`, `.widget-settings-modal`, `.widget-settings-content`, `.widget-settings-actions`, `.widget-settings-title`, `.widget-settings-label`, `.widget-settings-control`, `.widget-settings-control--multiline`, `.widget-settings-button`, `.widget-menu-item`, `.widget-menu-item--danger`, `.calc-button`, `.modal-panel-form`, `.modal-body-text`, `.modal-body-input`, `.cookie-consent-form`, `.widget-placeholder`, `.widget-placeholder-icon`, `.widget-placeholder-text` | None | `.widget-collapsed`, `.is-dragging`, `.is-dragging-active`, `.widget-placeholder-drop` |
+| Calculator and conversion widgets | `.calculator-widget`, `.calc-display`, `.calc-buttons`, `.calc-clear`, `.calc-eq`, `.calc-op`, `.converter-widget`, `.converter-row`, `.converter-equals`, `.conversion-result`, `.currency-widget`, `.currency-row`, `.currency-input`, `.currency-select`, `.currency-equals`, `.currency-convert-btn`, `.currency-history`, `.currency-history-list`, `.currency-history-chart`, `.currency-history-line`, `.price-history-line`, `.crypto-widget`, `.crypto-item`, `.crypto-name`, `.crypto-price`, `.crypto-change`, `.crypto-price-chart`, `.stocks-widget`, `.stock-item`, `.stock-symbol`, `.stock-price`, `.stock-change`, `.stock-price-chart` | None | `.is-positive`, `.is-negative`, error |
+| Date, time, weather, and calendar widgets | `.calendar-widget`, `.calendar-header`, `.calendar-weekdays`, `.calendar-days`, `.calendar-day`, `.calendar-preview`, `.calendar-preview-caption`, `.calendar-preview-head-cell`, `.calendar-preview-cell`, `.calendar-previews`, `.calendar-result`, `.clock-widget`, `.clock-time`, `.clock-date`, `.world-clock`, `.world-clock-list`, `.world-clock-time`, `.world-clock-zone`, `.timezone-widget`, `.timezone-item`, `.timezone-city`, `.timezone-time`, `.weather-widget`, `.weather-location`, `.weather-main`, `.weather-temp`, `.weather-description`, `.weather-icon`, `.weather-details`, `.weather-extra`, `.weather-forecast`, `.weather-forecast-list`, `.weather-forecast-item`, `.weather-day-condition`, `.weather-day-range`, `.date-result`, `.time-result` | None | `[aria-current="date"]`, loading, unavailable |
+| Reference and utility widgets | `.dictionary-widget`, `.dictionary-search-input`, `.dict-result`, `.dict-word`, `.dict-phonetic`, `.dict-pos`, `.dict-meaning`, `.dict-def`, `.dict-example`, `.dict-placeholder`, `.lorem-widget`, `.lorem-options`, `.lorem-select`, `.lorem-count`, `.lorem-generate`, `.lorem-output`, `.lorem-copy`, `.qrcode-widget`, `.qrcode-input`, `.qr-canvas`, `.qr-placeholder`, `.quicklinks-widget`, `.quicklink-item`, `.quicklink-name`, `.quicklink-favicon`, `.quicklink-add`, `.tracking-widget`, `.tracking-input-row`, `.tracking-input`, `.tracking-button`, `.tracking-placeholder`, `.nutrition-widget`, `.nutrition-search-input`, `.nutrition-name`, `.nutrition-serving`, `.nutrition-result`, `.nutrition-facts`, `.nutrition-row`, `.translate-widget`, `.translate-row`, `.translate-select`, `.translate-input`, `.translate-arrow`, `.translate-output`, `.timer-widget`, `.timer-display`, `.timer-buttons`, `.timer-button`, `.timer-presets`, `.timer-preset`, `.ip-widget`, `.ip-label`, `.ip-value`, `.ip-copy`, `.ip-error`, `.hash-result`, `.random-result`, `.random-value`, `.math-result`, `.expression`, `.phonetic` | None | `.is-rolling`, Loading, copied, error, unavailable |
+| Preferences and custom bangs | `.setting-group`, `.setting-help`, `.setting-checkbox`, `.form-row`, `.form-label`, `.form-input`, `.form-select`, `.form-textarea`, `.form-help`, `.form-error`, `.form-group-inline`, `.field-hint`, `.field-error`, `.password-input-wrapper`, `.password-requirements`, `.password-strength`, `.password-toggle`, `.custom-bang-item`, `.bang-info`, `.bang-suggestion-item`, `.bang-category-table`, `.search-operators-table`, `.shortcuts-help-table`, `.shortcuts-table`, `.preference-export-value`, `.copy-btn`, `.copy-icon`, `.copy-text`, `.copy-value` | Error, success, inline | `.is-copied`, Invalid, valid, required, disabled |
+| Dialogs, PWA, and status feedback | `.modal-backdrop`, `.modal-close`, `.modal-content`, `.modal-header`, `.modal-title`, `.modal-footer`, `.modal-panel`, `.close-btn`, `.pwa-install-dialog`, `.pwa-install-button`, `.flash`, `.flash-close`, `.flash-error`, `.flash-info`, `.flash-success`, `.flash-warning`, `.status-badge`, `.status-icon`, `.success-icon`, `.verify-icon`, `.verify-message`, `.verify-actions`, `.forgot-link`, `.resend-form`, `.contact-honeypot` | Error, info, success, warning | `.is-visible`, open, closed, hidden, verifying, verified |
+| Documentation, code, and debug views | `.api-endpoints-table`, `.archive-comparison`, `.archive-timeline`, `.archived-page-content`, `.beautify-content`, `.cache-content`, `.chmod-table`, `.chmod-toggle`, `.chmod-warning`, `.component-gallery`, `.component-gallery__contexts`, `.component-gallery__context`, `.component-gallery__sample`, `.component-gallery__variant`, `.diff-options`, `.diff-option-link`, `.diff-table`, `.diff-cell`, `.diff-deletion`, `.diff-insertion`, `.footer-container`, `.footer-info`, `.footer-links`, `.footer-version`, `.footer-row`, `.footer-link`, `.footer-separator`, `.graphql-explorer`, `.graphql-query-form`, `.graphql-query-input`, `.graphql-response`, `.graphql-schema`, `.graphql-schema-content`, `.line-counts`, `.line-number`, `.live-preview-unavailable`, `.main-content`, `.man-content`, `.man-copy-buffer`, `.man-copy-button`, `.man-search-label`, `.man-search-input`, `.man-toc-list`, `.man-toc-link`, `.man-section-link`, `.man-section-summary`, `.man-code-block`, `.man-highlight`, `.man-section`, `.man-section-body`, `.man-sections`, `.man-toc`, `.man-token-command`, `.man-token-option`, `.man-token-string`, `.man-token-variable`, `.minified-code`, `.operators-table`, `.page-info`, `.page-link`, `.responsive-grid`, `.responsive-grid-desktop`, `.responsive-grid-left`, `.responsive-grid-right`, `.responsive-grid-tablet`, `.safe-content`, `.static-page`, `.syntax-comment`, `.syntax-keyword`, `.syntax-number`, `.syntax-string`, `.syntax-tag`, `.syntax-variable`, `.unified-diff`, `.wrapper` | Compact, responsive | `.is-added`, `.is-removed`, Loading, empty, hidden |
+| Additional shared rendered hooks | `.archive-comparison-panel`, `.archive-comparison-image`, `.archive-timeline-output`, `.archive-timeline-range`, `.auto-refresh`, `.beautify-code-output`, `.calendar-result-summary`, `.captcha-group`, `.captcha-label`, `.captcha-input`, `.check-indicator`, `.code-content`, `.color-preview`, `.colorpicker-widget`, `.color-picker-input`, `.color-values`, `.color-row`, `.color-field-label`, `.color-value-input`, `.color-action`, `.contact-honeypot-control`, `.converter-category`, `.converter-value`, `.converter-unit`, `.custom-bang-delete`, `.data-table-sm`, `.formatter-options`, `.keyboard-help-dialog`, `.keyboard-help-header`, `.keyboard-help-title`, `.keyboard-help-content`, `.keyboard-help-footer`, `.last-updated`, `.loading-spinner`, `.man-code`, `.notes-widget`, `.notes-textarea`, `.play-icon`, `.popover-panel`, `.pwa-install-dialog__steps`, `.pwa-install-dialog__step-icon`, `.search-form__fallback`, `.search-form__fallback-select`, `.site-brand-image`, `.sports-widget`, `.sports-game`, `.sports-teams`, `.sports-vs`, `.sports-score`, `.sports-status`, `.shortcut-group`, `.shortcut-group-title`, `.shortcut`, `.shortcut-key`, `.shortcut-description`, `.toast-error`, `.update-banner`, `.update-banner-text`, `.update-banner-update`, `.update-banner-later`, `.uuid`, `.video-title-link`, `.video-meta-item`, `.wikipedia-widget`, `.wikipedia-search-input` | None | `.is-paused`, `.is-nav-collapsed` |
+
 ---
 
 ### Data Models
@@ -2096,7 +2118,7 @@ Cross-device preference export and import live on the separate `/server/preferen
 #### Engine Status
 - name: string - Engine identifier
 - display_name: string - Human-readable name
-- enabled: bool - Admin-enabled
+- enabled: bool - Computed provider availability; not operator-controlled
 - healthy: bool - Currently responding
 - last_check: timestamp - Last health check
 - avg_response_ms: int - Average response time
@@ -2135,8 +2157,8 @@ Cross-device preference export and import live on the separate `/server/preferen
 - Immediate alerts should batch closely-timed results to avoid notification spam
 
 #### Engine Management
-- Engines automatically disabled after consecutive failures
-- Engines re-enabled after successful health check
+- Operators cannot manually enable or disable registered search engines. Runtime availability is derived from required provider credentials and the automatic health monitor; per-user engine selection only filters that user's searches.
+- The automatic health monitor removes a failing provider from the result pool after consecutive failures and restores it after successful health checks; this runtime availability state is not operator-configurable
 - Request distribution balanced across healthy engines
 - Rate limits respected per engine configuration
 - Results cached briefly to reduce engine load
@@ -2204,7 +2226,7 @@ Primary engines with their own indexes - no proxies or metasearch:
 - Mojeek (bot-blocked, paid-API-only — removed entirely)
 - Startpage (Anubis PoW anti-bot challenge, no public API — removed entirely)
 
-**Note**: Reddit search requires operator-configured OAuth credentials and a Reddit username; it is disabled by default. It uses Reddit's authenticated API only and does not fall back to anonymous public endpoints. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
+**Note**: Reddit search becomes available automatically when its OAuth client ID, client secret, and operator Reddit username are configured. Without those prerequisites it is omitted from searches; no manual engine enable/disable setting exists. It uses Reddit's authenticated API only and does not fall back to anonymous public endpoints. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
 
 #### Specialized Engines
 | Engine | Category | Notes |
@@ -2212,7 +2234,7 @@ Primary engines with their own indexes - no proxies or metasearch:
 | Wikipedia | web, instant | Instant answers |
 | YouTube | videos | Video search |
 | PeerTube | videos | Public search of PeerTube.TV videos and same-origin MP4/WebM preview clips for videos hosted on that instance; no account or API key required |
-| Reddit | social | OAuth API; requires an app client ID, client secret, and operator Reddit username. Disabled until configured; subject to Reddit API terms. |
+| Reddit | social | OAuth API; requires an app client ID, client secret, and operator Reddit username. Unavailable until configured; availability is automatic and subject to Reddit API terms. |
 | StackOverflow | it | Programming Q&A |
 | GitHub | it | Code/repositories |
 | Hacker News | it, news | Tech news |

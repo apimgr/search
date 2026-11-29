@@ -20,7 +20,12 @@ There is no admin web UI, no login form, no session management, and no user acco
 - **TLS/SSL** encryption
 - **Let's Encrypt** integration (HTTP-01, TLS-ALPN-01, DNS-01)
 - **HSTS** headers when SSL is enabled
-- **Secure cookies** with HttpOnly and SameSite=Strict flags
+- **Preference cookies** (`theme`, `lang`, and `{project_name}_pref_*`) use
+  SameSite=Lax and remain JavaScript-readable so the preference controls work.
+  They are set only with preferences consent and are Secure on HTTPS requests.
+- **Owner-token cookies** are HttpOnly, Secure on HTTPS, and SameSite=Strict.
+- **CSRF cookies** are JavaScript-readable for the double-submit flow and use
+  SameSite=Strict, with Secure governed by the CSRF configuration.
 
 ### Security Headers
 
@@ -189,11 +194,11 @@ handler accepts legacy `application/csp-report` and modern
 report fields in its response.
 
 The default security.txt contact is the project's GitHub private
-vulnerability-reporting page. Operators can set `server.web.security.report_url`
-and `server.web.security.contact`. PGP publication is controlled by
-`server.web.security.publish_pgp_key`; manage the keypair with
+vulnerability-reporting page. Operators can set `web.security.report_url`
+and `web.security.contact`. PGP publication is controlled by
+`web.security.publish_pgp_key`; manage the keypair with
 `search --maintenance pgp generate`, `publish`, or `export public`.
-Set `server.web.security.policy` to Markdown to replace the built-in disclosure
+Set `web.security.policy` to Markdown to replace the built-in disclosure
 policy shown at `/server/security/policy` and returned by its API endpoint.
 
 ## Security Logs

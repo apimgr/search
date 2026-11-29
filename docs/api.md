@@ -31,6 +31,7 @@ over client detection.
 | `/server/help/mcp` | GET | MCP client help page |
 | `/api/mcp`, `/mcp` | POST | MCP direct aliases |
 | `/api/v1/server/mcp` | POST | Versioned MCP endpoint |
+| `/api/v1/cli/binaries/{filename}` | GET | Verified, operator-provisioned CLI binary; optional operator Bearer auth |
 | `/server/metrics[/{service}]` | GET | Internal metrics services (per-service bearer token required) |
 
 ### Public docs routes
@@ -65,7 +66,7 @@ Convenience aliases that map to the canonical versioned handlers:
 | `/api/graphql` | `/api/v1/server/graphql` | GraphQL query endpoint |
 | `/api/mcp`, `/mcp` | `/api/v1/server/mcp` | MCP Streamable HTTP endpoint |
 | `/api/autodiscover` | — | Machine-readable server metadata (see [Integrations](integrations.md)) |
-| `/cli/binaries/{filename}` | GET | Verified, operator-provisioned CLI binary; optional operator Bearer auth |
+| `/cli/binaries/{filename}` | `/api/v1/cli/binaries/{filename}` | Verified CLI binary alias |
 
 ## REST API
 
@@ -190,9 +191,9 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/instant` | GET | Instant answer for a query (`q`) |
 | `/api/v1/direct/*` | GET | Full-page direct answers (calculator, conversions, etc.) |
 | `/api/v1/categories` | GET | Available search categories |
-| `/api/v1/engines` | GET | Search engine list and health |
+| `/api/v1/engines` | GET | Search engine list and automatic runtime availability/health |
 | `/api/v1/engines/{id}` | GET | Details for a single engine |
-| `/api/v1/bangs` | GET | Bang shortcut definitions (filter with `category`); bang entries associated with local engines reflect their enabled/cooldown state |
+| `/api/v1/bangs` | GET | Bang shortcut definitions (filter with `category`); bang entries associated with local engines reflect their availability/cooldown state |
 | `/api/v1/widgets` | GET | Available instant-answer widgets (filter with `category`) |
 | `/api/v1/widgets/{id}` | GET | Data for a single widget (e.g. `clock`, `weather`) |
 | `/api/v1/server/help/mcp` | GET | MCP connection guidance and the currently available tool list |
@@ -211,6 +212,12 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/server/security/policy` | GET | Configured disclosure policy Markdown |
 | `/api/v1/server/security/thanks` | GET | Opt-in acknowledgments for disclosed reports |
 | `/api/v1/server/reports/{name}` | POST | Public, rate-limited browser CSP, NEL, and Reporting API reports; returns 204 |
+
+The engine endpoints are read-only. Their `enabled` field reports automatic
+runtime availability based on provider prerequisites and health; operators
+cannot enable or disable engines through configuration or an API. A legacy
+`engines.<id>.enabled` config key is ignored with one warning and preserved in
+the source file.
 
 The public About and Terms endpoints return operator-authored source from
 `server.branding.content.about` and `server.branding.content.terms` when
@@ -344,11 +351,7 @@ Return alert details for a manage token, including the current manage and RSS UR
 
 #### `PATCH /api/v1/alerts/{token}`
 
-Update alert query filters or delivery settings.
-
-#### `POST /api/v1/alerts/{token}/pause`
-
-Pause or resume an alert. Send `{"paused": true}` to pause or `{"paused": false}` to resume.
+Update alert query filters, delivery settings, or pause state. Send `{"paused": true}` to pause or `{"paused": false}` to resume. Settings updates return alert details; pause-only updates return the resulting `paused` value.
 
 #### `DELETE /api/v1/alerts/{token}`
 
@@ -368,7 +371,7 @@ Include the operator token in the Authorization header:
 
 ```bash
 curl -q -LSsf -H "Authorization: Bearer YOUR_OPERATOR_TOKEN" \
-  "https://scour.li/api/v1/server/scheduler/tasks"
+  "https://scour.li/api/v1/server/status"
 ```
 
 `GET /api/v1/server/auth/check` accepts an operator, owner, or linked-token
@@ -434,28 +437,6 @@ with `reason`, `message`, UTC `since`, and `self_healing` details (`enabled`,
 `exhausted`, `attempts`, `last_attempt`, and `next_attempt`). Attempt timestamps
 are UTC RFC 3339 strings, or `null` before the first attempt and after retry
 exhaustion.
-
-### Scheduler
-
-#### `GET /api/v1/server/scheduler/tasks`
-
-List all scheduler tasks and their last run status.
-
-#### `GET /api/v1/server/scheduler/tasks/{task}`
-
-Return the status and schedule for one task.
-
-#### `GET /api/v1/server/scheduler/tasks/{task}/history`
-
-Return the 20 most recent persisted runs for one task.
-
-#### `POST /api/v1/server/scheduler/tasks/{task}/run`
-
-Trigger a scheduled task to run immediately.
-
-All scheduler endpoints require the operator bearer token. Task enabled state is
-configuration and can only be changed through the server's
-`--maintenance scheduler enable|disable` commands.
 
 ### GeoIP
 
@@ -568,7 +549,7 @@ or linked token to an operator-only API route also returns `403`; missing or
 invalid credentials return `401`.
 Linked-token creation accepts `expires` (`never`, `7d`, `30d`, `90d`, or
 `1y`) or a UTC `expires_on` date (`YYYY-MM-DD`), and rejects requests that
-provide both; the legacy `expires_at` request field is rejected. Omitting both creates a token that never expires. Updates accept
+provide both. Omitting both creates a token that never expires. Updates accept
 any of `name`, `expires`, or `expires_on`; omitted fields keep their current
 values.
 
@@ -589,13 +570,13 @@ The versioned MCP endpoint is `POST /api/v1/server/mcp`; `/api/mcp` and `/mcp`
 are direct aliases. Every request requires a valid bearer token, and tool
 authorization follows the corresponding REST operation. The server accepts
 only protocol revision `2026-07-28`; requests must provide matching protocol
-version metadata, method headers, and (for named calls) `Mcp-Name`. Legacy
-`initialize` handshakes are rejected. See
+version metadata, method headers, and (for named calls) `Mcp-Name`. `initialize`
+handshakes are rejected. See
 [Integrations](integrations.md#model-context-protocol-mcp) for request details.
 
 ## GraphQL API
 
-GraphQL is query-only. It exposes read operations that share the REST services and authorization checks, including search, public server information, private alert reads, and operator-authorized status, configuration, and scheduler reads. Changes remain available through the corresponding REST routes.
+GraphQL is query-only. It exposes read operations that share the REST services and authorization checks, including search, public server information, private alert reads, and operator-authorized status and configuration reads. Mutations use the documented REST routes where the API defines them. Scheduler management is available only through the server's local maintenance CLI.
 
 GraphQL type and field descriptions are translated for the request language,
 including introspection results.
@@ -629,7 +610,6 @@ including introspection results.
 - `geoIPLookup(ip:)` looks up an explicit IP through the same database and attributed response builder as REST.
 - `serverStatus` and `serverConfig` use the same operator bearer-token authorization and redacted payloads as their REST endpoints.
 - `alerts` lists alerts for operators only. `alert(manageToken:)` and `alertFeed(rssToken:)` read private data using their corresponding tokens.
-- `schedulerTasks`, `schedulerTask(task:)`, and `schedulerHistory(task:)` provide read-only operator scheduler data.
 
 Search results expose `title`, `url`, `content`, `engine`, `score`, `category`,
 `thumbnail`, `imageUrl`, `imageWidth`, `imageHeight`, `imageFormat`, `fileSize`,

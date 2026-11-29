@@ -54,6 +54,13 @@ For Docker, open [http://172.17.0.1:64580](http://172.17.0.1:64580). The binary 
 - [Development](development.md) - Build, test, and contribution guide
 - [Translation guide](translating.md) - How to contribute or review a language
 
+## Links
+
+- [Repository](https://github.com/apimgr/search)
+- [Official site](https://scour.li)
+- [Swagger UI](https://scour.li/server/docs/swagger)
+- [GraphiQL](https://scour.li/server/docs/graphql)
+
 ## Supported Platforms
 
 Releases are available for Linux, macOS, Windows, and FreeBSD on AMD64 and

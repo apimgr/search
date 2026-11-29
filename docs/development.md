@@ -26,22 +26,23 @@ make build
 # Build production artifacts, source archive, and checksums locally
 make release
 
-# Regenerate the embedded OpenAPI JSON from src/swagger/annotations.go
+# Regenerate the GraphQL SDL and OpenAPI artifacts from source
 docker run --rm --no-healthcheck \
   -v "$PWD:/app" \
   -w /app \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest go generate ./src/swagger/...
+  casjaysdev/go:latest sh -c 'go run ./src/apigen && go generate ./src/swagger/...'
 
 # Build Docker image
 make docker
 ```
 
 OpenAPI and GraphQL artifacts are generated from their source annotations or
-schema during build steps. Do not edit `src/swagger/openapi.json` by hand; run
-`go generate ./src/swagger/...` after changing the Swagger annotations. The
-build and test targets run this generator before compiling or testing.
+schema during build steps. Do not edit `src/swagger/openapi.json` or
+`src/graphql/schema_generated.go` by hand. Run `go run ./src/apigen` and
+`go generate ./src/swagger/...` after changing their sources. The build, test,
+and release targets regenerate both artifacts before compiling or testing.
 
 ### Run Tests
 
@@ -90,7 +91,7 @@ search/
 ## Adding a New Search Engine
 
 1. Add the implementation under `src/search/engine/` and satisfy the `search.Engine` interface in `src/search/engine.go`.
-2. Register it in `src/search/engine/registry.go` and connect any operator-configurable settings through the existing engine configuration path.
+2. Register it in `src/search/engine/registry.go` and connect provider prerequisites or credentials through the existing engine configuration path. Registered engines have no operator enable/disable setting; runtime availability is automatic.
 3. Add parser tests using local fixtures in `src/search/engine/testdata/`; tests must not depend on live search providers.
 
 ## Code Style
@@ -124,34 +125,50 @@ Environment-specific runners are available in `tests/`:
 ```bash
 tests/run_tests.sh   # Docker integration suite
 tests/docker.sh      # Docker
-tests/incus.sh       # explicit Incus systemd integration suite
+tests/incus.sh [systemd|openrc|all]  # Incus service integration suite; default: all
 tests/e2e.sh         # browser end-to-end, on demand
 ```
 
 Set `PWA_SCREENSHOT_DIR=1` when invoking `tests/e2e.sh` to capture the PWA
 install-dialog screenshots. The script writes them under its project-scoped
 temporary output directory and removes them when it exits.
+The E2E runner accepts `E2E_TEST_TIMEOUT` (default `30m`), `DOCKER_TIMEOUT`
+(default `3600` seconds), `DOCKER_MEM` (default `4g`), `DOCKER_CPUS` (default
+`2`), and `DOCKER_CPU_SHARES` (default `256`) to tune test duration and
+container resources.
 The browser suite uses an internal-only Docker network; if Docker has exhausted
 its bridge address pools, it falls back to Docker's built-in `none` network,
 which keeps Chromium and the test process isolated from public hosts. Its Go
 test container bind-mounts the project-scoped host temporary directory at
 `/tmp/{PROJECTORG}` and sets `TMPDIR` there, keeping test output outside the
-repository.
+repository. Its shared Go module and build caches default to
+`$PROJECT_TMP_DIR/go/mod/` and `$PROJECT_TMP_DIR/go/build/`; set `GO_CACHE` or
+`GO_BUILD` to override either cache location. Each invocation's disposable
+output remains under `$PROJECT_TMP_DIR/runs/` and is removed on exit.
 
-`tests/docker.sh` creates a project-scoped temporary directory for its config,
-data, and build output, plus an isolated Docker network, then removes them on
-exit. If Docker cannot allocate a new bridge because its address pools are
-exhausted, the test uses Docker's existing default bridge. Set `BINDIR` to
-retain build output in a caller-selected directory. It
-builds and runs the Tor owner SIGKILL check in its Tor-equipped container, and
-checks Tor and I2P bootstrap;
+`tests/docker.sh` creates a project-scoped run directory for its config and
+data, plus an isolated Docker network, then removes those runtime artifacts on
+exit. Local-platform debug binaries go to `$PROJECT_TMP_DIR/go/bin/`, matching
+the Makefile; set `BINDIR` to select another build output directory.
+If Docker cannot allocate a new bridge because its address pools are exhausted,
+the test uses Docker's existing default bridge. It builds and runs the Tor
+owner SIGKILL check in its Tor-equipped container, and checks Tor and I2P bootstrap;
 when outbound network access is unavailable, those checks are skipped unless
 `REQUIRE_OVERLAY=1` is set. `TOR_WAIT` and `I2P_WAIT` set the bootstrap wait
 limits in seconds (defaults: 300 and 600).
-`tests/incus.sh` uses the same temp-output default and a private Incus bridge;
-it runs the Tor owner SIGKILL check in each Tor-equipped systemd/OpenRC
-container and removes the temporary build directory, bridge, and test instances
-on exit.
+`tests/incus.sh` writes host-platform debug binaries to `BINDIR` (default
+`$PROJECT_TMP_DIR/go/bin/`) and keeps runtime config/data under
+`$PROJECT_TMP_DIR/runs/`. It runs the Tor owner SIGKILL check in each Tor-equipped
+systemd/OpenRC container and removes the temporary runtime directory, private
+bridge, and test instances on exit. Its optional first argument selects
+`systemd`, `openrc`, or `all` (the default). `INCUS_CPUS` (default `2`),
+`INCUS_MEM` (default `4GiB`), and `INCUS_CPU_PRIORITY` (default `2`) set
+container resources. `INCUS_OP_TIMEOUT`, `INCUS_INSTALL_TIMEOUT`, and
+`INCUS_RUN_TIMEOUT` default to `60`, `900`, and `3600` seconds respectively.
+`tests/docker.sh` and `tests/incus.sh` default `DOCKER_TIMEOUT` to `3600`
+seconds for Docker operations. Both use the shared Go module/build caches at
+`$PROJECT_TMP_DIR/go/mod/` and `$PROJECT_TMP_DIR/go/build/`; `GO_CACHE` and
+`GO_BUILD` override them.
 
 ## Pull Request Process
 
@@ -193,14 +210,17 @@ Makefile targets and Docker documentation rather than invoking `docker build`
 directly.
 
 Both final images include `bash`, `curl`, `tor`, `i2pd`, `tini`, `tzdata`, and
-CA certificates. `make docker` and CI run `tests/docker-image-check.sh` for each
-production and development image. The check creates temporary config, data,
+CA certificates. `make docker` runs `tests/docker-image-check.sh` for the local
+production image; CI runs the same check for each production and development
+image. The check creates temporary config, data,
 and database mounts, verifies required commands, then probes
 `/api/v1/server/healthz` for JSON through a loopback-published port. It waits
 up to `HEALTH_WAIT` seconds (30 by default) for the health endpoint and up to
 `TOR_WAIT` seconds (180 by default)
-for Tor health; without outbound network it reports a skip unless
-`REQUIRE_OVERLAY=1`. `Dockerfile.dev` sets
+for Tor health. A remaining `starting` or `unavailable` status is skipped only
+when an outbound connectivity probe also fails; with network access it fails.
+`REQUIRE_OVERLAY=1` makes a healthy Tor status mandatory even without network
+access. `Dockerfile.dev` sets
 `MODE=development`; the production image leaves `MODE` unset and uses the
 server's production default.
 
@@ -216,13 +236,22 @@ multi-platform images.
 | `VERSION` | Local binary version; explicit environment value, then non-empty `release.txt`, then the short Git commit ID | Derived |
 | `OFFICIAL_SITE` | Explicit embedded site URL when `site.txt` is absent | Empty |
 | `REGISTRY` | Local image tag prefix used by `make docker` | `ghcr.io/apimgr/search` |
-| `BINDIR` | Local and cross-platform build output directory | `binaries/` |
+| `PROJECT_TMP_DIR` | Stable project-scoped build, cache, and run root | `${TMPDIR:-$HOME/.local/tmp}/apimgr/search` |
+| `BINDIR` | Local and cross-platform build output directory | `$PROJECT_TMP_DIR/go/bin/` |
+| `RELDIR` | Local production release output directory | `$PROJECT_TMP_DIR/go/release/` |
+| `GO_CACHE` | Shared Go module cache | `$PROJECT_TMP_DIR/go/mod/` |
+| `GO_BUILD` | Shared project Go build cache | `$PROJECT_TMP_DIR/go/build/` |
 
 CI/CD definitions are kept for GitHub Actions (`.github/workflows/`), GitLab
 (`.gitlab-ci.yml`), Gitea (`.gitea/workflows/`), Forgejo
 (`.forgejo/workflows/`), and Jenkins (`Jenkinsfile`). Each provider builds the
 supported server and CLI platforms, runs the project checks, and publishes its
-corresponding release or container artifacts.
+corresponding release or container artifacts. Jenkins schedules the binary
+devel release at 03:00 UTC and the devel container at 04:00 UTC; timer-specific
+stage gates prevent either scheduled run from repeating the other job. Main
+branch pushes still run both. Stable and beta release workflows verify that the
+triggering tag exists and points to the checked-out commit before building or
+publishing; release tags are never moved or recreated.
 
 ## Documentation
 

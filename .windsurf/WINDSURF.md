@@ -83,19 +83,19 @@ Ask only when: a business/product decision is missing; two implementations diffe
 
 ## Where to Find Details
 
-- AI behavior: `.claude/rules/ai-rules.md` (PART 0, 1)
-- Project structure: `.claude/rules/project-rules.md` (PART 2, 3, 4)
-- Config/modes: `.claude/rules/config-rules.md` (PART 5, 6, 12)
-- Binaries/CLI: `.claude/rules/binary-rules.md` (PART 7, 8, 32)
-- Backend: `.claude/rules/backend-rules.md` (PART 9, 10, 11, 31)
-- API: `.claude/rules/api-rules.md` (PART 13, 14, 15)
-- Frontend/WebUI: `.claude/rules/frontend-rules.md` (PART 16)
-- Features: `.claude/rules/features-rules.md` (PART 17-22)
-- Service: `.claude/rules/service-rules.md` (PART 23, 24)
-- Makefile: `.claude/rules/makefile-rules.md` (PART 25)
-- Docker: `.claude/rules/docker-rules.md` (PART 26)
-- CI/CD: `.claude/rules/cicd-rules.md` (PART 27)
-- Testing/docs/i18n: `.claude/rules/testing-rules.md` (PART 28, 29, 30)
+- AI behavior: `.windsurf/rules/ai-rules.md` (PART 0, 1)
+- Project structure: `.windsurf/rules/project-rules.md` (PART 2, 3, 4)
+- Config/modes: `.windsurf/rules/config-rules.md` (PART 5, 6, 12)
+- Binaries/CLI: `.windsurf/rules/binary-rules.md` (PART 7, 8, 32)
+- Backend: `.windsurf/rules/backend-rules.md` (PART 9, 10, 11, 31)
+- API: `.windsurf/rules/api-rules.md` (PART 13, 14, 15)
+- Frontend/WebUI: `.windsurf/rules/frontend-rules.md` (PART 16)
+- Features: `.windsurf/rules/features-rules.md` (PART 17-22)
+- Service: `.windsurf/rules/service-rules.md` (PART 23, 24)
+- Makefile: `.windsurf/rules/makefile-rules.md` (PART 25)
+- Docker: `.windsurf/rules/docker-rules.md` (PART 26)
+- CI/CD: `.windsurf/rules/cicd-rules.md` (PART 27)
+- Testing/docs/i18n: `.windsurf/rules/testing-rules.md` (PART 28, 29, 30)
 - Full spec: `AI.md` ← **SOURCE OF TRUTH**
 
 ## Current Project State
