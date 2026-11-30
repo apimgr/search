@@ -66,7 +66,6 @@ Convenience aliases that map to the canonical versioned handlers:
 | `/api/graphql` | `/api/v1/server/graphql` | GraphQL query endpoint |
 | `/api/mcp`, `/mcp` | `/api/v1/server/mcp` | MCP Streamable HTTP endpoint |
 | `/api/autodiscover` | — | Machine-readable server metadata (see [Integrations](integrations.md)) |
-| `/cli/binaries/{filename}` | `/api/v1/cli/binaries/{filename}` | Verified CLI binary alias |
 
 ## REST API
 
@@ -189,13 +188,13 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/info` (`/api/v1/info.txt`) | GET | Server info and capabilities |
 | `/api/v1/search/related` | GET | Related searches for a query (`q`) |
 | `/api/v1/instant` | GET | Instant answer for a query (`q`) |
-| `/api/v1/direct/*` | GET | Full-page direct answers (calculator, conversions, etc.) |
+| `/api/v1/direct/{type}/{term}` | GET | Full-page direct answers (calculator, conversions, etc.) |
 | `/api/v1/categories` | GET | Available search categories |
 | `/api/v1/engines` | GET | Search engine list and automatic runtime availability/health |
-| `/api/v1/engines/{id}` | GET | Details for a single engine |
+| `/api/v1/engines/{engine_id}` | GET | Details for a single engine |
 | `/api/v1/bangs` | GET | Bang shortcut definitions (filter with `category`); bang entries associated with local engines reflect their availability/cooldown state |
 | `/api/v1/widgets` | GET | Available instant-answer widgets (filter with `category`) |
-| `/api/v1/widgets/{id}` | GET | Data for a single widget (e.g. `clock`, `weather`) |
+| `/api/v1/widgets/{widget_id}` | GET | Data for a single widget (e.g. `clock`, `weather`) |
 | `/api/v1/server/help/mcp` | GET | MCP connection guidance and the currently available tool list |
 | `/api/v1/server/preferences` | GET, POST | Read or update guest preferences |
 | `/api/v1/server/preferences/tools` | GET | Available tools metadata and browser-local storage declaration |

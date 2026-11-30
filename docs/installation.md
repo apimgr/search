@@ -143,7 +143,10 @@ later network failure can show a translated fallback. The worker synthesizes
 that fallback; Search does not publish a static `/offline.html` page. Eligible
 public information pages are cached separately for the current theme, language,
 and consent choice, so offline pages keep the same shared layout and privacy
-banner state as the corresponding online view.
+banner state as the corresponding online view. The worker caps its cache at
+50 MiB, expires static assets after seven days, checks available browser storage
+before large writes, and never caches API responses. Notes stay in browser-local
+IndexedDB for offline access and are removed when site data is reset.
 
 ## Upgrading
 

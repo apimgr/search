@@ -213,7 +213,7 @@ The following inventory records the API surface implemented by this project, inc
 
 #### GeoIP
 
-GeoIP provides IP country, city, and network-operator details to the lookup pages and direct answers. Operators may optionally block requests by country using `server.geoip.deny_countries` or allow only selected countries using `server.geoip.allow_countries`; this is a risk signal, never authentication. Country lists and reusable named lists are operator-authored in `server.yml`; no preset list ships and presets are never applied automatically. Private and loopback addresses are not looked up or country-blocked.
+GeoIP provides IP country, city, and network-operator details to the lookup pages and direct answers. Operators may optionally block requests by country using `server.geoip.deny_countries` or allow only selected countries using `server.geoip.allow_countries`; this is a risk signal, never authentication. A successful public-IP lookup with no country and requests to the active Tor onion Host are allowed by default; operators may set `server.geoip.unknown_behavior` or `server.geoip.tor_behavior` to `deny`. Tor classification uses the active onion Host and never geolocates the Tor client's loopback address. Country lists and reusable named lists are operator-authored in `server.yml`; no preset list ships and presets are never applied automatically. Private and loopback addresses are not looked up or country-blocked.
 
 #### User Preferences
 
@@ -289,6 +289,10 @@ Google Alerts-style monitoring for saved queries without requiring user accounts
 
 Zero-click answers displayed above search results. Each widget has trigger patterns and displays contextual information.
 
+##### Notes
+
+Notes are user-entered browser-local data. Store them in IndexedDB so they remain available offline; never send them to the server. Migrate legacy notes from localStorage to IndexedDB and remove the localStorage copy after a successful migration. Resetting site data clears the notes.
+
 ---
 
 ##### Calculator
@@ -341,7 +345,7 @@ forecast london, temperature paris
 - Current: temp, feels like, conditions, humidity, wind
 - Forecast: 5-day outlook with highs/lows
 - Icon: sun, cloud, rain, snow, etc.
-**Settings**: per-widget units override (metric/imperial) with a third "Use global preference" auto option (default) that follows the user's global units preference from the Preferences page instead of locking to a stored value. The user may opt in to browser geolocation to fill the weather location; location is not requested until the user enables this setting. `uses_geolocation: true` declares this browser capability for the project's Permissions-Policy.
+**Settings**: per-widget units override (metric/imperial) with a third "Use global preference" auto option (default) that follows the user's global units preference from the Preferences page instead of locking to a stored value. The user may opt in to browser geolocation and explicitly request a one-time current-location weather fetch. Coordinates are not persisted, logged, cached, or reused. `uses_geolocation: true` declares this browser capability for the project's Permissions-Policy.
 
 ---
 

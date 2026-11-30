@@ -944,6 +944,8 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.geoip.deny_countries` | `[]` |
 | `server.geoip.allow_countries` | `[]` |
 | `server.geoip.presets` | `{}` |
+| `server.geoip.unknown_behavior` | `allow` |
+| `server.geoip.tor_behavior` | `allow` |
 | `server.group` | `search` |
 | `server.healthz.root.enabled` | `false` |
 | `server.https_port` | `0` |
@@ -1123,8 +1125,9 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 
 **We do NOT collect:**
 - Payment information (unless explicitly required by the service)
-- Precise location data
 - Data from other websites or apps
+
+Precise location coordinates are sent only when you explicitly request current-location weather. They are not stored or reused.
 ` |
 | `server.privacy.content.data_security` | `**How we protect your data:**
 
