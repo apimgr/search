@@ -73,6 +73,16 @@ metadata along with VCS and build output.
 make test
 ```
 
+### Debug Diagnostics
+
+Use `--debug` or `DEBUG=true` to enable operator diagnostics. Every `/debug/*`
+endpoint still requires the operator Bearer token. Query and cache diagnostics
+are controlled by `server.debug.log_queries` and `server.debug.log_cache`.
+HTTP header previews require debug mode; request and response body previews
+also require `server.debug.log_bodies: true` and are limited by
+`server.debug.max_body_log_size` (10 KB by default). Credentials, tokens,
+cookies, and sensitive structured body fields are omitted or redacted.
+
 ## Project Structure
 
 ```

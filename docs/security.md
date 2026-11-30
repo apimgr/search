@@ -47,6 +47,34 @@ Search sets the following security headers on every response:
 | `Content-Security-Policy` | Restrictive policy |
 | `Permissions-Policy` | All sensors locked; tracking proposals locked |
 
+`Server-Timing` is emitted only when explicit debug mode is active. It reports
+request-local database, template-render, and total durations for the browser's
+network panel. Production responses never include this header, including error
+responses.
+
+### Public Response Sanitization
+
+Public JSON serializers and rendered-page data use a shared output sanitizer.
+JSON models expose only explicitly tagged fields; fields tagged `private`,
+`internal`, or `sensitive` are omitted. Sensitive query parameters are removed
+from URL fields, internal addresses and filesystem paths are redacted, and
+message, sample, URL, and stack fields are bounded. Production output drops
+fields tagged `dev_only`. Dynamic response objects use an explicit field
+allow-list, so unexpected keys are discarded before encoding. State-changing
+and credential-sensitive responses have a 100 ms minimum response time to
+reduce timing-based enumeration.
+
+The authenticated `/debug/vars` response is restricted to documented runtime
+variable names before serialization; it does not expose arbitrary expvar names
+or process arguments. Prometheus, Loki, and Grafana endpoints keep their
+required wire formats while applying the same string sanitization before the
+response is written.
+
+Direct and instant answer HTML uses a separate allowlist that retains safe
+same-origin forms, buttons, and the generated SVG primitives used by widgets.
+It removes script, style, event-handler attributes, foreign SVG content, and
+data-URL images before the template marks the content safe.
+
 ### Privacy
 
 - **Privacy-aware access logs** — paths are logged without query strings or client IPs
@@ -179,6 +207,10 @@ JavaScript, including over Tor. Operators may configure reCAPTCHA or hCaptcha
 with their site and secret keys; secret keys stay server-side. Tor requests use
 the built-in challenge even when an external provider is configured.
 
+Form checkbox fields accept the configured boolean vocabulary, including the
+standard HTML `on` value. A non-empty value that is not a recognized boolean
+is rejected with HTTP 400 instead of silently disabling the option.
+
 ## Well-Known Namespace
 
 Search serves a fixed set of `/.well-known/*` entries (listed above). Any
@@ -203,7 +235,17 @@ Browser security reports are sent with `POST` to `/api/v1/server/reports/csp`,
 `/api/v1/server/reports/{name}` route accepts other Reporting API groups. The
 handler accepts legacy `application/csp-report` and modern
 `application/reports+json` bodies, returns `204 No Content`, and never echoes
-report fields in its response.
+report fields in its response. CSP security-log entries retain only the
+directive token and a sanitized blocked-URI origin/category; paths, queries,
+fragments, raw bodies, and client IP addresses are excluded. All report names
+share the `web.reports` per-IP token bucket: 60 refill tokens per minute with a
+burst capacity of 10 by default. Bodies larger than 64 KiB are discarded while
+still receiving the required empty 204 response. The limiter uses the shared
+atomic cache when available and falls back to process-local buckets when it is
+not. CSP violations use `security.csp_violation` with only a directive token
+and sanitized origin/category; other valid reports use
+`security.browser_report` with the route, media type, report count, and client
+IP, without retaining report payload fields.
 
 The default security.txt contact is the project's GitHub private
 vulnerability-reporting page. Operators can set `web.security.report_url`

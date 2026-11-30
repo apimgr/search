@@ -16,4 +16,6 @@
 - CI uses explicit commands; Makefile is for local development only.
 - `test` performs the prescribed lint, vulnerability, coverage, and binary checks.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 25.

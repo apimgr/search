@@ -17,4 +17,6 @@
 - Use the canonical binary names and embed only allowed build metadata.
 - Keep server processing authoritative; the client presents server results.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 7, 8, 32.

@@ -45,7 +45,12 @@ operator to inspect and correct.
 names for upstream proxies. DNS names are resolved during startup and refreshed
 after five minutes. Forwarded host, protocol, port, path, and client-IP headers
 are honored only when the immediate TCP peer matches one of these trusted
-proxies or an always-trusted private network.
+proxies or an always-trusted private network. Supported URL headers include
+`X-Forwarded-Host`, `X-Real-Host`, `X-Original-Host`, `X-Forwarded-Proto`,
+`X-Forwarded-Ssl`, `X-Url-Scheme`, `Front-End-Https`, `X-Forwarded-Port`,
+`X-Real-Port`, `X-Forwarded-Prefix`, `X-Forwarded-Path`, and `X-Script-Name`.
+Matched configured Tor and enabled I2P hosts take priority over these headers
+and always resolve to plain HTTP without a port.
 
 Cache connections accept `redis://`, `rediss://`, `valkey://`, and
 `valkeys://` URLs. The URL scheme or its `tls=true|false` query option
@@ -432,13 +437,11 @@ send verification traffic to a clearnet provider.
 
 Contact notifications support `telegram`, `discord`, `slack`, `mattermost`,
 `pushover`, `gotify`, and `generic` transports for the `admin`, `security`,
-`abuse`, and `general` roles. Configure them with the operator-authenticated
-`POST /api/v1/server/config/contact/webhooks` endpoint using `role`,
-`transport`, and an HTTPS `url`. The server generates and stores the signing
-secret in `secrets.yml`; it is never returned by an API. Read the value from
-that file and configure it in the receiving service. Requests are signed with
-HMAC-SHA256 and retried after 1 minute, 5 minutes, 15 minutes, 1 hour, 6 hours,
-and 24 hours.
+`abuse`, and `general` roles. Configure each role under
+`server.contact.<role>.webhooks` in `server.yml`; keep signing secrets in
+`secrets.yml`. The server never returns these secrets from an API. Requests are
+signed with HMAC-SHA256 and retried after 1 minute, 5 minutes, 15 minutes,
+1 hour, 6 hours, and 24 hours.
 
 ### Search Settings
 
@@ -461,7 +464,7 @@ search:
   # Search timeout in seconds
   timeout: 10
 
-  # Zero queries every enabled engine for the selected category
+  # Zero queries every available engine for the selected category
   max_concurrent: 0
 
 server:
@@ -586,9 +589,13 @@ the server reads overrides at send time and falls back to its embedded default
 when an override is missing or invalid. Delete an override to restore the
 default. Run `search --maintenance email test --dry-run` to preview and validate
 all templates without sending, or `search --maintenance email test` to send a
-test message when SMTP is available. The `security_report_status` template is
-the researcher-facing status notice; its available data is limited to the
-tracking ID and status and never includes submitted report content.
+test message when SMTP is available. The `security_report_ack` template is the
+researcher receipt acknowledgment; it exposes only the application name, the
+tracking ID, and the absolute one-shot status URL. It never includes submitted
+report content and is sent once without queue retries. The
+`security_report_status` template is the researcher-facing status notice; its
+available data is limited to the tracking ID and status and never includes
+submitted report content.
 
 `PID_FILE` is read on each startup. Containers never create or check a server
 PID file, and `server.pidfile: false` disables PID-file handling outside
@@ -1092,7 +1099,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 
 The live tool list above is generated from the API operations available to this request. Every MCP request requires a valid bearer token; create a linked token for the assistant with the scopes it needs. Never send the operator token.
 
-Use \`getApiV1Search\` or \`postApiV1Search\` to search across enabled engines and filter by category. Use \`getApiV1Autocomplete\` for query suggestions, and \`getApiV1Instant\` for a single instant answer. \`getApiV1Categories\` and \`getApiV1Engines\` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.
+Use \`getApiV1Search\` or \`postApiV1Search\` to search across available engines and filter by category. Use \`getApiV1Autocomplete\` for query suggestions, and \`getApiV1Instant\` for a single instant answer. \`getApiV1Categories\` and \`getApiV1Engines\` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.
 
 Example prompt: Search for recent privacy-preserving search engine projects, then summarize the distinct results and identify their source engines.` |
 | `server.pages.privacy.content` | `` |
@@ -1315,6 +1322,8 @@ Precise location coordinates are sent only when you explicitly request current-l
 | `server.privacy.consent.message` | default disclosure text |
 | `server.privacy.consent.policy.url` | `/server/privacy` |
 | `web.announcements.enabled` | `true` |
+| `web.reports.rate_limit_per_minute` | `60` |
+| `web.reports.rate_limit_per_ip_burst` | `10` |
 | `web.robots.allow[0]` | `/` |
 | `web.robots.allow[1]` | `/api` |
 | `web.security.contact` | `` |

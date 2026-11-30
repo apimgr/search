@@ -26,24 +26,24 @@ resource_label_plural: alerts
 
 `search` aggregates results from primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) plus specialized engines (Wikipedia, YouTube, Reddit, StackOverflow, GitHub, Hacker News, arXiv, PubMed, OpenStreetMap). The full feature inventory lives in `### Features` below. Wolfram Alpha, Qwant, Mojeek, and Startpage are not implemented as search engines — Wolfram Alpha's page is JS-rendered with no open API without a key, Qwant's public API is hard-blocked by DataDome anti-bot (403 CAPTCHA on every request), Mojeek returns an explicit bot-block 403 and only offers a paid commercial Search API, and Startpage serves an Anubis proof-of-work anti-bot challenge page with no public API at all; all four were removed entirely rather than kept as dead code.
 
-Reddit search uses its OAuth API and requires a registered Reddit application, its client ID and secret, and the operator's Reddit username. Store engine settings in `yaml.d/app.yml` and the OAuth client secret in `secrets.yml`. Reddit requires explicit approval before API access; commercial use requires written permission and a contract. Review Reddit's current [developer access policy](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data) and [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) for eligibility, terms, and rate limits. Reddit becomes available automatically when those settings are configured; there is no manual engine enable/disable setting. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
+Reddit search uses its OAuth API and requires a registered Reddit application, its client ID and secret, and the operator's Reddit username. Reddit requires explicit approval before API access; commercial use requires written permission and a contract. Review Reddit's current [developer access policy](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data) and [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) for eligibility, terms, and rate limits. Reddit becomes available automatically when those credentials are configured; there is no manual engine enable/disable setting.
 
 **Non-goals:**
 - No proxying through other metasearch engines — we hit primary sources directly.
 - Not included as sources: Ecosia (Bing-powered), SearXNG (metasearch).
-- No user accounts on the public surface; synced preferences live in browser cookies and portable preference strings, while search history and browser-only tools stay local to the browser.
+- No user accounts on the public surface; preferences can be transferred using portable sync data, while search history and browser-only tools stay on the visitor's device.
 - No server-side query or IP logging for end users.
 - No paid tiers, license keys, or feature gating (per AI.md PART 1 — all features free).
-- No SPA / client-rendered core UX — server-side rendered, progressive enhancement, mobile-first (per AI.md PART 16).
+- Core search remains usable without JavaScript on mobile and desktop.
 
 ### Roles & permissions
 
 | Role | Authentication | Permissions |
 |------|---------------|-------------|
 | Anonymous public user | None | Search, view results, set client-side preferences, create/manage accountless search alerts via signed manage links |
-| Operator | Possession of `server.token` (operator bearer token from `secrets.yml`) | Operator-only API endpoints (engine state queries, alert moderation, maintenance). Configuration is file-only — settings are managed through `server.yml`, `yaml.d/`, and `secrets.yml` as specified in AI.md. |
+| Operator | Possession of the operator bearer token | Operator-only API endpoints for service status, safe configuration, alert moderation, and maintenance. |
 
-There is **no admin web UI** and **no end-user account system**. The operator manages the service entirely via `server.yml` plus the `search-cli` client. The spec (AI.md) has no regular-user accounts, organization tiers, or custom-domain features — these are simply not in scope.
+There is **no admin web UI** and **no end-user account system**. The operator manages the service through the required command-line client. There are no regular-user accounts, organization tiers, or custom-domain features.
 
 ### Data model & sensitivity
 
@@ -51,15 +51,15 @@ Full schemas are documented under `### Data Models` below. Sensitivity classific
 
 | Data | Sensitivity | Storage | Retention |
 |------|------------|---------|-----------|
-| Search queries (per request) | High (potentially identifying) | Memory only — never logged | Discarded after response |
-| User preferences | Low | Browser cookies; search history stays in localStorage | User-controlled |
-| Search alerts (email + query + tokens) | Medium (PII: email, signed tokens) | Server DB | Until user deletes; opt-in only |
-| Alert deduplication state (URL hashes) | Low | Server DB | Lifetime of alert |
-| Engine health metrics (response times, error rates) | None | Server DB / Prometheus | Per metrics retention |
-| Cached search results | None (no user attribution) | Server cache | 5 minutes default, configurable |
-| NVD vulnerability data | Public | Embedded cache under the data directory | Refreshed daily; health reports degraded after 48 hours without a successful update |
-| Operator bearer token (`server.token`) | High | `secrets.yml` (restricted permissions, never logged) | Until operator rotates |
-| Per-resource owner tokens | High | Server DB (hashed before storage, never stored plaintext) | Until owner revokes |
+| Search queries (per request) | High (potentially identifying) | Transient processing only; never logged or linked to a visitor | Discarded after response |
+| User preferences | Low | Stored on the visitor's device; search history and browser-only tools remain local | User-controlled |
+| Search alerts (email + query + tokens) | Medium (PII: email, signed tokens) | Service storage, with tokens protected from disclosure | Until user deletes; opt-in only |
+| Alert deduplication state (URL hashes) | Low | Service storage | Lifetime of alert |
+| Engine health metrics (response times, error rates) | None | Service metrics | Per metrics retention |
+| Cached search results | None (no user attribution) | Service cache | Briefly, to reduce engine load |
+| NVD vulnerability data | Public | Service-managed data | Refreshed daily; health reports degraded after 48 hours without a successful update |
+| Operator bearer token | High | Protected operator credential storage; never logged | Until operator rotates |
+| Per-resource owner tokens | High | Stored only in protected, non-plaintext form | Until owner revokes |
 
 ### Trust boundaries & external services
 
@@ -70,8 +70,8 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | Primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) | Web/image/video/news/maps results | Engine health monitor marks providers unavailable after consecutive failures; failover to remaining providers; results cached briefly to mask transient outages |
 | Specialized engines (Wikipedia, YouTube, PeerTube, Reddit, StackOverflow, GitHub, HN, arXiv, PubMed, OpenStreetMap) | Domain-specific search/answers | Same as above |
 | Instant-answer providers (Open-Meteo, Nominatim, Frankfurter, Wiktionary, ip-location-db, etc.) | Read-only widget data; conversion requests send currency codes, not amounts | Validate bounded responses; skip the widget on failure and never block main search |
-| RIPEstat Data API for `asn:` answers | Current public registration and RIS routing observations; data may be delayed or incomplete | Bounded JSON only; a failed core AS overview fails that direct answer, while unavailable optional prefixes, neighbors, history, or registry details are omitted; observed path positions do not prove commercial relationships. Operators using RIPEstat commercially must contact RIPE NCC. |
-| Outbound HTTP responses from any engine | Untrusted (responses parsed) | All HTML/JSON parsed defensively; user input never embedded in scraping requests; tracking parameters stripped |
+| RIPEstat Data API for `asn:` answers | Current public registration and RIS routing observations; data may be delayed or incomplete | A failed core AS overview fails that direct answer, while unavailable optional prefixes, neighbors, history, or registry details are omitted; observed path positions do not prove commercial relationships. Operators using RIPEstat commercially must contact RIPE NCC. |
+| Outbound responses from any engine | Untrusted | Provider content cannot execute markup or scripts; user queries are not sent as scraped HTML; tracking parameters are stripped |
 | SMTP for alert delivery | Trusted to deliver | Retry with backoff; pause channel on repeated failures (per AI.md PART 17) |
 | Webhook destinations (per-alert) | Untrusted (user-supplied URL) | Signed payload (HMAC); SSRF defenses on outbound URL (private CIDRs blocked, scheme allowlist); retry with backoff |
 | Tor SOCKS5 proxy (optional, AI.md PART 31) | Privacy-preserving outbound | If unavailable, fall back to direct or surface error per admin config |
@@ -93,38 +93,31 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | Spam alert subscriptions / abuse for email amplification | Mass alert creation, bogus addresses | Rate limit alert creation. Per-email cap. |
 | Phish via alert manage links | Signed-token forgery, link confusion | Alert manage tokens are cryptographically signed and unguessable; emails sent from the configured sender address. |
 | SSRF via webhook destinations | User-supplied webhook URL | Validate URL scheme; block private/loopback ranges; signed payload so target can verify origin; outbound timeout. |
-| Inject malicious content into result snippets | Hostile engine response | All result snippets HTML-escaped; CSP headers; result links never auto-clicked; tracking params stripped. |
-| Steal operator bearer token | Disk read on the server host, MitM on plain-HTTP traffic | Operator token file restricted to service user ownership; token never logged; operator-rotatable; TLS required for any remote operator traffic. |
+| Inject malicious content into result snippets | Hostile engine response | Result content cannot execute markup or scripts; result links are never opened automatically; tracking parameters are stripped. |
+| Steal operator bearer token | Disk read on the server host, MitM on plain-HTTP traffic | Operator credential access is restricted; the token is never logged, can be rotated, and requires TLS for remote use. |
 | Deny availability | DDoS, engine bans | Rate limits, engine rotation, cached fallback. Admin-tunable. |
-| Exfiltrate alert subscriber list | Server DB read by attacker with host access | Audit log of operator actions; service user runs unprivileged; restrictive filesystem permissions on DB and server config. |
-| Abuse instant-answer widgets | Crafted query → widget XSS | All widget output server-rendered with HTML escape; no inline script execution from external answer data. |
+| Exfiltrate alert subscriber list | Server DB read by attacker with host access | Operator actions are auditable, and access to subscriber data is restricted. |
+| Abuse instant-answer widgets | Crafted query → widget XSS | External answer content cannot execute markup or scripts in the interface. |
 | Enumerate alerts publicly | Token guessing | Manage and RSS tokens are cryptographically random and unguessable; not enumerable. |
 
 ### Security decisions & exceptions
 
+- **Request limits.** Defaults are 120 reads per client identity per minute, 10 writes per client identity per minute, 120 health requests per client identity per minute, 10 sensitive token operations per client identity per 15 minutes, and 5 failed authentication attempts per IP per 15 minutes. Anonymous requests use the client IP as the identity; authenticated owner and operator bearer tokens use their token identity. A separate global burst allows up to 240 requests per client identity per minute. The operator may tune these limits.
 - **Anonymous-by-default public surface.** No user accounts on the public side; all preferences are client-side. Trade-off: cannot offer per-user history. Reason: privacy is the product.
 - **Accountless alerts without verification flows.** Alerts accept a contact email without creating an account or sending verification email, following AI.md PART 17. Cryptographically random manage and RSS tokens grant access.
 - **Direct querying of primary engines.** We query Google/Bing/etc. directly (no intermediary). Trade-off: engines may rate-limit or change their response format. Mitigation: per-engine health monitoring, parser fallback, engine rotation, brief result caching.
 - **Image proxy enabled by default.** Result thumbnails are proxied through this server to strip Referer and prevent third-party tracking when users hover/load images. Trade-off: bandwidth cost on the server. Reason: privacy.
-- **Tor hidden service support is automatic when the Tor binary is found.** The service publishes an `.onion` address without an enable/disable toggle. Outbound requests use Tor only when the operator enables `server.tor.use_network` (per AI.md PART 31). Reason: make the service reachable to Tor users while keeping outbound routing opt-in.
-- **Cached results may be stale.** Default cache is 5 minutes (configurable). Reason: reduce engine load and protect against transient failures. Trade-off: results can lag by up to TTL.
+- **Tor hidden service support is automatic when available.** The service publishes an `.onion` address without an operator enable/disable toggle. Outbound requests use Tor only when the operator opts into Tor routing. Reason: make the service reachable to Tor users while keeping outbound routing opt-in.
+- **Cached results may be stale.** Search results are cached briefly to reduce engine load and protect against transient failures. Trade-off: a result can be slightly out of date.
 - **Webhook URL is user-supplied.** SSRF mitigations apply but cannot prevent a user from configuring webhooks pointing at private addresses they own. Reason: legitimate self-hosted automation. Mitigation: SSRF protections applied (per AI.md trust boundary rules).
-- **No admin web UI or user accounts.** The spec (AI.md PART 0–33) has no admin web panel, no session system, no login form, no user registration, no organizations, and no custom-domain features. The operator surface is the two-tier bearer-token model (`server.token` + per-resource owner tokens) documented above. Reason: privacy is the product; the application has no UI-driven configuration and no end-user accounts.
+- **No admin web UI or user accounts.** The spec (AI.md PART 0–33) has no admin web panel, no session system, no login form, no user registration, no organizations, and no custom-domain features. The operator surface uses an operator bearer credential alongside per-resource owner tokens. Reason: privacy is the product; the application has no UI-driven configuration and no end-user accounts.
 
 ### API routes
 
-The following inventory records the API surface implemented by this project, including template endpoints so route drift can be checked as one complete contract. API success responses use `{ok:true,data}` and errors use `{ok:false,error,message}` unless a route is a protocol endpoint. `{api_version}` is currently `v1`.
+The following inventory records product-specific API capabilities and routes declared by this project. Shared template routes such as health, authentication, documentation, and well-known resources are defined by AI.md and are not repeated here.
 
 | Method | Path | Authentication | Purpose | Request / response summary |
 |--------|------|----------------|---------|----------------------------|
-| GET | `/api/autodiscover` | None | Discover API version and capabilities | No body; returns supported API information |
-| GET | `/api/v1/server/healthz`, `/api/healthz` | None | Health status and alias | No body; health JSON |
-| GET | `/api/v1/server/healthz.txt` | None | Plain-text health status | No body; plain text |
-| POST | `/api/v1/server/reports/csp`, `/api/v1/server/reports/nel`, `/api/v1/server/reports/default`, `/api/v1/server/reports/{name}` | None | Receive browser security reports | Bounded browser report JSON; returns 204 with no body |
-| GET | `/api/v1/server/metrics`, `/api/v1/server/metrics/prometheus`, `/api/metrics`, `/api/metrics/prometheus` | Per-service bearer token | Prometheus metrics and aliases | No body; Prometheus text exposition |
-| GET | `/api/v1/server/metrics/grafana`, `/api/metrics/grafana` | Grafana service bearer token | Grafana dashboard metrics | No body; Grafana-compatible JSON |
-| GET | `/api/v1/server/metrics/loki`, `/api/metrics/loki` | Loki service bearer token | Loki log metrics | No body; Loki-compatible JSON |
-| GET | `/api/v1/info`, `/api/v1/info.txt` | None | Service and version information | No body; JSON or plain text |
 | GET, POST | `/api/v1/search` | None | Aggregate search | Query parameters or JSON search request; returns ranked results |
 | GET | `/api/v1/search/related` | None | Related queries | Query parameter `q`; returns suggestions |
 | GET | `/api/v1/autocomplete` | None | Search suggestions | Query parameter `q`; returns suggestions |
@@ -136,43 +129,11 @@ The following inventory records the API surface implemented by this project, inc
 | GET | `/api/v1/widgets/{widget_id}` | None | Fetch widget data | Widget identifier path parameter and query; returns widget data |
 | GET | `/api/v1/instant` | None | Fetch an instant answer | Query parameters; returns answer data |
 | GET | `/api/v1/direct/{type}/{term}` | None | Fetch a direct answer | Answer type and term path parameters; returns answer data |
-| GET | `/api/v1/server/about` | None | About content | No body; returns Markdown source and format |
-| GET | `/api/v1/server/privacy` | None | Privacy policy | No body; returns policy content |
-| GET | `/api/v1/server/dpo` | None | Data protection contact | No body; returns DPO contact fields |
-| GET | `/api/v1/server/help` | None | Help content | No body; returns Markdown source and format |
-| GET | `/api/v1/server/help/mcp` | None | MCP connection help | No body; returns sections and resolved endpoint |
-| GET | `/api/v1/server/terms` | None | Terms of service | No body; returns Markdown source and format |
-| GET, POST | `/api/v1/server/contact` | None | Describe or submit contact form | GET returns fields/challenge; POST requires form token, captcha proof and contact fields |
-| GET | `/api/v1/server/security` | None | Security disclosure channels | No body; returns configured contacts and policy links |
-| GET | `/api/v1/server/security/policy` | None | Disclosure policy | No body; returns policy Markdown |
-| GET | `/api/v1/server/security/thanks` | None | Researcher acknowledgements | No body; returns public acknowledgement entries |
-| GET | `/api/v1/server/auth/check` | Bearer token | Check token validity | No body; returns token kind, never the token |
-| GET, POST | `/api/v1/server/preferences` | None | Read or update client preferences | Preference values; returns normalized preferences |
 | GET | `/api/v1/server/preferences/tools` | None | Describe the preferences tools page | Available bangs and categories plus a declaration that user-defined tool settings remain browser-local; returns no visitor-local values |
-| GET | `/api/v1/server/preferences/sync` | None | Export preferences | No body; returns export data |
-| GET | `/api/v1/server/preferences/sync/import` | None | Import preferences | Query values or a preference code; returns applied values |
-| POST | `/api/v1/server/mcp`, `/api/mcp`, `/mcp` | Bearer token when using private tools | MCP Streamable HTTP endpoint and aliases | MCP protocol JSON; returns protocol response |
-| GET | `/api/v1/server/swagger` | None | OpenAPI document | No body; returns generated OpenAPI JSON |
-| GET | `/api/swagger` | None | OpenAPI document alias | No body; returns the same OpenAPI JSON |
-| GET, POST | `/api/v1/server/graphql` | Bearer token for private fields | GraphQL endpoint | Read-only GraphQL queries; GET takes query parameters, POST accepts JSON or the explorer's URL-encoded form (HTML response) |
-| GET, POST | `/api/graphql` | Bearer token for private fields | Unversioned GraphQL alias for the current API version | Same query behavior and responses as the versioned endpoint |
-| GET | `/api/v1/server/preferences/tokens` | Owner token | List linked tokens | No body; returns token metadata, never plaintext tokens |
-| POST | `/api/v1/server/preferences/tokens` | Owner token | Create linked token | Client name/scopes; returns plaintext token once and metadata |
-| POST | `/api/v1/server/preferences/tokens/primary/reveal`, `/api/v1/server/preferences/tokens/primary/rotate` | Owner token | Reveal or rotate primary token | Confirmation fields; returns token once |
-| PATCH | `/api/v1/server/preferences/tokens/{id}` | Owner token | Update linked token | Token metadata; returns updated metadata |
-| DELETE | `/api/v1/server/preferences/tokens/{id}` | Owner token | Revoke linked token | Token ID; returns revocation status |
-| POST | `/api/v1/server/preferences/tokens/{id}/reveal` | Owner token | Reveal linked token | Confirmation fields; returns plaintext token once |
-| POST | `/api/v1/server/preferences/tokens/{id}/rotate` | Owner token | Rotate linked token | Confirmation fields; returns replacement plaintext token once |
-| GET | `/api/v1/favicon` | None | Privacy-preserving favicon proxy | URL parameter; returns proxied image; GraphQL exposes the canonical URL and metadata without fetching image bytes |
 | GET, POST | `/api/v1/alerts` | None | List or create accountless alerts | GET filters; POST query/email/webhook settings; returns alert or signed manage link |
 | GET, DELETE | `/api/v1/alerts/{token}` | Signed alert token | Read or delete an alert | GET reads; DELETE removes; returns alert state or deletion status |
 | PATCH | `/api/v1/alerts/{token}` | Signed alert token | Update alert settings or pause state | Settings fields or `{"paused": true|false}`; settings updates return alert details and pause-only updates return the paused state |
 | GET | `/api/v1/alerts/{token}/rss` | Signed RSS token | Read alert RSS feed | Token in path; returns RSS XML |
-| GET | `/api/v1/server/status`, `/api/v1/server/config` | Operator bearer token | Read operator status or safe configuration | No body; returns status/configuration without secrets |
-| POST | `/api/v1/server/config/contact/webhooks` | Operator bearer token | Configure contact webhooks | Webhook configuration; returns save status |
-| GET | `/api/v1/server/geoip/ips`, `/api/v1/server/geoip/ips.txt` | None | Lookup requester or supplied IP | Optional IP query; returns GeoIP data as JSON or text |
-| GET | `/api/v1/server/geoip/ips/{ip}` | None | Lookup an IP address | IP path; returns GeoIP data |
-| GET | `/api/v1/server/geoip/ips/{ip}.txt` | None | Plain-text IP lookup | IP path; returns GeoIP fields as text |
 
 ---
 
@@ -213,25 +174,25 @@ The following inventory records the API surface implemented by this project, inc
 
 #### GeoIP
 
-GeoIP provides IP country, city, and network-operator details to the lookup pages and direct answers. Operators may optionally block requests by country using `server.geoip.deny_countries` or allow only selected countries using `server.geoip.allow_countries`; this is a risk signal, never authentication. A successful public-IP lookup with no country and requests to the active Tor onion Host are allowed by default; operators may set `server.geoip.unknown_behavior` or `server.geoip.tor_behavior` to `deny`. Tor classification uses the active onion Host and never geolocates the Tor client's loopback address. Country lists and reusable named lists are operator-authored in `server.yml`; no preset list ships and presets are never applied automatically. Private and loopback addresses are not looked up or country-blocked.
+GeoIP provides IP country, city, and network-operator details to the lookup pages and direct answers. Operators may optionally block requests by country or allow only selected countries; this is a risk signal, never authentication. A successful public-IP lookup with no country and requests to the active Tor onion Host are allowed by default, with operator-configurable policies for unknown locations and Tor traffic. Tor classification uses the active onion Host and never geolocates the Tor client's loopback address. Country lists and reusable named lists are operator-authored; no preset list ships and presets are never applied automatically. Private and loopback addresses are not looked up or country-blocked.
 
 #### User Preferences
 
-Preferences persist across sessions without accounts. Visitors edit them from the server-rendered preferences page and can transfer the supported theme, language, search preference values, and Custom CSS on the separate `/server/preferences/sync` page using a sync URL or code. Custom CSS is stored in a browser cookie and is limited to 64 characters to match the sync contract. Bangs, filters, OpenSearch settings, and search history remain local to the browser and are not part of preference export/import. The preferences page links to the tools, sync, and (when owner tokens are enabled) token pages from its More preferences card.
+Preferences persist across sessions without accounts. Visitors edit them from the server-rendered preferences page and can transfer the supported theme, language, search preference values, and Custom CSS on the separate separate preferences page using a sync URL or code. Custom CSS is limited to 64 characters so it fits the preference sync contract. Bangs, filters, OpenSearch settings, and search history remain local to the browser and are not part of preference export/import. The preferences page links to the tools, sync, and (when owner tokens are enabled) token pages from its More preferences card.
 
-`/server/preferences/tools` is a registered preferences page titled “Search tools”. Its description is “Manage custom bangs, filters, and OpenSearch.” The read-only descriptor reports available bangs and categories and states that custom bangs, filters, and OpenSearch settings remain browser-local; the same descriptor is available through GraphQL `preferenceTools`. Custom CSS is saved as `search_pref_custom_css`, included in preference sync, and rendered by the server from the main Preferences form. Bangs, filters, and OpenSearch settings remain browser-local and are not included in preference sync.
+The Search tools page describes custom bangs, filters, and OpenSearch settings. Its read-only descriptor reports available bangs and categories and states that user-defined tools remain browser-local; the same information is available through GraphQL. Custom CSS is included in preference sync and edited from the main Preferences page. Bangs, filters, and OpenSearch settings remain browser-local and are not included in preference sync.
 
-The language selector is on `/server/preferences` and lists the supported embedded locales by native name. Automatic language detection is the first option; an explicit language choice is stored in a browser cookie and can be included in a portable preference sync URL or code. The footer shows the active language and links to the preferences language section.
+The language selector lists the supported locales by native name. Automatic language detection is the first option; an explicit language choice can be included in portable preference sync data. The footer shows the active language and links to its preferences control.
 
 Per AI.md PART 16, `theme`, `lang`, and the validated search preferences below can be transferred through a sync URL or code. The allowed keys and values are:
 
-| Cookie key (`search_pref_{key}`) | Accepted values |
+| Preference | Accepted values |
 |---|---|
-| `category` | `general`, `images`, `videos`, `news`, `maps`, `files`, `music`, `science`, `it`, `social` |
-| `safe_search` | `0`, `1`, `2` |
-| `results_per_page` | `10`, `20`, `30`, `50`, `100` |
-| `units` | `metric`, `imperial` |
-| `weather_units` | `auto`, `metric`, `imperial` |
+| Search category | `general`, `images`, `videos`, `news`, `maps`, `files`, `music`, `science`, `it`, `social` |
+| Safe search | `0`, `1`, `2` |
+| Results per page | `10`, `20`, `30`, `50`, `100` |
+| Measurement units | `metric`, `imperial` |
+| Weather units | `auto`, `metric`, `imperial` |
 | `new_tab`, `infinite_scroll`, `keyboard_shortcuts` | `0`, `1` |
 | `save_history` | `0`, `1` |
 | `font_size` | `small`, `medium`, `large` |
@@ -240,11 +201,11 @@ Per AI.md PART 16, `theme`, `lang`, and the validated search preferences below c
 | `custom_css` | Up to 64 characters of CSS using letters, digits, spaces, and the supported punctuation; URL references and at-rules are rejected |
 
 **Use Cases:**
-- **Sync URL**: `https://search.example.com/server/preferences/sync/import?theme=dark&lang=fr`
+- **Sync URL**: a portable link containing the selected theme and language
 - **Sync Code**: base64url form of the same query string, for copying to another device
 
 **Workflow:**
-1. Open `/server/preferences/sync` to view the generated sync URL and code.
+1. Open the preference sync page to view the generated link and code.
 2. Copy the URL or code to another device. Paste it into the sync page's import form and submit it.
 3. Import validates each value against its allowlist, sets the matching cookies, and redirects — no account or server-side preference row is created.
 
@@ -291,7 +252,7 @@ Zero-click answers displayed above search results. Each widget has trigger patte
 
 ##### Notes
 
-Notes are user-entered browser-local data. Store them in IndexedDB so they remain available offline; never send them to the server. Migrate legacy notes from localStorage to IndexedDB and remove the localStorage copy after a successful migration. Resetting site data clears the notes.
+Notes are user-entered browser-local data that remain available offline and are never sent to the server. Resetting site data clears them.
 
 ---
 
@@ -1840,11 +1801,11 @@ s         → Open settings
 #### Theming & Customization
 
 - **Built-in Themes**: Dark (Dracula), Light, Auto (system preference)
-- **Custom CSS**: User-provided stylesheet override stored in the `search_pref_custom_css` cookie; limited to 64 characters and included in preference export/import
+- **Custom CSS**: User-provided stylesheet override limited to 64 characters and included in preference export/import
 - **Font Size**: Small, medium, large
 - **Results Density**: Compact, comfortable, spacious
 - **Accent Color**: Customizable highlight color
-- Appearance preferences are stored in `search_pref_font_size`, `search_pref_results_density`, and `search_pref_accent_color` cookies. Font size and density accept the listed values; accent color is a six-digit hexadecimal color. Invalid cookie/import values fall back to the default. Values render in SSR, save through the native preferences form, and transfer through preference sync.
+- Font size and results density accept the listed values; accent color is a six-digit hexadecimal color. Invalid saved or imported values fall back to the default. Changes appear immediately, save through the preferences form, and transfer through preference sync.
 - **Logo Customization**: Admin can set custom logo/branding
 
 #### Filtering & Refinement
@@ -1859,7 +1820,7 @@ s         → Open settings
 
 #### Search History (Local Only)
 
-- Stored in browser localStorage only (never server)
+- Stored only in the visitor's browser, never on the server
 - Quick access to recent searches
 - Clear history button
 - Disable history option
@@ -1868,7 +1829,7 @@ s         → Open settings
 #### Browser Integration
 
 - **OpenSearch**: Add as browser search engine
-- **PWA Support**: Install Search as a standalone app on supported platforms, with platform-specific home-screen setup, icons, and an offline fallback page
+- **PWA Support**: Install Search as a standalone app on supported platforms, with platform-specific home-screen setup, icons, and an offline fallback page. Installation guidance is provided for supported platforms.
 - **Browser Extension**: Quick search from any page (future)
 - **Search Bar Widget**: Embeddable search box for other sites
 
@@ -2008,9 +1969,9 @@ Click → opens video in embedded player or source site
 
 #### Preferences Page
 
-The preferences page is one server-rendered form. Save submits all preference and consent controls together; Cancel returns without saving, and Reset opens a native confirmation before clearing preferences and local browser storage. Custom CSS is edited on this page, saved to a cookie, and synced with the other supported preferences. Available/custom bangs, filters, and OpenSearch configuration are managed on the separate tools page. Owner-token management is on `/server/preferences/tokens`.
+The preferences page presents one form for preferences and consent. Save applies the submitted controls; Cancel returns without saving, and Reset requires confirmation before clearing preferences and local browser data. Custom CSS is included with the supported synced preferences. Available and custom bangs, filters, and OpenSearch configuration are managed on a separate tools page. Owner tokens have a separate management page.
 
-Cross-device preference export and import live on the separate `/server/preferences/sync` page. The page always shows the generated URL and short code and has an always-visible field for importing a pasted URL or code. Its form imports only; it does not save the main preferences form. Export includes only `theme`, `lang`, and allowlisted `search_pref_*` cookies, including Custom CSS. Consent and local browser storage are not exported.
+Cross-device preference export and import live on a separate preferences page. The page always shows the generated URL and short code and has an always-visible field for importing a pasted URL or code. Its form imports only; it does not save the main preferences form. Export includes only the supported theme, language, and preference values, including Custom CSS. Consent and browser-only data are not exported.
 
 #### Mobile Responsive
 
@@ -2230,7 +2191,7 @@ Primary engines with their own indexes - no proxies or metasearch:
 - Mojeek (bot-blocked, paid-API-only — removed entirely)
 - Startpage (Anubis PoW anti-bot challenge, no public API — removed entirely)
 
-**Note**: Reddit search becomes available automatically when its OAuth client ID, client secret, and operator Reddit username are configured. Without those prerequisites it is omitted from searches; no manual engine enable/disable setting exists. It uses Reddit's authenticated API only and does not fall back to anonymous public endpoints. Yahoo uses a `utls`-based custom transport to handle its TLS fingerprint requirements.
+**Note**: Reddit search becomes available automatically when its OAuth client ID, client secret, and operator Reddit username are configured. Without those prerequisites it is omitted from searches; no manual engine enable/disable setting exists. It uses Reddit's authenticated API only and does not fall back to anonymous public endpoints. Yahoo is included as a supported search provider.
 
 #### Specialized Engines
 | Engine | Category | Notes |

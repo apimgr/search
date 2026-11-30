@@ -17,4 +17,6 @@
 - CI spells out commands; local `make test` follows PART 25.
 - Test actual behavior and report command results truthfully.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 28, 29, 30.

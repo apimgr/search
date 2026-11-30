@@ -8,7 +8,7 @@ Role: Efficient loader for AI.md (Windsurf)
 Purpose:
 - This file is a short loader for the most important rules
 - `AI.md` is the full source of truth (THE HOW); `IDEA.md` is the product definition (THE WHAT)
-- For complete details, read the referenced PARTs in `AI.md`
+- These rule files are navigation summaries; read each complete applicable `AI.md` PART and follow its cross-references.
 
 ## Asking Questions
 

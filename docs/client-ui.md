@@ -26,7 +26,6 @@ The inventory follows the root help order:
 | `preferences set` | Update preferences | Update preferences |
 | `related` | Related searches | Related searches |
 | `search` | Search | Search |
-| `server-config` | Server configuration | Server configuration |
 | `status` | Status | Status |
 | `widget` | Widget data | Widget data |
 | `widgets` | Widgets | Widgets |

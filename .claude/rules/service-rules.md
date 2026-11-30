@@ -15,4 +15,6 @@
 - Preserve the rule that nothing after privilege drop requires root.
 - Test service lifecycle in the prescribed full OS environment.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 23, 24.

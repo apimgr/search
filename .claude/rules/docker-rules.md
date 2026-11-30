@@ -16,4 +16,6 @@
 - Build locally without publishing; CI owns image publication.
 - Verify the produced image using the project image checks.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 26.

@@ -17,4 +17,6 @@
 - GeoIP sources are ip-location-db GitHub Release assets; do not use upstream checksum files.
 - Keep operator-facing feature pages, APIs, config, and docs paired and synchronized.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 17-22.

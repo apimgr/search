@@ -135,8 +135,9 @@ On first run, Search auto-generates `server.yml` with defaults and stores the ra
 ## Installable Browser App
 
 Search can be installed from a supported browser's install or add-to-home-screen
-control. Service workers require HTTPS, except on browser-recognized local
-development origins. The worker caches static assets and eligible public pages;
+control in the page body's Install section. On iOS, that section opens the
+platform-specific add-to-home-screen instructions. Service workers require
+HTTPS, except on browser-recognized local development origins. The worker caches static assets and eligible public pages;
 it does not promise that every search or private page works offline. After a
 page loads, it stores the current language's offline title and message so a
 later network failure can show a translated fallback. The worker synthesizes

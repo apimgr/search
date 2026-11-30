@@ -17,4 +17,6 @@
 - Reuse shared components and styles; keep all server pages consistent with PART 16.
 - Keep theme and direction handling in server-rendered HTML/CSS.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 16.

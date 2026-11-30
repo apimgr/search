@@ -185,7 +185,6 @@ envelope (with `.txt` variants returning plain text where noted).
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/v1/info` (`/api/v1/info.txt`) | GET | Server info and capabilities |
 | `/api/v1/search/related` | GET | Related searches for a query (`q`) |
 | `/api/v1/instant` | GET | Instant answer for a query (`q`) |
 | `/api/v1/direct/{type}/{term}` | GET | Full-page direct answers (calculator, conversions, etc.) |
@@ -200,8 +199,7 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/server/preferences/tools` | GET | Available tools metadata and browser-local storage declaration |
 | `/api/v1/server/preferences/sync` | GET | Export guest preferences as a URL and short code |
 | `/api/v1/server/preferences/sync/import` | GET | Validate and apply guest preferences from query values or a code |
-| `/api/v1/favicon` | GET | Privacy-preserving favicon proxy (`url` param) |
-| `/api/v1/server/about` | GET | About page source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`) |
+| `/api/v1/server/about` | GET | About page source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`); attributes city data to DB-IP and country/ASN data to the Number Resource Organization under CC BY 4.0 |
 | `/api/v1/server/privacy` | GET | Structured privacy data: summary, cookie categories, sharing, tracking, retention, third parties, CCPA state, and dynamic content |
 | `/api/v1/server/dpo` | GET | Data Protection Officer contact (`name`, `email`, `privacy_url`) |
 | `/api/v1/server/terms` | GET | Terms source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`) |
@@ -210,7 +208,7 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/server/security` | GET | Security contacts in preference order, expiry, PGP metadata, and public page links |
 | `/api/v1/server/security/policy` | GET | Configured disclosure policy Markdown |
 | `/api/v1/server/security/thanks` | GET | Opt-in acknowledgments for disclosed reports |
-| `/api/v1/server/reports/{name}` | POST | Public, rate-limited browser CSP, NEL, and Reporting API reports; returns 204 |
+| `/api/v1/server/reports/{name}` | POST | Public intake for `csp`, `nel`, or `default`; accepts the AI-defined report media type per name, shares a per-IP token bucket, returns bodyless 204 for supported payloads or bodyless 429 with `Retry-After` |
 
 The engine endpoints are read-only. Their `enabled` field reports automatic
 runtime availability based on provider prerequisites and health; operators
@@ -270,6 +268,10 @@ the standard subject and message fields. Its submission additionally accepts
 security IDs use the standard contact form; security IDs are never returned in
 errors or logs.
 
+Contact form boolean request fields are strings parsed by the server's extended
+boolean vocabulary (for example, `"true"`, `"yes"`, or `"1"`). Invalid values
+return HTTP 400 with a field validation error.
+
 `GET /api/v1/server/dpo` is public and always returns the standard success
 envelope. Its `email` uses `server.contact.dpo.email`, falling back to
 `server.contact.general.email`; it is an empty string when neither is set.
@@ -309,10 +311,17 @@ Create an alert subscription for a query.
 | `safe_search` | int | No | Safe search level (`0`, `1`, `2`) |
 | `frequency` | string | Yes | `immediate`, `daily`, or `weekly` |
 | `email` | string | Yes | Contact email for alert management and optional email notifications |
-| `deliver_email` | bool | No | Enable email digests when SMTP is configured |
-| `deliver_rss` | bool | No | Enable the private RSS feed |
-| `deliver_webhook` | bool | No | Enable webhook delivery |
+| `deliver_email` | string | No | Boolean text enabling email digests when SMTP is configured |
+| `deliver_rss` | string | No | Boolean text enabling the private RSS feed |
+| `deliver_webhook` | string | No | Boolean text enabling webhook delivery |
 | `webhook_url` | string | No | Webhook destination when webhook delivery is enabled |
+
+JSON boolean inputs are strings so the API accepts the same extended boolean
+vocabulary as configuration. Invalid strings return HTTP 400.
+
+The browser form uses checkboxes for delivery settings. Checkbox values follow
+the server's boolean vocabulary (including HTML's `on` value); an invalid
+non-empty boolean value receives HTTP 400.
 
 **Example Response:**
 
@@ -350,7 +359,11 @@ Return alert details for a manage token, including the current manage and RSS UR
 
 #### `PATCH /api/v1/alerts/{token}`
 
-Update alert query filters, delivery settings, or pause state. Send `{"paused": true}` to pause or `{"paused": false}` to resume. Settings updates return alert details; pause-only updates return the resulting `paused` value.
+Update alert query filters, delivery settings, or pause state. Send
+`{"paused":"true"}` to pause or `{"paused":"false"}` to resume. Delivery and
+pause booleans are string values using the extended boolean vocabulary; invalid
+strings return HTTP 400. Settings updates return alert details; pause-only
+updates return the resulting `paused` value.
 
 #### `DELETE /api/v1/alerts/{token}`
 
@@ -370,7 +383,7 @@ Include the operator token in the Authorization header:
 
 ```bash
 curl -q -LSsf -H "Authorization: Bearer YOUR_OPERATOR_TOKEN" \
-  "https://scour.li/api/v1/server/status"
+  "https://scour.li/api/v1/alerts"
 ```
 
 `GET /api/v1/server/auth/check` accepts an operator, owner, or linked-token
@@ -444,29 +457,6 @@ with `reason`, `message`, UTC `since`, and `self_healing` details (`enabled`,
 `exhausted`, `attempts`, `last_attempt`, and `next_attempt`). Attempt timestamps
 are UTC RFC 3339 strings, or `null` before the first attempt and after retry
 exhaustion.
-
-### GeoIP
-
-#### `GET /api/v1/server/geoip/ips`
-
-Look up the requesting address using the local GeoIP database. The response
-includes source attribution. The `.txt` variant returns the same lookup as
-plain text.
-
-#### `GET /api/v1/server/geoip/ips/{ip}`
-
-Look up an explicit IP address. The `.txt` variant returns the same lookup as
-plain text. Private addresses are not resolved to public location data.
-
-### Status & Config
-
-#### `GET /api/v1/server/status`
-
-Return detailed server status (operator token required).
-
-#### `GET /api/v1/server/config`
-
-Return the effective configuration with secrets masked (operator token required).
 
 ### Preferences and owner tokens
 
@@ -560,17 +550,6 @@ provide both. Omitting both creates a token that never expires. Updates accept
 any of `name`, `expires`, or `expires_on`; omitted fields keep their current
 values.
 
-### Contact notification webhooks
-
-`POST /api/v1/server/config/contact/webhooks` configures an operator contact
-notification webhook and requires the operator bearer token. The request
-selects a notification role (`admin`, `security`, `abuse`, or `general`), a
-supported transport, and an HTTPS destination. The server stores the signing
-secret in `secrets.yml`; it is never returned by an API. Read it from that file
-and configure it in the receiving service. See
-[Configuration](configuration.md) for the supported transports and retry
-schedule.
-
 ### MCP
 
 The versioned MCP endpoint is `POST /api/v1/server/mcp`; `/api/mcp` and `/mcp`
@@ -583,10 +562,11 @@ handshakes are rejected. See
 
 ## GraphQL API
 
-GraphQL is query-only. It exposes read operations that share the REST services and authorization checks, including search, public server information, private alert reads, and operator-authorized status and configuration reads. Mutations use the documented REST routes where the API defines them. Scheduler management is available only through the server's local maintenance CLI.
+GraphQL is query-only and exposes public read operations that are also available through the REST API. Owner-, operator-, and token-gated reads are REST-only. Writes use REST routes where the API defines them. Scheduler management is available only through the server's local maintenance CLI.
 
 GraphQL type and field descriptions are translated for the request language,
 including introspection results.
+GraphQL responses use `Cache-Control: private, no-store`.
 
 - **GraphiQL UI** — `GET /server/docs/graphql`
 - **Queries** — `GET` accepts a query plus optional JSON `variables` and
@@ -610,13 +590,8 @@ including introspection results.
 - `instant(q:)` processes the same instant-answer triggers as web search.
 - `directAnswer(type:, term:)` runs a named direct-answer handler.
 - `health` reports the current application version and uptime.
-- `serverInfo` returns the same public runtime information as `GET /api/v1/info`.
-- `preferences`, `preferenceTools`, `preferencesExport`, and `ownerTokens` expose the read-only preferences schema, browser-local tools descriptor, export data, and owner-token data under their documented authorization rules.
+- `preferences`, `preferenceTools`, and `preferencesExport` expose the read-only preferences schema, browser-local tools descriptor, and export data.
 - `serverPage(name:)` returns the REST page data for `about`, `privacy`, `dpo`, `security`, `security/policy`, `security/thanks`, `help`, or `terms`.
-- `favicon(url:)` returns favicon metadata and the canonical, versioned REST URL (including any resolved reverse-proxy path prefix) for the privacy-preserving image proxy; GraphQL never fetches or embeds binary image bytes.
-- `geoIPLookup(ip:)` looks up an explicit IP through the same database and attributed response builder as REST.
-- `serverStatus` and `serverConfig` use the same operator bearer-token authorization and redacted payloads as their REST endpoints.
-- `alerts` lists alerts for operators only. `alert(manageToken:)` and `alertFeed(rssToken:)` read private data using their corresponding tokens.
 
 Search results expose `title`, `url`, `content`, `engine`, `score`, `category`,
 `thumbnail`, `imageUrl`, `imageWidth`, `imageHeight`, `imageFormat`, `fileSize`,
@@ -692,3 +667,11 @@ Common error codes:
 | `RATE_LIMITED` | 429 | Rate limit exceeded (`Retry-After` header set) |
 | `SERVER_ERROR` | 500 | Internal server error |
 | `MAINTENANCE` | 503 | Server is in maintenance mode |
+
+When explicit debug mode (`--debug` or `DEBUG=true`) is enabled, error
+envelopes may include a `_debug` object with safe, category-specific context:
+validation field and rule, CSRF check reason and sanitized origins, CORS origin
+and resolved allow-list tier, rate-limit counters, or authentication failure
+reason. It is omitted from successful responses and stripped from every
+response when debug mode is off. Stack traces, credentials, tokens, sensitive
+submitted values, and internal paths are never returned.

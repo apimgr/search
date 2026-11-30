@@ -17,4 +17,6 @@
 - Source belongs in `src/`, documentation in `docs/`, tests in `tests/`, Docker files in `docker/`.
 - Resolve paths with the shared directory implementation; do not hardcode development values.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 2, 3, 4.

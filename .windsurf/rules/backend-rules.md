@@ -1,64 +1,27 @@
 ---
 trigger: model_decision
-description: "Apply these backend rules (part 9, 10, 11, 31) when their AI.md topics are relevant."
+description: "Apply backend rules when its AI.md topics are relevant."
 ---
 
 # Backend Rules (PART 9, 10, 11, 31)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
-Read: `AI.md` PART 9 (Error Handling & Caching), PART 10 (Database), PART 11 (Security & Logging), PART 31 (Overlay Networks — Tor & I2P).
-
 ## CRITICAL - NEVER DO
-- Use bcrypt for config/backup passwords — Argon2id only
-- Store a raw API token — hash with SHA-256
-- Hardcode credentials anywhere in the code
-- Build SQL by string concatenation — prepared statements only
-- Keep schema setup self-creating and idempotent; do not add migration files or schema version tracking
-- Emit stack traces outside development mode
-- Log sensitive data (tokens, credentials, internal paths, secrets)
-- Execute or serve untrusted user content as active content on the app origin
-- Use the system Tor daemon — the app runs its own dedicated tor process
-- Enable I2P by default — it is opt-in only
+- Leak internal errors, credentials, tokens, or sensitive request data.
+- Use bcrypt for configuration/backup passwords or store those passwords in plaintext.
+- Make Tor/I2P required for normal server startup.
 
 ## CRITICAL - ALWAYS DO
-- Return one consistent JSON error format with stable, documented error codes
-- Set correct `Cache-Control` and `ETag` headers per resource type; serve `/sw.js` and `/manifest.json` `no-cache` with a build-stamp ETag
-- Purge on version change: build-stamp cookie plus `Clear-Site-Data: "cache", "storage"` on mismatch
-- Default to SQLite locally and libsql/Turso remotely, using `CREATE TABLE IF NOT EXISTS` and connection pooling
-- Set all security headers (CSP, X-Frame-Options, …) and enable HSTS whenever SSL is active
-- Enable configurable rate limiting; auto-revoke tokens after repeated failures from one source
-- Write audit events to `audit.log` and security events to `security.log` in JSON, with rotation and `debug/info/warn/error` levels
-- Auto-enable the Tor hidden service when the tor binary is found; config at `{config_dir}/tor/torrc`, data at `{data_dir}/tor/`
-- Report `features.tor.*` and `features.i2p.*` in the healthz API
+- Validate all input server-side, use typed errors, and apply the prescribed cache behavior.
+- Use the canonical database schema, migrations, and transaction boundaries.
+- Hash login passwords with Argon2id; encrypt backup passwords at rest; hash API tokens with SHA-256.
+- Auto-enable Tor support when its binary is found; follow the specified I2P defaults.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Reference |
-|----------|--------|-----------|
-| Password hash? | Argon2id (NEVER bcrypt) | PART 11 |
-| API token hash? | SHA-256 | PART 11 |
-| Local database? | SQLite (`modernc.org/sqlite`, no CGO) | PART 10 |
-| Remote database? | libsql / Turso | PART 10 |
-| Migrations? | Automatic on startup | PART 10 |
-| Tor? | Auto-enabled when the binary is found | PART 31.1 |
-| I2P? | OPTIONAL, opt-in, disabled by default | PART 31.2 |
+## Key rules
+- Follow PART 9 error handling and cache TTL/invalidation requirements.
+- Keep database access behind the specified data layer and secure secret rotation.
 
-## TERMINOLOGY
-| Term | Meaning |
-|------|---------|
-| audit.log | JSON log of user/admin actions |
-| security.log | JSON log of security events |
-| Model A | Dedicated in-app i2pd process, not a system router |
-| eepsite | `.b32.i2p` service address |
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 
-## QUICK REFERENCE
-- Database access: `src/database`
-- Security middleware and secret handling: `src/security`
-- Structured logging: `src/logging`
-- Tor: `{config_dir}/tor/torrc`, `{data_dir}/tor/`
-- I2P: `{config_dir}/i2p/tunnels.conf`, `{data_dir}/i2p/` (key persists at `{data_dir}/i2p/site/`)
-- Enable I2P via `features.i2p.enabled` / `I2P_ENABLED=true` / `--i2p`
-
----
-
-For complete details, see AI.md PART 9, 10, 11, 31
+For complete details, see AI.md PART 9, 10, 11, 31.

@@ -164,6 +164,13 @@ search --maintenance restore /path/to/backup.tar.gz
 search --maintenance setup
 ```
 
+After a successful restore, the CLI prints the start command detected for the
+installed service manager. The restore command never starts or stops the
+service; on a new server, stop the service before restoring and run the printed
+start command afterward. If no installed service manager is detected, the CLI
+logs the detection error and reports that no start command is available; it does
+not invent a command.
+
 Setup creates the default `server.yml` only when it is missing. For an existing
 configuration, root receives read-only recovery guidance; setup never resets or
 rewrites existing settings, credentials, or runtime data.

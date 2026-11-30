@@ -1,70 +1,29 @@
 ---
 trigger: model_decision
-description: "Apply these ai rules (part 0, 1) when their AI.md topics are relevant."
+description: "Apply ai rules when its AI.md topics are relevant."
 ---
 
 # AI Rules (PART 0, 1)
 
-Read: `AI.md` PART 0 (AI Assistant Rules), PART 1 (Critical Rules).
-
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
 ## CRITICAL - NEVER DO
-- Guess or assume - READ THE SPEC or ASK
-- Implement without reading relevant PART first
-- Modify AI.md PART content (read-only spec)
-- Add features not in spec without asking
-- Use "I think" or "probably" - KNOW from spec or ASK
-- Use generic placeholder content ("Your app name", "Feature 1")
-- Leave TODO comments in code - implement fully or don't implement
-- Create stub functions or "future" placeholders
-- Partial implementations - every feature must be 100% complete
+- Guess when the specification, product definition, or repository can answer.
+- Implement before reading the complete relevant PART and following its cross-references.
+- Modify AI.md or add unspecified behavior.
+- Leave stubs, partial implementations, or TODO/FIXME/HACK markers.
 
 ## CRITICAL - ALWAYS DO
-- Read relevant PART before implementing ANY feature
-- Search AI.md before asking questions (answer is likely there)
-- Follow spec EXACTLY - no "improvements" without approval
-- Update IDEA.md when features change
-- Keep all docs in sync with code
-- When unsure, ASK - never guess or assume
-- Implement features 100% complete - no stubs, no TODOs, no "future"
-- Return after cross-references - a "See PART X" jump never replaces the rest of the PART/section you were reading; read it, then continue
+- Treat AI.md as the read-only implementation source of truth and IDEA.md as product behavior.
+- Keep implementation, IDEA.md, README, API descriptions, and docs synchronized.
+- Finish the current section before following references, then return to the original section.
+- Verify changes against the relevant PARTs and FINAL CHECKPOINT.
 
-## KEY DECISIONS (pre-answered)
-| Question | Answer | Reference |
-|----------|--------|-----------|
-| Config/backup password hash? | Argon2id (NEVER bcrypt) | PART 11 |
-| Where is Dockerfile? | `docker/Dockerfile` (NEVER root) | PART 26 |
-| CGO enabled? | NEVER (CGO_ENABLED=0 always) | PART 7 |
-| Premium features? | NEVER (all features free) | PART 1 |
-| External cron? | NEVER (built-in scheduler) | PART 18 |
-| Client-side rendering? | NEVER (server-side Go templates) | PART 16 |
+## Key rules
+- Read relevant PARTs completely before changes; ask only when a material product decision is absent.
+- Search for reusable code and preserve existing user changes.
+- Do not claim checks that were not run.
 
-## TERMINOLOGY
-| Term | Meaning |
-|------|---------|
-| server | Main binary `search` - runs as service |
-| client | CLI binary `search-cli` - REQUIRED |
-| Operator | Person who deploys and manages the server via CLI and `server.yml` |
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 
-## QUICK REFERENCE
-| File | Role |
-|------|------|
-| `AI.md` | THE HOW — read-only implementation spec, source of truth |
-| `IDEA.md` | THE WHAT — product definition and project variables |
-| `CLAUDE.md` | Short loader, auto-read every conversation |
-| `.claude/rules/*.md` | Per-topic condensed rules pointing back at PARTs |
-| `TODO.AI.md` | Optional implementation backlog when one exists |
-
-Reading a PART: `grep -n "^# PART N" AI.md`, then read only that slice.
-
-## COMPLIANCE CHECK
-Before completing ANY task:
-- [ ] Read relevant PART(s) in AI.md
-- [ ] Implementation matches spec EXACTLY
-- [ ] No guessing - all decisions from spec
-- [ ] Docs updated if code changed
-
----
-
-For complete details, see AI.md PART 0, 1
+For complete details, see AI.md PART 0, 1.

@@ -17,4 +17,6 @@
 - Follow PART 9 error handling and cache TTL/invalidation requirements.
 - Keep database access behind the specified data layer and secure secret rotation.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 9, 10, 11, 31.

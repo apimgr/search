@@ -19,4 +19,6 @@
 - Search for reusable code and preserve existing user changes.
 - Do not claim checks that were not run.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 0, 1.

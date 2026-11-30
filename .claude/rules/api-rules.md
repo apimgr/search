@@ -16,4 +16,6 @@
 - The server owns API work; clients consume the server contract.
 - Internal routes remain internal and must be excluded from served/generated OpenAPI.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 13, 14, 15.

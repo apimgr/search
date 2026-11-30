@@ -347,7 +347,8 @@ Web: Google, Bing, DuckDuckGo, Yahoo, Brave Search, Wikipedia
 
 Video: YouTube, PeerTube
 
-News and Social: Reddit (available when its required OAuth credentials are configured)
+News and Social: Reddit (available automatically after its OAuth credentials are configured;
+see [Reddit setup](docs/configuration.md#reddit-search))
 
 Code: GitHub, Stack Overflow
 

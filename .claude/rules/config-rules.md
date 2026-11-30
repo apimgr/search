@@ -17,4 +17,6 @@
 - Environment variables and CLI overrides follow the precedence defined in PART 5.
 - Keep sample config, docs, migrations, and runtime schema aligned.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 5, 6, 12.

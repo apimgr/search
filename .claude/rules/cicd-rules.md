@@ -16,4 +16,6 @@
 - Workflows must match current project commands and generated artifact names.
 - Check CI runs after a push and resolve failures before reporting completion.
 
+- This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
+
 For complete details, see AI.md PART 27.
