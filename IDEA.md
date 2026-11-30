@@ -129,13 +129,13 @@ The following inventory records the API surface implemented by this project, inc
 | GET | `/api/v1/search/related` | None | Related queries | Query parameter `q`; returns suggestions |
 | GET | `/api/v1/autocomplete` | None | Search suggestions | Query parameter `q`; returns suggestions |
 | GET | `/api/v1/engines` | None | List search engines | No body; returns engine metadata and state |
-| GET | `/api/v1/engines/*` | None | Inspect an engine | Engine path; returns engine details |
+| GET | `/api/v1/engines/{engine_id}` | None | Inspect an engine | Engine identifier path parameter; returns engine details |
 | GET | `/api/v1/categories` | None | List search categories | No body; returns categories |
 | GET | `/api/v1/bangs` | None | List currently available search bang shortcuts | No body; local-engine bangs reflect the current engine availability |
 | GET | `/api/v1/widgets` | None | List instant-answer widgets | No body; returns widget metadata |
-| GET | `/api/v1/widgets/*` | None | Fetch widget data | Widget path and query; returns widget data |
+| GET | `/api/v1/widgets/{widget_id}` | None | Fetch widget data | Widget identifier path parameter and query; returns widget data |
 | GET | `/api/v1/instant` | None | Fetch an instant answer | Query parameters; returns answer data |
-| GET | `/api/v1/direct/*` | None | Fetch a direct answer | Direct-answer path and query; returns answer data |
+| GET | `/api/v1/direct/{type}/{term}` | None | Fetch a direct answer | Answer type and term path parameters; returns answer data |
 | GET | `/api/v1/server/about` | None | About content | No body; returns Markdown source and format |
 | GET | `/api/v1/server/privacy` | None | Privacy policy | No body; returns policy content |
 | GET | `/api/v1/server/dpo` | None | Data protection contact | No body; returns DPO contact fields |

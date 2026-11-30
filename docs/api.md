@@ -406,7 +406,7 @@ enabled with `server.healthz.root.enabled`.
   "features": {
     "tor": {"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": ""},
     "i2p": {"enabled": false, "running": false, "status": "disabled", "state": "disabled", "hostname": "", "provider": "none"},
-    "geoip": true
+    "geoip": "active"
   },
   "checks": {
     "database": "ok", "cache": "ok", "disk": "ok", "scheduler": "ok",
@@ -419,12 +419,20 @@ enabled with `server.healthz.root.enabled`.
 }
 ```
 
+When the configured Valkey/Redis rate-limit backend is unavailable, the response
+adds `features.cache.fallback: true`. The cache check remains `ok`; counters
+continue from their persisted `server.db` snapshot in process memory.
+
 The health probe itself contributes to `active_connections`, so that value is
 at least `1` while this response is built. Health probes and `/server/metrics`
 scrapes do not increment request totals. Component and project-stat keys are
 registered dynamically and follow the fixed core fields in registration order;
 disabled component checks are omitted. Tor and I2P include their lifecycle
 `state`; their public `status` uses only the documented four-state values.
+The database, cache, disk, and scheduler checks are refreshed by the scheduler
+every 30 seconds. Health requests read the cached snapshot and do not run those
+probes. `features.geoip` is always the literal string `active`; per-dataset
+availability appears only in `checks.geoip_*`.
 
 Health routes return HTTP 200 for `healthy`, `degraded`, and `restart_required`.
 A `degraded` result means a non-critical dependency is unavailable while the
@@ -647,7 +655,16 @@ API requests are rate limited. The default limits are:
 - Read endpoints: 120 requests per 60 seconds
 - Write endpoints: 10 requests per 60 seconds
 - Health endpoints: 120 requests per 60 seconds
-- Global per-IP burst: 240 requests
+- Global per-client burst: 240 requests
+
+Anonymous requests use the client IP; valid Bearer tokens use token identity
+across REST and MCP. Failed authentication remains per-IP, and reaching the
+five-failure/15-minute threshold locks that IP out (including valid tokens)
+until its weighted window falls below the threshold. Strict token actions use
+10 requests per 15 minutes per owner, or per IP for anonymous restore attempts.
+Counters are stored in `server.db` by default, or updated atomically in
+Valkey/Redis when configured. The `Retry-After` value is the number of seconds
+until the active window boundary; reporting endpoints return an empty 429 body.
 
 Rate-limited responses include `Retry-After`. Configure limits through
 `server.rate_limit` in `server.yml`; see [Configuration](configuration.md).

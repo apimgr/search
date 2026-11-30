@@ -26,23 +26,46 @@ make build
 # Build production artifacts, source archive, and checksums locally
 make release
 
-# Regenerate the GraphQL SDL and OpenAPI artifacts from source
+# Verify generated GraphQL SDL and OpenAPI snapshots without changing the checkout
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/search"
+mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
 docker run --rm --no-healthcheck \
   -v "$PWD:/app" \
+  -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" \
+  -v "$PROJECT_TMP_DIR/go/mod:/usr/local/share/go/pkg/mod" \
+  -v "$PROJECT_TMP_DIR/go/build:/usr/local/share/go/cache" \
   -w /app \
+  -e PROJECT_TMP_DIR="$PROJECT_TMP_DIR" \
+  -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+  -e GOCACHE=/usr/local/share/go/cache \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest sh -c 'go run ./src/apigen && go generate ./src/swagger/...'
+  casjaysdev/go:latest bash scripts/check-generated.sh
 
 # Build Docker image
 make docker
 ```
 
 OpenAPI and GraphQL artifacts are generated from their source annotations or
-schema during build steps. Do not edit `src/swagger/openapi.json` or
-`src/graphql/schema_generated.go` by hand. Run `go run ./src/apigen` and
-`go generate ./src/swagger/...` after changing their sources. The build, test,
-and release targets regenerate both artifacts before compiling or testing.
+schema. Do not edit `src/swagger/openapi.json` or
+`src/graphql/schema_generated.go` by hand. CI and verification use
+`scripts/check-generated.sh` to generate candidates under the project temp root
+and compare them with the checked-in snapshots. The same check runs the module
+tidy operation against the disposable copy and compares `go.mod` and `go.sum`,
+so routine build, test, and release targets never rewrite tracked files. After
+reviewing an intentional module or API snapshot update, pass `--update` to
+promote the candidate files.
+
+The Makefile bind-mounts the project-scoped module and build caches at
+`/usr/local/share/go/pkg/mod` and `/usr/local/share/go/cache`, and explicitly
+sets `GOMODCACHE` and `GOCACHE` to those paths in every Go toolchain container.
+CI jobs use the same canonical Go cache locations in their isolated containers;
+they may start cold. Jenkins mounts the canonical project temp root, while
+GitLab uses its required workspace-local `.ci-tmp` path. API generation always
+runs against a disposable source copy and never rewrites tracked files during
+CI.
+The local release source archive excludes GitHub, Gitea, and Forgejo workflow
+metadata along with VCS and build output.
 
 ### Run Tests
 
@@ -132,6 +155,15 @@ tests/e2e.sh         # browser end-to-end, on demand
 Set `PWA_SCREENSHOT_DIR=1` when invoking `tests/e2e.sh` to capture the PWA
 install-dialog screenshots. The script writes them under its project-scoped
 temporary output directory and removes them when it exits.
+The browser runtime exposes its rendered build stamp to the client and sends
+the same stamp in `X-Build` responses. App and service-worker requests have
+bounded abort timeouts; safe GET requests retry during restarts, respect
+`Retry-After`, and show a non-blocking reconnect notice. Widget polling also
+backs off from one second to 30 seconds with jitter during failures. A new
+build reload waits for active requests and is deferred while a form contains
+edits. A 10-second boot watchdog clears service-worker registrations and caches
+once per tab; if the next boot still stalls, it displays the localized
+offline-recovery panel.
 The E2E runner accepts `E2E_TEST_TIMEOUT` (default `30m`), `DOCKER_TIMEOUT`
 (default `3600` seconds), `DOCKER_MEM` (default `4g`), `DOCKER_CPUS` (default
 `2`), and `DOCKER_CPU_SHARES` (default `256`) to tune test duration and

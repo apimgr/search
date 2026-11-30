@@ -89,6 +89,26 @@ visitors do not contact the configured image host. Cache files are derived data
 under `{cache_dir}/branding` and are not backed up or synced. With an empty or
 unusable value, the embedded image is used.
 
+Search-engine verification values also live in `yaml.d/branding.yml` under
+`server.seo.verification`. Provider values are checked against the format and
+length required by AI.md; invalid values are ignored with a configuration
+warning. Custom tags accept exactly the `name` or `property` attribute plus a
+non-empty `content` value of at most 256 characters; invalid entries are
+omitted. Values are escaped by the HTML template before rendering.
+
+```yaml
+server:
+  seo:
+    verification:
+      google: ""
+      bing: ""
+      yandex: ""
+      baidu: ""
+      pinterest: ""
+      facebook: ""
+      custom: []
+```
+
 ```yaml
 server:
   branding:
@@ -245,7 +265,6 @@ for the provider and credential contract.
 ```yaml
 server:
   rate_limit:
-    enabled: true
     read:
       requests: 120
       window: 60
@@ -263,6 +282,13 @@ server:
       window: 900
     global_burst: 240
 ```
+
+Rate limiting is always on; only its request and window limits are configurable.
+Anonymous clients are keyed by IP. Requests with a valid Bearer token are keyed
+by token, while failed authentication and strict token actions use their own
+per-IP or per-owner windows. Counters use the server database unless Valkey or
+Redis is configured; external-cache outages fall back to persisted memory
+counters.
 
 ### Logging
 
@@ -915,7 +941,6 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.debug.runtime_endpoints` | `true` |
 | `server.description` | `Privacy-Respecting Metasearch Engine` |
 | `server.fqdn` | `` |
-| `server.geoip.enabled` | `true` |
 | `server.geoip.deny_countries` | `[]` |
 | `server.geoip.allow_countries` | `[]` |
 | `server.geoip.presets` | `{}` |
@@ -1156,7 +1181,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.privacy.retention.deletion_available` | `true` |
 | `server.privacy.retention.export_available` | `true` |
 | `server.privacy.retention.period` | `""` (translated built-in text; may be a scalar or per-language map) |
-| `server.rate_limit.enabled` | `true` |
 | `server.rate_limit.global_burst` | `240` |
 | `server.rate_limit.health.requests` | `120` |
 | `server.rate_limit.health.window` | `60` |
@@ -1201,7 +1225,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.security.csrf.field_name` | `csrf_token` |
 | `server.security.csrf.header_name` | `X-CSRF-Token` |
 | `server.security.csrf.secure` | `auto` |
-| `server.security.csrf.token_length` | `32` |
 | `server.security.encryption_key_version` | `1` |
 | `server.security.encryption_key` | `<redacted>` |
 | `server.security.headers.clear_site_data.execution_contexts` | `false` |

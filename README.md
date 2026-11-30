@@ -179,6 +179,12 @@ search-cli tui
 search-cli --help
 ```
 
+### GUI accessibility
+
+The native GUI supports keyboard navigation and exposes internal accessibility
+labels, but the current toolkit does not bridge its accessibility tree to
+native screen readers. Use the TUI or CLI for assistive-technology workflows.
+
 ## Configuration
 
 On first run, Search creates `server.yml` with node settings and stores credentials
@@ -503,16 +509,8 @@ make build
 # Production artifacts for all platforms, source archive, and checksums (local only)
 make release
 
-# Run tests (Docker)
+# Run tests and verify module/API snapshots without rewriting source (Docker)
 make test
-
-# Regenerate the embedded OpenAPI JSON from source annotations (inside Docker)
-docker run --rm --no-healthcheck \
-  -v "$PWD:/app" \
-  -w /app \
-  -e CGO_ENABLED=0 \
-  -e GOFLAGS=-buildvcs=false \
-  casjaysdev/go:latest go generate ./src/swagger/...
 
 # Build and load a host-platform Docker image locally
 make docker

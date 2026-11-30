@@ -29,6 +29,14 @@ the I2P eepsite lifecycle. I2P reports the exact state token `disabled`,
 `no_provider`, `starting`, `building`, `running` (with its provider), or
 `error`; the public `.b32.i2p` address follows only when running.
 
+The status output also reads the last successful release check from `server.db`
+without contacting the release service. It reports `available` or `current`
+only when that check is at most 48 hours old and was made for the running
+binary; otherwise it reports `unknown`. It includes the last successful check
+time when one exists and reports a failed latest scheduled check without
+replacing the last successful result. A failed or stale update check does not
+change service health or the `--status` exit code.
+
 ### Shell Completions
 
 Both binaries include their completion generators. `--shell completions`
@@ -151,6 +159,14 @@ search --maintenance backup test /path/to/backup.tar.gz.enc
 search --maintenance restore /path/to/backup.tar.gz
 # Without a filename, restores the newest full backup after typed confirmation.
 # Encrypted restore reads SEARCH_BACKUP_PASSWORD or prompts in the terminal.
+
+# Initialize first-run configuration or get privileged recovery guidance
+search --maintenance setup
+```
+
+Setup creates the default `server.yml` only when it is missing. For an existing
+configuration, root receives read-only recovery guidance; setup never resets or
+rewrites existing settings, credentials, or runtime data.
 
 # Rotate a server secret
 search --maintenance secret rotate installation_secret

@@ -27,6 +27,13 @@ There is no admin web UI, no login form, no session management, and no user acco
 - **CSRF cookies** are JavaScript-readable for the double-submit flow and use
   SameSite=Strict, with Secure governed by the CSRF configuration.
 
+CSRF values are stateless signed double-submit tokens. Each contains a 32-byte
+random nonce and a 32-byte HMAC-SHA-256, encoded as 86-character unpadded
+base64url. The HMAC uses the `csrf_token_secret` application secret and binds
+the token to the current owner-token cookie. That secret is persisted in
+`server.db`, rotates when `server.token` is regenerated, and rotates every 180
+days.
+
 ### Security Headers
 
 Search sets the following security headers on every response:
@@ -82,12 +89,11 @@ generates a fresh token.
 
 ### Rate Limiting
 
-Enable and configure rate limiting:
+Rate limiting is always on. Configure its limits:
 
 ```yaml
 server:
   rate_limit:
-    enabled: true
     read:
       requests: 120
       window: 60
@@ -99,6 +105,12 @@ server:
       window: 60
     global_burst: 240
 ```
+
+Anonymous requests are limited per IP and valid Bearer tokens per token.
+Failed authentication is tracked per IP; after five failures in 15 minutes,
+all requests from that IP receive `429` until the weighted window falls below
+the limit. Counters use `server.db` and flush every 30 seconds; Valkey/Redis
+uses atomic updates with persisted-memory fallback during an outage.
 
 ### IP and Domain Blocklists
 
@@ -243,15 +255,25 @@ Block or allow traffic from specific countries (as a risk signal, not the sole g
 ```yaml
 server:
   geoip:
-    enabled: true
     deny_countries:
       - CN
       - RU
 ```
 
+GeoIP is always active and has no operator enable/disable setting. Its ASN,
+country, and city databases load from `{data_dir}/security/geoip/`; legacy
+`server.geoip.enabled` values are discarded during configuration migration.
+
 Use `allow_countries` instead to allow only the listed ISO 3166-1 alpha-2 codes. If both lists are configured, `allow_countries` takes precedence. Both lists are empty by default. Named country-list presets may be stored under `server.geoip.presets` for reuse, but saving a preset never applies it: copy the codes into the deny or allow list and review them before saving. Presets are edited in `server.yml`; there is no preset API or bundled regulatory list.
 
 Country data comes from the ip-location-db GitHub release assets. Downloads are validated as MMDB files using their type, metadata, and a known public IP lookup; upstream checksum files are not used because they can mismatch the database. A failed or invalid download preserves the installed database and marks that GeoIP check degraded. GeoIP lookup failures fail open and do not bypass authentication or other security checks.
+
+Each database has its own freshness marker beside its MMDB file in
+`{data_dir}/security/geoip/`, such as `iptoasn-country.last_updated` or
+`dbip-city-ipv4.last_updated`. A successful replacement updates only that
+database's marker; a failed source leaves its marker untouched. A database is
+reported as degraded after its own marker is more than 21 days old, while its
+last good data remains in use.
 
 ## Container Security
 
