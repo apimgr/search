@@ -1100,6 +1100,9 @@ func TestAboutPageKeepsTaglineAndDescriptionDistinct(t *testing.T) {
 	if !strings.Contains(body, `Country and ASN data are licensed under CC BY 4.0 by <a href="https://www.nro.net/">Number Resource Organization (NRO)</a>`) {
 		t.Fatal("about page omitted the NRO CC BY 4.0 attribution for country and ASN data")
 	}
+	if !strings.Contains(body, `<strong>Original content:</strong> Search branding assets are owned by the project owner and are public. No license or copyright is claimed.`) {
+		t.Fatal("about page omitted the owner-provided branding asset provenance")
+	}
 }
 
 func TestSEOVerificationTagsRenderValidatedMetadata(t *testing.T) {

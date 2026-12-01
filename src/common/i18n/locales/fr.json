@@ -1275,6 +1275,8 @@
     "view_source_code": "Voir le code source",
     "version_info_heading": "Informations de version",
     "attribution_heading": "Attribution des données",
+    "original_content_description": "Les éléments de marque de Search appartiennent au propriétaire du projet et sont publics. Aucune licence ni aucun droit d’auteur n’est revendiqué.",
+    "original_content_heading": "Contenu original",
     "nro_attribution_prefix": "Les données sur les pays et les ASN sont sous licence CC BY 4.0 de",
     "version_label": "Version",
     "build_date_label": "Date de build"
