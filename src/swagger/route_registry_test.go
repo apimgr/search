@@ -119,6 +119,35 @@ func TestOpenAPIRouteStringResponseUsesPlainTextMedia(t *testing.T) {
 	}
 }
 
+func TestOpenAPIMetricsServiceDocumentsLokiStatusContract(t *testing.T) {
+	type servicePath struct {
+		Service string `path:"service" required:"true" description:"Metrics service"`
+	}
+	route := Route{
+		Method: http.MethodGet, Path: "/server/metrics/{service}", PathParams: servicePath{},
+		OperationID: "getMetricsService", Summary: "Serve metrics service data", Auth: "service",
+		Response: "",
+	}
+	operation := OpenAPIOperation(route)
+	if len(operation.Parameters) != 1 || len(operation.Parameters[0].Schema.Enum) != 3 {
+		t.Fatalf("metrics service parameter = %#v, want prometheus, grafana, and loki", operation.Parameters)
+	}
+	response := operation.Responses["200"]
+	jsonResponse, exists := response.Content["application/json"]
+	if !exists || len(jsonResponse.Schema.OneOf) != 2 {
+		t.Fatalf("metrics JSON response schema = %#v, want Loki status and dashboard objects", jsonResponse.Schema)
+	}
+	lokiSchema := jsonResponse.Schema.OneOf[0]
+	for _, field := range []string{"enabled", "state", "queue_depth", "last_success_at", "last_failure_code"} {
+		if _, exists := lokiSchema.Properties[field]; !exists {
+			t.Errorf("Loki status schema is missing %q", field)
+		}
+	}
+	if _, exists := response.Content["text/plain"]; !exists {
+		t.Fatal("metrics service response is missing Prometheus text representation")
+	}
+}
+
 func TestOpenAPIRoutesAreDerivedFromListedRegistryEntries(t *testing.T) {
 	routes := testRoutes()
 	spec := GenerateSpec(&config.ServerConfig{}, "http://localhost", routes)

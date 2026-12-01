@@ -114,6 +114,7 @@ type Schema struct {
 	Items                *Schema           `json:"items,omitempty"`
 	Example              interface{}       `json:"example,omitempty"`
 	Enum                 []interface{}     `json:"enum,omitempty"`
+	OneOf                []Schema          `json:"oneOf,omitempty"`
 }
 
 type Components struct {

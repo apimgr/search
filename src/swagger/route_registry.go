@@ -353,6 +353,9 @@ func OpenAPIOperation(route Route) *Operation {
 		parameter := &operation.Parameters[index]
 		if parameter.In == "path" {
 			parameter.Required = true
+			if parameter.Name == "service" && strings.Contains(route.Path, "/metrics/{service}") && parameter.Schema != nil {
+				parameter.Schema.Enum = []interface{}{"prometheus", "grafana", "loki"}
+			}
 			if route.Path == "/api/v1/server/reports/{name}" && parameter.Name == "name" && parameter.Schema != nil {
 				parameter.Schema.Enum = []interface{}{"csp", "nel", "default"}
 			}
@@ -383,6 +386,12 @@ func OpenAPIOperation(route Route) *Operation {
 		content = nil
 	} else if route.Binary != "" {
 		content[route.Binary] = MediaType{Schema: &Schema{Type: "string", Format: "binary"}}
+	} else if strings.Contains(route.Path, "/metrics/{service}") {
+		content["text/plain"] = MediaType{Schema: &Schema{Type: "string"}}
+		content["application/json"] = MediaType{Schema: &Schema{OneOf: []Schema{
+			lokiDeliveryStatusSchema(),
+			{Type: "object"},
+		}}}
 	} else if responseSchema != nil {
 		mediaTypes := []string{"application/json"}
 		if responseSchema.Type == "string" {
@@ -420,6 +429,20 @@ func OpenAPIOperation(route Route) *Operation {
 		operation.Security = []map[string][]string{{"serviceToken": {}}}
 	}
 	return operation
+}
+
+func lokiDeliveryStatusSchema() Schema {
+	return Schema{
+		Type:     "object",
+		Required: []string{"enabled", "state", "queue_depth", "last_success_at", "last_failure_code"},
+		Properties: map[string]Schema{
+			"enabled":           {Type: "boolean"},
+			"state":             {Type: "string", Enum: []interface{}{"disabled", "idle", "sending", "error"}},
+			"queue_depth":       {Type: "integer", Format: "int64"},
+			"last_success_at":   {Type: "string", Format: "date-time", Nullable: true},
+			"last_failure_code": {Type: "string", Nullable: true},
+		},
+	}
 }
 
 func routeSuccessStatus(route Route) string {

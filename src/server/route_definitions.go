@@ -11,6 +11,7 @@ import (
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	graphqlpkg "github.com/apimgr/search/src/graphql"
+	"github.com/apimgr/search/src/logging"
 )
 
 func (s *Server) routeDefinitions() []apiroute.Route {
@@ -94,6 +95,8 @@ func applyServerResponseContract(route *apiroute.Route) {
 		switch {
 		case strings.HasSuffix(route.Path, "/grafana"):
 			route.Response = grafanaDashboardResponse{}
+		case strings.HasSuffix(route.Path, "/loki"):
+			route.Response = logging.LokiDeliveryStatus{}
 		default:
 			route.Response = ""
 		}
@@ -158,7 +161,7 @@ type reportNamePath struct {
 }
 
 type metricsServicePath struct {
-	Service string `path:"service" required:"true" description:"Metrics service: prometheus or grafana"`
+	Service string `path:"service" required:"true" description:"Metrics service: prometheus, grafana, or loki"`
 }
 
 func (s *Server) graphqlDependencies() graphqlpkg.Dependencies {

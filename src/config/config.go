@@ -1890,6 +1890,7 @@ type MetricsAuthConfig struct {
 type MetricsTokensConfig struct {
 	Prometheus string `yaml:"prometheus"`
 	Grafana    string `yaml:"grafana"`
+	Loki       string `yaml:"loki"`
 }
 
 // BackupConfig represents backup configuration
@@ -2895,6 +2896,7 @@ Precise location coordinates are sent only when you explicitly request current-l
 					Tokens: MetricsTokensConfig{
 						Prometheus: generateBearerToken("mtr"),
 						Grafana:    generateBearerToken("mtr"),
+						Loki:       generateBearerToken("mtr"),
 					},
 				},
 			},
@@ -3400,6 +3402,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		"server.security.encryption_key",
 		"server.metrics.auth.tokens.prometheus",
 		"server.metrics.auth.tokens.grafana",
+		"server.metrics.auth.tokens.loki",
 	} {
 		value := configPathValue(root, generatedPath)
 		if value == nil || value.Kind != yaml.ScalarNode || strings.TrimSpace(value.Value) == "" {
@@ -5095,6 +5098,7 @@ func InitializeServerConfig() (*ServerConfig, error) {
 			"server.security.encryption_key",
 			"server.metrics.auth.tokens.prometheus",
 			"server.metrics.auth.tokens.grafana",
+			"server.metrics.auth.tokens.loki",
 		} {
 			cfg.generatedSecretPaths = appendUnique(cfg.generatedSecretPaths, secretPath)
 		}
@@ -5496,6 +5500,7 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 	for service, token := range map[string]string{
 		"prometheus": c.Server.Metrics.Auth.Tokens.Prometheus,
 		"grafana":    c.Server.Metrics.Auth.Tokens.Grafana,
+		"loki":       c.Server.Metrics.Auth.Tokens.Loki,
 	} {
 		if token != "" {
 			continue
@@ -5506,6 +5511,8 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 			c.Server.Metrics.Auth.Tokens.Prometheus = generated
 		case "grafana":
 			c.Server.Metrics.Auth.Tokens.Grafana = generated
+		case "loki":
+			c.Server.Metrics.Auth.Tokens.Loki = generated
 		}
 		c.generatedSecretPaths = appendUnique(c.generatedSecretPaths, "server.metrics.auth.tokens."+service)
 	}

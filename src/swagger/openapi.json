@@ -2286,6 +2286,12 @@
                               "nullable": {
                                 "type": "boolean"
                               },
+                              "oneOf": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object"
+                                }
+                              },
                               "properties": {
                                 "type": "object",
                                 "additionalProperties": {
@@ -2426,6 +2432,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -2488,6 +2500,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -2561,6 +2579,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -2675,6 +2699,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -2737,6 +2767,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -2810,6 +2846,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -2924,6 +2966,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -2986,6 +3034,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -3059,6 +3113,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -3173,6 +3233,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -3235,6 +3301,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -3308,6 +3380,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -3422,6 +3500,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -3484,6 +3568,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -3557,6 +3647,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -25586,6 +25682,12 @@
                               "nullable": {
                                 "type": "boolean"
                               },
+                              "oneOf": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object"
+                                }
+                              },
                               "properties": {
                                 "type": "object",
                                 "additionalProperties": {
@@ -25726,6 +25828,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -25788,6 +25896,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -25861,6 +25975,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -25975,6 +26095,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -26037,6 +26163,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -26110,6 +26242,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -26224,6 +26362,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -26286,6 +26430,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -26359,6 +26509,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -26473,6 +26629,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -26535,6 +26697,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -26608,6 +26776,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",
@@ -26722,6 +26896,12 @@
                                         "nullable": {
                                           "type": "boolean"
                                         },
+                                        "oneOf": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object"
+                                          }
+                                        },
                                         "properties": {
                                           "type": "object",
                                           "additionalProperties": {
@@ -26784,6 +26964,12 @@
                                             },
                                             "nullable": {
                                               "type": "boolean"
+                                            },
+                                            "oneOf": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object"
+                                              }
                                             },
                                             "properties": {
                                               "type": "object",
@@ -26857,6 +27043,12 @@
                                               },
                                               "nullable": {
                                                 "type": "boolean"
+                                              },
+                                              "oneOf": {
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object"
+                                                }
                                               },
                                               "properties": {
                                                 "type": "object",

@@ -45,6 +45,7 @@ const (
 // Manager manages all log types
 type Manager struct {
 	logDir   string
+	remote   *RemoteDispatcher
 	access   *AccessLogger
 	server   *ServerLogger
 	errorLog *ErrorLogger
@@ -80,6 +81,32 @@ func NewManager(logDir string) *Manager {
 	m.debug = NewDebugLogger(filepath.Join(logDir, "debug.log"))
 
 	return m
+}
+
+// ConfigureRemote starts the configured remote log sinks and attaches them to
+// the eligible local loggers.
+func (m *Manager) ConfigureRemote(options RemoteOptions) error {
+	dispatcher, err := NewRemoteDispatcher(options)
+	if err != nil {
+		return err
+	}
+	m.remote = dispatcher
+	m.access.remote = dispatcher
+	m.server.remote = dispatcher
+	m.errorLog.remote = dispatcher
+	m.security.remote = dispatcher
+	m.audit.remote = dispatcher
+	if options.ForwardDebug {
+		m.debug.remote = dispatcher
+	}
+	return nil
+}
+
+func (m *Manager) LokiStatus() LokiDeliveryStatus {
+	if m == nil || m.remote == nil {
+		return LokiDeliveryStatus{Enabled: false, State: "disabled", QueueDepth: 0}
+	}
+	return m.remote.LokiStatus()
 }
 
 func reportLoggingError(operation string, err error) {
@@ -159,6 +186,9 @@ func (m *Manager) Close() error {
 	}
 	if err := m.debug.Close(); err != nil {
 		errs = append(errs, err)
+	}
+	if m.remote != nil {
+		m.remote.Close()
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("errors closing loggers: %v", errs)
@@ -240,9 +270,10 @@ var AvailableFormatVariables = []FormatVariable{
 
 // AccessLogger logs HTTP access in Combined Log Format
 type AccessLogger struct {
-	mu   sync.Mutex
-	file *os.File
-	path string
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	remote *RemoteDispatcher
 	// "combined", "common", "json", "custom"
 	format string
 	// Custom format string with variables
@@ -351,6 +382,7 @@ func (l *AccessLogger) Log(entry AccessEntry) {
 		_, err := l.file.WriteString(line + "\n")
 		reportLoggingError("write access log", err)
 	}
+	l.remote.Enqueue("access", "info", entry.Timestamp, line)
 }
 
 // formatWithVariables formats an entry using the custom format string
@@ -678,10 +710,11 @@ func (l LogLevel) String() string {
 
 // ServerLogger logs application events
 type ServerLogger struct {
-	mu    sync.Mutex
-	file  *os.File
-	path  string
-	level LogLevel
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	remote *RemoteDispatcher
+	level  LogLevel
 	// "text", "json"
 	format string
 	stdout bool
@@ -828,6 +861,7 @@ func (l *ServerLogger) logWithConsole(level LogLevel, msg string, fields map[str
 		_, err := l.file.WriteString(line + "\n")
 		reportLoggingError("write server log", err)
 	}
+	l.remote.Enqueue("server", level.String(), entry.Timestamp, line)
 }
 
 // Debug logs a debug message
@@ -1383,9 +1417,10 @@ const (
 // SecurityLogger logs security events. Per AI.md PART 11 the default format is
 // fail2ban; syslog (RFC 5424), cef, json, and text are also supported.
 type SecurityLogger struct {
-	mu   sync.Mutex
-	file *os.File
-	path string
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	remote *RemoteDispatcher
 	// "fail2ban", "syslog", "cef", "json", "text"
 	format string
 }
@@ -1562,6 +1597,7 @@ func (l *SecurityLogger) Log(entry SecurityEntry) {
 		_, err := l.file.WriteString(line + "\n")
 		reportLoggingError("write security log", err)
 	}
+	l.remote.Enqueue("security", "warning", entry.Timestamp, line)
 
 	// Also print to stdout for visibility
 	fmt.Println("[SECURITY] " + line)
@@ -1888,6 +1924,7 @@ type AuditLogger struct {
 	mu                    sync.Mutex
 	file                  *os.File
 	path                  string
+	remote                *RemoteDispatcher
 	anchorPath            string
 	lastHash              string
 	entropy               io.Reader
@@ -2055,6 +2092,7 @@ func (l *AuditLogger) log(entry AuditEntry, printConsole bool) {
 			l.lastHash = hex.EncodeToString(hash[:])
 		}
 	}
+	l.remote.Enqueue("audit", string(entry.Severity), entry.Time, string(data))
 
 	if !printConsole {
 		return
@@ -3199,9 +3237,10 @@ type AuditStats struct {
 
 // ErrorLogger logs error messages to error.log
 type ErrorLogger struct {
-	mu   sync.Mutex
-	file *os.File
-	path string
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	remote *RemoteDispatcher
 	// "text", "json"
 	format string
 	stdout bool
@@ -3304,6 +3343,7 @@ func (l *ErrorLogger) Log(entry ErrorEntry) {
 	if l.stdout {
 		fmt.Println("[ERROR] " + line)
 	}
+	l.remote.Enqueue("error", entry.Level, entry.Timestamp, line)
 }
 
 // Error logs an error message
@@ -3401,9 +3441,10 @@ func (l *ErrorLogger) Close() error {
 
 // DebugLogger logs debug messages to debug.log
 type DebugLogger struct {
-	mu   sync.Mutex
-	file *os.File
-	path string
+	mu     sync.Mutex
+	file   *os.File
+	path   string
+	remote *RemoteDispatcher
 	// "text", "json"
 	format  string
 	enabled bool
@@ -3538,6 +3579,7 @@ func (l *DebugLogger) Log(entry DebugEntry) {
 	if l.stdout {
 		fmt.Println("[DEBUG] " + line)
 	}
+	l.remote.Enqueue("debug", entry.Level, entry.Timestamp, line)
 }
 
 // Debug logs a debug message

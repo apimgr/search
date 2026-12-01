@@ -16,6 +16,7 @@ import (
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
+	"github.com/apimgr/search/src/logging"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/service"
@@ -258,6 +259,60 @@ func TestAuthenticatedPrometheusScrapeRefreshesTorGauges(t *testing.T) {
 	} {
 		if !strings.Contains(response.Body.String(), want) {
 			t.Errorf("updated metrics response is missing %q", want)
+		}
+	}
+}
+
+func TestLokiMetricsStatusUsesPerServiceTokenAndAliases(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Metrics.Auth.Tokens.Loki = "loki-status-secret"
+	logManager := logging.NewManager(t.TempDir())
+	if err := logManager.ConfigureRemote(logging.RemoteOptions{Loki: logging.LokiRemoteOptions{
+		Enabled: true, PushURL: "http://127.0.0.1:3100/loki/api/v1/push", Service: "search",
+		BatchSize: 1, FlushInterval: time.Hour, QueueCapacity: 4,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logManager.Close() })
+	s := &Server{config: cfg, logManager: logManager}
+	router := chi.NewRouter()
+	s.registerMetricsRoutes(router)
+
+	unauthorized := httptest.NewRecorder()
+	router.ServeHTTP(unauthorized, httptest.NewRequest(http.MethodGet, "/server/metrics/loki", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated Loki status = %d, want 401", unauthorized.Code)
+	}
+
+	for _, path := range []string{
+		"/server/metrics/loki",
+		"/api/v1/server/metrics/loki",
+		"/api/metrics/loki",
+		"/metrics/loki",
+	} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer loki-status-secret")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200: %s", path, response.Code, response.Body.String())
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(response.Body.Bytes(), &fields); err != nil {
+			t.Fatalf("decode %s response: %v", path, err)
+		}
+		if len(fields) != 5 {
+			t.Errorf("GET %s returned %d fields, want exact five-field status: %s", path, len(fields), response.Body.String())
+		}
+		var status logging.LokiDeliveryStatus
+		if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+			t.Fatalf("decode %s status: %v", path, err)
+		}
+		if !status.Enabled || status.State != "idle" || status.QueueDepth != 0 || status.LastSuccessAt != nil || status.LastFailureCode != nil {
+			t.Errorf("GET %s Loki status = %#v", path, status)
+		}
+		if strings.Contains(response.Body.String(), "loki-status-secret") || strings.Contains(response.Body.String(), "127.0.0.1") {
+			t.Errorf("GET %s exposed Loki credentials or destination: %s", path, response.Body.String())
 		}
 	}
 }

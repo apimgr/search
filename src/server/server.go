@@ -250,6 +250,9 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	// Create logging manager
 	logDir := config.GetLogDir()
 	logMgr := logging.NewManager(logDir)
+	if err := configureRemoteLogging(logMgr, cfg); err != nil {
+		logMgr.Server().Warn("remote logging configuration invalid; remote delivery disabled", map[string]interface{}{"error": err.Error()})
+	}
 	installServerSlogRoute(logMgr)
 	if err := configureAuditRetention(cfg, logMgr.Audit()); err != nil {
 		slog.Error("configure audit log retention", "err", err)

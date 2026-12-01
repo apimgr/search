@@ -19,10 +19,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/apimgr/search/src/cache"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
+	"github.com/apimgr/search/src/logging"
 	"github.com/apimgr/search/src/owner"
-	"github.com/apimgr/search/src/common/version"
 )
 
 type requestStatsStore interface {
@@ -55,9 +56,9 @@ type Metrics struct {
 	pendingHours      map[int64]int64
 	requestStatsFlush sync.Mutex
 	activeConnections atomic.Int64
-	collectorStop      chan struct{}
-	collectorStopOnce  sync.Once
-	collectorWG        sync.WaitGroup
+	collectorStop     chan struct{}
+	collectorStopOnce sync.Once
+	collectorWG       sync.WaitGroup
 
 	// HTTP metrics
 	httpRequestsTotal   *prometheus.CounterVec
@@ -76,11 +77,11 @@ type Metrics struct {
 	dbWriteWait        prometheus.Histogram
 
 	// Cache metrics
-	cacheHits      *prometheus.CounterVec
-	cacheMisses    *prometheus.CounterVec
-	cacheEvictions *prometheus.CounterVec
-	cacheSize      *prometheus.GaugeVec
-	cacheBytes     *prometheus.GaugeVec
+	cacheHits          *prometheus.CounterVec
+	cacheMisses        *prometheus.CounterVec
+	cacheEvictions     *prometheus.CounterVec
+	cacheSize          *prometheus.GaugeVec
+	cacheBytes         *prometheus.GaugeVec
 	cacheStatsMu       sync.RWMutex
 	cacheStats         func() (*cache.Stats, error)
 	cacheEvictMu       sync.Mutex
@@ -157,6 +158,9 @@ func NewMetrics(cfg *config.ServerConfig) *Metrics {
 	// from this same registry) while letting tests and tools host more than
 	// one instance at a time.
 	reg := prometheus.NewRegistry()
+	if err := reg.Register(remoteDroppedCollector{}); err != nil {
+		panic(err)
+	}
 
 	// Duration and size buckets come from server.yml (server.metrics.
 	// duration_buckets / size_buckets) per AI.md PART 20 "Configuration",
@@ -574,6 +578,18 @@ func NewMetrics(cfg *config.ServerConfig) *Metrics {
 	go m.updateSystemMetrics()
 
 	return m
+}
+
+type remoteDroppedCollector struct{}
+
+func (remoteDroppedCollector) Describe(channel chan<- *prometheus.Desc) {
+	channel <- prometheus.NewDesc("search_remote_log_dropped_events_total", "Remote log events dropped before delivery", []string{"sink"}, nil)
+}
+
+func (remoteDroppedCollector) Collect(channel chan<- prometheus.Metric) {
+	description := prometheus.NewDesc("search_remote_log_dropped_events_total", "Remote log events dropped before delivery", []string{"sink"}, nil)
+	channel <- prometheus.MustNewConstMetric(description, prometheus.CounterValue, float64(logging.RemoteDroppedEvents("loki")), "loki")
+	channel <- prometheus.MustNewConstMetric(description, prometheus.CounterValue, float64(logging.RemoteDroppedEvents("syslog")), "syslog")
 }
 
 // SetTorBackendPort records the loopback port the Tor hidden service forwards

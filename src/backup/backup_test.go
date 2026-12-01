@@ -133,6 +133,65 @@ func TestBuildArchiveOptionalSSLAndDataContents(t *testing.T) {
 	}
 }
 
+func TestReferencedRemoteSyslogTLSFilesAreAlwaysBackedUp(t *testing.T) {
+	configDir := t.TempDir()
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.MkdirAll(sslDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]os.FileMode{
+		"collector-ca.pem": 0o644,
+		"client.pem":       0o644,
+		"client-key.pem":   0o600,
+	}
+	for name, mode := range files {
+		if err := os.WriteFile(filepath.Join(sslDir, name), []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.ServerConfig{}
+	cfg.Server.Logs.Remote.Syslog.TLS.CAFile = "collector-ca.pem"
+	cfg.Server.Logs.Remote.Syslog.TLS.ClientCertFile = "client.pem"
+	cfg.Server.Logs.Remote.Syslog.TLS.ClientKeyFile = "client-key.pem"
+	var archive bytes.Buffer
+	tarWriter := tar.NewWriter(&archive)
+	manager := &Manager{configDir: configDir}
+	var paths []string
+	checksums := make(map[string]string)
+	var totalSize int64
+	if err := manager.addReferencedSSLFiles(tarWriter, cfg, &paths, checksums, &totalSize, make(map[string]string)); err != nil {
+		t.Fatalf("addReferencedSSLFiles(): %v", err)
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(&archive)
+	found := map[string]os.FileMode{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		found[header.Name] = header.FileInfo().Mode().Perm()
+	}
+	for name, mode := range files {
+		archiveName := filepath.ToSlash(filepath.Join("config", "ssl", name))
+		archiveMode, exists := found[archiveName]
+		if !exists {
+			t.Errorf("backup omits referenced TLS file %q", archiveName)
+		}
+		if name == "client-key.pem" && archiveMode != 0o600 {
+			t.Errorf("client key archive mode = %04o, want 0600", archiveMode)
+		}
+		if name != "client-key.pem" && archiveMode != mode {
+			t.Errorf("archive mode for %q = %04o, want %04o", name, archiveMode, mode)
+		}
+	}
+}
+
 func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")
@@ -146,13 +205,22 @@ func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 	}
 	certPath := filepath.Join(externalDir, "cert.pem")
 	keyPath := filepath.Join(externalDir, "key.pem")
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.MkdirAll(sslDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(certPath, []byte("certificate"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(keyPath, []byte("private key"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	configText := fmt.Sprintf("server:\n  ssl:\n    cert: %q\n    key: %q\n", certPath, keyPath)
+	for name, mode := range map[string]os.FileMode{"collector-ca.pem": 0o644, "client.pem": 0o644, "client-key.pem": 0o600} {
+		if err := os.WriteFile(filepath.Join(sslDir, name), []byte(name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configText := fmt.Sprintf("server:\n  ssl:\n    cert: %q\n    key: %q\n  logs:\n    remote:\n      syslog:\n        tls:\n          ca_file: collector-ca.pem\n          client_cert_file: client.pem\n          client_key_file: client-key.pem\n", certPath, keyPath)
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -178,6 +246,9 @@ func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 		if header.Name == "ssl-external/server.key" && header.Mode != 0o600 {
 			t.Fatalf("archived external key mode = %#o, want 0600", header.Mode)
 		}
+		if header.Name == "config/ssl/client-key.pem" && header.Mode != 0o600 {
+			t.Fatalf("archived syslog key mode = %#o, want 0600", header.Mode)
+		}
 		if header.Typeflag == tar.TypeReg {
 			content, readErr := io.ReadAll(tarReader)
 			if readErr != nil {
@@ -191,6 +262,9 @@ func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 	}
 	if string(archiveFiles["ssl-external/server.crt"]) != "certificate" || string(archiveFiles["ssl-external/server.key"]) != "private key" {
 		t.Fatalf("archive external TLS files = %#v", archiveFiles)
+	}
+	if string(archiveFiles["config/ssl/collector-ca.pem"]) != "collector-ca.pem" || string(archiveFiles["config/ssl/client.pem"]) != "client.pem" || string(archiveFiles["config/ssl/client-key.pem"]) != "client-key.pem" {
+		t.Fatalf("archive remote syslog TLS files = %#v", archiveFiles)
 	}
 	if err := manager.restoreFromData(archive); err != nil {
 		t.Fatalf("restoreFromData(): %v", err)
@@ -206,6 +280,13 @@ func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 	}
 	if keyInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("restored key mode = %#o, want 0600", keyInfo.Mode().Perm())
+	}
+	syslogKeyInfo, err := os.Stat(filepath.Join(configDir, "ssl", "client-key.pem"))
+	if err != nil {
+		t.Fatalf("restored syslog client key: %v", err)
+	}
+	if syslogKeyInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("restored syslog key mode = %#o, want 0600", syslogKeyInfo.Mode().Perm())
 	}
 	restored, err := config.LoadServerConfigFromFile(filepath.Join(configDir, "server.yml"))
 	if err != nil {

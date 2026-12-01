@@ -363,10 +363,10 @@ func isIncompleteBackupArtifact(name string) bool {
 		return false
 	}
 	return strings.HasPrefix(name, config.InternalName+"_backup_") ||
-	strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.tmp-") ||
-	strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.enc.tmp-") ||
-	strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.tmp-") ||
-	strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.enc.tmp-")
+		strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.tmp-") ||
+		strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.enc.tmp-") ||
+		strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.tmp-") ||
+		strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.enc.tmp-")
 }
 
 func backupDirectoryOwner(path string) string {
@@ -965,6 +965,16 @@ func (m *Manager) addReferencedSSLFiles(tw *tar.Writer, cfg *config.ServerConfig
 		}
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(sslRoot, path)
+			baseResolved, baseErr := filepath.EvalSymlinks(sslRoot)
+			pathResolved, pathErr := filepath.EvalSymlinks(path)
+			if baseErr != nil || pathErr != nil {
+				return fmt.Errorf("resolve referenced TLS file %q inside config ssl directory", path)
+			}
+			relative, relErr := filepath.Rel(baseResolved, pathResolved)
+			if relErr != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
+				return fmt.Errorf("referenced TLS file %q resolves outside config ssl directory", path)
+			}
+			path = pathResolved
 		}
 		resolved, err := filepath.Abs(path)
 		if err != nil {
@@ -996,6 +1006,25 @@ func (m *Manager) addReferencedSSLFiles(tw *tar.Writer, cfg *config.ServerConfig
 			return fmt.Errorf("connection TLS file %q must be inside config ssl directory", path)
 		}
 		if err := addReferenced(path, filepath.ToSlash(filepath.Join("config", "ssl", rel)), false); err != nil {
+			return err
+		}
+	}
+	for _, reference := range []struct {
+		path    string
+		private bool
+	}{
+		{path: cfg.Server.Logs.Remote.Syslog.TLS.CAFile},
+		{path: cfg.Server.Logs.Remote.Syslog.TLS.ClientCertFile},
+		{path: cfg.Server.Logs.Remote.Syslog.TLS.ClientKeyFile, private: true},
+	} {
+		if reference.path == "" {
+			continue
+		}
+		if !filepath.IsLocal(reference.path) {
+			return fmt.Errorf("remote syslog TLS file %q must be relative to config ssl directory", reference.path)
+		}
+		archiveName := filepath.ToSlash(filepath.Join("config", "ssl", filepath.Clean(reference.path)))
+		if err := addReferenced(reference.path, archiveName, reference.private); err != nil {
 			return err
 		}
 	}
@@ -2784,7 +2813,7 @@ func (m *Manager) CheckDiskSpace(thresholdPercent int) (ok bool, freeBytes uint6
 
 	backups, listErr := m.List()
 	if listErr == nil && len(backups) > 0 {
-			sort.Slice(backups, func(i, j int) bool {
+		sort.Slice(backups, func(i, j int) bool {
 			return backupOrderingTime(backups[i]).Before(backupOrderingTime(backups[j]))
 		})
 		mostRecent := backups[len(backups)-1]

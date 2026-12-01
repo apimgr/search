@@ -10,6 +10,7 @@ import (
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/logging"
 )
 
 // metricsServiceNames are the three metrics services defined by AI.md PART 20.
@@ -17,6 +18,7 @@ import (
 const (
 	metricsServicePrometheus = "prometheus"
 	metricsServiceGrafana    = "grafana"
+	metricsServiceLoki       = "loki"
 )
 
 // metricsAuth wraps a metrics service handler with mandatory per-service
@@ -80,6 +82,8 @@ func metricsServiceToken(s *Server, service string) string {
 		return tokens.Prometheus
 	case metricsServiceGrafana:
 		return tokens.Grafana
+	case metricsServiceLoki:
+		return tokens.Loki
 	}
 	return ""
 }
@@ -111,6 +115,14 @@ func (s *Server) metricsHandler(service string) http.HandlerFunc {
 		})
 	case metricsServiceGrafana:
 		next = s.metricsGrafanaHandler()
+	case metricsServiceLoki:
+		next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			status := logging.LokiDeliveryStatus{Enabled: false, State: "disabled", QueueDepth: 0}
+			if s.logManager != nil {
+				status = s.logManager.LokiStatus()
+			}
+			respondJSON(w, http.StatusOK, status)
+		})
 	default:
 		return func(w http.ResponseWriter, r *http.Request) {
 			localizedHTTPError(w, r, http.StatusNotFound, "errors.not_found")

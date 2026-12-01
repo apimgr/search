@@ -260,6 +260,7 @@ func TestDefaultConfig(t *testing.T) {
 	for name, token := range map[string]string{
 		"prometheus": cfg.Server.Metrics.Auth.Tokens.Prometheus,
 		"grafana":    cfg.Server.Metrics.Auth.Tokens.Grafana,
+		"loki":       cfg.Server.Metrics.Auth.Tokens.Loki,
 	} {
 		if !strings.HasPrefix(token, "mtr_") || len(strings.TrimPrefix(token, "mtr_")) != 32 {
 			t.Errorf("metrics %s token format = %q, want mtr_ plus 32 characters", name, token)
@@ -597,6 +598,40 @@ func TestConfigSaveAndLoadFile(t *testing.T) {
 	}
 	if loaded.Server.Title != "TestInstance" {
 		t.Errorf("Loaded Server.Title = %q, want %q", loaded.Server.Title, "TestInstance")
+	}
+}
+
+func TestRemoteLokiCredentialsAreSavedOnlyInSecretsFile(t *testing.T) {
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "server.yml")
+	cfg := DefaultServerConfig()
+	cfg.Server.Logs.Remote.Loki.Enabled = true
+	cfg.Server.Logs.Remote.Loki.PushURL = "https://logs.example.test/loki/api/v1/push"
+	cfg.Server.Logs.Remote.Loki.Auth.Type = "bearer"
+	cfg.Server.Logs.Remote.Loki.Auth.BearerToken = "loki-bearer-secret"
+	if err := cfg.SaveServerConfigToFile(configPath); err != nil {
+		t.Fatalf("SaveServerConfigToFile(): %v", err)
+	}
+	mainConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretsConfig, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mainConfig), "loki-bearer-secret") {
+		t.Fatal("Loki bearer token was written to server.yml")
+	}
+	if !strings.Contains(string(secretsConfig), "loki-bearer-secret") {
+		t.Fatal("Loki bearer token was not written to secrets.yml")
+	}
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile(): %v", err)
+	}
+	if loaded.Server.Logs.Remote.Loki.Auth.BearerToken != "loki-bearer-secret" {
+		t.Fatal("Loki bearer token did not load from secrets.yml")
 	}
 }
 
