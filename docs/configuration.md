@@ -322,7 +322,7 @@ server:
     remote:
       loki:
         enabled: false
-        push_url: "https://logs.example.test/loki/api/v1/push"
+        push_url: ""
         tenant_id: ""
         auth:
           type: none
@@ -544,18 +544,21 @@ server:
       tokens:
         prometheus: ""
         grafana: ""
+        loki: ""
     include_system: true
     include_runtime: true
 ```
 
-Metrics are enabled by default. Prometheus and Grafana each use a generated
-bearer token from `secrets.yml`; send it only in `Authorization: Bearer ...`.
+Metrics are enabled by default. Prometheus, Grafana, and Loki status each use a
+generated bearer token from `secrets.yml`; send it only in `Authorization: Bearer ...`.
 Query-string tokens are rejected.
 The root `/metrics` aliases are enabled by default. Set
 `server.metrics.root.enabled: false` to disable them. The
 `allow_unauthenticated` option is only for a firewalled internal network.
 
 See [Integrations](integrations.md) for a Prometheus scrape example.
+The `/server/metrics/loki` endpoint reports local outbound Loki delivery state;
+it does not contact Loki or expose log content or destination details.
 
 ### Image Proxy
 
@@ -1079,6 +1082,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.maintenance_mode` | `false` |
 | `server.metrics.auth.allow_unauthenticated` | `false` |
 | `server.metrics.auth.tokens.grafana` | `<redacted>` |
+| `server.metrics.auth.tokens.loki` | `<redacted>` |
 | `server.metrics.auth.tokens.prometheus` | `<redacted>` |
 | `server.metrics.enabled` | `true` |
 | `server.metrics.endpoint` | `/server/metrics` |

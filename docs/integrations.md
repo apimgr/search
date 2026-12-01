@@ -147,8 +147,11 @@ Search exposes Prometheus and Grafana dashboard services under
 `/server/metrics`, `/api/v1/server/metrics`, `/api/metrics`, and (by default)
 `/metrics`. Metrics are enabled by default, but each service requires its own
 bearer token. Configure `server.metrics.auth.tokens.prometheus` for Prometheus,
-`server.metrics.auth.tokens.grafana` for the dashboard. Keep all metrics
+`server.metrics.auth.tokens.grafana` for the dashboard, and
+`server.metrics.auth.tokens.loki` for outbound Loki delivery status. Keep all metrics
 endpoints internal and do not expose them through a public reverse proxy.
+The `/server/metrics/loki` endpoint returns local delivery status only and never
+probes Loki or returns log lines, destination URLs, or credentials.
 The Grafana dashboard's titles, descriptions, and query legends use the
 request's selected language (`?lang=`, the `lang` cookie, then
 `Accept-Language`).
@@ -157,6 +160,9 @@ evictions under the fixed `cache="search"` label, plus search duration by
 category and engine request/error counters. Optional system and Go runtime
 series are omitted when their corresponding `include_system` or
 `include_runtime` setting is false.
+`search_remote_log_dropped_events_total{sink="loki|syslog"}` counts events
+dropped before delivery by an enabled remote log sink, including queue overflow
+and shutdown deadlines.
 
 ```yaml
 # prometheus.yml scrape config
