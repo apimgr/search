@@ -319,12 +319,50 @@ server:
     security:
       filename: security.log
       format: json
+    remote:
+      loki:
+        enabled: false
+        push_url: "https://logs.example.test/loki/api/v1/push"
+        tenant_id: ""
+        auth:
+          type: none
+          bearer_token: ""
+          username: ""
+          password: ""
+        labels:
+          service: search
+          environment: ""
+        batch_size: 1000
+        flush_interval: 1s
+        queue_capacity: 10000
+      syslog:
+        enabled: false
+        address: ""
+        transport: udp
+        app_name: search
+        facility: user
+        tls:
+          verify_peer: true
+          ca_file: ""
+          client_cert_file: ""
+          client_key_file: ""
 ```
 
 Access logs record the request path without its query string or the client IP.
 Successful health checks are omitted unless `log_health_checks` is enabled.
 Debug-only request-body and SQL logging can expose sensitive data; enable debug
 logging only in a controlled environment.
+
+Remote log delivery is disabled by default and runs asynchronously so collector
+outages do not block requests. Loki sends batches to a full
+`/loki/api/v1/push` URL; bearer tokens and Basic credentials belong in
+`secrets.yml`, never in the URL. Syslog supports RFC 5424 over UDP, octet-counted
+TCP, and TLS. TLS verifies the peer by default. Referenced CA and client
+certificate files live under `config_dir/ssl/`; the client key must be mode
+`0600` and is included in backups whenever configured. Each sink uses a bounded
+queue and drops the newest event when full. Remote forwarding redacts sensitive
+fields and configured secrets. Access, server, error, audit, and security logs
+are forwarded by default; debug forwarding follows `logs.debug.enabled`.
 
 ### Compliance standards
 
