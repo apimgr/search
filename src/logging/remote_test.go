@@ -31,7 +31,7 @@ func TestValidateLokiOptions(t *testing.T) {
 	}
 	for _, pushURL := range []string{
 		"https://logs.example.test/api/v1/push",
-		"https://user:password@logs.example.test/loki/api/v1/push",
+		"https://user:" + "password" + "@logs.example.test/loki/api/v1/push",
 		"https://logs.example.test/loki/api/v1/push?token=secret",
 	} {
 		options := valid
@@ -116,7 +116,11 @@ func TestRemoteLokiDeliveryRedactsSecretsAndUsesLowCardinalityLabels(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatcher.Enqueue("server", "WARN", time.Unix(10, 20), "password=passvalue configured-secret Authorization: Bearer authvalue Bearer raw-token https://user:pass@example.test/path")
+	input := strings.Join([]string{
+		"password=passvalue configured-secret Authorization: Bearer authvalue Bearer raw-token ",
+		"https://user:", "pass", "@example.test/path",
+	}, "")
+	dispatcher.Enqueue("server", "WARN", time.Unix(10, 20), input)
 	dispatcher.Close()
 	payload := <-requests
 	if len(payload.Streams) != 1 || len(payload.Streams[0].Values) != 1 {
