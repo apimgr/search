@@ -83,8 +83,10 @@
         <span class="badge badge-debug">{{t "health.mode_debug"}}</span>
         {{end}}
       </dd>
+      <dt>{{t "health.components.database"}}</dt>
+      <dd>{{if eq .Health.DBType "sqlite"}}SQLite{{else if eq .Health.DBType "libsql"}}libSQL{{else}}{{t "health.unknown"}}{{end}} ({{.Health.DBLocality}})</dd>
       <dt>{{t "health.last_check"}}</dt>
-      <dd><time datetime="{{.Health.Timestamp}}">{{healthTimestamp .Health.Timestamp}}</time></dd>
+      <dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{healthTimestamp (.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00")}}</time></dd>
     </dl>
   </section>
 
@@ -141,6 +143,14 @@
         <span>🌍 {{t "health.geoip"}}</span>
         <span class="status status-ok">{{t "health.active"}}</span>
       </li>
+      <li class="{{if .Health.Features.Cache.Fallback}}feature-enabled{{else}}feature-disabled{{end}}">
+        <span>🗃️ {{t "health.cache_fallback"}}</span>
+        {{if .Health.Features.Cache.Fallback}}
+        <span class="status status-warning">{{t "health.active"}}</span>
+        {{else}}
+        <span class="status">{{t "common.disabled"}}</span>
+        {{end}}
+      </li>
     </ul>
   </section>
 
@@ -191,7 +201,7 @@
 
   {{/* Footer */}}
   <footer class="health-footer">
-    <p>{{t "health.last_updated"}} <time datetime="{{.Health.Timestamp}}">{{healthTimestamp .Health.Timestamp}}</time></p>
+    <p>{{t "health.last_updated"}} <time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{healthTimestamp (.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00")}}</time></p>
     <p class="auto-refresh">
       {{t "health.auto_refresh_in"}}
       <span data-js-health-countdown>30</span>s

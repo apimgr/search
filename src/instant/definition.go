@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // DefinitionHandler handles word definitions
@@ -24,12 +26,12 @@ type DefinitionHandler struct {
 // NewDefinitionHandler creates a new definition handler
 func NewDefinitionHandler() *DefinitionHandler {
 	return &DefinitionHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^define[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^definition[:\s]+(.+)$`),
@@ -75,7 +77,7 @@ func (h *DefinitionHandler) HandleInstantQuery(ctx context.Context, query string
 	// Use Free Dictionary API
 	apiURL := fmt.Sprintf("https://api.dictionaryapi.dev/api/v2/entries/en/%s", url.PathEscape(word))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

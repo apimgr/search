@@ -3,9 +3,27 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestKeyUsesVersionedLowercaseHierarchicalEncoding(t *testing.T) {
+	key := Key("Provider:Go Popularity", "example.com/a b")
+	if !regexp.MustCompile(`^v1:provider:go:popularity:[0-9a-f]{64}$`).MatchString(key) {
+		t.Fatalf("Key() = %q, want versioned lowercase hierarchical key", key)
+	}
+	if strings.Contains(key, "example") || strings.Contains(key, " ") {
+		t.Fatalf("Key() exposed arbitrary value: %q", key)
+	}
+	if key != Key("Provider:Go Popularity", "example.com/a b") {
+		t.Fatal("Key() is not deterministic")
+	}
+	if key == Key("Provider:Go Popularity", "example.com/ab") {
+		t.Fatal("distinct arbitrary values produced the same key")
+	}
+}
 
 func TestDefaultConfig(t *testing.T) {
 	cfg := DefaultCacheConfig()

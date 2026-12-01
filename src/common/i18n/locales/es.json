@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "Comprobación: {key}"},
-    "stat": {"unknown": "Estadística: {key}"},
+    "check": {
+      "unknown": "Comprobación: {key}"
+    },
+    "stat": {
+      "unknown": "Estadística: {key}"
+    },
     "status": "Estado",
     "healthy": "Saludable",
     "degraded": "Degradado",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Servicio oculto de Tor",
     "active": "Activo",
     "starting": "Iniciando",
+    "cache_fallback": "Respaldo de caché",
     "geoip": "GeoIP",
     "multi_user": "Multiusuario",
     "organizations": "Organizaciones",
@@ -2329,6 +2334,20 @@
     "offline_title": "Sin conexión"
   },
   "email": {
+    "preview_samples": {
+      "event": "Límite de solicitudes superado",
+      "details": "100 solicitudes en 10 segundos",
+      "action_required": "Revisar la actividad",
+      "error": "Error de ejemplo",
+      "alert_type": "Aviso del sistema",
+      "message": "Se detectó un uso elevado de CPU",
+      "release_notes": "Correcciones de errores y mejoras de rendimiento.",
+      "cause": "Conexión con la base de datos restablecida",
+      "reason": "Mantenimiento de la base de datos",
+      "breach_description": "Se detectó un patrón de acceso inusual a la API",
+      "heading": "Notificación de ejemplo",
+      "intro": "Hay una notificación de ejemplo disponible."
+    },
     "common": {
       "label_from": "De:",
       "label_time": "Hora:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "¿Instalar el servicio del sistema? Requiere privilegios elevados. [Y/n]: ",
+    "runas_account_prompt": "Cuenta de Windows para runas: ",
     "confirm_uninstall": "Se eliminarán TODOS los datos, configuraciones y el usuario del sistema. ¿Continuar? [y/N] ",
     "uninstalled_remove_binary": "Servicio desinstalado. Borre el binario manualmente: rm %s",
     "uninstall_cancelled": "Desinstalación cancelada."
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "Describir las herramientas de preferencias",
+      "homepage_data_e256d0201d3a": "Datos de la página de inicio",
+      "per_service_bearer_token_3505a5adaf93": "Token Bearer por servicio",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "Token Bearer válido del propietario o vinculado",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "Un token de propietario válido existente recibe una respuesta de conflicto",
       "about_page_content_3fdc20be69ad": "Acerca del contenido de la página",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "Acerca del contenido de la página como datos estructurados",
@@ -3632,10 +3656,11 @@
       "i2p_label": "Sitio I2P:"
     },
     "main": {
+      "privileged_port_prompt": "El puerto {port} requiere privilegios elevados. ¿Reiniciar con elevación? [Y/n]: ",
       "service_heading": "Acción del servicio: {action}",
       "service_action_required": "Error: se requiere una acción de servicio",
       "maintenance_action_required": "Error: se requiere una acción de mantenimiento",
-      "valid_service_actions": "Acciones válidas: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "Acciones válidas: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "No se pudo cargar la configuración: {error}",
       "installing_service": "Instalando el servicio del sistema {os}...",
       "privilege_escalation_failed": "Error al elevar privilegios: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "Deteniendo el servicio...",
       "failed_stop_service": "No se pudo detener el servicio: {error}",
       "service_stopped": "El servicio se detuvo correctamente",
-      "failed_service_status": "No se pudo obtener el estado del servicio: {error}",
-      "service_status": "Estado del servicio: {status}",
       "restarting_service": "Reiniciando el servicio...",
       "failed_restart_service": "No se pudo reiniciar el servicio: {error}",
       "service_restarted": "El servicio se reinició correctamente",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "No se pudo deshabilitar el servicio: {error}",
       "service_disabled": "El servicio se deshabilitó correctamente",
       "unknown_service_action": "Acción de servicio desconocida: {action}",
-      "service_help": "Comandos de gestión del servicio:\n  --install     Instalar, habilitar e iniciar el servicio del sistema\n  --uninstall   Detener y eliminar el servicio y los datos de la aplicación\n  start         Iniciar el servicio\n  stop          Detener el servicio\n  status        Mostrar el estado del servicio\n  restart       Reiniciar el servicio\n  reload        Recargar la configuración del servicio\n  --disable     Detener el servicio y desactivar el inicio automático\n\nUse --install para volver a habilitar un servicio desactivado.",
+      "service_help": "Comandos de gestión del servicio:\n  --install     Instalar, habilitar e iniciar el servicio del sistema\n  --uninstall   Detener y eliminar el servicio y los datos de la aplicación\n  start         Iniciar el servicio\n  stop          Detener el servicio\n  restart       Reiniciar el servicio\n  reload        Recargar la configuración del servicio\n  --disable     Detener el servicio y desactivar el inicio automático\n\nUse --install para volver a habilitar un servicio desactivado.",
       "argument_parse_failed": "Argumentos de línea de comandos no válidos: {error}",
       "path_override_failed": "Anulación de ruta de línea de comandos no válida: {error}",
       "unknown_subcommand": "Error: subcomando desconocido {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "No se pudo crear la cuenta de servicio del sistema"
     },
     "help": {
-      "full": "{binary} - Metabuscador que respeta la privacidad\n\nUso:\n  {binary} [opciones] Iniciar el servidor con indicadores opcionales\n  {binary} [comando] Ejecutar un comando\n\nBanderas de tiempo de ejecución:\n  --mode <mode> Establecer modo de aplicación (producción|desarrollo|depuración)\n  --data <dir> Establecer directorio de datos\n  --config <dir> Establecer directorio de configuración\n  --cache <dir> Establecer directorio de caché\n  --log <dir> Establecer directorio de registro\n  --backup <dir> Establecer directorio de copia de seguridad\n  --pid <file> Establecer ruta de archivo PID\n  --address <addr> Establecer dirección de escucha\n  --port <puerto[,https]> Establecer puerto(s) de escucha\n  --i2p Habilite el sitio eeps I2P (predeterminado activado en los contenedores de aplicaciones)\n  --baseurl <path> Establezca el prefijo de ruta URL para el proxy inverso (predeterminado: /)\n  --color <mode> Establecer modo de salida de color (auto|sí|no)\n  --lang <code> Establecer idioma para la salida (predeterminado: automático, desde el entorno LANG)\n  --daemon Daemonize (separado del terminal, solo Unix)\n  --debug Habilitar el modo de depuración (registro detallado, puntos finales de depuración)\n\nInformación:\n  --help, -h Mostrar este mensaje de ayuda\n  --version, -v Mostrar información de versión\n  --status Mostrar estado y salud del servidor\n\nIntegración de Shell:\n  Completaciones de --shell [SHELL] Imprimir script de terminaciones de shell\n  --shell init [SHELL] Imprimir comando de inicio de shell para evaluación\n  --shell --help Mostrar ayuda del shell\n\nGestión de Servicios:\n  --service <action> Gestión de servicios (requiere privilegios):\n    --install Instalar, habilitar e iniciar el servicio del sistema\n    --uninstall Detener, deshabilitar y eliminar el servicio del sistema\n    iniciar Iniciar el servicio\n    detener Detener el servicio\n    estado Comprobar el estado del servicio\n    reiniciar Reiniciar el servicio\n    recargar Recargar configuración (SIGHUP)\n    --disable Detener y desactivar el inicio automático del servicio\n    --help Mostrar comandos de servicio y estado actual\n\nMantenimiento:--maintenance <action> Comandos de mantenimiento:\n    copia de seguridad [archivo] Crear archivo de copia de seguridad\n    prueba de copia de seguridad [archivo] Verificar una copia de seguridad sin restaurarla\n                           Configure server.backup.encryption_password en secrets.yml para cifrado\n    restaurar <file> Restaurar desde copia de seguridad\n                           Ingrese la contraseña cuando se le solicite si está cifrada\n    actualizar Alias para --update sí\n    modo Alternar modo de mantenimiento\n    setup Restablecer la configuración a los valores predeterminados\n    pgp <action> PGP gestión de pares de claves (generar/exportar/importar)\n    rotación secreta <name> Rotar un secreto de instalación o cifrado\n    lista de tokens|revocar <prefix> Administrar tokens API\n    exportación de datos --owner <prefix> [--output FILE]\n                             Exportar los datos de un propietario (FILE puede ser - para salida estándar)\n    eliminación de datos --owner <prefix> [--yes]\n                             Eliminar un propietario y sus recursos\n    informe de cumplimiento Imprimir un resumen de cumplimiento\n    prueba de correo electrónico [--to ADDRESS] [--dry-run]\n                           Enviar o obtener una vista previa de plantillas de correo electrónico\n    lista del programador|mostrar|ejecutar|habilitar|deshabilitar|historial\n                           Inspeccionar y controlar las tareas programadas.\n    --help Mostrar comandos de mantenimiento\n\nActualizaciones:\n  --update [subcomando] Gestión de actualizaciones:\n    check Buscar actualizaciones disponibles\n    sí Descargar e instalar la actualización (predeterminado)\n    rama <name> Establecer rama de actualización (estable|beta|devel; alias: diario, rodante, dev, desarrollo)\n\nServicio oculto de Tor:\n  --maintenance tor <subcommand> Gestión de servicios ocultos Tor (habla con un usuario en ejecución)\n                           servidor sobre su punto final de control de loopback):\n    estado Ver el estado del servicio oculto de Tor\n    validar Validar la configuración de Tor\n    reiniciar Reinicia el proceso Tor\n    regenerate Regenera la dirección .onion\n    inicio personalizado <prefix> Iniciar búsqueda de dirección personalizada\n    Aplicar personalizado Aplicar la dirección personalizada encontrada.import-keys <path> Importar un archivo de clave Tor existente\n\nVariables de entorno:\n  DOMAIN Anulación del nombre de host público\n  MODE Modo de aplicación (producción|desarrollo|depuración)\n  Controlador de base de datos DATABASE_DRIVER\n  DATABASE_URL Cadena de conexión de base de datos\n  Conexión del servidor SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticación SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identidad y transporte del remitente\n  I2P_ENABLED Habilitar o deshabilitar el sitio eeps I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Directorios de configuración, datos y registros\n  DATABASE_DIR, BACKUP_DIR Bases de datos y directorios de respaldo\n  PORT, LISTEN Puerto del servidor de primera ejecución y dirección de escucha\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Título y descripción de primera ejecución\n  DEBUG Habilitar funciones de depuración\n  NO_COLOR, TERM Comportamiento estándar del terminal\n\nEjemplos:\n  {binary} Iniciar servidor con los valores predeterminados\n  {binary} --port 8080 Inicio en el puerto 8080\n  {binary} --mode desarrollo Iniciar en modo de desarrollo\n  {binary} --config /etc/search --data /var/lib/search Directorios personalizados\n  {binary} --service --install Instalar como servicio del sistema\n  {binary} --service recargar Recargar configuración\n  {binary} --update comprobar Buscar actualizaciones\n\nPara más información: https://github.com/apimgr/search"
+      "full": "{binary} - Metabuscador que respeta la privacidad\n\nUso:\n  {binary} [opciones] Iniciar el servidor con indicadores opcionales\n  {binary} [comando] Ejecutar un comando\n\nBanderas de tiempo de ejecución:\n  --mode <mode> Establecer modo de aplicación (producción|desarrollo|depuración)\n  --data <dir> Establecer directorio de datos\n  --config <dir> Establecer directorio de configuración\n  --cache <dir> Establecer directorio de caché\n  --log <dir> Establecer directorio de registro\n  --backup <dir> Establecer directorio de copia de seguridad\n  --pid <file> Establecer ruta de archivo PID\n  --address <addr> Establecer dirección de escucha\n  --port <puerto[,https]> Establecer puerto(s) de escucha\n  --i2p Habilite el sitio eeps I2P (predeterminado activado en los contenedores de aplicaciones)\n  --baseurl <path> Establezca el prefijo de ruta URL para el proxy inverso (predeterminado: /)\n  --color <mode> Establecer modo de salida de color (auto|sí|no)\n  --lang <code> Establecer idioma para la salida (predeterminado: automático, desde el entorno LANG)\n  --daemon Daemonize (separado del terminal, solo Unix)\n  --debug Habilitar el modo de depuración (registro detallado, puntos finales de depuración)\n\nInformación:\n  --help, -h Mostrar este mensaje de ayuda\n  --version, -v Mostrar información de versión\n  --status Mostrar estado y salud del servidor\n\nIntegración de Shell:\n  Completaciones de --shell [SHELL] Imprimir script de terminaciones de shell\n  --shell init [SHELL] Imprimir comando de inicio de shell para evaluación\n  --shell --help Mostrar ayuda del shell\n\nGestión de Servicios:\n  --service <action> Gestión de servicios (requiere privilegios):\n    --install Instalar, habilitar e iniciar el servicio del sistema\n    --uninstall Detener, deshabilitar y eliminar el servicio del sistema\n    iniciar Iniciar el servicio\n    detener Detener el servicio\n    reiniciar Reiniciar el servicio\n    recargar Recargar configuración (SIGHUP)\n    --disable Detener y desactivar el inicio automático del servicio\n    --help Mostrar comandos de servicio y estado actual\n\nMantenimiento:--maintenance <action> Comandos de mantenimiento:\n    copia de seguridad [archivo] Crear archivo de copia de seguridad\n    prueba de copia de seguridad [archivo] Verificar una copia de seguridad sin restaurarla\n                           Configure server.backup.encryption_password en secrets.yml para cifrado\n    restaurar <file> Restaurar desde copia de seguridad\n                           Ingrese la contraseña cuando se le solicite si está cifrada\n    actualizar Alias para --update sí\n    modo Alternar modo de mantenimiento\n    setup Restablecer la configuración a los valores predeterminados\n    pgp <action> PGP gestión de pares de claves (generar/exportar/importar)\n    rotación secreta <name> Rotar un secreto de instalación o cifrado\n    lista de tokens|revocar <prefix> Administrar tokens API\n    exportación de datos --owner <prefix> [--output FILE]\n                             Exportar los datos de un propietario (FILE puede ser - para salida estándar)\n    eliminación de datos --owner <prefix> [--yes]\n                             Eliminar un propietario y sus recursos\n    informe de cumplimiento Imprimir un resumen de cumplimiento\n    prueba de correo electrónico [--to ADDRESS] [--dry-run]\n                           Enviar o obtener una vista previa de plantillas de correo electrónico\n    lista del programador|mostrar|ejecutar|habilitar|deshabilitar|historial\n                           Inspeccionar y controlar las tareas programadas.\n    --help Mostrar comandos de mantenimiento\n\nActualizaciones:\n  --update [subcomando] Gestión de actualizaciones:\n    check Buscar actualizaciones disponibles\n    sí Descargar e instalar la actualización (predeterminado)\n    rama <name> Establecer rama de actualización (estable|beta|devel; alias: diario, rodante, dev, desarrollo)\n\nServicio oculto de Tor:\n  --maintenance tor <subcommand> Gestión de servicios ocultos Tor (habla con un usuario en ejecución)\n                           servidor sobre su punto final de control de loopback):\n    estado Ver el estado del servicio oculto de Tor\n    validar Validar la configuración de Tor\n    reiniciar Reinicia el proceso Tor\n    regenerate Regenera la dirección .onion\n    inicio personalizado <prefix> Iniciar búsqueda de dirección personalizada\n    Aplicar personalizado Aplicar la dirección personalizada encontrada.import-keys <path> Importar un archivo de clave Tor existente\n\nVariables de entorno:\n  DOMAIN Anulación del nombre de host público\n  MODE Modo de aplicación (producción|desarrollo|depuración)\n  Controlador de base de datos DATABASE_DRIVER\n  DATABASE_URL Cadena de conexión de base de datos\n  Conexión del servidor SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticación SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identidad y transporte del remitente\n  I2P_ENABLED Habilitar o deshabilitar el sitio eeps I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Directorios de configuración, datos y registros\n  DATABASE_DIR, BACKUP_DIR Bases de datos y directorios de respaldo\n  PORT, LISTEN Puerto del servidor y dirección de escucha, comprobados en cada inicio\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Título y descripción de primera ejecución\n  DEBUG Habilitar funciones de depuración\n  NO_COLOR, TERM Comportamiento estándar del terminal\n\nEjemplos:\n  {binary} Iniciar servidor con los valores predeterminados\n  {binary} --port 8080 Inicio en el puerto 8080\n  {binary} --mode desarrollo Iniciar en modo de desarrollo\n  {binary} --config /etc/search --data /var/lib/search Directorios personalizados\n  {binary} --service --install Instalar como servicio del sistema\n  {binary} --service recargar Recargar configuración\n  {binary} --update comprobar Buscar actualizaciones\n\nPara más información: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,72 @@
       "requests_s": "solicitudes/s",
       "running": "en ejecución"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "segundo",
+        "other": "segundos"
+      },
+      "minutes": {
+        "one": "minuto",
+        "other": "minutos"
+      },
+      "hours": {
+        "one": "hora",
+        "other": "horas"
+      },
+      "days": {
+        "one": "día",
+        "other": "días"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "byte",
+        "other": "bytes"
+      },
+      "kilobytes": {
+        "one": "kilobyte",
+        "other": "kilobytes"
+      },
+      "megabytes": {
+        "one": "megabyte",
+        "other": "megabytes"
+      },
+      "gigabytes": {
+        "one": "gigabyte",
+        "other": "gigabytes"
+      },
+      "terabytes": {
+        "one": "terabyte",
+        "other": "terabytes"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "Reglas de rastreo de motores de búsqueda",
+      "api_heading": "API",
+      "base_url": "URL base",
+      "authentication": "Autenticación",
+      "rest_open": "Los endpoints REST aceptan solicitudes anónimas.",
+      "token_ownership": "Los tokens vinculan los recursos que creas con su propietario.",
+      "mcp_bearer": "MCP requiere un token Bearer.",
+      "rate_limit_read": "Límite de lectura",
+      "rate_limit_write": "Límite de escritura",
+      "rate_per_minute": "{count} solicitudes por minuto",
+      "rate_per_window": "{count} solicitudes cada {seconds} segundos",
+      "mcp": "MCP",
+      "endpoints": "Endpoints",
+      "capabilities": "Capacidades",
+      "capability_metasearch": "Metabúsqueda privada en varios motores",
+      "capability_instant": "Respuestas instantáneas (calculadora, conversión de unidades y definiciones)",
+      "capability_direct": "Respuestas directas (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "Sin seguimiento, anuncios ni cuentas de usuario",
+      "contact": "Contacto",
+      "api_issues": "Problemas de API",
+      "security": "Seguridad",
+      "owner_token_required": "Se requiere un token de propietario",
+      "schemas": "Esquemas"
   }
 }

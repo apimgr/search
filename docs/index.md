@@ -58,8 +58,8 @@ For Docker, open [http://172.17.0.1:64580](http://172.17.0.1:64580). The binary 
 
 - [Repository](https://github.com/apimgr/search)
 - [Official site](https://scour.li)
-- [Swagger UI](https://scour.li/server/docs/swagger)
-- [GraphiQL](https://scour.li/server/docs/graphql)
+- Swagger UI: `/server/docs/swagger`
+- GraphiQL: `/server/docs/graphql`
 
 ## Supported Platforms
 

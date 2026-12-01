@@ -12,12 +12,13 @@ import (
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/mode"
 )
 
 // registerDebugRoutes registers debug endpoints under /debug/* (DEBUG=true only).
 // Per AI.md PART 6: pprof, expvar, and custom debug endpoints.
 func (s *Server) registerDebugRoutes(r chi.Router) {
-	if s.config == nil || !s.config.IsDebugEnabled() {
+	if s.config == nil || !mode.IsDebugEnabled() {
 		return
 	}
 	if s.apiHandler == nil {

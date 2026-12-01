@@ -36,7 +36,7 @@ func (db *DB) SaveUpdateCheckState(ctx context.Context, state UpdateCheckState) 
 	if state.Available {
 		available = 1
 	}
-	query := fmt.Sprintf(`INSERT INTO %supdate_check_state
+	query := fmt.Sprintf(`INSERT INTO %s
 		(id, branch, current_version, latest_version, available, checked_at)
 		VALUES ('server', ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
@@ -44,7 +44,7 @@ func (db *DB) SaveUpdateCheckState(ctx context.Context, state UpdateCheckState) 
 		current_version = excluded.current_version,
 		latest_version = excluded.latest_version,
 		available = excluded.available,
-		checked_at = excluded.checked_at`, serverTablePrefix(db))
+		checked_at = excluded.checked_at`, ServerTableName(db, "update_check_state"))
 	return db.Write(ctx, func(tx Tx) error {
 		if _, err := tx.ExecContext(ctx, query, state.Branch, state.CurrentVersion, state.LatestVersion, available, state.CheckedAt.UTC().Unix()); err != nil {
 			return fmt.Errorf("save update check state: %w", err)
@@ -61,10 +61,10 @@ func (db *DB) LoadUpdateCheckState(ctx context.Context) (*UpdateCheckState, erro
 	}
 	query := fmt.Sprintf(`SELECT u.branch, u.current_version, u.latest_version, u.available, u.checked_at,
 		COALESCE(t.last_status, ''), COALESCE(t.last_error, ''), t.last_run
-		FROM %supdate_check_state AS u
-		LEFT JOIN %sscheduler_tasks AS t ON t.id = 'update_check'
-		WHERE u.id = 'server'`, serverTablePrefix(db), serverTablePrefix(db))
-	row := db.QueryRow(ctx, query)
+		FROM %s AS u
+		LEFT JOIN %s AS t ON t.id = 'update_check'
+		WHERE u.id = 'server'`, ServerTableName(db, "update_check_state"), ServerTableName(db, "scheduler_tasks"))
+	row := db.QueryRowWithTimeout(ctx, TimeoutComplexQuery, query)
 	var state UpdateCheckState
 	var available int
 	var checkedAt int64
@@ -72,7 +72,7 @@ func (db *DB) LoadUpdateCheckState(ctx context.Context) (*UpdateCheckState, erro
 	if err := row.Scan(&state.Branch, &state.CurrentVersion, &state.LatestVersion, &available, &checkedAt,
 		&state.TaskStatus, &state.TaskError, &taskLastRun); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			taskQuery := fmt.Sprintf(`SELECT last_status, last_error, last_run FROM %sscheduler_tasks WHERE id = 'update_check'`, serverTablePrefix(db))
+			taskQuery := fmt.Sprintf(`SELECT last_status, last_error, last_run FROM %s WHERE id = 'update_check'`, ServerTableName(db, "scheduler_tasks"))
 			taskRow := db.QueryRow(ctx, taskQuery)
 			var taskState UpdateCheckState
 			var lastRun sql.NullTime

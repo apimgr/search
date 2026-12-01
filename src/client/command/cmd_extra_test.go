@@ -144,6 +144,24 @@ func TestApplyColorModeFromConfig(t *testing.T) {
 	}
 }
 
+func TestOutputEmojiOverridePreservesAutomaticDefault(t *testing.T) {
+	clicfg.Reset()
+	defer clicfg.Reset()
+	if got := outputEmojiOverride(); got != nil {
+		t.Fatalf("unset output.emoji override = %v, want nil", *got)
+	}
+
+	clicfg.SetCLIConfigValue("output.emoji", true)
+	if got := outputEmojiOverride(); got == nil || !*got {
+		t.Fatalf("true output.emoji override = %v, want true", got)
+	}
+
+	clicfg.SetCLIConfigValue("output.emoji", "invalid")
+	if got := outputEmojiOverride(); got != nil {
+		t.Fatalf("invalid output.emoji override = %v, want nil for automatic behavior", *got)
+	}
+}
+
 func TestInitConfigLoadsColorBeforeApplyingPriority(t *testing.T) {
 	originalConfigFile := cfgFile
 	originalColorMode := colorMode

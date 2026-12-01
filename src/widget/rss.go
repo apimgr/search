@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -152,7 +153,7 @@ func (f *RSSFetcher) fetchSingleFeed(ctx context.Context, feedURL string) ([]RSS
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Hostname() == "" || parsedURL.User != nil {
 		return nil, fmt.Errorf("feed URL must use HTTP or HTTPS and must not contain user information")
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", feedURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", feedURL, nil)
 	if err != nil {
 		return nil, err
 	}

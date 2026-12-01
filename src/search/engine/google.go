@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Pre-compiled regexes for Google HTML parsing.
@@ -58,10 +60,10 @@ func NewGoogle() *Google {
 
 	return &Google{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -82,7 +84,7 @@ func (e *Google) Search(ctx context.Context, query *model.Query) ([]model.Search
 // googleDo builds and executes a Google request with realistic browser headers.
 // The SOCS cookie bypasses Google's GDPR consent page.
 func (e *Google) googleDo(ctx context.Context, rawURL string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		return nil, err
 	}

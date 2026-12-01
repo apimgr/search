@@ -20,7 +20,6 @@ func (s *Server) renderGraphQLDocs(w http.ResponseWriter, r *http.Request, query
 		"Query":    query,
 		"Response": response,
 		"Schema":   graphqlpkg.GeneratedSchemaSDL,
-		"Action":   graphqlPath,
 		"APIURL":   graphqlPath,
 		"APIAlias": basePath + "/api/graphql",
 	}

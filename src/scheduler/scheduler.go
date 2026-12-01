@@ -318,6 +318,13 @@ func (s *Scheduler) databaseWriter() *database.DB {
 	return s.writer
 }
 
+func (s *Scheduler) tableName(name string) string {
+	if writer := s.databaseWriter(); writer != nil {
+		return database.ServerTableName(writer, name)
+	}
+	return name
+}
+
 func newScheduler(db database.Reader, writer *database.DB, legacyDB *sql.DB, nodeID string) *Scheduler {
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -365,6 +372,24 @@ func (s *Scheduler) execWrite(ctx context.Context, query string, args ...interfa
 		return err
 	})
 	return result, err
+}
+
+func (s *Scheduler) execSchemaWrite(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if writer := s.databaseWriter(); writer != nil {
+		var result sql.Result
+		err := writer.WriteWithTimeout(ctx, database.TimeoutMigration, func(tx database.Tx) error {
+			var err error
+			result, err = tx.ExecContext(ctx, query, args...)
+			return err
+		})
+		return result, err
+	}
+	if s.legacyDB == nil {
+		return nil, errors.New("scheduler write store unavailable")
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, database.TimeoutMigration)
+	defer cancel()
+	return s.legacyDB.ExecContext(queryCtx, query, args...)
 }
 
 // SetTimezone sets the timezone for scheduled tasks
@@ -1451,11 +1476,12 @@ func (s *Scheduler) runStartupTasks() {
 // initDatabase creates the scheduler_tasks table if not exists
 func (s *Scheduler) initDatabase() {
 	// Per AI.md PART 10: bulk/DDL operations use 60s context timeout
-	initCtx, initCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	initCtx, initCancel := context.WithTimeout(context.Background(), database.TimeoutMigration)
 	defer initCancel()
 
-	query := `
-		CREATE TABLE IF NOT EXISTS scheduler_tasks (
+	tasksTable := s.tableName("scheduler_tasks")
+	query := fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
 			schedule TEXT NOT NULL,
@@ -1471,8 +1497,8 @@ func (s *Scheduler) initDatabase() {
 			locked_by TEXT,
 			locked_at DATETIME
 		)
-	`
-	if _, err := s.execWrite(initCtx, query); err != nil {
+	`, tasksTable)
+	if _, err := s.execSchemaWrite(initCtx, query); err != nil {
 		slog.Error("Failed to create tasks table", "err", err)
 	}
 	if err := s.renameLegacyTaskColumns(initCtx); err != nil {
@@ -1491,8 +1517,8 @@ func (s *Scheduler) initDatabase() {
 		{"locked_by", "TEXT"},
 		{"locked_at", "DATETIME"},
 	} {
-		query := "ALTER TABLE scheduler_tasks ADD COLUMN " + column.name + " " + column.definition
-		if _, err := s.execWrite(initCtx, query); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		query := "ALTER TABLE " + tasksTable + " ADD COLUMN " + column.name + " " + column.definition
+		if _, err := s.execSchemaWrite(initCtx, query); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			slog.Warn("failed to apply scheduler schema update", "column", column.name, "error", err)
 		}
 	}
@@ -1500,8 +1526,9 @@ func (s *Scheduler) initDatabase() {
 	// Execution history per AI.md PART 18 (task detail "RECENT HISTORY" and
 	// the `scheduler history <id>` CLI command). Schema matches the
 	// scheduler_history schema in src/database/schema.go.
-	historyQuery := `
-		CREATE TABLE IF NOT EXISTS scheduler_history (
+	historyTable := s.tableName("scheduler_history")
+	historyQuery := fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			task_id TEXT NOT NULL,
 			started_at INTEGER NOT NULL,
@@ -1510,8 +1537,8 @@ func (s *Scheduler) initDatabase() {
 			error TEXT,
 			duration_ms INTEGER
 		)
-	`
-	if _, err := s.execWrite(initCtx, historyQuery); err != nil {
+	`, historyTable)
+	if _, err := s.execSchemaWrite(initCtx, historyQuery); err != nil {
 		slog.Error("Failed to create scheduler history table", "err", err)
 	}
 
@@ -1525,7 +1552,8 @@ func (s *Scheduler) renameLegacyTaskColumns(ctx context.Context) error {
 	if db == nil {
 		return nil
 	}
-	rows, err := database.QueryContext(ctx, db, database.TimeoutMigration, "PRAGMA table_info(scheduler_tasks)")
+	table := s.tableName("scheduler_tasks")
+	rows, err := database.QueryContext(ctx, db, database.TimeoutMigration, "PRAGMA table_info("+table+")")
 	if err != nil {
 		return fmt.Errorf("inspect scheduler task columns: %w", err)
 	}
@@ -1548,13 +1576,13 @@ func (s *Scheduler) renameLegacyTaskColumns(ctx context.Context) error {
 	for _, rename := range [][2]string{{"task_id", "id"}, {"task_name", "name"}} {
 		oldName, newName := rename[0], rename[1]
 		if columns[oldName] && columns[newName] {
-			return fmt.Errorf("scheduler_tasks contains both legacy %s and canonical %s columns", oldName, newName)
+			return fmt.Errorf("%s contains both legacy %s and canonical %s columns", table, oldName, newName)
 		}
 		if !columns[oldName] {
 			continue
 		}
-		if _, err := s.execWrite(ctx, "ALTER TABLE scheduler_tasks RENAME COLUMN "+oldName+" TO "+newName); err != nil {
-			return fmt.Errorf("rename scheduler_tasks.%s to %s: %w", oldName, newName, err)
+		if _, err := s.execSchemaWrite(ctx, "ALTER TABLE "+table+" RENAME COLUMN "+oldName+" TO "+newName); err != nil {
+			return fmt.Errorf("rename %s.%s to %s: %w", table, oldName, newName, err)
 		}
 		columns[newName] = true
 		delete(columns, oldName)
@@ -1566,16 +1594,17 @@ func (s *Scheduler) migrateSchedulerHistory(ctx context.Context) error {
 	if s.databaseReader() == nil {
 		return nil
 	}
-	columns, err := s.inspectTableColumns(ctx, "scheduler_history")
+	historyTable := s.tableName("scheduler_history")
+	columns, err := s.inspectTableColumns(ctx, historyTable)
 	if err != nil {
 		return err
 	}
 	if columns["ran_at"] != "" && columns["started_at"] != "" {
-		return errors.New("scheduler_history contains both ran_at and started_at columns")
+		return fmt.Errorf("%s contains both ran_at and started_at columns", historyTable)
 	}
 	if columns["ran_at"] != "" {
-		if _, err := s.execWrite(ctx, "ALTER TABLE scheduler_history RENAME COLUMN ran_at TO started_at"); err != nil {
-			return fmt.Errorf("rename scheduler_history.ran_at to started_at: %w", err)
+		if _, err := s.execSchemaWrite(ctx, "ALTER TABLE "+historyTable+" RENAME COLUMN ran_at TO started_at"); err != nil {
+			return fmt.Errorf("rename %s.ran_at to started_at: %w", historyTable, err)
 		}
 	}
 	for _, column := range []struct{ name, definition string }{
@@ -1587,31 +1616,31 @@ func (s *Scheduler) migrateSchedulerHistory(ctx context.Context) error {
 		if columns[column.name] != "" {
 			continue
 		}
-		if _, err := s.execWrite(ctx, "ALTER TABLE scheduler_history ADD COLUMN "+column.name+" "+column.definition); err != nil {
-			return fmt.Errorf("add scheduler_history.%s: %w", column.name, err)
+		if _, err := s.execSchemaWrite(ctx, "ALTER TABLE "+historyTable+" ADD COLUMN "+column.name+" "+column.definition); err != nil {
+			return fmt.Errorf("add %s.%s: %w", historyTable, column.name, err)
 		}
 	}
 	if columns["success"] != "" {
-		if _, err := s.execWrite(ctx, `UPDATE scheduler_history SET status = CASE WHEN success = 1 THEN 'success' ELSE 'failed' END WHERE status IS NULL OR status = ''`); err != nil {
+		if _, err := s.execSchemaWrite(ctx, `UPDATE `+historyTable+` SET status = CASE WHEN success = 1 THEN 'success' ELSE 'failed' END WHERE status IS NULL OR status = ''`); err != nil {
 			return fmt.Errorf("backfill scheduler history status: %w", err)
 		}
-	} else if _, err := s.execWrite(ctx, `UPDATE scheduler_history SET status = CASE WHEN finished_at IS NULL THEN 'running' ELSE 'failed' END WHERE status IS NULL OR status = ''`); err != nil {
+	} else if _, err := s.execSchemaWrite(ctx, `UPDATE `+historyTable+` SET status = CASE WHEN finished_at IS NULL THEN 'running' ELSE 'failed' END WHERE status IS NULL OR status = ''`); err != nil {
 		return fmt.Errorf("initialize scheduler history status: %w", err)
 	}
-	if _, err := s.execWrite(ctx, `UPDATE scheduler_history SET duration_ms = CAST(ROUND((julianday(finished_at) - julianday(started_at)) * 86400000) AS INTEGER) WHERE duration_ms IS NULL AND finished_at IS NOT NULL AND started_at IS NOT NULL`); err != nil {
+	if _, err := s.execSchemaWrite(ctx, `UPDATE `+historyTable+` SET duration_ms = CAST(ROUND((julianday(finished_at) - julianday(started_at)) * 86400000) AS INTEGER) WHERE duration_ms IS NULL AND finished_at IS NOT NULL AND started_at IS NOT NULL`); err != nil {
 		return fmt.Errorf("backfill scheduler history duration: %w", err)
 	}
-	columns, err = s.inspectTableColumns(ctx, "scheduler_history")
+	columns, err = s.inspectTableColumns(ctx, historyTable)
 	if err != nil {
 		return err
 	}
 	s.historyTextID = !strings.Contains(strings.ToUpper(columns["id"]), "INT")
 	s.historySuccessColumn = columns["success"] != ""
 	for _, index := range []string{
-		"CREATE INDEX IF NOT EXISTS idx_scheduler_history_task ON scheduler_history(task_id)",
-		"CREATE INDEX IF NOT EXISTS idx_scheduler_history_started ON scheduler_history(started_at)",
+		"CREATE INDEX IF NOT EXISTS "+s.tableName("idx_scheduler_history_task")+" ON "+historyTable+"(task_id)",
+		"CREATE INDEX IF NOT EXISTS "+s.tableName("idx_scheduler_history_started")+" ON "+historyTable+"(started_at)",
 	} {
-		if _, err := s.execWrite(ctx, index); err != nil {
+		if _, err := s.execSchemaWrite(ctx, index); err != nil {
 			return fmt.Errorf("create scheduler history index: %w", err)
 		}
 	}
@@ -1645,7 +1674,7 @@ func (s *Scheduler) inspectTableColumns(ctx context.Context, table string) (map[
 // loadTaskState loads persisted state for a task
 func (s *Scheduler) loadTaskState(task *Task) {
 	query := `SELECT last_run, last_status, last_error, next_run, run_count, fail_count, enabled, retry_count, next_retry
-		FROM scheduler_tasks WHERE id = ?`
+		FROM ` + s.tableName("scheduler_tasks") + ` WHERE id = ?`
 
 	var lastRun, nextRun, nextRetry sql.NullTime
 	var lastStatus, lastError sql.NullString
@@ -1702,7 +1731,7 @@ func (s *Scheduler) recoverAbandonedRuns() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	rows, err := db.QueryContext(ctx, `SELECT id, last_status, locked_by, CAST(locked_at AS VARCHAR), locked_at FROM scheduler_tasks`)
+	rows, err := db.QueryContext(ctx, `SELECT id, last_status, locked_by, CAST(locked_at AS VARCHAR), locked_at FROM `+s.tableName("scheduler_tasks"))
 	if err != nil {
 		cancel()
 		slog.Warn("could not inspect scheduler task states during recovery", "error", err)
@@ -1757,7 +1786,7 @@ func (s *Scheduler) recoverAbandonedRuns() {
 			lockedAt = state.lockedAtText.String
 		}
 		result, updateErr := s.execWrite(ctx,
-			`UPDATE scheduler_tasks SET last_status = ?, next_run = ?, locked_by = NULL, locked_at = NULL WHERE id = ? AND last_status = ? AND ((locked_by = ?) OR (locked_by IS NULL AND ? IS NULL)) AND ((CAST(locked_at AS VARCHAR) = ?) OR (locked_at IS NULL AND ? IS NULL))`,
+			`UPDATE `+s.tableName("scheduler_tasks")+` SET last_status = ?, next_run = ?, locked_by = NULL, locked_at = NULL WHERE id = ? AND last_status = ? AND ((locked_by = ?) OR (locked_by IS NULL AND ? IS NULL)) AND ((CAST(locked_at AS VARCHAR) = ?) OR (locked_at IS NULL AND ? IS NULL))`,
 			string(StatusInterrupted), now, state.id, state.status.String, lockedBy, lockedBy, lockedAt, lockedAt)
 		cancel()
 		if updateErr != nil {
@@ -1819,7 +1848,7 @@ func schedulerLockLease(task *Task) time.Duration {
 
 // saveTaskState persists task state to database
 func (s *Scheduler) saveTaskState(task *Task) {
-	query := `INSERT OR REPLACE INTO scheduler_tasks
+	query := `INSERT OR REPLACE INTO ` + s.tableName("scheduler_tasks") + `
 		(id, name, schedule, last_run, last_status, last_error, next_run, run_count, fail_count, enabled, retry_count, next_retry)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
@@ -1882,21 +1911,22 @@ func (s *Scheduler) recordHistory(task *Task, startedAt, finishedAt time.Time, s
 		finishedAtValue = finishedAt.Unix()
 		durationValue = finishedAt.Sub(startedAt).Milliseconds()
 	}
-	insert := `INSERT INTO scheduler_history (task_id, started_at, finished_at, status, error, duration_ms)
+	historyTable := s.tableName("scheduler_history")
+	insert := `INSERT INTO ` + historyTable + ` (task_id, started_at, finished_at, status, error, duration_ms)
 		VALUES (?, ?, ?, ?, ?, ?)`
 	args := []any{string(task.ID), startedAt.Unix(), finishedAtValue, string(status), errMsg, durationValue}
 	if s.historyTextID {
 		if s.historySuccessColumn {
-			insert = `INSERT INTO scheduler_history (id, task_id, started_at, finished_at, success, status, error, duration_ms)
+			insert = `INSERT INTO ` + historyTable + ` (id, task_id, started_at, finished_at, success, status, error, duration_ms)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 			args = []any{newHistoryID(), string(task.ID), startedAt.Unix(), finishedAtValue, status == StatusSuccess, string(status), errMsg, durationValue}
 		} else {
-			insert = `INSERT INTO scheduler_history (id, task_id, started_at, finished_at, status, error, duration_ms)
+			insert = `INSERT INTO ` + historyTable + ` (id, task_id, started_at, finished_at, status, error, duration_ms)
 				VALUES (?, ?, ?, ?, ?, ?, ?)`
 			args = append([]any{newHistoryID()}, args...)
 		}
 	} else if s.historySuccessColumn {
-		insert = `INSERT INTO scheduler_history (task_id, started_at, finished_at, success, status, error, duration_ms)
+		insert = `INSERT INTO ` + historyTable + ` (task_id, started_at, finished_at, success, status, error, duration_ms)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`
 		args = []any{string(task.ID), startedAt.Unix(), finishedAtValue, status == StatusSuccess, string(status), errMsg, durationValue}
 	}
@@ -1905,8 +1935,8 @@ func (s *Scheduler) recordHistory(task *Task, startedAt, finishedAt time.Time, s
 		return
 	}
 
-	prune := `DELETE FROM scheduler_history WHERE task_id = ? AND id NOT IN (
-		SELECT id FROM scheduler_history WHERE task_id = ? ORDER BY started_at DESC LIMIT ?)`
+	prune := `DELETE FROM ` + historyTable + ` WHERE task_id = ? AND id NOT IN (
+		SELECT id FROM ` + historyTable + ` WHERE task_id = ? ORDER BY started_at DESC LIMIT ?)`
 	if _, err := s.execWrite(ctx, prune, string(task.ID), string(task.ID), historyRetainPerTask); err != nil {
 		slog.Warn("Failed to prune task history", "task", task.ID, "err", err)
 	}
@@ -1927,7 +1957,7 @@ func (s *Scheduler) GetHistory(id TaskID, limit int) ([]*TaskHistoryEntry, error
 	defer cancel()
 
 	query := `SELECT started_at, finished_at, status, error, duration_ms
-		FROM scheduler_history WHERE task_id = ? ORDER BY started_at DESC LIMIT ?`
+		FROM ` + s.tableName("scheduler_history") + ` WHERE task_id = ? ORDER BY started_at DESC LIMIT ?`
 
 	rows, err := database.QueryContext(ctx, db, database.TimeoutSimpleQuery, query, string(id), limit)
 	if err != nil {
@@ -2040,7 +2070,7 @@ func (s *Scheduler) acquireTaskLock(task *Task) bool {
 	now := time.Now()
 
 	// Try to acquire lock or take over expired lock
-	query := `UPDATE scheduler_tasks
+	query := `UPDATE ` + s.tableName("scheduler_tasks") + `
 		SET locked_by = ?, locked_at = ?
 		WHERE id = ? AND (locked_by IS NULL OR locked_by = ? OR locked_at < ?)`
 
@@ -2063,7 +2093,7 @@ func (s *Scheduler) acquireTaskLock(task *Task) bool {
 
 // releaseTaskLock releases the distributed lock for a task
 func (s *Scheduler) releaseTaskLock(task *Task) {
-	query := `UPDATE scheduler_tasks SET locked_by = NULL, locked_at = NULL WHERE id = ? AND locked_by = ?`
+	query := `UPDATE ` + s.tableName("scheduler_tasks") + ` SET locked_by = NULL, locked_at = NULL WHERE id = ? AND locked_by = ?`
 	// Per AI.md PART 10: UPDATE queries must use context with 10s timeout
 	relCtx, relCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer relCancel()
@@ -2261,7 +2291,7 @@ func (s *Scheduler) forceReleaseLocks() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	query := `UPDATE scheduler_tasks SET locked_by = NULL, locked_at = NULL WHERE locked_by = ?`
+	query := `UPDATE ` + s.tableName("scheduler_tasks") + ` SET locked_by = NULL, locked_at = NULL WHERE locked_by = ?`
 	if _, err := s.execWrite(ctx, query, s.nodeID); err != nil {
 		slog.Error("Failed to release scheduler locks on shutdown", "err", err)
 	}

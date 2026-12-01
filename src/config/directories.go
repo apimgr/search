@@ -98,7 +98,7 @@ func SetPIDFileEnabled(enabled bool) {
 
 // PIDFileEnabled reports whether this process should manage a PID file.
 func PIDFileEnabled() bool {
-	if IsRunningInContainer() {
+	if runtime.GOOS == "windows" || IsRunningInContainer() {
 		return false
 	}
 	cliOverrideMu.RLock()
@@ -127,15 +127,6 @@ func SetDatabaseDirOverride(dir string) {
 	cliOverrides["database"] = dir
 }
 
-// SetColorMode sets the color output mode
-// Per AI.md PART 8: --color {always|never|auto} flag
-// Priority: CLI flag > Config > NO_COLOR env > Auto-detect
-func SetColorMode(mode string) {
-	cliOverrideMu.Lock()
-	defer cliOverrideMu.Unlock()
-	cliOverrides["color"] = mode
-}
-
 // SetBaseURLOverride sets a CLI override for the base URL path prefix
 // Per AI.md PART 6: --baseurl flag for reverse proxy path prefix
 func SetBaseURLOverride(url string) {
@@ -144,21 +135,10 @@ func SetBaseURLOverride(url string) {
 	cliOverrides["base_url"] = url
 }
 
-// GetColorMode returns the color output mode
-// Per AI.md PART 8: Priority: CLI flag > Config > NO_COLOR env > Auto-detect
-func GetColorMode() string {
-	// Check CLI override first (--color flag)
-	if mode, ok := getOverride("color"); ok && mode != "" {
-		return mode
-	}
-
-	// Check NO_COLOR environment variable (standard)
-	if os.Getenv("NO_COLOR") != "" {
-		return "never"
-	}
-
-	// Auto-detect based on terminal
-	return "auto"
+// GetBaseURLOverride returns the explicit CLI path-prefix override, when set.
+func GetBaseURLOverride() (string, bool) {
+	baseURL, ok := getOverride("base_url")
+	return baseURL, ok && baseURL != ""
 }
 
 // GetBaseURL returns the base URL path prefix
@@ -171,32 +151,6 @@ func GetBaseURL() string {
 
 	// Default to "/"
 	return "/"
-}
-
-// IsColorEnabled returns whether color output should be enabled
-// Per AI.md PART 8: Honor NO_COLOR standard
-func IsColorEnabled() bool {
-	mode := GetColorMode()
-	switch mode {
-	case "always":
-		return true
-	case "never":
-		return false
-	// "auto"
-	default:
-		// Check if stdout is a terminal
-		return isTerminal()
-	}
-}
-
-// isTerminal checks if stdout is a terminal (platform-specific)
-func isTerminal() bool {
-	// Check for common CI/non-terminal indicators
-	if os.Getenv("CI") != "" || os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	// Check TERM is set (common terminal indicator)
-	return os.Getenv("TERM") != ""
 }
 
 // getOverride returns a CLI override if set
@@ -313,7 +267,7 @@ func GetConfigDir() string {
 
 	case "windows":
 		if isRoot {
-			return filepath.Join(os.Getenv("ProgramData"), InternalOrg, InternalName)
+			return filepath.Join(os.Getenv("ProgramData"), InternalOrg, InternalName, "config")
 		}
 		return filepath.Join(os.Getenv("AppData"), InternalOrg, InternalName)
 

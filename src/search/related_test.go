@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/search/src/cache"
 )
 
 type relatedTestRoundTripper func(*http.Request) (*http.Response, error)
@@ -251,7 +253,7 @@ func TestRelatedSearchesCaching(t *testing.T) {
 
 	// Manually add to cache
 	rs.mu.Lock()
-	rs.cache["test"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "test")] = &relatedCacheEntry{
 		Suggestions: []string{"suggestion1", "suggestion2"},
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}
@@ -273,7 +275,7 @@ func TestRelatedSearchesCachingWithLimit(t *testing.T) {
 
 	// Manually add to cache
 	rs.mu.Lock()
-	rs.cache["limited"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "limited")] = &relatedCacheEntry{
 		Suggestions: []string{"a", "b", "c", "d", "e"},
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}
@@ -291,7 +293,7 @@ func TestRelatedSearchesCacheExpired(t *testing.T) {
 
 	// Add expired entry
 	rs.mu.Lock()
-	rs.cache["expired"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "expired")] = &relatedCacheEntry{
 		Suggestions: []string{"old"},
 		// Expired
 		ExpiresAt: time.Now().Add(-1 * time.Hour),
@@ -430,7 +432,7 @@ func TestRelatedSearchesGetRelatedNoSelfMatch(t *testing.T) {
 
 	// Pre-populate cache with query as suggestion (which should be filtered)
 	rs.mu.Lock()
-	rs.cache["test"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "test")] = &relatedCacheEntry{
 		Suggestions: []string{"test", "test query", "testing"},
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}
@@ -522,7 +524,7 @@ func TestRelatedSearchesGetRelatedFromCacheExact(t *testing.T) {
 
 	// Add to cache with exact key match
 	rs.mu.Lock()
-	rs.cache["test query"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "test query")] = &relatedCacheEntry{
 		Suggestions: []string{"s1", "s2", "s3"},
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}
@@ -631,7 +633,7 @@ func TestRelatedSearchesGetRelatedLimitAppliedAfterFetch(t *testing.T) {
 	}
 
 	rs.mu.Lock()
-	rs.cache["many"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "many")] = &relatedCacheEntry{
 		Suggestions: suggestions,
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}
@@ -670,7 +672,7 @@ func TestRelatedSearchesGetRelatedAddsToCache(t *testing.T) {
 
 	// Check that the query was added to cache
 	rs.mu.RLock()
-	_, exists := rs.cache["newquery"]
+	_, exists := rs.cache[cache.Key("search:related", "newquery")]
 	rs.mu.RUnlock()
 
 	if !exists {
@@ -683,7 +685,7 @@ func TestRelatedSearchesCacheKeyNormalization(t *testing.T) {
 
 	// Add to cache
 	rs.mu.Lock()
-	rs.cache["test query"] = &relatedCacheEntry{
+	rs.cache[cache.Key("search:related", "test query")] = &relatedCacheEntry{
 		Suggestions: []string{"cached"},
 		ExpiresAt:   time.Now().Add(1 * time.Hour),
 	}

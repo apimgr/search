@@ -19,6 +19,7 @@ import (
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/instant"
 	"github.com/apimgr/search/src/mode"
+	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/widget"
 	"github.com/graphql-go/graphql"
@@ -39,7 +40,7 @@ const (
 // Once a query executes, graphql-go's own {data,errors} shape (GraphQL spec)
 // is returned unmodified — that shape is mandated by the GraphQL spec itself.
 func localizedHTTPError(w http.ResponseWriter, r *http.Request, status int, key string, args ...interface{}) {
-	errorCode := strings.ReplaceAll(strings.ToUpper(http.StatusText(status)), " ", "_")
+	errorCode := model.ErrorCodeFromHTTP(status)
 	body := map[string]interface{}{
 		"ok":      false,
 		"error":   errorCode,
@@ -68,9 +69,7 @@ func Handler(cfg *config.ServerConfig, dependencies ...Dependencies) http.Handle
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
-		// GraphQL can return private alert data through query arguments, so every
-		// response from this shared endpoint is private even for public queries.
-		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cache-Control", "public, max-age=60")
 		// Handle POST requests (GraphQL queries)
 		if r.Method == http.MethodPost {
 			if len(dependencies) > 0 {
@@ -130,7 +129,7 @@ func handleGraphQLQueryWithContext(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.bad_request")
+				localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.request_too_large")
 				return
 			}
 			localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
@@ -449,7 +448,7 @@ func QueryHandlerWithRenderer(cfg *config.ServerConfig, dependencies Dependencie
 		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Cache-Control", "public, max-age=60")
 		if r.Method != http.MethodPost && r.Method != http.MethodGet {
 			localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 			return
@@ -463,7 +462,7 @@ func QueryHandlerWithRenderer(cfg *config.ServerConfig, dependencies Dependencie
 			if err := r.ParseForm(); err != nil {
 				var tooLarge *http.MaxBytesError
 				if errors.As(err, &tooLarge) {
-					localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.bad_request")
+					localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.request_too_large")
 					return
 				}
 				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")

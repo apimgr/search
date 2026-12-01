@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const peerTubeInstance = "peertube.tv"
@@ -36,9 +38,9 @@ func NewPeerTubeEngine() *PeerTube {
 	config.SupportsTor = false
 	return &PeerTube{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{Timeout: 10 * time.Second, Transport: SharedTransport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second, Transport: SharedTransport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		}},
+		}}),
 	}
 }
 
@@ -55,7 +57,7 @@ func (e *PeerTube) Search(ctx context.Context, query *model.Query) ([]model.Sear
 	params.Set("count", strconv.Itoa(count))
 	params.Set("hasWebVideoFiles", "true")
 	params.Set("nsfw", "false")
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+peerTubeInstance+"/api/v1/search/videos?"+params.Encode(), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://"+peerTubeInstance+"/api/v1/search/videos?"+params.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +119,7 @@ func (e *PeerTube) fetchLocalPreview(ctx context.Context, videoID string) string
 	if !peerTubeUUID.MatchString(videoID) {
 		return ""
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+peerTubeInstance+"/api/v1/videos/"+url.PathEscape(videoID), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://"+peerTubeInstance+"/api/v1/videos/"+url.PathEscape(videoID), nil)
 	if err != nil {
 		return ""
 	}

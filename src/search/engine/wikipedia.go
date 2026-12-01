@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // WikipediaEngine implements Wikipedia search engine
@@ -69,14 +71,14 @@ func (e *WikipediaEngine) Search(ctx context.Context, query *model.Query) ([]mod
 
 	searchURL := "https://en.wikipedia.org/w/api.php?" + params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
 		return nil, err
 	}
 
 	req.Header.Set("User-Agent", UserAgent)
 
-	client := &http.Client{Timeout: 10 * time.Second, Transport: SharedTransport}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second, Transport: SharedTransport})
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

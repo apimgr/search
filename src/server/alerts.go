@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/alert"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -242,8 +243,8 @@ func (s *Server) handleAlertCreated(w http.ResponseWriter, r *http.Request) {
 	baseData.Title = s.getI18nManager().T(baseData.Lang, "alerts.created_title")
 	data := &AlertCreatedPageData{
 		PageData:      *baseData,
-		ManageURL:     s.getBaseURL(r) + "/alerts/manage/" + result.ManageToken,
-		RSSURL:        s.getBaseURL(r) + "/alerts/" + result.RSSToken + ".rss",
+		ManageURL:     httputil.BuildURL(r, "/alerts/manage/"+url.PathEscape(result.ManageToken)),
+		RSSURL:        httputil.BuildURL(r, "/alerts/"+url.PathEscape(result.RSSToken)+".rss"),
 		OwnerToken:    result.OwnerToken,
 		WebhookSecret: result.WebhookSecret,
 	}
@@ -299,7 +300,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		DeliverRSS:     deliverRSS,
 		DeliverWebhook: deliverWebhook,
 		WebhookURL:     r.FormValue("webhook_url"),
-		BaseURL:        s.getBaseURL(r),
+		BaseURL:        httputil.BuildURL(r, ""),
 		CreatedFromIP:  getClientIPSimple(r),
 	}
 	if err := s.currentAlertManager().ValidateCreate(createRequest); err != nil {
@@ -408,7 +409,7 @@ func (s *Server) renderManageAlert(w http.ResponseWriter, r *http.Request, token
 			return
 		}
 		if rssToken != "" {
-			feedURL = s.getBaseURL(r) + "/alerts/" + rssToken + ".rss"
+			feedURL = httputil.BuildURL(r, "/alerts/"+url.PathEscape(rssToken)+".rss")
 		}
 	}
 	webhookSecret, err := s.currentAlertManager().WebhookSecretForManageToken(r.Context(), token)

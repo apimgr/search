@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/logging"
 )
@@ -39,10 +40,15 @@ func runMaintenanceEmail(action string, args []string) {
 	if appName == "" {
 		appName = config.ProjectName
 	}
-	appURL := cfg.Server.BaseURL
+	httputil.EnsureStartupURLResolver(cfg)
+	appURL, _ := httputil.BuildStartupURL("")
 	templates := email.NewEmailTemplate()
+	previewLanguage := cfg.Server.I18n.DefaultLanguage
+	if previewLanguage == "" {
+		previewLanguage = "en"
+	}
 	if dryRun {
-		previews, validationErrors, warnings := templates.ValidateTemplates(appName, appURL, cfg.Server.Notifications.Email.ReplyTo)
+		previews, validationErrors, warnings := templates.ValidateTemplatesLocalized(previewLanguage, appName, appURL, cfg.Server.Notifications.Email.ReplyTo)
 		for _, template := range email.GetAllTemplateTypes() {
 			preview, ok := previews[template.Type]
 			if !ok {
@@ -75,7 +81,7 @@ func runMaintenanceEmail(action string, args []string) {
 		exitFunc(69)
 		return
 	}
-	previewSubject, _, err := templates.PreviewTemplate(email.TemplateTest, appName, appURL, cfg.Server.Notifications.Email.ReplyTo)
+	previewSubject, _, err := templates.PreviewTemplateLocalized(email.TemplateTest, previewLanguage, appName, appURL, cfg.Server.Notifications.Email.ReplyTo)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.maintenance.email_test_template_invalid", "error", err))
 		exitFunc(65)

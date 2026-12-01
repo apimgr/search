@@ -155,11 +155,11 @@ sudo mv search-cli-linux-amd64 /usr/local/bin/search-cli
 ### Configure
 
 ```bash
-# Connect to a server
-search-cli config --server https://scour.li --token YOUR_API_TOKEN
+# Connect to a server URL supplied by the operator
+search-cli config --server https://YOUR_SERVER --token YOUR_API_TOKEN
 
 # Or via environment variables
-export SEARCH_SERVER_PRIMARY="https://scour.li"
+export SEARCH_SERVER_PRIMARY="https://YOUR_SERVER"
 export SEARCH_TOKEN="your-api-token"
 ```
 
@@ -201,7 +201,8 @@ backup kept before migration.
 | Linux (root) | `/etc/apimgr/search/server.yml` |
 | Linux (user) | `~/.config/apimgr/search/server.yml` |
 | macOS | `~/Library/Application Support/apimgr/search/server.yml` |
-| Windows | `%AppData%\apimgr\search\server.yml` |
+| Windows (administrator) | `%ProgramData%\apimgr\search\config\server.yml` |
+| Windows (user) | `%AppData%\apimgr\search\server.yml` |
 | BSD | `/usr/local/etc/apimgr/search/server.yml` |
 
 ### Basic Configuration
@@ -254,7 +255,7 @@ The operator token uses the `adm_` prefix, metrics tokens use `mtr_`, and new
 owner tokens use `own_`; previously issued `tok_` owner tokens remain valid.
 Scheduled task settings under `server.scheduler.tasks` in
 `yaml.d/maintenance.yml` support per-task
-`schedule`, `retry_on_fail`, and `retry_delay` values.
+`enabled`, `schedule`, `retry_on_fail`, `retry_delay`, and `timeout` values.
 
 ```bash
 # Preview and validate all email templates without sending
@@ -296,20 +297,20 @@ The REST API is versioned under `/api/v1/`. The server also provides a GraphQL A
 
 ```bash
 # Search
-curl -q -LSsf "https://scour.li/api/v1/search?q=golang&category=general"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/search?q=golang&category=general"
 
 # Autocomplete
-curl -q -LSsf "https://scour.li/api/v1/autocomplete?q=gol"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/autocomplete?q=gol"
 
 # List engines
-curl -q -LSsf "https://scour.li/api/v1/engines"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/engines"
 ```
 
 ### Alerts
 
 ```bash
 # Create an alert (accountless)
-curl -q -LSsf -X POST "https://scour.li/api/v1/alerts" \
+curl -q -LSsf -X POST "https://YOUR_SERVER/api/v1/alerts" \
   -H "Content-Type: application/json" \
   -d '{
     "query": "golang release notes",
@@ -320,24 +321,24 @@ curl -q -LSsf -X POST "https://scour.li/api/v1/alerts" \
   }'
 
 # Manage alert with returned token
-curl -q -LSsf "https://scour.li/api/v1/alerts/MANAGE_TOKEN"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/alerts/MANAGE_TOKEN"
 ```
 
 ### Health and Status
 
 ```bash
 # Public health (no auth)
-curl -q -LSsf https://scour.li/server/healthz
+curl -q -LSsf https://YOUR_SERVER/server/healthz
 
 # List available search engines (public)
-curl -q -LSsf https://scour.li/api/v1/engines
+curl -q -LSsf https://YOUR_SERVER/api/v1/engines
 ```
 
 ### API Documentation
 
-Interactive API docs at: `https://scour.li/server/docs/swagger`
+Interactive API docs at: `/server/docs/swagger`
 
-GraphQL playground at: `https://scour.li/server/docs/graphql`
+GraphQL playground at: `/server/docs/graphql`
 
 ## Other
 
@@ -451,10 +452,10 @@ metrics endpoints to the public internet.
 
 ```bash
 # Prometheus metrics (use the token from secrets.yml)
-curl -q -LSsf -H "Authorization: Bearer $PROMETHEUS_TOKEN" https://scour.li/metrics
+curl -q -LSsf -H "Authorization: Bearer $PROMETHEUS_TOKEN" https://YOUR_SERVER/metrics
 
 # Health check
-curl -q -LSsf https://scour.li/server/healthz
+curl -q -LSsf https://YOUR_SERVER/server/healthz
 ```
 
 ### Security Headers

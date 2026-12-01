@@ -1,11 +1,56 @@
 package server
 
 import (
-	"strings"
+	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/search/src/config"
 )
+
+func TestEmptyFeedsUseFormatSpecificChannelTimestamps(t *testing.T) {
+	server := &Server{
+		config:    config.DefaultServerConfig(),
+		startTime: time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}
+	for _, test := range []struct {
+		name string
+		atom bool
+	}{
+		{name: "Atom", atom: true},
+		{name: "RSS"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest("GET", "/feed.xml", nil)
+			response := httptest.NewRecorder()
+			server.serveFeed(response, request, test.atom)
+			body := response.Body.String()
+			if response.Code != 200 {
+				t.Fatalf("status = %d, want 200", response.Code)
+			}
+			if test.atom {
+				start := strings.Index(body, "<updated>")
+				end := strings.Index(body, "</updated>")
+				if start < 0 || end < start {
+					t.Fatalf("Atom feed-level updated missing: %s", body)
+				}
+				updated, err := time.Parse(time.RFC3339, body[start+len("<updated>"):end])
+				if err != nil {
+					t.Fatalf("parse feed-level updated: %v", err)
+				}
+				if !updated.After(server.startTime) {
+					t.Fatalf("empty Atom updated = %s, want response-generation time", updated)
+				}
+				return
+			}
+			if strings.Contains(body, "<lastBuildDate>") {
+				t.Fatalf("empty RSS feed must omit lastBuildDate: %s", body)
+			}
+		})
+	}
+}
 
 func TestSafeFeedQueryDropsSensitiveQueries(t *testing.T) {
 	tests := []struct {

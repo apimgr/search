@@ -168,7 +168,7 @@ func (s *Server) serveFeed(w http.ResponseWriter, r *http.Request, atom bool) {
 	items := s.feedEntries()
 	base := httpURL(r, "/")
 	title := xmlText(s.feedTitle())
-	updated := s.startTime.UTC()
+	updated := time.Now().UTC()
 	if len(items) != 0 {
 		updated = items[0].At.UTC()
 	}
@@ -182,7 +182,10 @@ func (s *Server) serveFeed(w http.ResponseWriter, r *http.Request, atom bool) {
 		body.WriteString("</feed>\n")
 		w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
 	} else {
-		fmt.Fprintf(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\"><channel><title>%s</title><link>%s</link><description>%s</description><lastBuildDate>%s</lastBuildDate>", title, xmlText(base), title, updated.Format(time.RFC1123Z))
+		fmt.Fprintf(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\"><channel><title>%s</title><link>%s</link><description>%s</description>", title, xmlText(base), title)
+		if len(items) != 0 {
+			fmt.Fprintf(&body, "<lastBuildDate>%s</lastBuildDate>", updated.Format(time.RFC1123Z))
+		}
 		for _, item := range items {
 			permalink := httpURL(r, "/search?q="+url.QueryEscape(item.Query))
 			fmt.Fprintf(&body, "<item><title>%s</title><link>%s</link><guid isPermaLink=\"true\">%s</guid><pubDate>%s</pubDate><description>%s</description></item>", xmlText(item.Query), xmlText(permalink), xmlText(permalink), item.At.UTC().Format(time.RFC1123Z), xmlText(item.Query))

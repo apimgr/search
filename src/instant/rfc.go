@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"context"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeRFC is the answer type for RFC lookups
@@ -28,7 +30,7 @@ type RFCHandler struct {
 // NewRFCHandler creates a new RFC handler
 func NewRFCHandler() *RFCHandler {
 	return &RFCHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^rfc[:\s-]*(\d+)$`),
 			regexp.MustCompile(`(?i)^rfc(\d+)$`),
@@ -73,7 +75,7 @@ func (h *RFCHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	// Fetch RFC document from IETF
 	rfcURL := fmt.Sprintf("https://www.rfc-editor.org/rfc/rfc%d.txt", rfcNumInt)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", rfcURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", rfcURL, nil)
 	if err != nil {
 		return nil, err
 	}

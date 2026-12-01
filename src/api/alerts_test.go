@@ -137,7 +137,7 @@ func newAlertAPIHandler(t *testing.T) (*Handler, *alert.Manager, *database.Datab
 
 	handler := NewHandler(cfg, nil, aggregator)
 	cfg.Server.Security.EncryptionKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
-	ownerManager, err := owner.NewManagerWithDB(db, "", cfg.Server.Security.EncryptionKey, 25)
+	ownerManager, err := owner.NewManagerWithDB(db, cfg.Server.Security.EncryptionKey, 25)
 	if err != nil {
 		t.Fatalf("create owner manager: %v", err)
 	}

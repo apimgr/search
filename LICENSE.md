@@ -53,6 +53,7 @@ GeoIP City database attribution: <a href="https://db-ip.com/">IP Geolocation by 
 | github.com/gogpu/wgpu | v0.31.4 | MIT | 2025 Andrey Kolkov and GoGPU Contributors |
 | github.com/google/uuid | v1.6.0 | BSD-3-Clause | 2009, 2014 Google Inc. |
 | github.com/graphql-go/graphql | v0.8.1 | MIT | 2015 GraphQL Contributors |
+| github.com/microcosm-cc/bluemonday | v1.0.27 | BSD-3-Clause | 2014 David Kitchen |
 | github.com/oklog/ulid/v2 | v2.1.1 | Apache-2.0 | 2016 The oklog authors |
 | github.com/oschwald/maxminddb-golang | v1.13.1 | ISC | 2015 oschwald |
 | github.com/pires/go-proxyproto | v0.15.0 | Apache-2.0 | 2019 Paulo Pires |
@@ -242,6 +243,7 @@ The following package-level inventory is generated from `go-licenses csv ./src/.
 | `github.com/mattn/go-isatty` | MIT | [license file](https://github.com/mattn/go-isatty/blob/v0.0.21/LICENSE) |
 | `github.com/mattn/go-runewidth` | MIT | [license file](https://github.com/mattn/go-runewidth/blob/v0.0.19/LICENSE) |
 | `github.com/miekg/dns` | BSD-3-Clause | [license file](https://github.com/miekg/dns/blob/v1.1.72/LICENSE) |
+| `github.com/microcosm-cc/bluemonday` | BSD-3-Clause | [license file](https://github.com/microcosm-cc/bluemonday/blob/v1.0.27/LICENSE.md) |
 | `github.com/mimuret/golang-iij-dpf/pkg` | MIT | [license file](https://github.com/mimuret/golang-iij-dpf/blob/v0.9.1/LICENSE) |
 | `github.com/mitchellh/go-homedir` | MIT | [license file](https://github.com/mitchellh/go-homedir/blob/v1.1.0/LICENSE) |
 | `github.com/mitchellh/mapstructure` | MIT | [license file](https://github.com/mitchellh/mapstructure/blob/v1.5.0/LICENSE) |

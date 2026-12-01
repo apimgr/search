@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/geoip"
 	"github.com/miekg/dns"
@@ -2215,7 +2216,7 @@ func (pypiMetadataTransport) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 func TestPkgHandlerNPMMetadataIsRenderedSafely(t *testing.T) {
-	clearPackageDownloadsCache("npm:sample")
+	clearPackageDownloadsCache(cache.Key("provider:npm", "sample"))
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: npmMetadataTransport{}}
 	answer, err := handler.HandleDirectQuery(context.Background(), "npm/sample")
@@ -2259,7 +2260,8 @@ func TestNPMWeeklyDownloadsCacheSuccessAndProviderFailure(t *testing.T) {
 		{name: "failure is briefly cached", status: http.StatusServiceUnavailable, wantAvailable: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cacheKey := "npm:weekly-cache-" + strings.ReplaceAll(test.name, " ", "-")
+			packageName := "weekly-cache-" + strings.ReplaceAll(test.name, " ", "-")
+			cacheKey := cache.Key("provider:npm", packageName)
 			packageDownloadsCache.Lock()
 			delete(packageDownloadsCache.entries, cacheKey)
 			packageDownloadsCache.Unlock()
@@ -2267,7 +2269,7 @@ func TestNPMWeeklyDownloadsCacheSuccessAndProviderFailure(t *testing.T) {
 			handler := NewPkgHandler()
 			handler.client = &http.Client{Transport: npmWeeklyDownloadsTransport{requests: &requests, status: test.status}}
 			for attempt := 0; attempt < 2; attempt++ {
-				count, err := handler.fetchNPMWeeklyDownloads(context.Background(), strings.TrimPrefix(cacheKey, "npm:"))
+				count, err := handler.fetchNPMWeeklyDownloads(context.Background(), packageName)
 				if test.wantAvailable {
 					if err != nil || count != test.wantCount {
 						t.Fatalf("fetch attempt %d = %d, %v; want %d", attempt+1, count, err, test.wantCount)
@@ -2299,7 +2301,7 @@ func (npmMalformedMetadataTransport) RoundTrip(request *http.Request) (*http.Res
 }
 
 func TestPkgHandlerIgnoresMalformedOptionalNpmMetadata(t *testing.T) {
-	clearPackageDownloadsCache("npm:sample")
+	clearPackageDownloadsCache(cache.Key("provider:npm", "sample"))
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: npmMalformedMetadataTransport{}}
 	answer, err := handler.HandleDirectQuery(context.Background(), "npm/sample")
@@ -2313,7 +2315,7 @@ func TestPkgHandlerIgnoresMalformedOptionalNpmMetadata(t *testing.T) {
 
 func TestPkgHandlerPyPIMetadataIsRenderedSafely(t *testing.T) {
 	packageDownloadsCache.Lock()
-	delete(packageDownloadsCache.entries, "pypi:sample")
+	delete(packageDownloadsCache.entries, cache.Key("provider:pypi", "sample"))
 	packageDownloadsCache.Unlock()
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: pypiMetadataTransport{}}
@@ -2341,7 +2343,7 @@ func (pypiMalformedMetadataTransport) RoundTrip(request *http.Request) (*http.Re
 
 func TestPkgHandlerIgnoresMalformedOptionalPyPIMetadata(t *testing.T) {
 	packageDownloadsCache.Lock()
-	delete(packageDownloadsCache.entries, "pypi:sample")
+	delete(packageDownloadsCache.entries, cache.Key("provider:pypi", "sample"))
 	packageDownloadsCache.Unlock()
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: pypiMalformedMetadataTransport{}}
@@ -2376,8 +2378,8 @@ func (malformedOptionalRegistryMetadataTransport) RoundTrip(request *http.Reques
 
 func TestPkgHandlersIgnoreMalformedOptionalGoCratesAndRubyGemMetadata(t *testing.T) {
 	packageDownloadsCache.Lock()
-	delete(packageDownloadsCache.entries, "crates:sample")
-	delete(packageDownloadsCache.entries, "go-popularity:example.com/sample")
+	delete(packageDownloadsCache.entries, cache.Key("provider:crates", "sample"))
+	delete(packageDownloadsCache.entries, cache.Key("provider:gopopularity", "example.com/sample"))
 	packageDownloadsCache.Unlock()
 	tests := []struct {
 		name, term, version string
@@ -2424,7 +2426,7 @@ func (npmOptionalFailureTransport) RoundTrip(request *http.Request) (*http.Respo
 }
 
 func TestPkgHandlerKeepsCoreMetadataWhenOptionalNPMStatsFail(t *testing.T) {
-	clearPackageDownloadsCache("npm:sample")
+	clearPackageDownloadsCache(cache.Key("provider:npm", "sample"))
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: npmOptionalFailureTransport{}}
 	answer, err := handler.HandleDirectQuery(context.Background(), "npm/sample")
@@ -2471,9 +2473,9 @@ func TestPkgHandlersKeepCoreMetadataWhenOptionalRegistryRequestsFail(t *testing.
 		name, term, version string
 		clearCache          string
 	}{
-		{name: "PyPI statistics", term: "pypi/sample", version: "1.2.3", clearCache: "pypi:sample"},
+		{name: "PyPI statistics", term: "pypi/sample", version: "1.2.3", clearCache: cache.Key("provider:pypi", "sample")},
 		{name: "Go module file", term: "go/example.com/sample", version: "v1.2.3"},
-		{name: "crates.io optional endpoints", term: "crate/optional-failure-crate", version: "1.2.3", clearCache: "crates:optional-failure-crate"},
+		{name: "crates.io optional endpoints", term: "crate/optional-failure-crate", version: "1.2.3", clearCache: cache.Key("provider:crates", "optional-failure-crate")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -2718,7 +2720,7 @@ func TestGoModuleReadmePreview(t *testing.T) {
 
 func TestGoPackageIncludesDirectDependencyCount(t *testing.T) {
 	packageDownloadsCache.Lock()
-	delete(packageDownloadsCache.entries, "go-popularity:example.com/upper")
+	delete(packageDownloadsCache.entries, cache.Key("provider:gopopularity", "example.com/upper"))
 	packageDownloadsCache.Unlock()
 	handler := NewPkgHandler()
 	handler.client = &http.Client{Transport: goModuleMetadataTransport{}}
@@ -2776,7 +2778,7 @@ func TestGoPopularityRequiresAValidCountAndCachesResults(t *testing.T) {
 		{name: "negative count", body: `{"importedByCounts":{"packages":-1}}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cacheKey := "go-popularity:example.com/invalid"
+			cacheKey := cache.Key("provider:gopopularity", "example.com/invalid")
 			packageDownloadsCache.Lock()
 			delete(packageDownloadsCache.entries, cacheKey)
 			packageDownloadsCache.Unlock()
@@ -2795,7 +2797,7 @@ func TestGoPopularityRequiresAValidCountAndCachesResults(t *testing.T) {
 		})
 	}
 
-	cacheKey := "go-popularity:example.com/valid"
+	cacheKey := cache.Key("provider:gopopularity", "example.com/valid")
 	packageDownloadsCache.Lock()
 	delete(packageDownloadsCache.entries, cacheKey)
 	packageDownloadsCache.Unlock()
@@ -5235,7 +5237,7 @@ func TestPkgHandlerAdditionalRegistries(t *testing.T) {
 			var userAgents []string
 			if test.registry == "crates.io" {
 				packageDownloadsCache.Lock()
-				delete(packageDownloadsCache.entries, "crates:serde")
+				delete(packageDownloadsCache.entries, cache.Key("provider:crates", "serde"))
 				packageDownloadsCache.Unlock()
 				transport.requestUserAgents = &userAgents
 				transport.bodies = map[string]string{
@@ -5327,7 +5329,7 @@ func TestPackageRegistriesOmitNegativeLifetimeDownloadCounts(t *testing.T) {
 
 func TestCratesWeeklyDownloadsUsesSevenDaysAndCache(t *testing.T) {
 	name := "cache-check-crate"
-	cacheKey := "crates:" + name
+	cacheKey := cache.Key("provider:crates", name)
 	packageDownloadsCache.Lock()
 	delete(packageDownloadsCache.entries, cacheKey)
 	packageDownloadsCache.Unlock()

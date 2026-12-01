@@ -30,6 +30,7 @@ import (
 	"github.com/apimgr/search/src/backup"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/display"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
 	"github.com/apimgr/search/src/config"
@@ -39,7 +40,6 @@ import (
 	"github.com/apimgr/search/src/server"
 	"github.com/apimgr/search/src/service"
 	sigsvc "github.com/apimgr/search/src/signal"
-	"github.com/apimgr/search/src/ssl"
 	"github.com/apimgr/search/src/update"
 
 	_ "modernc.org/sqlite"
@@ -79,6 +79,8 @@ var (
 // Overriding this in tests prevents os.Exit from terminating the test process.
 var exitFunc = os.Exit
 
+var statusContainerDetector = config.IsRunningInContainer
+
 func init() {
 	// Simple commands
 	flag.BoolVar(&flagVersion, "version", false, "Show version information")
@@ -91,7 +93,7 @@ func init() {
 	flag.BoolVar(&flagI2P, "i2p", false, "Enable the I2P eepsite (default on in application containers)")
 
 	// Commands with optional arguments
-	flag.StringVar(&flagService, "service", "", "Service management: start|stop|restart|reload|status|--install|--uninstall|--disable|--help")
+	flag.StringVar(&flagService, "service", "", "Service management: start|stop|restart|reload|--install|--uninstall|--disable|--help")
 	flag.StringVar(&flagMaintenance, "maintenance", "", "Maintenance: backup|restore|update|mode|setup|pgp|security|secret|token|data|compliance|email|scheduler|--help")
 	flag.BoolVar(&flagBackupIncludeSSL, "include-ssl", false, "Include optional SSL files in a maintenance backup")
 	flag.BoolVar(&flagBackupIncludeData, "include-data", false, "Include optional data files in a maintenance backup")
@@ -261,7 +263,9 @@ func runProcess() {
 		runShell(subCmd)
 		return
 	case len(processArguments()) > 0 && processArgument(1) == "tor":
-		runTor(processArgumentsFrom(2))
+		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.main.unknown_subcommand", "command", processArgument(1)))
+		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.main.root_usage", "binary", processBinaryName()))
+		exitFunc(2)
 		return
 	}
 
@@ -370,10 +374,6 @@ func applyCliOverrides() {
 	// Per AI.md PART 6: --baseurl sets URL path prefix for reverse proxy
 	if flagBaseURL != "" {
 		config.SetBaseURLOverride(flagBaseURL)
-	}
-	// Per AI.md PART 8: Color priority: CLI flag > Config > NO_COLOR env > Auto-detect
-	if flagColor != "" {
-		config.SetColorMode(flagColor)
 	}
 	// Per AI.md PART 8: --lang sets language for CLI output
 	if flagLang != "" {
@@ -702,7 +702,45 @@ func earlyPortConfig() (*config.ServerConfig, error) {
 	return cfg, nil
 }
 
+func runRootStartupSetup(containerMode bool, createServiceUser, createSystemDirectories, createRuntimeDirectories, setDirectoryOwnership func() error) (string, error) {
+	steps := []struct {
+		name string
+		run  func() error
+	}{
+		{name: "create service account", run: createServiceUser},
+	}
+	if !containerMode {
+		steps = append(steps, struct {
+			name string
+			run  func() error
+		}{name: "create system directories", run: createSystemDirectories})
+	}
+	steps = append(steps,
+		struct {
+			name string
+			run  func() error
+		}{name: "create runtime directories", run: createRuntimeDirectories},
+		struct {
+			name string
+			run  func() error
+		}{name: "set directory ownership", run: setDirectoryOwnership},
+	)
+	for _, step := range steps {
+		if err := step.run(); err != nil {
+			return step.name, err
+		}
+	}
+	return "", nil
+}
+
 func runServerServiceBody() {
+	if err := maybeEscalateForPrivilegedPort(); err != nil {
+		if errors.Is(err, service.ErrEscalationHandled) {
+			exitFunc(0)
+			return
+		}
+		slog.Warn("privileged port escalation did not complete; continuing with current privileges", "err", err)
+	}
 	// Handle daemonization per AI.md PART 6
 	// Read only server.daemonize here so re-execution happens before root binds.
 	daemonizeFromConfig := false
@@ -749,39 +787,39 @@ func runServerServiceBody() {
 		containerMode := config.IsRunningInContainer()
 		slog.Info("Running as root - performing privileged setup")
 
-		// Create the service home and runtime directories before creating the
-		// account, as required by AI.md PART 23's home-directory ordering.
-		if !containerMode {
-			if err := config.EnsureSystemDirectories(config.InternalName); err != nil {
-				slog.Error("Failed to create system directories", "err", err)
-				exitFunc(1)
+		var svcUser *service.SystemUser
+		failedStep, setupErr := runRootStartupSetup(containerMode,
+			func() error {
+				var err error
+				svcUser, err = service.CreateSystemUser(config.InternalName)
+				if err == nil {
+					slog.Info("System user ready", "user", svcUser.Name, "uid", svcUser.UID, "gid", svcUser.GID)
+				}
+				return err
+			},
+			func() error {
+				if err := config.EnsureSystemDirectories(config.InternalName); err != nil {
+					return err
+				}
+				slog.Info("System directories created")
+				return nil
+			},
+			config.EnsureDirectories,
+			func() error { return config.ChownRuntimeDirectories(config.InternalName) },
+		)
+		if setupErr != nil {
+			switch failedStep {
+			case "create service account":
+				slog.Error(serverCLIText("server_cli.main.failed_create_system_user"), "err", setupErr)
+			case "create system directories":
+				slog.Error("Failed to create system directories", "err", setupErr)
+			case "create runtime directories":
+				slog.Error("Failed to create runtime directories", "err", setupErr)
+			case "set directory ownership":
+				slog.Error("Failed to chown runtime directories", "err", setupErr)
 			}
-			slog.Info("System directories created")
-		}
-
-		// Step 8b-c: Create and chown the ACTUAL resolved runtime directories
-		// (these honor --data/--config/--cache/--log/--backup/--pid CLI flags
-		// per PART 8 step 7; EnsureSystemDirectories above only covers the
-		// hardcoded default system paths). Without this, directories created
-		// via custom flags stay root-owned after the privilege drop below and
-		// the service user cannot write to them (PID file, database, etc.)
-		if err := config.EnsureDirectories(); err != nil {
-			slog.Error("Failed to create runtime directories", "err", err)
 			exitFunc(1)
-		}
-
-		// Step 8a: Create system user after its home exists.
-		svcUser, err := service.CreateSystemUser(config.InternalName)
-		if err != nil {
-			slog.Error(serverCLIText("server_cli.main.failed_create_system_user"), "err", err)
-			exitFunc(1)
-		}
-		slog.Info("System user ready", "user", svcUser.Name, "uid", svcUser.UID, "gid", svcUser.GID)
-
-		// Set ownership after account creation while still root.
-		if err := config.ChownRuntimeDirectories(config.InternalName); err != nil {
-			slog.Error("Failed to chown runtime directories", "err", err)
-			exitFunc(1)
+			return
 		}
 
 		// Set environment for the service user (HOME points to data dir)
@@ -879,10 +917,15 @@ func runServerServiceBody() {
 	if processConfig != nil {
 		cfg.Process = processConfig.Process
 	}
+	applyLoadedConfigMode(cfg)
 	loadedServerConfig = cfg
+	display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), cfg.Output.Color, cfg.Output.EmojiOverride())
+	if cfg.IsFirstRun() {
+		slog.Info("First-run configuration created", "path", config.GetConfigPath())
+	}
 
 	// Show the operator token once, at first creation, so it can be saved.
-	showSetup := cfg.IsFirstRun()
+	setupToken := setupTokenForBanner(cfg.Server.Token, cfg.ServerTokenRegenerated())
 	if cfg.Server.Backup.EncryptionPassword == "" && !cfg.Server.Compliance.AnyEnabled() {
 		slog.Warn("backup encryption is not configured; backup archives are unencrypted", "setting", "server.backup.encryption_password")
 	}
@@ -899,6 +942,12 @@ func runServerServiceBody() {
 	shutdownDone := sigsvc.Setup(sigsvc.ShutdownConfig{
 		ShutdownFunc: srv.Shutdown,
 		PIDFile:      config.GetPIDFile(),
+		OnReopenLogs: func() {
+			if err := srv.ReopenLogs(); err != nil {
+				slog.Error("log reopen failed", "err", err)
+			}
+		},
+		OnDumpStatus: srv.DumpStatus,
 	})
 
 	// Steps 17-18: Start Tor then bind HTTP socket in a goroutine.
@@ -958,9 +1007,7 @@ func runServerServiceBody() {
 	if bannerInfo.HTTPAddr == "" && bannerInfo.HTTPSAddr == "" {
 		slog.Warn("public hostname is unresolved; set DOMAIN to configure the startup URL")
 	}
-	if showSetup {
-		bannerInfo.SetupToken = cfg.Server.Token
-	}
+	bannerInfo.SetupToken = setupToken
 	server.PrintBanner(bannerInfo)
 
 	// Step 21: Wait for an OS signal or the caller's cancellation context.
@@ -990,8 +1037,31 @@ func runServerServiceBody() {
 	}
 }
 
+func applyLoadedConfigMode(cfg *config.ServerConfig) {
+	if cfg == nil {
+		return
+	}
+	mode.SetAppMode(cfg.Server.Mode)
+	if cfg.Process.DebugSet {
+		mode.SetDebugEnabled(cfg.Process.Debug)
+		return
+	}
+	if value, set := os.LookupEnv("DEBUG"); set && strings.TrimSpace(value) != "" {
+		mode.SetDebugEnabled(config.ParseBoolOrDefault("DEBUG", value, false))
+		return
+	}
+	mode.SetDebugEnabled(strings.EqualFold(strings.TrimSpace(cfg.Server.Mode), "debug"))
+}
+
+func setupTokenForBanner(token string, generated bool) string {
+	if !generated {
+		return ""
+	}
+	return token
+}
+
 func serverBannerDebugEnabled(cfg *config.ServerConfig) bool {
-	return cfg != nil && cfg.IsDebugEnabled()
+	return cfg != nil && mode.IsDebugEnabled()
 }
 
 func printVersion() {
@@ -1031,30 +1101,44 @@ func explicitHelp(args []string) bool {
 	return false
 }
 func showStatus() {
-	// Per AI.md PART 31 - --status output format
+	// Per AI.md PART 8 - --status output format.
 	binaryName := processBinaryName()
 
-	// Check PID file and process status
-	pidFile := config.GetPIDFile()
 	isRunning := false
 	var pid int
 	var startTime time.Time
 
-	if pidData, err := os.ReadFile(pidFile); err == nil {
-		pidStr := strings.TrimSpace(string(pidData))
-		if p, err := fmt.Sscanf(pidStr, "%d", &pid); err == nil && p == 1 {
-			// Check if process is actually running
-			if isProcessRunning(pid) {
-				isRunning = true
-				// Try to get process start time for uptime calculation
-				startTime = getProcessStartTime(pid)
+	containerMode := statusContainerDetector()
+	if runtime.GOOS == "windows" {
+		serviceStatus, err := service.NewServiceManager(config.DefaultServerConfig()).Status()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+err.Error())
+			exitFunc(1)
+			return
+		}
+		isRunning = serviceStatus == "active" || serviceStatus == "running"
+	} else if containerMode {
+		// Application containers have no meaningful PID file; health is the
+		// process evidence and is checked below on the configured listener.
+		isRunning = true
+	} else {
+		pidFile := config.GetPIDFile()
+		if pidData, err := os.ReadFile(pidFile); err == nil {
+			pidStr := strings.TrimSpace(string(pidData))
+			if p, err := fmt.Sscanf(pidStr, "%d", &pid); err == nil && p == 1 {
+				if isProcessRunning(pid) {
+					isRunning = true
+					startTime = getProcessStartTime(pid)
+				}
 			}
 		}
 	}
 
 	if isRunning {
-		fmt.Println()
-		fmt.Println(serverCLIText("server_cli.status.server_running"))
+		if !containerMode {
+			fmt.Println()
+			fmt.Println(serverCLIText("server_cli.status.server_running"))
+		}
 	} else {
 		fmt.Println(serverCLIText("server_cli.status.server_not_running"))
 		fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+serverCLIText("server_cli.status.server_not_running"))
@@ -1092,13 +1176,17 @@ func showStatus() {
 	// Calculate uptime
 	uptime := "unknown"
 	if !startTime.IsZero() {
-		uptime = formatUptime(time.Since(startTime))
+		uptime = formatStartupUptime(time.Since(startTime))
 	}
 
-	fmt.Println(serverCLITf("server_cli.status.pid", "pid", pid))
+	if runtime.GOOS != "windows" && !containerMode {
+		fmt.Println(serverCLITf("server_cli.status.pid", "pid", pid))
+	}
 	fmt.Println(serverCLITf("server_cli.status.port", "port", port))
 	fmt.Println(serverCLITf("server_cli.status.mode", "mode", mode))
-	fmt.Println(serverCLITf("server_cli.status.uptime", "uptime", uptime))
+	if runtime.GOOS != "windows" && !containerMode {
+		fmt.Println(serverCLITf("server_cli.status.uptime", "uptime", uptime))
+	}
 	fmt.Println()
 
 	// Instance mode (single-instance per AI.md line 2055)
@@ -1136,6 +1224,9 @@ func showStatus() {
 	printPersistedUpdateStatus()
 
 	if health == nil {
+		if containerMode {
+			fmt.Println(serverCLIText("server_cli.status.server_not_running"))
+		}
 		failure := serverCLIText("server_cli.status.health_not_responding")
 		if healthQueryError != nil {
 			failure = healthQueryError.Error()
@@ -1143,6 +1234,10 @@ func showStatus() {
 		fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+failure)
 		exitFunc(1)
 		return
+	}
+	if containerMode {
+		fmt.Println()
+		fmt.Println(serverCLIText("server_cli.status.server_running"))
 	}
 	state := strings.ToLower(strings.TrimSpace(health.Status))
 	if state == "" {
@@ -1397,28 +1492,13 @@ func getProcessStartTime(pid int) time.Time {
 	return time.Time{}
 }
 
-// formatUptime formats a duration as human-readable uptime string
-func formatUptime(d time.Duration) string {
-	days := int(d.Hours() / 24)
-	hours := int(d.Hours()) % 24
-	minutes := int(d.Minutes()) % 60
-
-	if days > 0 {
-		return fmt.Sprintf("%dd %dh %dm", days, hours, minutes)
-	}
-	if hours > 0 {
-		return fmt.Sprintf("%dh %dm", hours, minutes)
-	}
-	return fmt.Sprintf("%dm", minutes)
-}
-
 func runService(action string) {
 	runServiceWithRuntime(action, service.IsContainerServiceManager, runServer)
 }
 
 func runServiceWithRuntime(action string, isContainer func() bool, startServer func()) {
 	switch action {
-	case "--install", "--uninstall", "start", "stop", "status", "restart", "reload", "--disable", "--help":
+	case "--install", "--uninstall", "start", "stop", "restart", "reload", "--disable", "--help":
 		if action == "--help" {
 			printServiceHelp()
 			return
@@ -1451,13 +1531,15 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 	case "--install":
 		// Per AI.md PART 23 Service Installation Logic: privileged → system
 		// service; unprivileged → prompt via HandleEscalation (which re-execs
-		// elevated or falls back), then a user service. HandleEscalation
-		// returns nil both when already elevated and when the operator declined
-		// or no escalation is available; execElevated replaces the process, so
-		// a returned error means the elevation attempt itself failed.
+		// elevated or falls back), then a user service. HandleEscalation returns
+		// nil when the operator declines or no escalation is available, and a
+		// sentinel when an elevated child completed the requested operation.
 		if !config.IsPrivileged() {
 			fmt.Println(serverCLITf("server_cli.main.installing_service", "os", runtime.GOOS))
 			if err := service.HandleEscalation(); err != nil {
+				if errors.Is(err, service.ErrEscalationHandled) {
+					return
+				}
 				fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.privilege_escalation_failed", "error", err))
 				exitFunc(77)
 				return
@@ -1466,7 +1548,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 				fmt.Println(serverCLIText("server_cli.main.installing_user_service"))
 				if err := sm.InstallUserService(); err != nil {
 					if errors.Is(err, service.ErrNoUserServiceAvailable) {
-						fmt.Println(serverCLITf("server_cli.main.no_user_service_available", "binary", processBinaryName()))
+						exitFunc(reportNoUserServiceAvailable(os.Stderr, processBinaryName()))
 						return
 					}
 					fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.failed_install_user_service", "error", err))
@@ -1568,15 +1650,6 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 		}
 		fmt.Println(display.Emoji("✅", "[OK]") + " " + serverCLIText("server_cli.main.service_stopped"))
 
-	case "status":
-		status, err := sm.Status()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.failed_service_status", "error", err))
-			exitFunc(1)
-			return
-		}
-		fmt.Println(serverCLITf("server_cli.main.service_status", "status", status))
-
 	case "restart":
 		fmt.Println(serverCLIText("server_cli.main.restarting_service"))
 		if err := sm.RestartAllServices(); err != nil {
@@ -1598,7 +1671,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 	case "--disable":
 		status, err := sm.Status()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.failed_service_status", "error", err))
+			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLIText("server_cli.main.service_status_unavailable")+": "+err.Error())
 			exitFunc(1)
 			return
 		}
@@ -1618,6 +1691,11 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 		}
 		fmt.Println(display.Emoji("✅", "[OK]") + " " + serverCLIText("server_cli.main.service_disabled"))
 	}
+}
+
+func reportNoUserServiceAvailable(stderr io.Writer, binary string) int {
+	_, _ = fmt.Fprintln(stderr, serverCLITf("server_cli.main.no_user_service_available", "binary", binary))
+	return 0
 }
 
 func printServiceHelp() {
@@ -2640,23 +2718,23 @@ func buildListenURLs(cfg *config.ServerConfig) []string {
 	if cfg == nil {
 		return urls
 	}
-	host := ssl.GetFQDN(config.ProjectName)
-	if ip := net.ParseIP(host); strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback() {
-		return urls
-	}
-	if host == "" {
-		return urls
-	}
-
 	// Primary HTTP URL - use GetHTTPPort which resolves port 0 based on environment
 	// Per AI.md PART 27: Container defaults to port 80, local dev to random 64xxx
 	port := cfg.Server.GetHTTPPort()
-
-	urls = append(urls, formatPublicURL("http", host, port))
+	httputil.ConfigureStartupURLResolverForPorts(cfg, port, cfg.Server.HTTPSPort)
+	if cfg.Server.HTTPSPort == 0 && (cfg.Server.SSL.Enabled || port == 443) {
+		if address, ok := httputil.BuildStartupURLForListener("", true); ok {
+			urls = append(urls, address)
+		}
+	} else if address, ok := httputil.BuildStartupURLForListener("", false); ok {
+		urls = append(urls, address)
+	}
 
 	// Add HTTPS if configured
 	if cfg.Server.SSL.Enabled && cfg.Server.HTTPSPort > 0 {
-		urls = append(urls, formatPublicURL("https", host, cfg.Server.HTTPSPort))
+		if address, ok := httputil.BuildStartupURLForListener("", true); ok {
+			urls = append(urls, address)
+		}
 	}
 
 	// Add Tor onion address if available
@@ -2665,16 +2743,6 @@ func buildListenURLs(cfg *config.ServerConfig) []string {
 	}
 
 	return urls
-}
-
-func formatPublicURL(scheme, host string, port int) string {
-	if port == 80 && scheme == "http" || port == 443 && scheme == "https" {
-		if net.ParseIP(host) != nil && strings.Contains(host, ":") {
-			host = "[" + host + "]"
-		}
-		return fmt.Sprintf("%s://%s", scheme, host)
-	}
-	return fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
 // ============================================================
@@ -2712,6 +2780,7 @@ func daemonize() error {
 
 	cmd := exec.Command(execPath, args...)
 	cmd.Env = append(os.Environ(), "_DAEMON_CHILD=1")
+	configureDaemonCommand(cmd)
 
 	// Detach from parent's file descriptors
 	cmd.Stdin = nil
@@ -2852,7 +2921,7 @@ _%s_completions() {
             return 0
             ;;
         --service)
-            COMPREPLY=( $(compgen -W "start stop restart reload status --install --uninstall --disable --help" -- ${cur}) )
+            COMPREPLY=( $(compgen -W "start stop restart reload --install --uninstall --disable --help" -- ${cur}) )
             return 0
             ;;
         --maintenance)
@@ -2868,7 +2937,7 @@ _%s_completions() {
             return 0
             ;;
         --mode)
-            COMPREPLY=( $(compgen -W "production development" -- ${cur}) )
+			COMPREPLY=( $(compgen -W "production development debug" -- ${cur}) )
             return 0
             ;;
         --config|--data|--cache|--log|--backup)
@@ -2903,7 +2972,7 @@ _%s() {
         '--status[Show server status]'
         '--daemon[Run as daemon]'
         '--debug[Enable debug mode]'
-        '--mode[Application mode]:mode:(production development)'
+		'--mode[Application mode]:mode:(production development debug)'
         '--config[Config directory]:directory:_files -/'
         '--data[Data directory]:directory:_files -/'
         '--cache[Cache directory]:directory:_files -/'
@@ -2913,7 +2982,7 @@ _%s() {
         '--address[Listen address]:address:'
         '--port[Listen port(s), HTTP or HTTP,HTTPS]:port:'
         '--i2p[Enable the I2P eepsite (default on in application containers)]'
-        '--service[Service management]:action:(start stop restart reload status --install --uninstall --disable --help)'
+        '--service[Service management]:action:(start stop restart reload --install --uninstall --disable --help)'
         '--maintenance[Maintenance]:action:(backup restore update mode setup pgp security secret token data compliance email scheduler tor help)'
         '--update[Update management]:action:(check yes branch)'
         '--shell[Shell integration]:subcommand:(completions init --help)'
@@ -2959,7 +3028,7 @@ complete -c %s -s v -l version -d 'Show version'
 complete -c %s -l status -d 'Show server status'
 complete -c %s -l daemon -d 'Run as daemon'
 complete -c %s -l debug -d 'Enable debug mode'
-complete -c %s -l mode -d 'Application mode' -xa 'production development'
+complete -c %s -l mode -d 'Application mode' -xa 'production development debug'
 complete -c %s -l config -d 'Config directory' -xa '(__fish_complete_directories)'
 complete -c %s -l data -d 'Data directory' -xa '(__fish_complete_directories)'
 complete -c %s -l cache -d 'Cache directory' -xa '(__fish_complete_directories)'
@@ -2969,7 +3038,7 @@ complete -c %s -l pid -d 'PID file'
 complete -c %s -l address -d 'Listen address'
 complete -c %s -l port -d 'Listen port(s), HTTP or HTTP,HTTPS'
 complete -c %s -l i2p -d 'Enable the I2P eepsite (default on in application containers)'
-complete -c %s -l service -d 'Service management' -xa 'start stop restart reload status --install --uninstall --disable --help'
+complete -c %s -l service -d 'Service management' -xa 'start stop restart reload --install --uninstall --disable --help'
 complete -c %s -l maintenance -d 'Maintenance' -xa 'backup restore update mode setup pgp security secret token data compliance email scheduler tor help'
 complete -c %s -n '__fish_seen_subcommand_from backup' -l include-ssl -d 'Include optional config SSL files'
 complete -c %s -n '__fish_seen_subcommand_from backup' -l include-data -d 'Include optional data files'
@@ -3041,6 +3110,12 @@ Register-ArgumentCompleter -CommandName %s -ScriptBlock {
             @{Name='vanity'; Description='Manage vanity address search'}
             @{Name='import-keys'; Description='Import a Tor key directory'}
             @{Name='--help'; Description='Show Tor maintenance help'}
+        )
+    } elseif ($commandAst.ToString() -match '--mode(?:\s+.*)?$') {
+        $commands = @(
+            @{Name='production'; Description='Production mode'}
+            @{Name='development'; Description='Development mode'}
+            @{Name='debug'; Description='Debug mode'}
         )
     }
 

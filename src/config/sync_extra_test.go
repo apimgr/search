@@ -40,37 +40,3 @@ func TestEnsureSensitiveFileNonExistent(t *testing.T) {
 		t.Error("EnsureSensitiveFile() on nonexistent file should return error")
 	}
 }
-
-// TestSyncToLocalConfigEmptyPath verifies syncToLocalConfig errors when configPath is empty.
-func TestSyncToLocalConfigEmptyPath(t *testing.T) {
-	cfg := DefaultServerConfig()
-	cs := NewConfigSync(cfg, "")
-
-	err := cs.syncToLocalConfig()
-	if err == nil {
-		t.Error("syncToLocalConfig() with empty configPath should return error")
-	}
-}
-
-// TestSyncToLocalConfigUnwritablePath verifies syncToLocalConfig errors when the path is a directory.
-func TestSyncToLocalConfigUnwritablePath(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "sync-unwritable-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp() error = %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// Create a directory at the config path location — os.WriteFile on a directory fails
-	dirPath := tmpDir + "/server.yml"
-	if err := os.MkdirAll(dirPath, 0755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-
-	cfg := DefaultServerConfig()
-	cs := NewConfigSync(cfg, dirPath)
-
-	err = cs.syncToLocalConfig()
-	if err == nil {
-		t.Error("syncToLocalConfig() with directory target path should return error")
-	}
-}

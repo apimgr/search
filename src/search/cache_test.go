@@ -379,7 +379,7 @@ func TestCacheStatsStruct(t *testing.T) {
 
 func TestCacheKeyFormat(t *testing.T) {
 	key := cacheKey("abc123")
-	if key != "search:abc123" {
-		t.Errorf("cacheKey = %q, want search:abc123", key)
+	if key != cache.Key("search", "abc123") {
+		t.Errorf("cacheKey = %q, want versioned search key", key)
 	}
 }

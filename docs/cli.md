@@ -20,9 +20,12 @@ search --status
 ```
 
 The shared `--color` option accepts `auto`, `yes`, or `no`; `auto` detects
-terminal support. A non-empty `NO_COLOR` disables colors unless explicitly
-overridden with `--color=yes`. The shared `--lang` option selects a supported
-language, and `--shell` prints shell integration instructions.
+terminal support. A non-empty `NO_COLOR` disables colors unless an explicit
+CLI or `output.color` setting enables them. `TERM=dumb` blocks configured
+color; only `--color=yes` can force ANSI color there. `output.emoji` may
+override `NO_COLOR`, but not `TERM=dumb`. Pipes and files always receive plain
+output. The shared `--lang` option selects a supported language, and `--shell`
+prints shell integration instructions.
 
 `search --status` includes the Tor lifecycle summary and, when configured,
 the I2P eepsite lifecycle. I2P reports the exact state token `disabled`,
@@ -395,7 +398,7 @@ when a terminal or local display is available.
 
 ```yaml
 server:
-  primary: https://scour.li
+  primary: https://YOUR_SERVER
   api_version: v1
   timeout: 30s
 auth:
@@ -408,6 +411,7 @@ output:
   # table, json, or plain
   format: table
   color: auto
+  emoji: true
 logging:
   level: warn
   file: ""
@@ -622,9 +626,9 @@ search-cli "!ddg privacy"
 | `SEARCH_TOKEN` | API token |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
+| `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
 | `SEARCH_PAGE` | Default result page when `--page` is omitted |
 | `SEARCH_LIMIT` | Default results per page when `--limit` is omitted |
 | `SEARCH_LANG` | Output language code (e.g. `en`, `es`, `zh`) |
-| `SEARCH_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
 | `SEARCH_DEBUG` | Enable debug output unless `--debug` explicitly overrides it |
 | `NO_COLOR` | Disable ANSI colors and emojis when set to any non-empty value |

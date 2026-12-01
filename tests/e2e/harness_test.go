@@ -33,6 +33,7 @@ import (
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/apimgr/search/src/server"
 	"github.com/miekg/dns"
@@ -818,7 +819,7 @@ func newTestSite(t *testing.T) *httptest.Server {
 
 	sharedOnce.Do(func() {
 		cfg := config.DefaultServerConfig()
-		cfg.SetDebug(true)
+		mode.SetDebugEnabled(true)
 		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 		// Known operator token for the RequireOperator-gated routes.

@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"golang.org/x/text/feature/plural"
+	"golang.org/x/text/language"
 )
 
 var printfDirective = regexp.MustCompile(`%[#+\- 0]*[0-9]*(\.[0-9]+)?[a-zA-Z]`)
@@ -405,6 +408,57 @@ func (t *Translator) Languages() []Language {
 	return t.manager.SupportedLanguages()
 }
 
+var pluralCategory = map[plural.Form]string{
+	plural.Zero: "zero",
+	plural.One:  "one",
+	plural.Two:  "two",
+	plural.Few:  "few",
+	plural.Many: "many",
+	plural.Other: "other",
+}
+
+// TranslatePlural translates a nested CLDR plural message by its message key.
+func (m *Manager) TranslatePlural(lang, key string, count int) string {
+	if count < 0 {
+		count = -count
+	}
+	tag, err := language.Parse(lang)
+	if err != nil {
+		tag = language.English
+		lang = "en"
+	}
+	m.mu.RLock()
+	translations := m.translations[lang]
+	if translations == nil {
+		translations = m.translations[m.defaultLang]
+	}
+	category := ""
+	if count == 0 {
+		category = "zero"
+	}
+	value := translations[key+"."+category]
+	if value == "" {
+		category = pluralCategory[plural.Cardinal.MatchPlural(tag, count, 0, 0, 0, 0)]
+		value = translations[key+"."+category]
+	}
+	if value == "" {
+		value = translations[key+".other"]
+	}
+	m.mu.RUnlock()
+	if value == "" {
+		return key
+	}
+	return value
+}
+
+// PluralTranslator binds a language to the unit translation callback used by
+// shared presentation formatters.
+func (m *Manager) PluralTranslator(lang string) func(string, int) string {
+	return func(key string, count int) string {
+		return m.TranslatePlural(lang, key, count)
+	}
+}
+
 // TemplateFuncs returns template functions for i18n
 func (m *Manager) TemplateFuncs(lang string) template.FuncMap {
 	t := m.NewTranslator(lang)
@@ -414,6 +468,9 @@ func (m *Manager) TemplateFuncs(lang string) template.FuncMap {
 		},
 		"tf": func(key string, kv ...interface{}) string {
 			return t.Tf(key, kv...)
+		},
+		"tp": func(key string, count int) string {
+			return m.TranslatePlural(lang, key, count)
 		},
 		"lang": func() string {
 			return t.Lang()

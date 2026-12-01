@@ -15,9 +15,11 @@
 - Verify changes against the relevant PARTs and FINAL CHECKPOINT.
 
 ## Key rules
-- Read relevant PARTs completely before changes; ask only when a material product decision is absent.
+- Read the current relevant PARTs completely before changes; refresh these summaries whenever AI.md changes.
+- Ask only when a material product decision is absent from both AI.md and IDEA.md.
 - Search for reusable code and preserve existing user changes.
 - Do not claim checks that were not run.
+- AI.md is read-only; log only verified internal AI.md issues in the shared template issue tracker.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

@@ -16,6 +16,8 @@
 - Build all 8 OS/architecture combinations listed in PART 7.
 - Use the canonical binary names and embed only allowed build metadata.
 - Keep server processing authoritative; the client presents server results.
+- Resolve client connections from explicit/configured server URLs; never assume the project's official website is a running API server.
+- Protect the CLI config directory and file with the exact permissions required by PART 32.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

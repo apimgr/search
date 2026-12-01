@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Brave implements Brave Search engine
@@ -32,10 +34,10 @@ func NewBrave() *Brave {
 
 	return &Brave{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -56,7 +58,7 @@ func (e *Brave) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

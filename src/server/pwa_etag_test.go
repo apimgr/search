@@ -170,12 +170,27 @@ func TestRootFaviconServesEmbeddedIcon(t *testing.T) {
 		if got := recorder.Header().Get("Content-Type"); got != "image/x-icon" {
 			t.Errorf("%s /favicon.ico Content-Type = %q", method, got)
 		}
+		if got := recorder.Header().Get("Cache-Control"); got != "no-cache" {
+			t.Errorf("%s /favicon.ico Cache-Control = %q, want no-cache", method, got)
+		}
+		if got := recorder.Header().Get("ETag"); got == "" {
+			t.Errorf("%s /favicon.ico is missing an ETag", method)
+		}
 		if method == http.MethodGet && !bytes.Equal(recorder.Body.Bytes(), want) {
 			t.Error("GET /favicon.ico did not serve the embedded favicon")
 		}
 		if method == http.MethodHead && recorder.Body.Len() != 0 {
 			t.Error("HEAD /favicon.ico returned a response body")
 		}
+	}
+	first := httptest.NewRecorder()
+	server.handleFavicon(first, httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	conditional := httptest.NewRequest(http.MethodGet, "/favicon.ico", nil)
+	conditional.Header.Set("If-None-Match", first.Header().Get("ETag"))
+	second := httptest.NewRecorder()
+	server.handleFavicon(second, conditional)
+	if second.Code != http.StatusNotModified || second.Body.Len() != 0 {
+		t.Errorf("conditional favicon response = %d with %d body bytes, want 304 without body", second.Code, second.Body.Len())
 	}
 }
 

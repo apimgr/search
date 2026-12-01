@@ -16,6 +16,7 @@ import (
 	searchapi "github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Sentinel errors used by callers (see cmd.ExitCodeForError) to select the
@@ -133,9 +134,9 @@ func NewClient(baseURL, token string, timeout int) *Client {
 	return &Client{
 		BaseURL: baseURL,
 		Token:   token,
-		HTTPClient: &http.Client{
+		HTTPClient: commonhttputil.RetryingClient(&http.Client{
 			Timeout: time.Duration(timeout) * time.Second,
-		},
+		}),
 	}
 }
 

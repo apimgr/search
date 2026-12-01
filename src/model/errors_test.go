@@ -8,6 +8,7 @@ func TestErrorCodes(t *testing.T) {
 		want string
 	}{
 		{ErrCodeBadRequest, "BAD_REQUEST"},
+		{ErrCodeContentTooLarge, "CONTENT_TOO_LARGE"},
 		{ErrCodeValidation, "VALIDATION_FAILED"},
 		{ErrCodeUnauthorized, "UNAUTHORIZED"},
 		{ErrCodeTokenExpired, "TOKEN_EXPIRED"},
@@ -38,6 +39,7 @@ func TestHTTPStatusCode(t *testing.T) {
 		status int
 	}{
 		{ErrCodeBadRequest, 400},
+		{ErrCodeContentTooLarge, 413},
 		{ErrCodeValidation, 400},
 		{ErrCodeUnauthorized, 401},
 		{ErrCodeTokenExpired, 401},
@@ -73,6 +75,7 @@ func TestErrorCodeFromHTTP(t *testing.T) {
 		code   string
 	}{
 		{400, ErrCodeBadRequest},
+		{413, ErrCodeContentTooLarge},
 		{401, ErrCodeUnauthorized},
 		{403, ErrCodeForbidden},
 		{404, ErrCodeNotFound},
@@ -106,6 +109,7 @@ func TestErrorCodeToHTTPMap(t *testing.T) {
 	// Verify all error codes have mappings
 	codes := []string{
 		ErrCodeBadRequest,
+		ErrCodeContentTooLarge,
 		ErrCodeValidation,
 		ErrCodeUnauthorized,
 		ErrCodeTokenExpired,
@@ -132,7 +136,7 @@ func TestErrorCodeToHTTPMap(t *testing.T) {
 
 func TestHTTPToErrorCodeMap(t *testing.T) {
 	// Verify expected HTTP statuses have mappings
-	statuses := []int{400, 401, 403, 404, 405, 409, 422, 429, 500, 503}
+	statuses := []int{400, 401, 403, 404, 405, 409, 413, 422, 429, 500, 503}
 
 	for _, status := range statuses {
 		if _, ok := HTTPToErrorCode[status]; !ok {

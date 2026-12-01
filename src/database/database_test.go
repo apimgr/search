@@ -54,6 +54,50 @@ func newManagerTempDir(t *testing.T) *DatabaseManager {
 	return dm
 }
 
+func TestDatabaseWriteCallerSkipsDatabaseAndRuntimeFrames(t *testing.T) {
+	caller := databaseWriteCaller()
+	if caller != "unknown" && (strings.Contains(caller, "/src/database.") || strings.HasPrefix(caller, "runtime.") || strings.HasPrefix(caller, "testing.")) {
+		t.Fatalf("database write caller = %q, want an application callsite or unknown", caller)
+	}
+}
+
+func TestServerTableNameMatchesDatabaseDriver(t *testing.T) {
+	tests := []struct {
+		name string
+		db   *DB
+		want string
+	}{
+		{name: "sqlite", db: &DB{driver: "sqlite"}, want: "scheduler_tasks"},
+		{name: "libsql", db: &DB{driver: "libsql"}, want: "srv_scheduler_tasks"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ServerTableName(test.db, "scheduler_tasks"); got != test.want {
+				t.Fatalf("ServerTableName() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSchemaStatementsQualifyTablesAndIndexesThroughCanonicalMapper(t *testing.T) {
+	statement := `CREATE TABLE IF NOT EXISTS {prefix}api_tokens (owner_id TEXT REFERENCES {prefix}owners(id)); CREATE INDEX IF NOT EXISTS {prefix}idx_api_tokens_owner ON {prefix}api_tokens(owner_id)`
+	tests := []struct {
+		name string
+		db   *DB
+		want string
+	}{
+		{name: "sqlite", db: &DB{driver: "sqlite"}, want: `CREATE TABLE IF NOT EXISTS api_tokens (owner_id TEXT REFERENCES owners(id)); CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id)`},
+		{name: "libsql", db: &DB{driver: "libsql"}, want: `CREATE TABLE IF NOT EXISTS srv_api_tokens (owner_id TEXT REFERENCES srv_owners(id)); CREATE INDEX IF NOT EXISTS srv_idx_api_tokens_owner ON srv_api_tokens(owner_id)`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := applyServerTableNames(statement, test.db); got != test.want {
+				t.Fatalf("schema statement = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestQueryObserverUsesBoundedOperationAndTableLabels(t *testing.T) {
 	db := newInMemoryDB(t)
 	var observed []struct {
@@ -631,7 +675,7 @@ func TestInitSchema_CreatesAllTables(t *testing.T) {
 		"api_tokens",
 		"search_stats",
 		"engine_stats",
-		"blocked_ips",
+		"ip_blocks",
 		"custom_bangs",
 		"search_alerts",
 		"search_alert_results",
@@ -662,6 +706,15 @@ func TestInitSchema_CreatesAllTables(t *testing.T) {
 			t.Errorf("fresh scheduler_tasks schema contains legacy column %q", legacy)
 		}
 	}
+	blockColumns, err := tableColumns(ctx, dm.ServerDB(), "ip_blocks")
+	if err != nil {
+		t.Fatalf("inspect ip_blocks columns: %v", err)
+	}
+	for _, column := range []string{"ip", "cidr", "type", "reason", "blocked_at", "expires_at", "offense_count", "auto_blocked"} {
+		if _, ok := blockColumns[column]; !ok {
+			t.Errorf("fresh ip_blocks schema is missing canonical column %q", column)
+		}
+	}
 	historyColumns, err := tableColumns(ctx, dm.ServerDB(), "scheduler_history")
 	if err != nil {
 		t.Fatalf("inspect scheduler_history columns: %v", err)
@@ -676,6 +729,15 @@ func TestInitSchema_CreatesAllTables(t *testing.T) {
 	}
 	if _, ok := historyColumns["success"]; ok {
 		t.Error("fresh scheduler_history schema contains legacy success column")
+	}
+	var legacyIPBlockCount int
+	if err := dm.ServerDB().QueryRow(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='blocked_ips'",
+	).Scan(&legacyIPBlockCount); err != nil {
+		t.Fatalf("query legacy blocked_ips table: %v", err)
+	}
+	if legacyIPBlockCount != 0 {
+		t.Error("fresh schema created legacy blocked_ips table")
 	}
 	for _, legacyTable := range []string{"config", "config_meta"} {
 		t.Run("legacy_table_not_created_"+legacyTable, func(t *testing.T) {
@@ -739,6 +801,49 @@ func TestInitSchema_Idempotent(t *testing.T) {
 	}
 }
 
+func TestInitSchemaMigratesActiveLegacyIPBlocks(t *testing.T) {
+	dm := newManagerTempDir(t)
+	ctx := context.Background()
+	if _, err := dm.ServerDB().ExecWithTimeout(ctx, TimeoutMigration, `CREATE TABLE blocked_ips (
+		ip_address TEXT UNIQUE NOT NULL,
+		reason TEXT,
+		blocked_by TEXT,
+		expires_at DATETIME,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create legacy blocked_ips table: %v", err)
+	}
+	if _, err := dm.ServerDB().ExecWithTimeout(ctx, TimeoutMigration, `INSERT INTO blocked_ips (ip_address, reason, expires_at, created_at) VALUES
+		('192.0.2.1', 'request flood', datetime('now', '+1 hour'), datetime('now', '-1 minute')),
+		('192.0.2.2', 'expired', datetime('now', '-1 hour'), datetime('now', '-2 hours'))`); err != nil {
+		t.Fatalf("insert legacy IP blocks: %v", err)
+	}
+	if err := InitSchema(ctx, dm); err != nil {
+		t.Fatalf("InitSchema: %v", err)
+	}
+	var blockType, reason string
+	if err := dm.ServerDB().QueryRow(ctx, `SELECT type, reason FROM ip_blocks WHERE ip = ?`, "192.0.2.1").Scan(&blockType, &reason); err != nil {
+		t.Fatalf("read migrated active block: %v", err)
+	}
+	if blockType != "temporary" || reason != "request flood" {
+		t.Errorf("migrated block = (%q, %q), want (temporary, request flood)", blockType, reason)
+	}
+	var expiredCount int
+	if err := dm.ServerDB().QueryRow(ctx, `SELECT COUNT(*) FROM ip_blocks WHERE ip = ?`, "192.0.2.2").Scan(&expiredCount); err != nil {
+		t.Fatalf("count migrated expired blocks: %v", err)
+	}
+	if expiredCount != 0 {
+		t.Errorf("migrated expired block count = %d, want 0", expiredCount)
+	}
+	var legacyCount int
+	if err := dm.ServerDB().QueryRow(ctx, `SELECT COUNT(*) FROM blocked_ips`).Scan(&legacyCount); err != nil {
+		t.Fatalf("read legacy blocked_ips table: %v", err)
+	}
+	if legacyCount != 2 {
+		t.Errorf("legacy blocked_ips row count = %d, want preserved 2", legacyCount)
+	}
+}
+
 func TestInitSchemaRenamesLegacySchedulerTaskColumnsInPlace(t *testing.T) {
 	db := newInMemoryDB(t)
 	ctx := context.Background()
@@ -778,6 +883,40 @@ func TestInitSchemaRenamesLegacySchedulerTaskColumnsInPlace(t *testing.T) {
 	}
 	if err := initServerSchema(ctx, db); err != nil {
 		t.Fatalf("repeat legacy scheduler migration: %v", err)
+	}
+}
+
+func TestInitSchemaAddsOwnerTokenColumnsBeforeCreatingIndexes(t *testing.T) {
+	db := newInMemoryDB(t)
+	ctx := context.Background()
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE TABLE api_tokens (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		token_hash TEXT NOT NULL,
+		token_prefix TEXT NOT NULL)`); err != nil {
+		t.Fatalf("create legacy api_tokens schema: %v", err)
+	}
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `INSERT INTO api_tokens (token_hash, token_prefix) VALUES ('legacy-hash', 'legacy')`); err != nil {
+		t.Fatalf("insert legacy api token: %v", err)
+	}
+	if err := initServerSchema(ctx, db); err != nil {
+		t.Fatalf("upgrade legacy api_tokens schema: %v", err)
+	}
+	columns, err := tableColumns(ctx, db, "api_tokens")
+	if err != nil {
+		t.Fatalf("inspect upgraded api_tokens schema: %v", err)
+	}
+	for _, column := range []string{"owner_id", "kind", "name", "scope", "revoked_at"} {
+		if _, ok := columns[column]; !ok {
+			t.Errorf("upgraded api_tokens is missing column %q", column)
+		}
+	}
+	var indexCount int
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN (
+		'idx_api_tokens_primary_owner', 'idx_api_tokens_linked_name', 'api_tokens_public_id')`).Scan(&indexCount); err != nil {
+		t.Fatalf("inspect api_tokens indexes: %v", err)
+	}
+	if indexCount != 3 {
+		t.Errorf("api_tokens canonical indexes = %d, want 3", indexCount)
 	}
 }
 

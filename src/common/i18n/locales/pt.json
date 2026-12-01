@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "Verificação: {key}"},
-    "stat": {"unknown": "Estatística: {key}"},
+    "check": {
+      "unknown": "Verificação: {key}"
+    },
+    "stat": {
+      "unknown": "Estatística: {key}"
+    },
     "status": "Status",
     "healthy": "Saudável",
     "degraded": "Degradado",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Servico oculto Tor",
     "active": "Ativo",
     "starting": "Iniciando",
+    "cache_fallback": "Fallback do cache",
     "geoip": "GeoIP",
     "multi_user": "Multiusuario",
     "organizations": "Organizacoes",
@@ -2329,6 +2334,20 @@
     "offline_title": "Offline"
   },
   "email": {
+    "preview_samples": {
+      "event": "Limite de solicitações excedido",
+      "details": "100 solicitações em 10 segundos",
+      "action_required": "Revisar a atividade",
+      "error": "Erro de exemplo",
+      "alert_type": "Aviso do sistema",
+      "message": "Uso elevado da CPU detectado",
+      "release_notes": "Correções de erros e melhorias de desempenho.",
+      "cause": "Conexão com o banco de dados restabelecida",
+      "reason": "Manutenção do banco de dados",
+      "breach_description": "Padrão incomum de acesso à API detectado",
+      "heading": "Notificação de exemplo",
+      "intro": "Uma notificação de exemplo está disponível."
+    },
     "common": {
       "label_from": "De:",
       "label_time": "Hora:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "Instalar o serviço do sistema? Requer privilégios elevados. [Y/n]: ",
+    "runas_account_prompt": "Conta do Windows para runas: ",
     "confirm_uninstall": "Todos os dados, configurações e o usuário do sistema serão excluídos. Continuar? [y/N] ",
     "uninstalled_remove_binary": "Serviço desinstalado. Exclua o binário manualmente: rm %s",
     "uninstall_cancelled": "Desinstalação cancelada."
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "Descrever ferramentas de preferências",
+      "homepage_data_e256d0201d3a": "Dados da página inicial",
+      "per_service_bearer_token_3505a5adaf93": "Token Bearer por serviço",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "Token Bearer válido do proprietário ou vinculado",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "Um token de proprietário válido já existente recebe uma resposta de conflito",
       "about_page_content_3fdc20be69ad": "Sobre o conteúdo da página",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "Sobre o conteúdo da página como dados estruturados",
@@ -3632,10 +3656,11 @@
       "i2p_label": "Site I2P:"
     },
     "main": {
+      "privileged_port_prompt": "A porta {port} requer privilégios elevados. Reiniciar com elevação? [Y/n]: ",
       "service_heading": "Ação do serviço: {action}",
       "service_action_required": "Erro: é necessária uma ação de serviço",
       "maintenance_action_required": "Erro: é necessária uma ação de manutenção",
-      "valid_service_actions": "Ações válidas: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "Ações válidas: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "Não foi possível carregar a configuração: {error}",
       "installing_service": "Instalando o serviço do sistema {os}...",
       "privilege_escalation_failed": "Falha ao elevar privilégios: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "Parando o serviço...",
       "failed_stop_service": "Não foi possível parar o serviço: {error}",
       "service_stopped": "Serviço parado com sucesso",
-      "failed_service_status": "Não foi possível obter o status do serviço: {error}",
-      "service_status": "Status do serviço: {status}",
       "restarting_service": "Reiniciando o serviço...",
       "failed_restart_service": "Não foi possível reiniciar o serviço: {error}",
       "service_restarted": "Serviço reiniciado com sucesso",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "Não foi possível desativar o serviço: {error}",
       "service_disabled": "Serviço desativado com sucesso",
       "unknown_service_action": "Ação de serviço desconhecida: {action}",
-      "service_help": "Comandos de gerenciamento do serviço:\n  --install     Instalar, habilitar e iniciar o serviço do sistema\n  --uninstall   Parar e remover o serviço e os dados do aplicativo\n  start         Iniciar o serviço\n  stop          Parar o serviço\n  status        Mostrar o status do serviço\n  restart       Reiniciar o serviço\n  reload        Recarregar a configuração do serviço\n  --disable     Parar o serviço e desativar a inicialização automática\n\nUse --install para reabilitar um serviço desativado.",
+      "service_help": "Comandos de gerenciamento do serviço:\n  --install     Instalar, habilitar e iniciar o serviço do sistema\n  --uninstall   Parar e remover o serviço e os dados do aplicativo\n  start         Iniciar o serviço\n  stop          Parar o serviço\n  restart       Reiniciar o serviço\n  reload        Recarregar a configuração do serviço\n  --disable     Parar o serviço e desativar a inicialização automática\n\nUse --install para reabilitar um serviço desativado.",
       "argument_parse_failed": "Argumentos de linha de comando inválidos: {error}",
       "path_override_failed": "Substituição de caminho da linha de comando inválida: {error}",
       "unknown_subcommand": "Erro: subcomando desconhecido {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "Falha ao criar a conta de serviço do sistema"
     },
     "help": {
-      "full": "{binary} - Mecanismo de metabusca que respeita a privacidade\n\nUso:\n  {binary} [opções] Iniciar o servidor com sinalizadores opcionais\n  {binary} [comando] Executar um comando\n\nSinalizadores de tempo de execução:\n  --mode <mode> Definir modo de aplicativo (produção | desenvolvimento | depuração)\n  --data <dir> Definir diretório de dados\n  --config <dir> Definir diretório de configuração\n  --cache <dir> Definir diretório de cache\n  --log <dir> Definir diretório de log\n  --backup <dir> Definir diretório de backup\n  --pid <file> Definir caminho do arquivo PID\n  --address <addr> Definir endereço de escuta\n  --port <porta[,https]> Definir porta(s) de escuta\n  --i2p Habilitar o eepsite I2P (padrão ativado em contêineres de aplicativos)\n  --baseurl <path> Definir prefixo de caminho URL para proxy reverso (padrão: /)\n  --color <mode> Definir modo de saída de cores (automático|sim|não)\n  --lang <code> Definir idioma para saída (padrão: automático, do env LANG)\n  --daemon Daemonize (desconectar do terminal, somente Unix)\n  --debug Ativar modo de depuração (registro detalhado, pontos de extremidade de depuração)\n\nInformações:\n  --help, -h Mostrar esta mensagem de ajuda\n  --version, -v Mostrar informações de versão\n  --status Mostrar status e integridade do servidor\n\nIntegração de casca:\n  Conclusões --shell [SHELL] Imprimir script de conclusões do shell\n  --shell init [SHELL] Imprime o comando init do shell para avaliação\n  --shell --help Mostrar ajuda do shell\n\nGerenciamento de serviços:\n  --service <action> Gerenciamento de serviço (requer privilégios):\n    --install Instalar, ativar e iniciar o serviço do sistema\n    --uninstall Parar, desativar e remover serviço do sistema\n    iniciar Iniciar o serviço\n    parar Parar o serviço\n    status Verifique o status do serviço\n    reiniciar Reinicie o serviço\n    recarregar Configuração de recarregamento (SIGHUP)\n    --disable Parar e desativar a inicialização automática do serviço\n    --help Mostrar comandos de serviço e status atual\n\nManutenção:--maintenance <action> Comandos de manutenção:\n    backup [arquivo] Criar arquivo de backup\n    teste de backup [arquivo] Verifica um backup sem restaurá-lo\n                           Configure server.backup.encryption_password em secrets.yml para criptografia\n    restaurar <file> Restaurar do backup\n                           Digite a senha quando solicitado, se criptografado\n    atualizar Alias para --update sim\n    modo Alternar modo de manutenção\n    setup Redefinir configuração para os padrões\n    pgp <action> PGP gerenciamento de par de chaves (gerar/exportar/importar)\n    rotação secreta <name> Rotação de um segredo de instalação ou criptografia\n    lista de tokens|revogar <prefix> Gerenciar tokens API\n    exportação de dados --owner <prefix> [--output FILE]\n                             Exporte os dados de um proprietário (FILE pode ser - para stdout)\n    exclusão de dados --owner <prefix> [--yes]\n                             Excluir um proprietário e seus recursos\n    relatório de conformidade Imprimir um resumo de conformidade\n    teste de e-mail [--to ADDRESS] [--dry-run]\n                           Envie ou visualize modelos de e-mail\n    lista de agendadores | mostrar | executar | ativar | desativar | histórico\n                           Inspecione e controle tarefas agendadas\n    --help Mostrar comandos de manutenção\n\nAtualizações:\n  --update [subcomando] Gerenciamento de atualização:\n    check Verifique se há atualizações disponíveis\n    sim Baixe e instale a atualização (padrão)\n    branch <name> Definir branch de atualização (estável|beta|devel; aliases: diário, contínuo, dev, desenvolvimento)\n\nServiço oculto Tor:\n  --maintenance tor <subcommand> Tor gerenciamento de serviço oculto (fala com um servidor em execução\n                           servidor sobre seu terminal de controle de loopback):\n    status Ver status do serviço oculto do Tor\n    validar Validar configuração do Tor\n    reiniciar Reinicie o processo Tor\n    regenerar Gere novamente o endereço .onion\n    início da vaidade <prefix> Iniciar pesquisa de endereço personalizado\n    vanity apply Aplique o endereço personalizado encontradoimport-keys <path> Importe um arquivo de chave Tor existente\n\nVariáveis de ambiente:\n  DOMAIN Substituição de nome de host público\n  MODE Modo de aplicação (produção | desenvolvimento | depuração)\n  Driver de banco de dados DATABASE_DRIVER\n  DATABASE_URL Sequência de conexão do banco de dados\n  Conexão do servidor SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticação SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           Identidade e transporte do remetente SMTP\n  I2P_ENABLED Ativar ou desativar o eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Diretórios de configuração, dados e log\n  DATABASE_DIR, BACKUP_DIR Banco de dados e diretórios de backup\n  PORT, LISTEN Porta do servidor de primeira execução e endereço de escuta\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Título e descrição da primeira execução\n  DEBUG Ativar recursos de depuração\n  NO_COLOR, TERM Comportamento padrão do terminal\n\nExemplos:\n  {binary} Iniciar servidor com padrões\n  {binary} --port 8080 Inicie na porta 8080\n  Desenvolvimento {binary} --mode Iniciar no modo dev\n  {binary} --config /etc/search --data /var/lib/search Diretórios personalizados\n  {binary} --service --install Instalar como serviço do sistema\n  {binary} --service recarregar Recarregar configuração\n  {binary} --update verificação Verifique se há atualizações\n\nPara mais informações: https://github.com/apimgr/search"
+      "full": "{binary} - Mecanismo de metabusca que respeita a privacidade\n\nUso:\n  {binary} [opções] Iniciar o servidor com sinalizadores opcionais\n  {binary} [comando] Executar um comando\n\nSinalizadores de tempo de execução:\n  --mode <mode> Definir modo de aplicativo (produção | desenvolvimento | depuração)\n  --data <dir> Definir diretório de dados\n  --config <dir> Definir diretório de configuração\n  --cache <dir> Definir diretório de cache\n  --log <dir> Definir diretório de log\n  --backup <dir> Definir diretório de backup\n  --pid <file> Definir caminho do arquivo PID\n  --address <addr> Definir endereço de escuta\n  --port <porta[,https]> Definir porta(s) de escuta\n  --i2p Habilitar o eepsite I2P (padrão ativado em contêineres de aplicativos)\n  --baseurl <path> Definir prefixo de caminho URL para proxy reverso (padrão: /)\n  --color <mode> Definir modo de saída de cores (automático|sim|não)\n  --lang <code> Definir idioma para saída (padrão: automático, do env LANG)\n  --daemon Daemonize (desconectar do terminal, somente Unix)\n  --debug Ativar modo de depuração (registro detalhado, pontos de extremidade de depuração)\n\nInformações:\n  --help, -h Mostrar esta mensagem de ajuda\n  --version, -v Mostrar informações de versão\n  --status Mostrar status e integridade do servidor\n\nIntegração de casca:\n  Conclusões --shell [SHELL] Imprimir script de conclusões do shell\n  --shell init [SHELL] Imprime o comando init do shell para avaliação\n  --shell --help Mostrar ajuda do shell\n\nGerenciamento de serviços:\n  --service <action> Gerenciamento de serviço (requer privilégios):\n    --install Instalar, ativar e iniciar o serviço do sistema\n    --uninstall Parar, desativar e remover serviço do sistema\n    iniciar Iniciar o serviço\n    parar Parar o serviço\n    reiniciar Reinicie o serviço\n    recarregar Configuração de recarregamento (SIGHUP)\n    --disable Parar e desativar a inicialização automática do serviço\n    --help Mostrar comandos de serviço e status atual\n\nManutenção:--maintenance <action> Comandos de manutenção:\n    backup [arquivo] Criar arquivo de backup\n    teste de backup [arquivo] Verifica um backup sem restaurá-lo\n                           Configure server.backup.encryption_password em secrets.yml para criptografia\n    restaurar <file> Restaurar do backup\n                           Digite a senha quando solicitado, se criptografado\n    atualizar Alias para --update sim\n    modo Alternar modo de manutenção\n    setup Redefinir configuração para os padrões\n    pgp <action> PGP gerenciamento de par de chaves (gerar/exportar/importar)\n    rotação secreta <name> Rotação de um segredo de instalação ou criptografia\n    lista de tokens|revogar <prefix> Gerenciar tokens API\n    exportação de dados --owner <prefix> [--output FILE]\n                             Exporte os dados de um proprietário (FILE pode ser - para stdout)\n    exclusão de dados --owner <prefix> [--yes]\n                             Excluir um proprietário e seus recursos\n    relatório de conformidade Imprimir um resumo de conformidade\n    teste de e-mail [--to ADDRESS] [--dry-run]\n                           Envie ou visualize modelos de e-mail\n    lista de agendadores | mostrar | executar | ativar | desativar | histórico\n                           Inspecione e controle tarefas agendadas\n    --help Mostrar comandos de manutenção\n\nAtualizações:\n  --update [subcomando] Gerenciamento de atualização:\n    check Verifique se há atualizações disponíveis\n    sim Baixe e instale a atualização (padrão)\n    branch <name> Definir branch de atualização (estável|beta|devel; aliases: diário, contínuo, dev, desenvolvimento)\n\nServiço oculto Tor:\n  --maintenance tor <subcommand> Tor gerenciamento de serviço oculto (fala com um servidor em execução\n                           servidor sobre seu terminal de controle de loopback):\n    status Ver status do serviço oculto do Tor\n    validar Validar configuração do Tor\n    reiniciar Reinicie o processo Tor\n    regenerar Gere novamente o endereço .onion\n    início da vaidade <prefix> Iniciar pesquisa de endereço personalizado\n    vanity apply Aplique o endereço personalizado encontradoimport-keys <path> Importe um arquivo de chave Tor existente\n\nVariáveis de ambiente:\n  DOMAIN Substituição de nome de host público\n  MODE Modo de aplicação (produção | desenvolvimento | depuração)\n  Driver de banco de dados DATABASE_DRIVER\n  DATABASE_URL Sequência de conexão do banco de dados\n  Conexão do servidor SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticação SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           Identidade e transporte do remetente SMTP\n  I2P_ENABLED Ativar ou desativar o eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Diretórios de configuração, dados e log\n  DATABASE_DIR, BACKUP_DIR Banco de dados e diretórios de backup\n  PORT, LISTEN Porta do servidor e endereço de escuta, verificados a cada inicialização\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Título e descrição da primeira execução\n  DEBUG Ativar recursos de depuração\n  NO_COLOR, TERM Comportamento padrão do terminal\n\nExemplos:\n  {binary} Iniciar servidor com padrões\n  {binary} --port 8080 Inicie na porta 8080\n  Desenvolvimento {binary} --mode Iniciar no modo dev\n  {binary} --config /etc/search --data /var/lib/search Diretórios personalizados\n  {binary} --service --install Instalar como serviço do sistema\n  {binary} --service recarregar Recarregar configuração\n  {binary} --update verificação Verifique se há atualizações\n\nPara mais informações: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,81 @@
       "requests_s": "solicitações/s",
       "running": "em execução"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "segundo",
+        "many": "segundos",
+        "other": "segundos"
+      },
+      "minutes": {
+        "one": "minuto",
+        "many": "minutos",
+        "other": "minutos"
+      },
+      "hours": {
+        "one": "hora",
+        "many": "horas",
+        "other": "horas"
+      },
+      "days": {
+        "one": "dia",
+        "many": "dias",
+        "other": "dias"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "byte",
+        "many": "bytes",
+        "other": "bytes"
+      },
+      "kilobytes": {
+        "one": "quilobyte",
+        "many": "quilobytes",
+        "other": "quilobytes"
+      },
+      "megabytes": {
+        "one": "megabyte",
+        "many": "megabytes",
+        "other": "megabytes"
+      },
+      "gigabytes": {
+        "one": "gigabyte",
+        "many": "gigabytes",
+        "other": "gigabytes"
+      },
+      "terabytes": {
+        "one": "terabyte",
+        "many": "terabytes",
+        "other": "terabytes"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "Regras de rastreamento dos mecanismos de pesquisa",
+      "api_heading": "API",
+      "base_url": "URL base",
+      "authentication": "Autenticação",
+      "rest_open": "Os endpoints REST aceitam solicitações anônimas.",
+      "token_ownership": "Os tokens vinculam os recursos criados ao proprietário.",
+      "mcp_bearer": "O MCP exige um token Bearer.",
+      "rate_limit_read": "Limite de leitura",
+      "rate_limit_write": "Limite de escrita",
+      "rate_per_minute": "{count} solicitações por minuto",
+      "rate_per_window": "{count} solicitações a cada {seconds} segundos",
+      "mcp": "MCP",
+      "endpoints": "Endpoints",
+      "capabilities": "Recursos",
+      "capability_metasearch": "Metapesquisa com privacidade em vários mecanismos",
+      "capability_instant": "Respostas instantâneas (calculadora, conversão de unidades e definições)",
+      "capability_direct": "Respostas diretas (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "Sem rastreamento, anúncios ou necessidade de conta",
+      "contact": "Contato",
+      "api_issues": "Problemas da API",
+      "security": "Segurança",
+      "owner_token_required": "Token do proprietário necessário",
+      "schemas": "Esquemas"
   }
 }

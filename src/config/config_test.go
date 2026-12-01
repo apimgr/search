@@ -2,14 +2,18 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/search/src/common/version"
 	"gopkg.in/yaml.v3"
@@ -247,6 +251,9 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Web.Reports.RateLimitPerMinute != 60 || cfg.Web.Reports.RateLimitPerIPBurst != 10 {
 		t.Errorf("browser report rate-limit defaults = %#v, want 60/minute with burst 10", cfg.Web.Reports)
 	}
+	if !cfg.Web.LLMS.IncludeEndpoints || cfg.Web.LLMS.IncludeSchemas || len(cfg.Web.LLMS.CustomSections) != 0 {
+		t.Errorf("llms.txt defaults = %#v, want endpoints enabled, schemas disabled and no custom sections", cfg.Web.LLMS)
+	}
 	databaseNotifications := cfg.Server.Notifications.DatabaseError
 	if !databaseNotifications.Enabled || databaseNotifications.Failures != 3 || databaseNotifications.Repeat != "24h" {
 		t.Errorf("database error notification defaults = %#v", databaseNotifications)
@@ -309,6 +316,13 @@ func TestGetRandomPort(t *testing.T) {
 	port := GetRandomPort()
 	if port < 64000 || port > 64999 {
 		t.Errorf("GetRandomPort() = %d, want between 64000 and 64999", port)
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("GetRandomPort() selected a port that is in use: %d: %v", port, err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close port availability probe: %v", err)
 	}
 
 	// Test multiple times to verify randomness
@@ -441,6 +455,76 @@ func TestLoadInvalidNullAndDuplicateKeysDefaultOnlyThoseKeys(t *testing.T) {
 		if !strings.Contains(logs.String(), key) || !strings.Contains(logs.String(), configPath) {
 			t.Errorf("warning for %s lacks key or file provenance: %s", key, logs.String())
 		}
+	}
+}
+
+func TestLoadInvalidScalarMapAndListTypesDefaultIndependently(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		key     string
+		check   func(*ServerConfig, *ServerConfig) bool
+	}{
+		{
+			name:    "scalar type",
+			content: "  title: 123\n",
+			key:     "server.title",
+			check: func(got, defaults *ServerConfig) bool {
+				return got.Server.Title == defaults.Server.Title
+			},
+		},
+		{
+			name:    "mapping type",
+			content: "  cache: false\n",
+			key:     "server.cache",
+			check: func(got, defaults *ServerConfig) bool {
+				return got.Server.Cache == defaults.Server.Cache
+			},
+		},
+		{
+			name:    "list type",
+			content: "  cors:\n    allowed_origins: https://example.test\n",
+			key:     "server.cors.allowed_origins",
+			check: func(got, defaults *ServerConfig) bool {
+				if len(got.Server.CORS.AllowedOrigins) != len(defaults.Server.CORS.AllowedOrigins) {
+					return false
+				}
+				for index := range got.Server.CORS.AllowedOrigins {
+					if got.Server.CORS.AllowedOrigins[index] != defaults.Server.CORS.AllowedOrigins[index] {
+						return false
+					}
+				}
+				return true
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "server.yml")
+			contents := []byte("server:\n  port: 64582\n" + test.content)
+			if err := os.WriteFile(configPath, contents, 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			var logs bytes.Buffer
+			previousLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+			loaded, err := LoadServerConfigFromFile(configPath)
+			if err != nil {
+				t.Fatalf("LoadServerConfigFromFile() error = %v, want invalid value type to use default", err)
+			}
+			if loaded.Server.Port != 64582 {
+				t.Fatalf("valid sibling port = %d, want 64582", loaded.Server.Port)
+			}
+			if !test.check(loaded, DefaultServerConfig()) {
+				t.Errorf("invalid %s value did not reset independently", test.name)
+			}
+			if !strings.Contains(logs.String(), test.key) || !strings.Contains(logs.String(), configPath) {
+				t.Errorf("invalid value warning lacks key or source provenance: %s", logs.String())
+			}
+		})
 	}
 }
 
@@ -753,9 +837,8 @@ func TestI2PConfigurationValidatesBootstrapTimeout(t *testing.T) {
 
 func TestConfigApplyEnv(t *testing.T) {
 	cfg := DefaultServerConfig()
-	// Per AI.md PART 5: Init-only variables
+	// Per AI.md PART 5: First-run seed variables
 	env := &EnvConfig{
-		Port:            "9090",
 		ApplicationName: "TestApp",
 		DatabaseDriver:  "sqlite3",
 		DatabaseURL:     "file:/tmp/search-test.db",
@@ -764,9 +847,6 @@ func TestConfigApplyEnv(t *testing.T) {
 
 	cfg.ApplyEnv(env)
 
-	if cfg.Server.Port != 9090 {
-		t.Errorf("After ApplyEnv, Server.Port = %d, want 9090", cfg.Server.Port)
-	}
 	if cfg.Server.Title != "TestApp" {
 		t.Errorf("After ApplyEnv, Server.Title = %q, want TestApp", cfg.Server.Title)
 	}
@@ -1018,6 +1098,53 @@ func TestConfigReload(t *testing.T) {
 	}
 }
 
+func TestConfigWatcherReloadsWhenBrandingAssetsChange(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "server.yml")
+	cfg := DefaultServerConfig()
+	if err := cfg.SaveServerConfigToFile(configPath); err != nil {
+		t.Fatalf("save initial config: %v", err)
+	}
+	cfg.SetPath(configPath)
+
+	reloaded := make(chan struct{}, 4)
+	cfg.OnReload(func(*ServerConfig) {
+		select {
+		case reloaded <- struct{}{}:
+		default:
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := cfg.StartWatcher(ctx); err != nil {
+		t.Fatalf("start config watcher: %v", err)
+	}
+
+	assetsDir := filepath.Join(tmpDir, "assets")
+	if err := os.Mkdir(assetsDir, 0o700); err != nil {
+		t.Fatalf("create assets directory: %v", err)
+	}
+	assetPath := filepath.Join(assetsDir, "logo.png")
+	if err := os.WriteFile(assetPath, []byte("first"), 0o600); err != nil {
+		t.Fatalf("write first asset: %v", err)
+	}
+	waitForConfigReload(t, reloaded)
+
+	if err := os.WriteFile(assetPath, []byte("second"), 0o600); err != nil {
+		t.Fatalf("update asset: %v", err)
+	}
+	waitForConfigReload(t, reloaded)
+}
+
+func waitForConfigReload(t *testing.T, reloaded <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-reloaded:
+	case <-time.After(3 * time.Second):
+		t.Fatal("configuration watcher did not reload after filesystem change")
+	}
+}
+
 func TestConfigReloadNoPath(t *testing.T) {
 	cfg := DefaultServerConfig()
 
@@ -1096,6 +1223,7 @@ func TestLimitsConfigGetMaxBodySizeBytes(t *testing.T) {
 func TestLimitsConfigValidationDefaultsInvalidValues(t *testing.T) {
 	cfg := DefaultServerConfig()
 	cfg.Server.Limits.MaxBodySize = "invalid"
+	cfg.Server.Limits.MaxActiveRequests = 0
 	cfg.Server.Limits.ReadTimeout = "0s"
 	cfg.Server.Limits.WriteTimeout = "nonsense"
 	cfg.Server.Limits.IdleTimeout = "-1s"
@@ -1107,9 +1235,57 @@ func TestLimitsConfigValidationDefaultsInvalidValues(t *testing.T) {
 	for _, warning := range warnings {
 		fields[warning.Field] = true
 	}
-	for _, field := range []string{"server.limits.max_body_size", "server.limits.read_timeout", "server.limits.write_timeout", "server.limits.idle_timeout"} {
+	for _, field := range []string{"server.limits.max_body_size", "server.limits.max_active_requests", "server.limits.read_timeout", "server.limits.write_timeout", "server.limits.idle_timeout"} {
 		if !fields[field] {
 			t.Errorf("missing validation warning for %s", field)
+		}
+	}
+}
+
+func TestActiveRequestLimitDefaultsAndValidation(t *testing.T) {
+	if got := defaultActiveRequestLimit(1); got != 64 {
+		t.Fatalf("one-CPU default = %d, want 64", got)
+	}
+	if got := defaultActiveRequestLimit(0); got != 64 {
+		t.Fatalf("zero-CPU fallback = %d, want 64", got)
+	}
+	if got := defaultActiveRequestLimit(100); got != 4096 {
+		t.Fatalf("large-CPU default = %d, want cap 4096", got)
+	}
+	defaultLimits := LimitsConfig{}
+	if got := defaultLimits.GetMaxActiveRequests(); got != defaultActiveRequestLimit(runtime.NumCPU()) {
+		t.Fatalf("omitted max_active_requests = %d, want CPU-scaled default", got)
+	}
+
+	var decoded LimitsConfig
+	if err := yaml.Unmarshal([]byte("max_active_requests: not-an-integer\n"), &decoded); err != nil {
+		t.Fatalf("decode malformed max_active_requests: %v", err)
+	}
+	cfg := DefaultServerConfig()
+	cfg.Server.Limits.MaxActiveRequests = decoded.MaxActiveRequests
+	warnings := cfg.ValidateAndApplyDefaults()
+	if cfg.Server.Limits.MaxActiveRequests != nil || cfg.Server.Limits.GetMaxActiveRequests() != defaultActiveRequestLimit(runtime.NumCPU()) {
+		t.Fatalf("malformed cap did not use CPU-scaled default: %+v", cfg.Server.Limits.MaxActiveRequests)
+	}
+	foundWarning := false
+	for _, warning := range warnings {
+		if warning.Field == "server.limits.max_active_requests" {
+			foundWarning = true
+			if warning.Default != defaultActiveRequestLimit(runtime.NumCPU()) {
+				t.Errorf("warning default = %v, want CPU-scaled default", warning.Default)
+			}
+		}
+	}
+	if !foundWarning {
+		t.Fatal("malformed cap did not produce a validation warning")
+	}
+
+	for _, value := range []int{1, 65536} {
+		cfg := DefaultServerConfig()
+		cfg.Server.Limits.MaxActiveRequests = value
+		cfg.ValidateAndApplyDefaults()
+		if got := cfg.Server.Limits.GetMaxActiveRequests(); got != value {
+			t.Errorf("configured cap %d normalized to %d", value, got)
 		}
 	}
 }
@@ -1221,74 +1397,6 @@ func TestConfigIsProduction(t *testing.T) {
 				t.Errorf("IsProduction() = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestConfigIsDebug(t *testing.T) {
-	originalOverride, originalOverrideSet := debugOverride, debugOverrideSet
-	debugOverride, debugOverrideSet = false, false
-	defer func() {
-		debugOverride, debugOverrideSet = originalOverride, originalOverrideSet
-	}()
-	// Save and restore original env var
-	original := os.Getenv("DEBUG")
-	defer os.Setenv("DEBUG", original)
-
-	tests := []struct {
-		name     string
-		debugEnv string
-		want     bool
-	}{
-		{"true", "true", true},
-		{"1", "1", true},
-		{"yes", "yes", true},
-		{"false", "false", false},
-		{"empty", "", false},
-		{"0", "0", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			os.Setenv("DEBUG", tt.debugEnv)
-			cfg := DefaultServerConfig()
-			got := cfg.IsDebugEnabled()
-			if got != tt.want {
-				t.Errorf("IsDebug() = %v, want %v (DEBUG=%q)", got, tt.want, tt.debugEnv)
-			}
-		})
-	}
-}
-
-func TestConfigDebugFalseOverrideWinsDebugMode(t *testing.T) {
-	originalDebug, hadDebug := os.LookupEnv("DEBUG")
-	if err := os.Unsetenv("DEBUG"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if hadDebug {
-			if err := os.Setenv("DEBUG", originalDebug); err != nil {
-				t.Errorf("restore DEBUG environment: %v", err)
-			}
-			return
-		}
-		if err := os.Unsetenv("DEBUG"); err != nil {
-			t.Errorf("clear DEBUG environment: %v", err)
-		}
-	})
-	cfg := DefaultServerConfig()
-	cfg.Server.Mode = "debug"
-	cfg.SetDebug(false)
-	if cfg.IsDebugEnabled() {
-		t.Fatal("explicit false debug override enabled debug mode")
-	}
-}
-
-func TestConfigDebugModeUsesDefaultForEmptyDebugEnv(t *testing.T) {
-	t.Setenv("DEBUG", "")
-	cfg := DefaultServerConfig()
-	cfg.Server.Mode = "debug"
-	if !cfg.IsDebugEnabled() {
-		t.Fatal("empty DEBUG should behave as unset under debug mode")
 	}
 }
 
@@ -1471,6 +1579,26 @@ func TestValidateAndApplyDefaultsComprehensive(t *testing.T) {
 	}
 }
 
+func TestTrustedProxyClientIPHeaderValidation(t *testing.T) {
+	valid := &ServerConfig{Server: ServerSettings{TrustedProxies: TrustedProxiesConfig{ClientIPHeader: "Forwarded"}}}
+	valid.ValidateAndApplyDefaults()
+	if valid.Server.TrustedProxies.ClientIPHeader != "forwarded" {
+		t.Fatalf("client IP header = %q, want normalized Forwarded", valid.Server.TrustedProxies.ClientIPHeader)
+	}
+
+	invalid := &ServerConfig{Server: ServerSettings{TrustedProxies: TrustedProxiesConfig{ClientIPHeader: "X-Forwarded-Host"}}}
+	warnings := invalid.ValidateAndApplyDefaults()
+	if invalid.Server.TrustedProxies.ClientIPHeader != "auto" {
+		t.Fatalf("invalid client IP header = %q, want auto", invalid.Server.TrustedProxies.ClientIPHeader)
+	}
+	for _, warning := range warnings {
+		if warning.Field == "server.trusted_proxies.client_ip_header" {
+			return
+		}
+	}
+	t.Fatal("invalid client IP header did not produce a configuration warning")
+}
+
 func TestGeoIPUnknownAndTorBehaviorsDefaultAllow(t *testing.T) {
 	cfg := &ServerConfig{Server: ServerSettings{GeoIP: GeoIPConfig{UnknownBehavior: "invalid", TorBehavior: "deny"}}}
 	warnings := cfg.ValidateAndApplyDefaults()
@@ -1599,12 +1727,10 @@ func TestMigrateYamlToYml(t *testing.T) {
 
 func TestApplyEnvComprehensive(t *testing.T) {
 	cfg := DefaultServerConfig()
-	// Per AI.md PART 5: Only init-only variables in ApplyEnv
+	// Per AI.md PART 5: First-run seed variables are applied by ApplyEnv.
 	env := &EnvConfig{
-		Port:               "9090",
 		ApplicationName:    "TestInstance",
 		ApplicationTagline: "Test tagline",
-		Listen:             "0.0.0.0:9090",
 		DatabaseDriver:     "sqlite",
 		DatabaseURL:        "file:/data/db/server.db",
 		CacheURL:           "redis://cache.example.com:6379",
@@ -1615,14 +1741,8 @@ func TestApplyEnvComprehensive(t *testing.T) {
 	if cfg.Server.Title != "TestInstance" {
 		t.Errorf("Title not applied, got %q", cfg.Server.Title)
 	}
-	if cfg.Server.Port != 9090 {
-		t.Errorf("Port not applied, got %d", cfg.Server.Port)
-	}
 	if cfg.Server.Branding.Tagline != "Test tagline" {
 		t.Errorf("Tagline not applied, got %q", cfg.Server.Branding.Tagline)
-	}
-	if cfg.Server.Address != "0.0.0.0:9090" {
-		t.Errorf("Address not applied, got %q", cfg.Server.Address)
 	}
 	if cfg.Server.Database.Driver != "sqlite" || cfg.Server.Database.URL != "file:/data/db/server.db" {
 		t.Errorf("Database settings not applied, got %#v", cfg.Server.Database)
@@ -1638,6 +1758,8 @@ func TestApplyRuntimeEnvComprehensive(t *testing.T) {
 	env := &EnvConfig{
 		Domain: "test.example.com",
 		Mode:   "development",
+		Port:   "9090,9443",
+		Listen: "127.0.0.1",
 	}
 
 	cfg.ApplyRuntimeEnv(env)
@@ -1647,6 +1769,12 @@ func TestApplyRuntimeEnvComprehensive(t *testing.T) {
 	}
 	if cfg.Server.Mode != "development" {
 		t.Errorf("Mode not applied, got %q", cfg.Server.Mode)
+	}
+	if cfg.Server.Port != 9090 || cfg.Server.HTTPSPort != 9443 {
+		t.Errorf("runtime PORT not applied, got %d,%d", cfg.Server.Port, cfg.Server.HTTPSPort)
+	}
+	if cfg.Server.Address != "127.0.0.1" {
+		t.Errorf("runtime LISTEN not applied, got %q", cfg.Server.Address)
 	}
 }
 
@@ -2238,5 +2366,33 @@ func TestDebugBodyLogSizeIsBounded(t *testing.T) {
 		if got := (DebugConfig{MaxBodyLogSize: test.value}).GetMaxBodyLogSizeBytes(); got != test.want {
 			t.Errorf("GetMaxBodyLogSizeBytes(%q) = %d, want %d", test.value, got, test.want)
 		}
+	}
+}
+
+func TestConfigDropInPathsIgnoresSymlinkOutsideYAMLDirectory(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dropInDir := filepath.Join(configDir, "yaml.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(dropInDir, "10-safe.yml")
+	if err := os.WriteFile(inside, []byte("server:\n  port: 64580\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside.yml")
+	if err := os.WriteFile(outside, []byte("server:\n  port: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dropInDir, "20-outside.yml")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+
+	paths, err := configDropInPaths(filepath.Join(configDir, "server.yml"))
+	if err != nil {
+		t.Fatalf("configDropInPaths() error = %v", err)
+	}
+	if len(paths) != 1 || paths[0] != inside {
+		t.Fatalf("configDropInPaths() = %v, want only %s", paths, inside)
 	}
 }

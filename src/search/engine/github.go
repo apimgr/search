@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // GitHub implements GitHub search engine
@@ -30,10 +32,10 @@ func NewGitHub() *GitHub {
 
 	return &GitHub{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -50,7 +52,7 @@ func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.Search
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

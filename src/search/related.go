@@ -1,6 +1,7 @@
 package search
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/cache"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const (
@@ -41,9 +44,9 @@ type relatedCacheEntry struct {
 func NewRelatedSearches() *RelatedSearches {
 	return &RelatedSearches{
 		cache: make(map[string]*relatedCacheEntry),
-		httpClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		httpClient: commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		}},
+		}}),
 	}
 }
 
@@ -62,7 +65,7 @@ func (rs *RelatedSearches) GetRelated(ctx context.Context, query string, limit i
 	}
 
 	// Check cache first
-	cacheKey := strings.ToLower(strings.TrimSpace(query))
+	cacheKey := cache.Key("search:related", strings.ToLower(strings.TrimSpace(query)))
 	rs.mu.RLock()
 	if entry, ok := rs.cache[cacheKey]; ok && time.Now().Before(entry.ExpiresAt) {
 		rs.mu.RUnlock()
@@ -171,7 +174,7 @@ func (rs *RelatedSearches) fetchDuckDuckGo(ctx context.Context, query string) []
 	// Use default format (without type=list) which returns [{"phrase": "..."}]
 	apiURL := fmt.Sprintf("https://duckduckgo.com/ac/?q=%s", url.QueryEscape(query))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -214,7 +217,7 @@ func (rs *RelatedSearches) fetchDuckDuckGo(ctx context.Context, query string) []
 func (rs *RelatedSearches) fetchGoogle(ctx context.Context, query string) []string {
 	apiURL := fmt.Sprintf("https://suggestqueries.google.com/complete/search?client=firefox&q=%s", url.QueryEscape(query))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil
 	}

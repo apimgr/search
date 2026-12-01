@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeCheat is the answer type for cheatsheet lookups
@@ -25,7 +27,7 @@ type CheatHandler struct {
 // NewCheatHandler creates a new cheatsheet handler
 func NewCheatHandler() *CheatHandler {
 	return &CheatHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			// cheat:command or cheat:language/topic
 			regexp.MustCompile(`(?i)^cheat[:\s]+(.+)$`),
@@ -65,7 +67,7 @@ func (h *CheatHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	// Build cheat.sh URL with ?T for plain text without ANSI colors
 	cheatURL := fmt.Sprintf("https://cheat.sh/%s?T", url.PathEscape(topic))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", cheatURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", cheatURL, nil)
 	if err != nil {
 		return nil, err
 	}

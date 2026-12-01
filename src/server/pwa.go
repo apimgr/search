@@ -60,6 +60,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 // origin-root path required by browsers and AI.md PART 16.
 func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 	if s.config != nil && s.brandingAssets != nil && s.config.Server.Branding.Favicon != "" {
+		w.Header().Set("Cache-Control", "no-cache")
 		favicon, variants := s.brandingAssets.resolveVariants(
 			r.Context(),
 			"server.branding.favicon",
@@ -81,7 +82,13 @@ func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/x-icon")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", "no-cache")
+	etag := "favicon-" + buildAssetStamp()
+	w.Header().Set("ETag", fmt.Sprintf("%q", etag))
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	if r.Method != http.MethodHead {
 		writeResponseBytes(w, data)

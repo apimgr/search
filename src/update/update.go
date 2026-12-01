@@ -22,6 +22,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/config"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // ReleasesURL is the URL to check for releases
@@ -299,7 +300,7 @@ func (m *Manager) findChecksumURL(assets []Asset) string {
 
 // fetchReleases fetches releases from GitHub API
 func (m *Manager) fetchReleases() ([]Release, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 30 * time.Second})
 
 	req, err := http.NewRequest("GET", ReleasesURL, nil)
 	if err != nil {
@@ -359,7 +360,7 @@ func (m *Manager) findAsset(assets []Asset) *Asset {
 
 // DownloadUpdate downloads the update to a temporary location
 func (m *Manager) DownloadUpdate(downloadURL string, progressFn func(downloaded, total int64)) (string, error) {
-	client := &http.Client{Timeout: 30 * time.Minute}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 30 * time.Minute})
 
 	resp, err := client.Get(downloadURL)
 	if err != nil {
@@ -445,7 +446,7 @@ func (m *Manager) VerifyChecksum(filePath, assetName, checksumURL string) error 
 		assetName = filepath.Base(filePath)
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 30 * time.Second})
 	resp, err := client.Get(checksumURL)
 	if err != nil {
 		return fmt.Errorf("failed to fetch checksums: %w", err)
@@ -574,7 +575,7 @@ type stagedVersion struct {
 }
 
 func newStagedChecksumClient() *http.Client {
-	return &http.Client{
+	return commonhttputil.RetryingClient(&http.Client{
 		Timeout: stagedChecksumFetchTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if req.URL.Scheme != "https" || !allowedReleaseHosts[strings.ToLower(req.URL.Hostname())] {
@@ -585,7 +586,7 @@ func newStagedChecksumClient() *http.Client {
 			}
 			return nil
 		},
-	}
+	})
 }
 
 func fetchReleaseChecksum(version, assetName string, client *http.Client) (string, error) {

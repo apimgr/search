@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/net/html"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // FeedHandler discovers RSS/Atom feeds on a website
@@ -33,7 +35,7 @@ type FeedInfo struct {
 // NewFeedHandler creates a new feed discovery handler
 func NewFeedHandler() *FeedHandler {
 	return &FeedHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^feed[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^rss[:\s]+(.+)$`),
@@ -176,7 +178,7 @@ func (h *FeedHandler) discoverFeeds(ctx context.Context, baseURL string) ([]Feed
 
 // checkFeedURL checks if a URL is a valid RSS/Atom feed
 func (h *FeedHandler) checkFeedURL(ctx context.Context, feedURL string) (*FeedInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", feedURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", feedURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +266,7 @@ func extractXMLElement(data []byte, element string) string {
 
 // parseFeedLinksFromHTML parses HTML to find feed links
 func (h *FeedHandler) parseFeedLinksFromHTML(ctx context.Context, baseURL string) ([]FeedInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", baseURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", baseURL, nil)
 	if err != nil {
 		return nil, err
 	}

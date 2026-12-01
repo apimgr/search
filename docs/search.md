@@ -8,6 +8,8 @@ Use `!shortcut terms` to redirect a search to a built-in engine or site. In Pref
 
 Built-in bangs associated with a search engine are available only while that provider's required credentials are configured and its health monitor permits searches. Operators cannot manually enable or disable registered engines. An unavailable or cooling-down local engine makes its bang unavailable in search parsing, autocomplete, the available-bangs API, and bang tools; the health monitor restores it after successful checks. Availability is based only on this server's provider prerequisites and health state; remote destinations are not probed.
 
+Results link directly to absolute HTTP(S) destinations. Relative destinations and obsolete local `/go/v1/` redirect wrappers are omitted. Each result's native **Show more** disclosure works without JavaScript and exposes the full destination plus available source count, author, domain, category, language, publication date, and media details.
+
 ## Image results
 
 Image thumbnails and full-size previews load through the signed same-origin
@@ -41,6 +43,10 @@ Search autocomplete offers local bang shortcuts and direct-answer prefixes, plus
 Weather answers show current conditions and a five-day outlook from Open-Meteo. In Preferences, the weather widget can follow the global units preference or use a metric/imperial override; that choice is included in preference sync. Currency answers use Frankfurter daily exchange rates, calculate conversions locally, and show a seven-day rate chart; currency amounts are not sent to the provider.
 
 Video results keep their proxied static thumbnails when no same-origin WebM/MP4 preview clip is available. Eligible clips load on hover or touch and can be disabled in Preferences. Third-party embeds are not used for previews.
+
+Search pages display durations and file sizes with full translated unit names,
+and use locale-specific digit grouping for counts. API responses keep duration
+in seconds, size in bytes, and counts as numeric values.
 
 URL safety answers report related domains only when a one-edit lookalike is present in a configured local domain blacklist. Reputation providers that cannot verify a result remain Unknown.
 

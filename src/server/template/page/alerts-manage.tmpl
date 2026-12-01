@@ -86,7 +86,7 @@
       </div>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{{t "alerts.save_changes"}}</button>
-        {{if .Alert.DeliverRSS}}
+        {{if and .Alert.DeliverRSS .FeedURL}}
         <a href="{{.FeedURL}}" class="btn btn-secondary">{{t "alerts.rss_feed"}}</a>
         {{end}}
       </div>

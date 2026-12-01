@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/instant"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxImageProxyDimension = 8192
@@ -81,13 +83,13 @@ func newImageProxyHandler(cfg config.ImageProxyConfig, key string) *imageProxyHa
 		MaxIdleConnsPerHost:   2,
 	}
 	return &imageProxyHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Transport: transport,
 			Timeout:   timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 		maxSize: maxSize,
 		key:     []byte(key),
 	}
@@ -103,7 +105,7 @@ func (h *imageProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		localizedTextHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	request, err := requestid.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
 	if err != nil {
 		localizedTextHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
@@ -125,7 +127,7 @@ func (h *imageProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if int64(len(body)) > h.maxSize {
-		localizedTextHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.bad_request")
+		localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.request_too_large")
 		return
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))

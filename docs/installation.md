@@ -126,6 +126,12 @@ installs, enables, and starts the service. When system privileges are
 unavailable, Linux uses a systemd user service and macOS uses a LaunchAgent;
 platforms without a user service manager report that limitation.
 
+On Windows, an explicit system-service install can request UAC elevation from
+an interactive desktop. In an interactive console without a desktop, Search
+offers the Windows `runas` fallback only after you choose the elevated install
+and enter the target account name; Windows handles password entry. Background
+and other non-interactive runs never request elevation.
+
 ## First Run
 
 For the Docker command above, access the web interface at `http://172.17.0.1:64580`. A binary installation prints its selected URL when it starts.

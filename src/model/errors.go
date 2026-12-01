@@ -10,6 +10,8 @@ const (
 	// 400 Bad Request
 	// Malformed request syntax
 	ErrCodeBadRequest = "BAD_REQUEST"
+	// Request body exceeds the maximum allowed size
+	ErrCodeContentTooLarge = "CONTENT_TOO_LARGE"
 	// Input validation failed
 	ErrCodeValidation = "VALIDATION_FAILED"
 
@@ -73,6 +75,7 @@ const (
 // ErrorCodeToHTTP maps error codes to HTTP status codes
 var ErrorCodeToHTTP = map[string]int{
 	ErrCodeBadRequest:       400,
+	ErrCodeContentTooLarge:  413,
 	ErrCodeValidation:       400,
 	ErrCodeUnauthorized:     401,
 	ErrCodeTokenExpired:     401,
@@ -106,6 +109,7 @@ func HTTPStatusCode(code string) int {
 // Per AI.md PART 16: Unified Response Format
 var HTTPToErrorCode = map[int]string{
 	400: ErrCodeBadRequest,
+	413: ErrCodeContentTooLarge,
 	401: ErrCodeUnauthorized,
 	403: ErrCodeForbidden,
 	404: ErrCodeNotFound,

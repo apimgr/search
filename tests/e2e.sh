@@ -56,7 +56,8 @@ SIDECAR_STARTED=0
 # shellcheck disable=SC2329
 __cleanup() {
   if [ "$SIDECAR_STARTED" -eq 1 ]; then
-    docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
+    docker stop "$SIDECAR" >/dev/null 2>&1 || true
+    docker rm "$SIDECAR" >/dev/null 2>&1 || true
   fi
   if [ "$NETWORK_CREATED" -eq 1 ]; then
     docker network rm "$NET" >/dev/null 2>&1 || true
@@ -152,13 +153,13 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   -v "$PWD:/app" \
   -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
   -v "$GO_BUILD:/usr/local/share/go/cache" \
-  -v "${HOST_TMP_ROOT}/${PROJECTORG}:/tmp/${PROJECTORG}" \
+  -v "${HOST_TMP_ROOT}/${PROJECTORG}:${HOST_TMP_ROOT}/${PROJECTORG}" \
   -v "${E2E_TMP}:/out" \
   -w /app \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false \
   -e GOPROXY=off \
-  -e "TMPDIR=/tmp/${PROJECTORG}" \
+  -e "TMPDIR=${HOST_TMP_ROOT}" \
   -e CONFIG_DIR=/out/config \
   -e DATA_DIR=/out/data \
   -e LOG_DIR=/out/log \

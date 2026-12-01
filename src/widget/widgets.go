@@ -7,11 +7,10 @@ import (
 	"io"
 	"reflect"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -290,23 +289,11 @@ func (m *Manager) buildCacheKey(widgetType WidgetType, params map[string]string)
 	}
 	sort.Strings(keys)
 
-	var key strings.Builder
-	widgetName := string(widgetType)
-	key.WriteString(strconv.Itoa(len(widgetName)))
-	key.WriteByte(':')
-	key.WriteString(widgetName)
-	key.WriteString(strconv.Itoa(len(keys)))
-	key.WriteByte(':')
+	values := make([]string, 0, len(keys)*2)
 	for _, k := range keys {
-		value := params[k]
-		key.WriteString(strconv.Itoa(len(k)))
-		key.WriteByte(':')
-		key.WriteString(k)
-		key.WriteString(strconv.Itoa(len(value)))
-		key.WriteByte(':')
-		key.WriteString(value)
+		values = append(values, k, params[k])
 	}
-	return key.String()
+	return cache.Key("widget:"+string(widgetType), values...)
 }
 
 // GetConfig returns the widgets configuration

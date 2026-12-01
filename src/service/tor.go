@@ -22,6 +22,7 @@ import (
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/cretz/bine/control"
 	"golang.org/x/net/proxy"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // findTorBinary finds the Tor binary using config, PATH, or common locations
@@ -878,29 +879,29 @@ func (t *TorService) readOnionAddressFromDisk() string {
 // Per AI.md PART 31: useTor: true = route through Tor, false = direct
 func (t *TorService) GetHTTPClient(useTor bool) *http.Client {
 	if !useTor {
-		return &http.Client{Timeout: 30 * time.Second}
+		return commonhttputil.RetryingClient(&http.Client{Timeout: 30 * time.Second})
 	}
 	t.mu.RLock()
 	dialer := t.dialer
 	t.mu.RUnlock()
 
 	if dialer == nil {
-		return &http.Client{
+		return commonhttputil.RetryingClient(&http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 				return nil, fmt.Errorf("tor outbound routing is enabled but unavailable")
 			}},
-		}
+		})
 	}
 
 	// Route through Tor network
-	return &http.Client{
+	return commonhttputil.RetryingClient(&http.Client{
 		// Tor is slower
 		Timeout: 60 * time.Second,
 		Transport: &http.Transport{
 			DialContext: dialer.DialContext,
 		},
-	}
+	})
 }
 
 // OutboundEnabled returns true if Tor outbound connections are available

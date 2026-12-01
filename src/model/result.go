@@ -157,6 +157,9 @@ func validResultURL(raw string) bool {
 	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Hostname() == "" {
 		return false
 	}
+	if strings.HasPrefix(strings.TrimLeft(parsed.EscapedPath(), "/"), "go/v1/") {
+		return false
+	}
 	return strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")
 }
 

@@ -174,19 +174,20 @@ func getWindowsPaths(org, name string, privileged bool) *ProjectPaths {
 			programData = "C:\\ProgramData"
 		}
 
-		baseConfig := filepath.Join(programData, org, name)
-		baseData := filepath.Join(baseConfig, "data")
-		baseLog := filepath.Join(baseConfig, "logs")
+		baseRoot := filepath.Join(programData, org, name)
+		baseConfig := filepath.Join(baseRoot, "config")
+		baseData := filepath.Join(baseRoot, "data")
+		baseLog := filepath.Join(baseRoot, "logs")
 		baseBackup := filepath.Join(programData, "Backups", org, name)
 
 		return &ProjectPaths{
 			ConfigDir:   baseConfig,
 			DataDir:     baseData,
-			CacheDir:    filepath.Join(baseConfig, "cache"),
+			CacheDir:    filepath.Join(baseRoot, "cache"),
 			LogDir:      baseLog,
 			BackupDir:   baseBackup,
-			PIDFile:     filepath.Join(baseConfig, name+".pid"),
-			SSLDir:      filepath.Join(baseConfig, "ssl"),
+			PIDFile:     "",
+			SSLDir:      filepath.Join(baseRoot, "ssl"),
 			SecurityDir: filepath.Join(baseData, "security"),
 			DBDir:       filepath.Join(baseData, "db"),
 		}
@@ -212,7 +213,7 @@ func getWindowsPaths(org, name string, privileged bool) *ProjectPaths {
 		CacheDir:    filepath.Join(baseData, "cache"),
 		LogDir:      baseLog,
 		BackupDir:   baseBackup,
-		PIDFile:     filepath.Join(baseData, name+".pid"),
+		PIDFile:     "",
 		SSLDir:      filepath.Join(baseConfig, "ssl"),
 		SecurityDir: filepath.Join(baseData, "security"),
 		DBDir:       filepath.Join(baseData, "db"),

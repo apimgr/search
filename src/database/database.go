@@ -913,10 +913,10 @@ func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn fu
 		err = db.writeOnce(ctx, func(tx *sql.Tx) error {
 			return fn(observedTx{tx: tx, ctx: ctx, observe: db.observeQueryDuration, diagnose: db.observeDiagnostic})
 		})
-		if IsSQLiteBusy(err) {
+		if isSQLiteBusy(err) {
 			busyWait += time.Since(attemptStart)
 		}
-		if !IsSQLiteBusy(err) || attempt == 4 {
+		if !isSQLiteBusy(err) || attempt == 4 {
 			break
 		}
 		wait := time.Duration(25<<attempt)*time.Millisecond + time.Duration(rand.Intn(25))*time.Millisecond
@@ -930,12 +930,7 @@ func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn fu
 		busyWait += time.Since(waitStart)
 	}
 	if busyWait > time.Second {
-		caller := "unknown"
-		if pc, _, _, ok := runtime.Caller(1); ok {
-			if fn := runtime.FuncForPC(pc); fn != nil {
-				caller = fn.Name()
-			}
-		}
+		caller := databaseWriteCaller()
 		slog.Warn("db.busy", "wait_ms", busyWait.Milliseconds(), "caller", caller)
 		db.mu.RLock()
 		observer := db.busyObserver
@@ -945,6 +940,22 @@ func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn fu
 		}
 	}
 	return err
+}
+
+func databaseWriteCaller() string {
+	programCounters := make([]uintptr, 24)
+	count := runtime.Callers(1, programCounters)
+	frames := runtime.CallersFrames(programCounters[:count])
+	for {
+		frame, more := frames.Next()
+		if frame.Function != "" && !strings.HasPrefix(frame.Function, "testing.") && !strings.HasPrefix(frame.Function, "runtime.") && !strings.HasPrefix(frame.Function, "github.com/apimgr/search/src/database.") {
+			return frame.Function
+		}
+		if !more {
+			break
+		}
+	}
+	return "unknown"
 }
 
 func (db *DB) writeOnce(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -970,8 +981,8 @@ func (db *DB) writeOnce(ctx context.Context, fn func(*sql.Tx) error) error {
 	return nil
 }
 
-// IsSQLiteBusy reports busy or locked errors, including extended SQLite codes.
-func IsSQLiteBusy(err error) bool {
+// isSQLiteBusy reports busy or locked errors, including extended SQLite codes.
+func isSQLiteBusy(err error) bool {
 	if err == nil {
 		return false
 	}

@@ -138,9 +138,7 @@ func asMap(m map[string]interface{}, key string) map[string]interface{} {
 	return nil
 }
 
-// LookupCountry returns the ISO 3166-1 alpha-2 country code for an IP.
-// Supports both MaxMind-style (country.iso_code) and ip-location-db
-// flat-format (country_code or iso_code at the top level).
+// LookupCountry returns the canonical nested country.iso_code value for an IP.
 func (r *mmdbReader) LookupCountry(ip net.IP) string {
 	m := r.lookupRecord(ip)
 	return lookupCountryCode(m)
@@ -160,18 +158,8 @@ func lookupCountryCode(m map[string]interface{}) string {
 	if m == nil {
 		return ""
 	}
-	// MaxMind-style nested country.iso_code
 	if country := asMap(m, "country"); country != nil {
-		if code := asString(country, "iso_code"); code != "" {
-			return code
-		}
-	}
-	// ip-location-db flat format
-	if code := asString(m, "country_code"); code != "" {
-		return code
-	}
-	if code := asString(m, "iso_code"); code != "" {
-		return code
+		return asString(country, "iso_code")
 	}
 	return ""
 }

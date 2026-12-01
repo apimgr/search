@@ -121,8 +121,7 @@ func (registry *RouteRegistry) AddAndMount(router routeMethodRouter, route Route
 			if bound := bindPathModel(r, route.PathParams); bound != nil {
 				r = r.WithContext(context.WithValue(r.Context(), boundPathParamsKey{}, bound))
 			}
-			r = r.Clone(r.Context())
-			r.Method = http.MethodGet
+			r = AsHeadOnlyGET(r)
 			capture := &headResponseWriter{header: make(http.Header)}
 			handler.ServeHTTP(capture, r)
 			for key, values := range capture.header {
@@ -142,6 +141,27 @@ func (registry *RouteRegistry) AddAndMount(router routeMethodRouter, route Route
 		}))
 	}
 	return nil
+}
+
+type headOnlyContextKey struct{}
+
+// IsHeadOnlyRequest reports whether a GET handler is serving its synthesized HEAD representation.
+func IsHeadOnlyRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	value, _ := r.Context().Value(headOnlyContextKey{}).(bool)
+	return value
+}
+
+// AsHeadOnlyGET clones a HEAD request as GET while marking the context so handlers can avoid side effects.
+func AsHeadOnlyGET(r *http.Request) *http.Request {
+	if r == nil {
+		return nil
+	}
+	request := r.Clone(context.WithValue(r.Context(), headOnlyContextKey{}, true))
+	request.Method = http.MethodGet
+	return request
 }
 
 type headResponseWriter struct {
@@ -234,6 +254,22 @@ func (registry *RouteRegistry) Routes() []Route {
 		return routes[i].Path < routes[j].Path
 	})
 	return routes
+}
+
+// Find returns the matching route for a concrete URL path. HEAD uses the GET route metadata.
+func (registry *RouteRegistry) Find(method, path string) (Route, bool) {
+	if registry == nil {
+		return Route{}, false
+	}
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	for _, route := range registry.routes {
+		if route.Method == method && routePathMatches(route.Path, path) {
+			return route, true
+		}
+	}
+	return Route{}, false
 }
 
 // AllowedMethods returns the registered methods for a concrete URL path.

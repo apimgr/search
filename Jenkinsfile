@@ -991,10 +991,10 @@ pipeline {
             }
             steps {
                 script {
-                    // Runs on every push to main (this pipeline's global cron trigger above
-                    // also fires it devel) and always builds Dockerfile.dev with a
-                    // single static :devel tag - MODE=development is baked into
-                    // Dockerfile.dev via ENV, no extra build-arg needed here.
+                    // Runs on every push to main and on the 4am UTC timer. The
+                    // 3am timer runs the rolling platform-binary release only.
+                    // This builds one static :devel tag; MODE=development is
+                    // baked into Dockerfile.dev via ENV.
                     sh """
                         echo "\${GIT_TOKEN}" | docker login ${REGISTRY.split('/')[0]} -u ${PROJECT_ORG} --password-stdin
                     """
@@ -1004,6 +1004,7 @@ pipeline {
                         docker buildx build \
                             -f docker/Dockerfile.dev \
                             --platform linux/amd64,linux/arm64 \
+                            --build-arg VERSION="${VERSION}" \
                             --build-arg COMMIT_ID="${COMMIT_ID}" \
                             --build-arg OFFICIAL_SITE="${OFFICIAL_SITE}" \
                             --build-arg BUILD_DATE="${BUILD_DATE}" \
@@ -1015,8 +1016,8 @@ pipeline {
                             --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --label "org.opencontainers.image.description=${PROJECT_NAME} - Privacy-respecting self-hosted metasearch engine" \
                             --label "org.opencontainers.image.licenses=MIT" \
-                            --label "org.opencontainers.image.version=devel" \
-                            --label "org.opencontainers.image.schema-version=devel" \
+                            --label "org.opencontainers.image.version=${VERSION}" \
+                            --label "org.opencontainers.image.schema-version=${VERSION}" \
                             --label "org.opencontainers.image.created=${BUILD_DATE}" \
                             --label "org.opencontainers.image.revision=${COMMIT_ID}" \
                             --label "org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \
@@ -1031,8 +1032,8 @@ pipeline {
                             --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
                             --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - Privacy-respecting self-hosted metasearch engine" \
                             --annotation "manifest:org.opencontainers.image.licenses=MIT" \
-                            --annotation "manifest:org.opencontainers.image.version=devel" \
-                            --annotation "manifest:org.opencontainers.image.schema-version=devel" \
+                            --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+                            --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
                             --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
                             --annotation "manifest:org.opencontainers.image.revision=${COMMIT_ID}" \
                             --annotation "manifest:org.opencontainers.image.url=https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}" \

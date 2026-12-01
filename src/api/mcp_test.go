@@ -323,9 +323,10 @@ func TestMCPUsesCanonicalErrorsUntilJSONRPCRequestParses(t *testing.T) {
 		origin     string
 		wantStatus int
 		wantRPC    bool
+		wantError  string
 	}{
 		{name: "malformed JSON uses canonical error", method: http.MethodPost, body: `{`, wantStatus: http.StatusBadRequest},
-		{name: "oversized request uses canonical error", method: http.MethodPost, body: strings.Repeat("x", (1<<20)+1), wantStatus: http.StatusRequestEntityTooLarge},
+		{name: "oversized request uses canonical error", method: http.MethodPost, body: strings.Repeat("x", (1<<20)+1), wantStatus: http.StatusRequestEntityTooLarge, wantError: "CONTENT_TOO_LARGE"},
 		{name: "invalid origin uses JSON-RPC error after parse", method: http.MethodPost, body: `{"jsonrpc":"2.0","id":7,"method":"ping","params":{}}`, origin: "https://evil.example", wantStatus: http.StatusForbidden, wantRPC: true},
 		{name: "unsupported method uses canonical error", method: http.MethodGet, wantStatus: http.StatusMethodNotAllowed},
 	}
@@ -370,6 +371,9 @@ func TestMCPUsesCanonicalErrorsUntilJSONRPCRequestParses(t *testing.T) {
 			}
 			if payload.OK || payload.Error == "" || payload.Message == "" {
 				t.Fatalf("canonical error response = %#v", payload)
+			}
+			if test.wantError != "" && payload.Error != test.wantError {
+				t.Fatalf("error = %q, want %q", payload.Error, test.wantError)
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"context"
 	"encoding/xml"
@@ -14,6 +15,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SitemapHandler parses and displays sitemap.xml contents
@@ -53,7 +55,7 @@ type SitemapIndexFile struct {
 // NewSitemapHandler creates a new sitemap handler
 func NewSitemapHandler() *SitemapHandler {
 	return &SitemapHandler{
-		client: &http.Client{Timeout: 20 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 20 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^sitemap[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^site\s*map[:\s]+(.+)$`),
@@ -240,7 +242,7 @@ func (h *SitemapHandler) findAndParseSitemap(ctx context.Context, baseURL string
 func (h *SitemapHandler) getSitemapURLsFromRobots(ctx context.Context, baseURL string) []string {
 	robotsURL := baseURL + "/robots.txt"
 
-	req, err := http.NewRequestWithContext(ctx, "GET", robotsURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", robotsURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -274,7 +276,7 @@ func (h *SitemapHandler) getSitemapURLsFromRobots(ctx context.Context, baseURL s
 
 // parseSitemap fetches and parses a sitemap
 func (h *SitemapHandler) parseSitemap(ctx context.Context, sitemapURL string) ([]SitemapURL, []SitemapIndex, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", sitemapURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", sitemapURL, nil)
 	if err != nil {
 		return nil, nil, err
 	}

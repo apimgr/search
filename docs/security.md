@@ -189,7 +189,7 @@ disclosure and health monitoring:
 | `/server/security` | Human-readable security overview and how to report |
 | `/server/security/policy` | Full security/disclosure policy |
 | `/server/security/thanks` | Publicly credited, completed disclosures |
-| `/api/v1/server/security` | Security contact order, expiry, PGP metadata, and policy/thanks links (JSON) |
+| `/api/v1/server/security` | Ordered `{type, value}` disclosure contacts, expiry, PGP metadata (`url` and `fingerprint` are `null` when unavailable), request-resolved policy/thanks URLs, and `report_url` when the contact form is enabled (JSON) |
 | `/api/v1/server/security/policy` | Configured disclosure policy Markdown (JSON) |
 | `/api/v1/server/security/thanks` | Opt-in credits for disclosed reports (JSON) |
 | `/api/v1/server/reports/{name}` | Public, per-IP rate-limited browser security reports (CSP, NEL, and Reporting API) |
@@ -311,7 +311,7 @@ Use `allow_countries` instead to allow only the listed ISO 3166-1 alpha-2 codes.
 Country data comes from the ip-location-db GitHub release assets. Downloads are validated as MMDB files using their type, metadata, and a known public IP lookup; upstream checksum files are not used because they can mismatch the database. A failed or invalid download preserves the installed database and marks that GeoIP check degraded. GeoIP lookup failures fail open and do not bypass authentication or other security checks.
 
 Each database has its own freshness marker beside its MMDB file in
-`{data_dir}/security/geoip/`, such as `iptoasn-country.last_updated` or
+`{data_dir}/security/geoip/`, such as `country.last_updated` or
 `dbip-city-ipv4.last_updated`. A successful replacement updates only that
 database's marker; a failed source leaves its marker untouched. A database is
 reported as degraded after its own marker is more than 21 days old, while its

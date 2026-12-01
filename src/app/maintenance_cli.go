@@ -201,15 +201,11 @@ func rotateEncryptionKey(cfg *config.ServerConfig, reasonText string) error {
 	if err := cfg.ImportLegacyAppSecrets(ctx, db); err != nil {
 		return fmt.Errorf("import legacy secrets: %w", err)
 	}
-	prefix := ""
-	if db.Driver() == "libsql" {
-		prefix = "srv_"
-	}
 	previousKey, previousUntil, err := security.EnsurePreviousEncryptionKey(ctx, db, oldKey, cfg.Server.Security.EncryptionKeyPrevious, cfg.Server.Security.EncryptionKeyPreviousExpires)
 	if err != nil {
 		return fmt.Errorf("load previous encryption key: %w", err)
 	}
-	if _, err := owner.ReencryptTokenCopies(ctx, db, prefix, previousKey, oldKey); err != nil {
+	if _, err := owner.ReencryptTokenCopies(ctx, db, previousKey, oldKey); err != nil {
 		return fmt.Errorf("finish prior owner-token rotation: %w", err)
 	}
 	if err := pgpMigrateLegacyReports(cfg, dm); err != nil {
@@ -255,7 +251,7 @@ func rotateEncryptionKey(cfg *config.ServerConfig, reasonText string) error {
 	if err := pgpMigrateLegacyReports(cfg, dm); err != nil {
 		return fmt.Errorf("migrate legacy security reports: %w", err)
 	}
-	tokenCount, err := owner.ReencryptTokenCopies(ctx, db, prefix, oldKey, newKey)
+	tokenCount, err := owner.ReencryptTokenCopies(ctx, db, oldKey, newKey)
 	if err != nil {
 		return fmt.Errorf("re-encrypt owner and linked API tokens: %w", err)
 	}

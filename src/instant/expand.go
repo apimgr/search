@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeExpand is the answer type for URL expansion
@@ -188,16 +190,16 @@ func (h *ExpandHandler) followRedirects(ctx context.Context, startURL string) ([
 	currentURL := startURL
 	maxRedirects := 20
 
-	client := &http.Client{
+	client := commonhttputil.RetryingClient(&http.Client{
 		Timeout: 15 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Don't follow redirects automatically - we handle them manually
 			return http.ErrUseLastResponse
 		},
-	}
+	})
 
 	for i := 0; i < maxRedirects; i++ {
-		req, err := http.NewRequestWithContext(ctx, "HEAD", currentURL, nil)
+		req, err := requestid.NewRequestWithContext(ctx, "HEAD", currentURL, nil)
 		if err != nil {
 			return hops, currentURL, err
 		}
@@ -207,7 +209,7 @@ func (h *ExpandHandler) followRedirects(ctx context.Context, startURL string) ([
 		resp, err := client.Do(req)
 		if err != nil {
 			// Try GET if HEAD fails
-			req, _ = http.NewRequestWithContext(ctx, "GET", currentURL, nil)
+			req, _ = requestid.NewRequestWithContext(ctx, "GET", currentURL, nil)
 			req.Header.Set("User-Agent", version.BrowserUserAgent)
 			resp, err = client.Do(req)
 			if err != nil {

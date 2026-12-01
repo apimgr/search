@@ -45,6 +45,22 @@ func TestKillProcessGraceful(t *testing.T) {
 	}
 }
 
+func TestDockerStopSignalIsLinuxOnly(t *testing.T) {
+	tests := []struct {
+		goos string
+		want bool
+	}{
+		{goos: "linux", want: true},
+		{goos: "darwin", want: false},
+		{goos: "freebsd", want: false},
+	}
+	for _, test := range tests {
+		if got := supportsDockerStopSignal(test.goos); got != test.want {
+			t.Errorf("supportsDockerStopSignal(%q) = %v, want %v", test.goos, got, test.want)
+		}
+	}
+}
+
 // TestKillProcessForced tests sending SIGKILL (forced termination)
 func TestKillProcessForced(t *testing.T) {
 	// Start a child process that sleeps

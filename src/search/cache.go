@@ -15,7 +15,7 @@ import (
 
 // ResultCache wraps cache.Cache to store search results.
 // It supports any backend: memory, Valkey, or Redis (PART 9).
-// Cache keys follow the PART 9 naming convention: search:{hash}
+// Cache keys follow the PART 9 naming convention: v1:search:{hash}
 type ResultCache struct {
 	backend  cache.Cache
 	ttl      time.Duration
@@ -125,7 +125,7 @@ func (c *ResultCache) Clear() {
 	if c.backend == nil {
 		return
 	}
-	if err := c.backend.Clear(context.Background(), "search:*"); err != nil {
+	if err := c.backend.Clear(context.Background(), "v1:search:*"); err != nil {
 		slog.Warn("failed to clear search result cache", "error", err)
 	}
 	c.hits.Store(0)
@@ -157,9 +157,9 @@ func (c *ResultCache) Stats() CacheStats {
 	}
 }
 
-// cacheKey returns the PART 9-compliant key: search:{hash}
+// cacheKey returns the PART 9-compliant key: v1:search:{hash}
 func cacheKey(hash string) string {
-	return "search:" + hash
+	return cache.Key("search", hash)
 }
 
 // Ping verifies the underlying cache backend responds per AI.md PART 13
@@ -244,7 +244,7 @@ func (c *ResultCache) get(key string) (*model.SearchResults, time.Time, error) {
 }
 
 func staleCacheKey(hash string) string {
-	return "search:stale:" + hash
+	return cache.Key("search:stale", hash)
 }
 
 func staleCacheTTL(ttl time.Duration) time.Duration {

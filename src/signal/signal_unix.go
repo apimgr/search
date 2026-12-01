@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -34,8 +35,10 @@ func setupSignals(cfg ShutdownConfig, done chan struct{}) {
 		syscall.SIGUSR2,
 	)
 
-	// Handle SIGRTMIN+3 (signal 37) - Docker STOPSIGNAL
-	signal.Notify(sigChan, syscall.Signal(37))
+	if supportsDockerStopSignal(runtime.GOOS) {
+		// Linux signal 37 is SIGRTMIN+3, the Docker STOPSIGNAL.
+		signal.Notify(sigChan, syscall.Signal(37))
+	}
 
 	// Per AI.md PART 7: SIGHUP should be IGNORED
 	// Config auto-reloads via file watcher, not SIGHUP
@@ -59,6 +62,10 @@ func setupSignals(cfg ShutdownConfig, done chan struct{}) {
 			}
 		}
 	}()
+}
+
+func supportsDockerStopSignal(goos string) bool {
+	return goos == "linux"
 }
 
 // stopChildProcesses sends SIGTERM to children, SIGKILL after timeout (Unix)

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/requestid"
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
@@ -49,9 +51,16 @@ func decodeJSONTestObject(t *testing.T, body string) map[string]any {
 	return value
 }
 
+func setDebugEnabledForTest(t *testing.T, enabled bool) {
+	t.Helper()
+	previous := mode.IsDebugEnabled()
+	mode.SetDebugEnabled(enabled)
+	t.Cleanup(func() { mode.SetDebugEnabled(previous) })
+}
+
 func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 	server := newTestServer(t)
-	server.config.SetDebug(true)
+	setDebugEnabledForTest(t, true)
 	server.Handler()
 	if server.router == nil {
 		t.Fatal("API route drift: server router was not initialized")
@@ -195,7 +204,7 @@ func operatorOnlyRoute(routes []swagger.Route, operation string) bool {
 
 func TestCanonicalRouteRegistryMatchesMountedServerAPISurface(t *testing.T) {
 	s := newTestServer(t)
-	s.config.SetDebug(true)
+	setDebugEnabledForTest(t, true)
 	s.Handler()
 
 	want := make(map[string]int)
@@ -295,7 +304,7 @@ func isCanonicalServerRoutePath(path string) bool {
 
 func TestDebugComponentsPageRequiresOperatorAndRendersGallery(t *testing.T) {
 	server := newTestServer(t)
-	server.config.SetDebug(true)
+	setDebugEnabledForTest(t, true)
 	server.config.Server.Token = "component-gallery-test-token"
 	handler := server.Handler()
 
@@ -409,6 +418,15 @@ func htmlNodeAttribute(node *html.Node, name string) string {
 
 func TestGraphQLDocsFormUsesNativeGETQuery(t *testing.T) {
 	server := newTestServer(t)
+	previousBaseURL, hadBaseURL := config.GetBaseURLOverride()
+	config.SetBaseURLOverride("")
+	httputil.ConfigureStartupURLResolver(server.config)
+	t.Cleanup(func() {
+		httputil.ConfigureStartupURLResolver(nil)
+		if hadBaseURL {
+			config.SetBaseURLOverride(previousBaseURL)
+		}
+	})
 	handler := server.Handler()
 
 	pageRequest := contentNegotiationRequest(http.MethodGet, "/server/docs/graphql", nil)
@@ -418,8 +436,19 @@ func TestGraphQLDocsFormUsesNativeGETQuery(t *testing.T) {
 	if pageResponse.Code != http.StatusOK {
 		t.Fatalf("GraphQL docs GET status = %d, want %d", pageResponse.Code, http.StatusOK)
 	}
-	if !strings.Contains(pageResponse.Body.String(), `method="GET" action="/api/v1/server/graphql"`) {
-		t.Fatal("GraphQL docs form does not use a native GET query against the versioned API endpoint")
+	const formActionMarker = `method="GET" action="`
+	formActionStart := strings.Index(pageResponse.Body.String(), formActionMarker)
+	if formActionStart < 0 {
+		t.Fatalf("GraphQL docs form does not use a native GET query against the versioned API endpoint: %s", pageResponse.Body.String())
+	}
+	formAction := pageResponse.Body.String()[formActionStart+len(formActionMarker):]
+	formActionEnd := strings.IndexByte(formAction, '"')
+	if formActionEnd < 0 {
+		t.Fatalf("GraphQL docs form has an unterminated action: %s", pageResponse.Body.String())
+	}
+	formAction = formAction[:formActionEnd]
+	if !strings.HasSuffix(formAction, "/api/v1/server/graphql") {
+		t.Fatalf("GraphQL docs form action = %q, want versioned endpoint", formAction)
 	}
 	if !strings.Contains(pageResponse.Body.String(), `src="/static/js/docs-graphql.js`) {
 		t.Fatal("GraphQL docs page does not load the self-hosted explorer module")
@@ -518,7 +547,7 @@ func TestRequestMethodForLogPreservesHeadMethod(t *testing.T) {
 	if got := requestMethodForLog(getRequest); got != http.MethodGet {
 		t.Fatalf("GET method for logs = %q, want GET", got)
 	}
-	clonedHead := getRequest.Clone(context.WithValue(getRequest.Context(), headOnlyContextKey{}, true))
+	clonedHead := swagger.AsHeadOnlyGET(getRequest)
 	if got := requestMethodForLog(clonedHead); got != http.MethodHead {
 		t.Fatalf("cloned HEAD method for logs = %q, want HEAD", got)
 	}
@@ -595,6 +624,7 @@ func TestBangNavigationPassesThroughServiceWorkerAndRedirects(t *testing.T) {
 
 func TestHealthResponseSerializesRegisteredChecksAndStatsInOrder(t *testing.T) {
 	response := HealthResponse{
+		Timestamp: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
 		Checks: ChecksInfo{
 			Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok",
 			Extra: []health.Check{{Key: "engine_duckduckgo", Status: "ok"}, {Key: "engines", Status: "degraded"}},
@@ -610,6 +640,9 @@ func TestHealthResponseSerializesRegisteredChecksAndStatsInOrder(t *testing.T) {
 	}
 	body := string(data)
 	for before, after := range map[string]string{
+		`"mode":""`:                `"db_type":""`,
+		`"db_type":""`:             `"db_locality":""`,
+		`"db_locality":""`:         `"timestamp":"2026-01-01T00:00:00Z"`,
 		`"scheduler":"ok"`:         `"engine_duckduckgo":"ok"`,
 		`"engine_duckduckgo":"ok"`: `"engines":"degraded"`,
 		`"active_connections":0`:   `"engines_total":12`,
@@ -654,7 +687,7 @@ func TestFrontendHealthTextGoldenSectionOrder(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.respondHealthText(w, response)
 	body := w.Body.String()
-	assertTextOrder(t, body, "Status:", "Version:", "Checked:", "Features", "Component Status", "Check: geoip_country", "Server Statistics", "Stat: engines_total")
+	assertTextOrder(t, body, "Status:", "Version:", "Checked:", "Features", "GeoIP:", "Cache fallback:", "Component Status", "Check: geoip_country", "Server Statistics", "Stat: engines_total")
 }
 
 func TestFrontendHealthTextUsesTranslatedGenericLabels(t *testing.T) {
@@ -688,6 +721,102 @@ func assertTextOrder(t *testing.T, body string, markers ...string) {
 			t.Fatalf("text marker %q missing or out of order in:\n%s", marker, body)
 		}
 		last = index
+	}
+}
+
+func TestOverallHealthStatusUsesCanonicalPrecedence(t *testing.T) {
+	precedence := []struct {
+		name   string
+		status string
+	}{
+		{name: "shutting_down", status: "shutting_down"},
+		{name: "maintenance", status: "maintenance"},
+		{name: "unhealthy", status: "unhealthy"},
+		{name: "degraded", status: "degraded"},
+		{name: "restart_required", status: "restart_required"},
+	}
+	tests := make([]struct {
+		name                                 string
+		shuttingDown, maintenance, unhealthy bool
+		degraded, restartRequired            bool
+		want                                 string
+	}, 1<<len(precedence))
+	for mask := range tests {
+		test := &tests[mask]
+		test.name = fmt.Sprintf("states_%05b", mask)
+		for bit, state := range precedence {
+			if mask&(1<<bit) == 0 {
+				continue
+			}
+			switch state.name {
+			case "shutting_down":
+				test.shuttingDown = true
+			case "maintenance":
+				test.maintenance = true
+			case "unhealthy":
+				test.unhealthy = true
+			case "degraded":
+				test.degraded = true
+			case "restart_required":
+				test.restartRequired = true
+			}
+			if test.want == "" {
+				test.want = state.status
+			}
+		}
+		if test.want == "" {
+			test.want = "healthy"
+		}
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := resolveOverallHealthStatus(test.shuttingDown, test.maintenance, test.unhealthy, test.degraded, test.restartRequired)
+			if got != test.want {
+				t.Fatalf("resolveOverallHealthStatus() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestHealthRetainsPendingRestartWhenHigherPriorityStatusApplies(t *testing.T) {
+	tempDirectory := t.TempDir()
+	configPath := filepath.Join(tempDirectory, "server.yml")
+	currentConfig := config.DefaultServerConfig()
+	currentConfig.Server.Port = 8080
+	if err := currentConfig.SaveServerConfigToFile(configPath); err != nil {
+		t.Fatalf("save initial configuration: %v", err)
+	}
+	currentConfig.SetPath(configPath)
+	updatedConfig := config.DefaultServerConfig()
+	updatedConfig.Server.Port = 8081
+	if err := updatedConfig.SaveServerConfigToFile(configPath); err != nil {
+		t.Fatalf("save reloaded configuration: %v", err)
+	}
+	if err := currentConfig.Reload(); err != nil {
+		t.Fatalf("reload configuration: %v", err)
+	}
+	if !currentConfig.PendingRestart() {
+		t.Fatal("changed port did not set pending restart")
+	}
+
+	registry := health.NewRegistry()
+	for _, key := range []string{"database", "cache", "disk", "scheduler"} {
+		status := "ok"
+		if key == "database" {
+			status = "error"
+		}
+		if err := registry.RegisterCore(key, true, func() string { return status }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry.RefreshCore()
+	server := &Server{config: currentConfig, healthRegistry: registry, startTime: time.Now()}
+	healthResponse := server.buildHealthInfo()
+	if healthResponse.Status != "unhealthy" {
+		t.Fatalf("status = %q, want higher-priority unhealthy", healthResponse.Status)
+	}
+	if !healthResponse.PendingRestart || len(healthResponse.RestartReason) == 0 {
+		t.Fatalf("pending restart details omitted under unhealthy status: %#v", healthResponse)
 	}
 }
 
@@ -1586,9 +1715,27 @@ func TestMiddlewareCORSExplicitlyDisabled(t *testing.T) {
 	}
 }
 
+func TestMiddlewareCORSDoesNotUseServerFQDN(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultServerConfig()
+	cfg.Server.FQDN = "reference-only.example"
+	cfg.Server.CORS.AllowedOrigins = []string{"https://allowed.example"}
+	mw := NewMiddleware(cfg, nil)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Origin", "https://reference-only.example")
+	response := httptest.NewRecorder()
+	mw.CORS(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(response, request)
+	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("CORS allowed origin from server.fqdn: %q", got)
+	}
+}
+
 func TestMCPOriginAllowlistUsesResolvedOriginsWithoutWildcard(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	cfg := config.DefaultServerConfig()
+	cfg.Server.FQDN = "reference-only.example"
 	cfg.Server.CORS.AllowedOrigins = []string{"https://allowed.example"}
 	middleware := NewMiddleware(cfg, nil)
 	middleware.learnedCORS["https://learned.example"] = struct{}{}
@@ -1599,6 +1746,7 @@ func TestMCPOriginAllowlistUsesResolvedOriginsWithoutWildcard(t *testing.T) {
 	}{
 		{origin: "https://allowed.example", want: true},
 		{origin: "https://learned.example", want: true},
+		{origin: "https://reference-only.example", want: false},
 		{origin: "https://other.example", want: false},
 	} {
 		parsed, err := url.Parse(test.origin)
@@ -1681,6 +1829,8 @@ func TestRateLimiterAlwaysOn(t *testing.T) {
 // Tests for getClientIP
 
 func TestGetClientIP(t *testing.T) {
+	httputil.SetTrustedProxySettings(nil, "auto", "")
+	defer httputil.SetTrustedProxySettings(nil, "auto", "")
 	tests := []struct {
 		name           string
 		remoteAddr     string
@@ -1702,11 +1852,11 @@ func TestGetClientIP(t *testing.T) {
 			expectedIP:     "203.0.113.50",
 		},
 		{
-			name:           "from X-Forwarded-For with multiple IPs",
+			name:           "rightmost untrusted X-Forwarded-For hop",
 			remoteAddr:     "10.0.0.1:12345",
 			xForwardedFor:  "203.0.113.50, 70.41.3.18",
 			trustedProxies: []string{"10.0.0.1"},
-			expectedIP:     "203.0.113.50",
+			expectedIP:     "70.41.3.18",
 		},
 		{
 			name: "X-Forwarded-For ignored if not trusted",
@@ -1841,6 +1991,14 @@ func TestCSRFValidateToken(t *testing.T) {
 	bearer.Header.Set("Authorization", "Bearer abc123")
 	if !csrf.ValidateToken(bearer) {
 		t.Error("ValidateToken() should bypass (return true) for Bearer-auth requests")
+	}
+
+	// AI.md PART 8 and PART 16 define Authorization: Bearer as the only
+	// native credential that bypasses frontend CSRF validation.
+	otherHeader := httptest.NewRequest(http.MethodPost, "/", nil)
+	otherHeader.Header.Set("X-API-Token", "not-a-native-credential")
+	if csrf.ValidateToken(otherHeader) {
+		t.Error("ValidateToken() must not bypass CSRF for X-API-Token")
 	}
 
 	// Safe methods bypass CSRF.
@@ -2141,13 +2299,91 @@ func TestMiddlewareRequestID(t *testing.T) {
 
 	// Test with existing valid request ID
 	reqWithID := httptest.NewRequest(http.MethodGet, "/", nil)
-	reqWithID.Header.Set("X-Request-ID", "123e4567-e89b-12d3-a456-426614174000")
+	reqWithID.Header.Set("X-Request-ID", "123e4567-e89b-42d3-a456-426614174000")
 	recWithID := httptest.NewRecorder()
 
 	wrapped.ServeHTTP(recWithID, reqWithID)
 
-	if recWithID.Header().Get("X-Request-ID") != "123e4567-e89b-12d3-a456-426614174000" {
+	if recWithID.Header().Get("X-Request-ID") != "123e4567-e89b-42d3-a456-426614174000" {
 		t.Error("Existing valid request ID should be preserved")
+	}
+}
+
+func TestMiddlewareRequestIDAliasesRequireV4AndPopulateContext(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+		want    string
+	}{
+		{name: "request ID", headers: map[string]string{"X-Request-ID": "550e8400-e29b-41d4-a716-446655440000"}, want: "550e8400-e29b-41d4-a716-446655440000"},
+		{name: "correlation ID", headers: map[string]string{"X-Correlation-ID": "550e8400-e29b-41d4-a716-446655440001"}, want: "550e8400-e29b-41d4-a716-446655440001"},
+		{name: "trace ID", headers: map[string]string{"X-Trace-ID": "550e8400-e29b-41d4-a716-446655440002"}, want: "550e8400-e29b-41d4-a716-446655440002"},
+		{name: "invalid version replaced", headers: map[string]string{"X-Request-ID": "123e4567-e89b-12d3-a456-426614174000"}},
+		{name: "malformed ID replaced", headers: map[string]string{"X-Request-ID": "not-a-uuid"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			for name, value := range test.headers {
+				request.Header.Set(name, value)
+			}
+			var contextID string
+			handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				contextID = requestid.FromContext(r.Context())
+			})
+			recorder := httptest.NewRecorder()
+			(&Middleware{}).RequestID(handler).ServeHTTP(recorder, request)
+			got := recorder.Header().Get("X-Request-ID")
+			if got != contextID {
+				t.Fatalf("response request ID = %q, context ID = %q", got, contextID)
+			}
+			if test.want != "" {
+				if got != test.want {
+					t.Fatalf("request ID = %q, want %q", got, test.want)
+				}
+				return
+			}
+			parts := strings.Split(got, "-")
+			if len(parts) != 5 || len(parts[2]) != 4 || parts[2][0] != '4' {
+				t.Fatalf("generated request ID = %q, want UUID v4", got)
+			}
+		})
+	}
+}
+
+func TestMiddlewareRequestIDPropagatesToDownstreamRequest(t *testing.T) {
+	const requestID = "550e8400-e29b-41d4-a716-446655440000"
+	var downstreamID string
+	downstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		downstreamID = request.Header.Get(requestid.Header)
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer downstream.Close()
+
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		outgoing, err := requestid.NewRequestWithContext(request.Context(), http.MethodGet, downstream.URL, nil)
+		if err != nil {
+			http.Error(writer, "outgoing request failed", http.StatusInternalServerError)
+			return
+		}
+		response, err := http.DefaultClient.Do(outgoing)
+		if err != nil {
+			http.Error(writer, "downstream request failed", http.StatusBadGateway)
+			return
+		}
+		response.Body.Close()
+		writer.WriteHeader(http.StatusNoContent)
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set(requestid.Header, requestID)
+	recorder := httptest.NewRecorder()
+	(&Middleware{}).RequestID(handler).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("route status = %d, want %d", recorder.Code, http.StatusNoContent)
+	}
+	if downstreamID != requestID {
+		t.Fatalf("downstream request ID = %q, want %q", downstreamID, requestID)
 	}
 }
 
@@ -2555,11 +2791,11 @@ func TestGetClientIPSimple(t *testing.T) {
 			want:       "198.51.100.178",
 		},
 		{
-			name:          "X-Real-IP beats X-Forwarded-For per PART 12 priority",
+			name:          "X-Forwarded-For precedes X-Real-IP per PART 12 priority",
 			remoteAddr:    "10.0.0.1:12345",
 			xForwardedFor: "203.0.113.50",
 			xRealIP:       "198.51.100.178",
-			want:          "198.51.100.178",
+			want:          "203.0.113.50",
 		},
 	}
 
@@ -3527,7 +3763,7 @@ func TestFormatDurationForHuman(t *testing.T) {
 		{"24m", "24 minutes"},
 		{"1h", "1 hour"},
 		{"1h 4m", "1 hour 4 minutes"},
-		{"2d 5h 30m", "2 days 5 hours 30 minutes"},
+		{"2d 5h 30m", "2 days 5 hours"},
 		{"0m", "0 seconds"},
 	}
 	for _, test := range tests {
@@ -4649,16 +4885,13 @@ func TestHandleDebugConfig(t *testing.T) {
 
 func TestRegisterDebugRoutesDebugFalse(t *testing.T) {
 	// When debug mode is off, no debug routes are registered
-	// We verify by checking the config flag is used
+	// We verify by checking the canonical mode-package state.
+	setDebugEnabledForTest(t, false)
 	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	s := &Server{config: cfg}
 
-	// isDebug returns false for production mode with no debug flag
-	if s.config.IsDebugEnabled() {
-		t.Skip("config reports debug mode — skipping non-debug test")
-	}
-	// The method should return without panic when debug is false
+	// Registration should return without panic when debug is false.
 	// We use a real chi router to verify no routes were registered
 	router := newTestRouter()
 	s.registerDebugRoutes(router)
@@ -4668,26 +4901,44 @@ func TestRegisterDebugRoutesDebugFalse(t *testing.T) {
 // Tests for opensearch.go
 
 func TestGetBaseURLConfigured(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	config.SetBaseURLOverride("")
 	cfg := &config.ServerConfig{}
-	cfg.Server.BaseURL = "https://search.example.com"
+	cfg.Server.BaseURL = "/search"
 	s := &Server{config: cfg}
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://search.example.com/", nil)
 
 	got := s.getBaseURL(r)
-	if got != "https://search.example.com" {
-		t.Errorf("getBaseURL() configured = %q, want %q", got, "https://search.example.com")
+	if got != "http://search.example.com/search" {
+		t.Errorf("getBaseURL() configured = %q, want %q", got, "http://search.example.com/search")
 	}
 }
 
 func TestGetBaseURLConfiguredTrailingSlash(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	config.SetBaseURLOverride("")
 	cfg := &config.ServerConfig{}
-	cfg.Server.BaseURL = "https://search.example.com/"
+	cfg.Server.BaseURL = "/search/"
 	s := &Server{config: cfg}
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequest(http.MethodGet, "http://search.example.com/", nil)
 
 	got := s.getBaseURL(r)
-	if got != "https://search.example.com" {
+	if got != "http://search.example.com/search" {
 		t.Errorf("getBaseURL() trailing slash = %q, want no trailing slash", got)
+	}
+}
+
+func TestGetBaseURLCLIPrefixOverridesServerConfig(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	config.SetBaseURLOverride("/cli-prefix")
+	t.Cleanup(func() { config.SetBaseURLOverride("") })
+	cfg := &config.ServerConfig{}
+	cfg.Server.BaseURL = "/config-prefix"
+	s := &Server{config: cfg}
+	r := httptest.NewRequest(http.MethodGet, "http://search.example.com/", nil)
+
+	if got, want := s.getBaseURL(r), "http://search.example.com/cli-prefix"; got != want {
+		t.Errorf("getBaseURL() = %q, want CLI override %q", got, want)
 	}
 }
 
@@ -4720,13 +4971,14 @@ func TestGetBaseURLXForwardedHost(t *testing.T) {
 }
 
 func TestGetBaseURLHTTP(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	config.SetBaseURLOverride("")
 	s := &Server{config: &config.ServerConfig{}}
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Host = "localhost:8080"
+	r := httptest.NewRequest(http.MethodGet, "http://example.com:8080/", nil)
 
 	got := s.getBaseURL(r)
-	if !strings.HasPrefix(got, "http://") {
-		t.Errorf("getBaseURL() plain HTTP = %q, want http:// prefix", got)
+	if got != "http://example.com:8080" {
+		t.Errorf("getBaseURL() plain HTTP = %q, want http://example.com:8080", got)
 	}
 }
 
@@ -4771,6 +5023,7 @@ func TestValidateNotPrivateProxyInternalSuffixes(t *testing.T) {
 }
 
 func TestHandleOpenSearchBasic(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	cfg := &config.ServerConfig{}
 	cfg.Server.Title = "Test Search"
 	cfg.Search.OpenSearch.ShortName = "Test"
@@ -4778,7 +5031,7 @@ func TestHandleOpenSearchBasic(t *testing.T) {
 	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 
 	r := httptest.NewRequest(http.MethodGet, "/opensearch.xml", nil)
-	r.Host = "localhost:8080"
+	r.Host = "search.example.test:8080"
 	w := httptest.NewRecorder()
 
 	s.handleOpenSearch(w, r)
@@ -4796,18 +5049,32 @@ func TestHandleOpenSearchBasic(t *testing.T) {
 }
 
 func TestHandleOpenSearchCustomName(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	cfg := &config.ServerConfig{}
 	cfg.Server.Title = "Default Title"
 	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 
 	r := httptest.NewRequest(http.MethodGet, "/opensearch.xml?name=CustomName", nil)
-	r.Host = "localhost:8080"
+	r.Host = "search.example.test:8080"
 	w := httptest.NewRecorder()
 
 	s.handleOpenSearch(w, r)
 
 	if !strings.Contains(w.Body.String(), "CustomName") {
 		t.Errorf("handleOpenSearch() with name= param should use custom name, body: %q", w.Body.String())
+	}
+}
+
+func TestHandleOpenSearchOmitsURLsWithoutResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := &config.ServerConfig{}
+	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
+	request := httptest.NewRequest(http.MethodGet, "/opensearch.xml", nil)
+	request.Host = "localhost:8080"
+	response := httptest.NewRecorder()
+	s.handleOpenSearch(response, request)
+	if strings.Contains(response.Body.String(), "<Url") || strings.Contains(response.Body.String(), "localhost") {
+		t.Errorf("OpenSearch response emitted URLs without a resolved origin: %s", response.Body.String())
 	}
 }
 
@@ -5307,5 +5574,16 @@ func TestHTTPNotAcceptableUsesCanonicalError(t *testing.T) {
 	}
 	if payload.OK || payload.Error != "NOT_ACCEPTABLE" || payload.Message == "" {
 		t.Fatalf("response = %+v, want canonical NOT_ACCEPTABLE error", payload)
+	}
+}
+
+func TestPreferencesTokensJSONNegotiationIsNotPairedToBearerAPI(t *testing.T) {
+	server := newTestServer(t)
+	request := contentNegotiationRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNotAcceptable {
+		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusNotAcceptable, response.Body.String())
 	}
 }

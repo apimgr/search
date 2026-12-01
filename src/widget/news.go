@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"encoding/xml"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // NewsFetcher fetches news from RSS feeds
@@ -81,9 +83,9 @@ type AtomLink struct {
 // NewNewsFetcher creates a new news fetcher
 func NewNewsFetcher(cfg *config.NewsWidgetConfig) *NewsFetcher {
 	return &NewsFetcher{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
-		},
+		}),
 		config: cfg,
 	}
 }
@@ -160,7 +162,7 @@ func (f *NewsFetcher) Fetch(ctx context.Context, params map[string]string) (*Wid
 
 // fetchFeed fetches and parses a single RSS/Atom feed
 func (f *NewsFetcher) fetchFeed(ctx context.Context, feedURL string) ([]NewsItem, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", feedURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", feedURL, nil)
 	if err != nil {
 		return nil, err
 	}

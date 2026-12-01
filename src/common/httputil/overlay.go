@@ -10,6 +10,7 @@ import (
 
 type overlayURLContextKey struct{}
 type serverPortsContextKey struct{}
+type serverBaseURLContextKey struct{}
 
 type serverURLPorts struct {
 	httpPort  int
@@ -56,6 +57,22 @@ func WithServerURLPorts(r *http.Request, httpPort, httpsPort int) *http.Request 
 		return nil
 	}
 	return r.WithContext(context.WithValue(r.Context(), serverPortsContextKey{}, serverURLPorts{httpPort: httpPort, httpsPort: httpsPort}))
+}
+
+// WithServerBaseURLContext adds the configured route prefix to URL resolution.
+func WithServerBaseURLContext(r *http.Request, baseURL string) *http.Request {
+	if r == nil {
+		return nil
+	}
+	return r.WithContext(context.WithValue(r.Context(), serverBaseURLContextKey{}, baseURL))
+}
+
+func serverBaseURLFromRequest(r *http.Request) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	baseURL, ok := r.Context().Value(serverBaseURLContextKey{}).(string)
+	return baseURL, ok
 }
 
 func serverPortFromRequest(r *http.Request, proto string) string {

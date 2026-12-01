@@ -192,6 +192,27 @@ func openAPILocalizationKey(value string) string {
 	return "swagger.text." + prefix + "_" + hex.EncodeToString(digest[:6])
 }
 
+// LocalizeOpenAPIText translates a route summary or annotation through the same
+// catalog used when generating the request-localized OpenAPI document.
+func LocalizeOpenAPIText(lang, value string) string {
+	if value == "" {
+		return value
+	}
+	key := openAPILocalizationKey(value)
+	if translated := i18n.T(lang, key); translated != key {
+		return translated
+	}
+	return value
+}
+
+// LocalizeSpec translates every human-readable OpenAPI field in place while
+// preserving operation IDs, paths, parameter names, and schema identifiers.
+func LocalizeSpec(spec *OpenAPISpec, lang string) {
+	if spec != nil {
+		translateOpenAPISpec(spec, lang)
+	}
+}
+
 func translateOpenAPISpec(spec *OpenAPISpec, lang string) {
 	translate := func(value *string) {
 		if *value == "" {

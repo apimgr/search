@@ -15,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/alert"
 	"github.com/apimgr/search/src/backup"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/logging"
@@ -515,7 +516,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 					"latest_version", info.LatestVersion)
 
 				if mailer := s.currentMailer(); mailer != nil && mailer.IsEnabled() {
-					updateURL := s.config.Server.BaseURL + "/update"
+					updateURL, _ := httputil.BuildStartupURL("/update")
 					manualCommand := updateManualCommand(runtime.GOOS, config.StartedElevated())
 					if err := mailer.SendUpdateAvailable(
 						info.CurrentVersion,
@@ -561,7 +562,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				return errors.New("server database is unavailable")
 			}
 			result, err := s.dbManager.ServerDB().ExecWithTimeout(ctx, database.TimeoutSimpleQuery,
-				`DELETE FROM blocked_ips WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP`)
+				`DELETE FROM `+database.ServerTableName(s.dbManager.ServerDB(), "ip_blocks")+` WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP`)
 			if err != nil {
 				return fmt.Errorf("remove expired IP blocks: %w", err)
 			}
@@ -769,17 +770,7 @@ func (s *Server) checkDiskLow(ctx context.Context) error {
 }
 
 func formatDiskBytes(bytes uint64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB", "PB"}
-	value := float64(bytes)
-	unit := 0
-	for value >= 1024 && unit < len(units)-1 {
-		value /= 1024
-		unit++
-	}
-	if unit == 0 {
-		return fmt.Sprintf("%d %s", bytes, units[unit])
-	}
-	return fmt.Sprintf("%.1f %s", value, units[unit])
+	return formatLocalizedUnsignedSize(bytes, "en", nil)
 }
 
 func (s *Server) cleanupSecurityData(ctx context.Context) error {
@@ -866,7 +857,7 @@ func (s *Server) applyTaskConfig(sched *scheduler.Scheduler) {
 
 	// Apply config for skippable tasks only
 	backupDaily := tasks.BackupDaily
-	if tasks.Backup.Schedule != "" || tasks.Backup.Timeout != "" || tasks.Backup.Enabled || tasks.Backup.RetryOnFail || tasks.Backup.RetryDelay != "" || tasks.Backup.Retention > 0 {
+	if tasks.Backup.Schedule != "" || tasks.Backup.Timeout != "" || tasks.Backup.Enabled || tasks.Backup.RetryOnFail || tasks.Backup.RetryDelay != "" {
 		backupDaily = tasks.Backup
 	}
 	applySettings(scheduler.TaskBackupDaily, backupDaily)
@@ -888,9 +879,6 @@ func (s *Server) applyTaskConfig(sched *scheduler.Scheduler) {
 	applySettings(scheduler.TaskAlertsImmediate, tasks.AlertsImmediate)
 	applySettings(scheduler.TaskAlertsDaily, tasks.AlertsDaily)
 	applySettings(scheduler.TaskAlertsWeekly, tasks.AlertsWeekly)
-	if backupDaily.Retention > 0 {
-		s.config.Server.Backup.Retention.MaxBackups = backupDaily.Retention
-	}
 	if !tasks.BackupDaily.Enabled {
 		if err := sched.Disable(scheduler.TaskBackupDaily); err != nil {
 			slog.Warn("failed to disable daily backup task", "error", err)
@@ -1207,7 +1195,7 @@ func (s *Server) logAuditEvent(event, details string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	query := `INSERT INTO audit_log (event, details, ip_address, user_agent, created_at)
+	query := `INSERT INTO ` + database.ServerTableName(s.dbManager.ServerDB(), "audit_log") + ` (event, details, ip_address, user_agent, created_at)
 		VALUES (?, ?, 'scheduler', 'internal', CURRENT_TIMESTAMP)`
 
 	if _, err := s.dbManager.ServerDB().Exec(ctx, query, event, details); err != nil {

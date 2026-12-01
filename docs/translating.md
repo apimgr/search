@@ -40,9 +40,11 @@ requires its registry and `config.server.i18n.available_languages` entries;
 see [Configuration](configuration.md) and [Development](development.md).
 
 Locale files use UTF-8 JSON with the same structure and key order as `en.json`,
-two-space indentation, no trailing commas, and no comments. Keep every key and
-its nesting unchanged; translate values only. Every locale must have the same
-key set as English and must not contain empty values.
+two-space indentation, no trailing commas, and no comments. Keep every message
+key and its nesting unchanged; translate values only. A plural message under
+`plurals` counts as one message key, while each locale includes exactly the
+CLDR categories registered for its language. Every locale must have the same
+message-key set as English and must not contain empty values.
 
 The `graphql.descriptions` and `swagger.text` sections localize schema and
 OpenAPI descriptions. Their key suffixes are generated from the English
@@ -67,6 +69,10 @@ server.
 - Include every CLDR plural category required by the language: `zero`, `one`,
   `two`, `few`, `many`, and `other`, as applicable. Check the language's CLDR
   cardinal rules; missing categories fail validation.
+- Translate the duration units in `plurals.duration` and size units in
+  `plurals.size` as unit names for each required CLDR category. The shared
+  formatter supplies the locale-formatted number; do not add abbreviations or
+  duplicate the number in a unit translation.
 - Write whole phrases and sentences. Do not translate fragments on the
   assumption that the UI will join them together. Report unclear or incomplete
   English source strings as project issues.

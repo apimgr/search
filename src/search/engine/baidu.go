@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Pre-compiled regexes for Baidu HTML parsing.
@@ -52,10 +54,10 @@ func NewBaidu() *Baidu {
 
 	return &Baidu{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -85,7 +87,7 @@ func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 		params.Set("pn", fmt.Sprintf("%d", (query.Page-1)*10))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s?%s", searchURL, params.Encode()), nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s?%s", searchURL, params.Encode()), nil)
 	if err != nil {
 		return nil, err
 	}

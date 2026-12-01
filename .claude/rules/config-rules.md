@@ -14,6 +14,7 @@
 
 ## Key rules
 - File config is `{config_dir}/server.yml`; split config follows the specified drop-in rules.
+- On privileged Windows installs, `{config_dir}` is `%PROGRAMDATA%\{internal_org}\{internal_name}\config`; data remains under its separate `data` directory.
 - Environment variables and CLI overrides follow the precedence defined in PART 5.
 - Keep sample config, docs, migrations, and runtime schema aligned.
 

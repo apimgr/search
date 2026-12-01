@@ -373,6 +373,7 @@
       </table>
     </div>
 
+    {{if .ServerURL}}
     <h3>{{t "help.api.example_search"}}</h3>
     <pre class="code-block" tabindex="0"><code># Search for "golang tutorial"
 curl "{{.ServerURL}}{{.APIBasePath}}/search?q=golang+tutorial&category=general&limit=20"
@@ -399,6 +400,7 @@ curl "{{.ServerURL}}{{.APIBasePath}}/direct/http/404"
 
 # Rules of the Internet
 curl "{{.ServerURL}}{{.APIBasePath}}/direct/rules/34"</code></pre>
+    {{end}}
   </section>
 
   {{/* Privacy Features */}}

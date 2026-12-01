@@ -51,7 +51,11 @@ func (s *Server) handlePreferencesSync(w http.ResponseWriter, r *http.Request) {
 		_, fullURL, code := prefsync.Export(r, "search", mgr.DetectLanguage(r), mgr.SupportedLanguageCodes())
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("URL: " + fullURL + "\nCode: " + code + "\n"))
+		response := "Code: " + code + "\n"
+		if fullURL != "" {
+			response = "URL: " + fullURL + "\n" + response
+		}
+		_, _ = w.Write([]byte(response))
 		return
 	}
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {

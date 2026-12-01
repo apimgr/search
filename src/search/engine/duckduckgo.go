@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // DuckDuckGo implements DuckDuckGo search engine
@@ -33,10 +35,10 @@ func NewDuckDuckGo() *DuckDuckGo {
 
 	return &DuckDuckGo{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -77,7 +79,7 @@ func (e *DuckDuckGo) searchGeneral(ctx context.Context, query *model.Query) ([]m
 
 	body := strings.NewReader(form.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://html.duckduckgo.com/html/", body)
+	req, err := requestid.NewRequestWithContext(ctx, "POST", "https://html.duckduckgo.com/html/", body)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +286,7 @@ func (e *DuckDuckGo) searchImages(ctx context.Context, query *model.Query) ([]mo
 
 	reqURL := fmt.Sprintf("%s?%s", apiURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +358,7 @@ func (e *DuckDuckGo) searchImages(ctx context.Context, query *model.Query) ([]mo
 func (e *DuckDuckGo) getVQDToken(ctx context.Context, query string) (string, error) {
 	reqURL := fmt.Sprintf("https://duckduckgo.com/?q=%s", url.QueryEscape(query))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return "", err
 	}
@@ -458,7 +460,7 @@ func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]mo
 
 	reqURL := fmt.Sprintf("%s?%s", apiURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +557,7 @@ func (e *DuckDuckGo) searchNews(ctx context.Context, query *model.Query) ([]mode
 
 	reqURL := fmt.Sprintf("%s?%s", apiURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

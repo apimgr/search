@@ -37,11 +37,14 @@ cleanup() {
   local status=$?
   local cleanup_container
   trap - EXIT INT TERM
-  docker rm -f "$app_container" >/dev/null 2>&1 || true
+  docker stop "$app_container" >/dev/null 2>&1 || true
+  docker rm "$app_container" >/dev/null 2>&1 || true
   case "$runtime_dir" in
     "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-"*)
       cleanup_container="$PROJECT_NAME-$(random_suffix)"
-      if docker run --rm --no-healthcheck --name "$cleanup_container" --user 0:0 --network none \
+      if timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+        --name "$cleanup_container" --user 0:0 --memory="${DOCKER_MEM:-4g}" \
+        --cpus="${DOCKER_CPUS:-2}" --cpu-shares="${DOCKER_CPU_SHARES:-256}" --network none \
         --volume "$runtime_dir:/cleanup" --entrypoint chown "$IMAGE" \
         -R "$(id -u):$(id -g)" /cleanup; then
         rm -rf -- "$runtime_dir" || status=1
@@ -59,12 +62,16 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-docker run --rm --name "$command_check" --entrypoint sh "$IMAGE" -c \
-  'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "$command_check" --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" --entrypoint sh "$IMAGE" -c \
+  "for c in bash curl tor i2pd tini; do command -v \"\$c\" || exit 1; done"
 
 bootstrap_wait=${TOR_WAIT:-180}
 bootstrap_started=$SECONDS
 docker run --rm --detach --name "$app_container" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   --publish 127.0.0.1::80 \
   -v "$runtime_dir/config:/config/search" \
   -v "$runtime_dir/data:/data/search" \

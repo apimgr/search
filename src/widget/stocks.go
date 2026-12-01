@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // StocksFetcher fetches stock prices
@@ -65,9 +67,9 @@ type YahooFinanceResponse struct {
 // NewStocksFetcher creates a new stocks fetcher
 func NewStocksFetcher(cfg *config.StocksWidgetConfig) *StocksFetcher {
 	return &StocksFetcher{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
-		},
+		}),
 		config: cfg,
 	}
 }
@@ -135,7 +137,7 @@ func (f *StocksFetcher) fetchQuotes(ctx context.Context, symbols []string) ([]St
 func (f *StocksFetcher) fetchQuote(ctx context.Context, symbol string) (StockQuote, error) {
 	query := url.Values{"range": {"1d"}, "interval": {"5m"}}
 	apiURL := "https://query1.finance.yahoo.com/v8/finance/chart/" + url.PathEscape(symbol) + "?" + query.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return StockQuote{}, err
 	}

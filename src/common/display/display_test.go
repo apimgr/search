@@ -629,9 +629,6 @@ func TestDetectMacOSDisplay(t *testing.T) {
 	origSSHConnection := os.Getenv("SSH_CONNECTION")
 	origMosh := os.Getenv("MOSH")
 	origMoshConn := os.Getenv("MOSH_CONNECTION")
-	origXPC := os.Getenv("XPC_SERVICE_NAME")
-	origBundleIdentifier := os.Getenv("__CFBundleIdentifier")
-	originalLaunchctlManagerName := launchctlManagerNameFunc
 
 	// Cleanup after tests
 	defer func() {
@@ -640,17 +637,12 @@ func TestDetectMacOSDisplay(t *testing.T) {
 		restoreEnv("SSH_CONNECTION", origSSHConnection)
 		restoreEnv("MOSH", origMosh)
 		restoreEnv("MOSH_CONNECTION", origMoshConn)
-		restoreEnv("XPC_SERVICE_NAME", origXPC)
-		restoreEnv("__CFBundleIdentifier", origBundleIdentifier)
-		launchctlManagerNameFunc = originalLaunchctlManagerName
 	}()
 
 	tests := []struct {
 		name            string
 		isSSH           bool
 		isMosh          bool
-		xpcService      string
-		managerName     string
 		wantHasDisplay  bool
 		wantDisplayType DisplayType
 	}{
@@ -669,24 +661,23 @@ func TestDetectMacOSDisplay(t *testing.T) {
 			wantDisplayType: DisplayTypeNone,
 		},
 		{
-			name:            "Normal macOS has display",
+			name:            "Interactive macOS has display",
 			isSSH:           false,
 			isMosh:          false,
-			managerName:     "Aqua",
 			wantHasDisplay:  true,
 			wantDisplayType: DisplayTypeMacOS,
 		},
 		{
-			name:       "XPC service with ppid check",
-			isSSH:      false,
-			isMosh:     false,
-			xpcService: "com.apple.test",
-			managerName: "Aqua",
-			wantHasDisplay: true,
+			name:            "Display does not depend on launch session",
+			isSSH:           false,
+			isMosh:          false,
+			wantHasDisplay:  true,
 			wantDisplayType: DisplayTypeMacOS,
 		},
 		{
-			name:            "No Aqua session is headless",
+			name:            "SSH and Mosh both suppress display",
+			isSSH:           true,
+			isMosh:          true,
 			wantHasDisplay:  false,
 			wantDisplayType: DisplayTypeNone,
 		},
@@ -700,14 +691,6 @@ func TestDetectMacOSDisplay(t *testing.T) {
 			os.Unsetenv("SSH_CONNECTION")
 			os.Unsetenv("MOSH")
 			os.Unsetenv("MOSH_CONNECTION")
-			os.Unsetenv("XPC_SERVICE_NAME")
-			os.Unsetenv("__CFBundleIdentifier")
-
-			if tt.xpcService != "" {
-				os.Setenv("XPC_SERVICE_NAME", tt.xpcService)
-			}
-			launchctlManagerNameFunc = func() (string, error) { return tt.managerName, nil }
-
 			env := &DisplayEnv{
 				IsSSH:  tt.isSSH,
 				IsMosh: tt.isMosh,
@@ -721,26 +704,6 @@ func TestDetectMacOSDisplay(t *testing.T) {
 				t.Errorf("DisplayType = %v, want %v", env.DisplayType, tt.wantDisplayType)
 			}
 		})
-	}
-}
-
-// TestDetectMacOSDisplayXPCService tests the XPC service detection branch
-// This test explicitly covers the case when running as a LaunchDaemon
-func TestDetectMacOSDisplayXPCService(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Skipping macOS display test on Windows")
-	}
-
-	origBundleIdentifier := os.Getenv("__CFBundleIdentifier")
-	defer restoreEnv("__CFBundleIdentifier", origBundleIdentifier)
-	originalLaunchctlManagerName := launchctlManagerNameFunc
-	defer func() { launchctlManagerNameFunc = originalLaunchctlManagerName }()
-	os.Setenv("__CFBundleIdentifier", "com.example.app")
-	launchctlManagerNameFunc = func() (string, error) { return "", nil }
-	env := &DisplayEnv{}
-	env.detectMacOSDisplay()
-	if !env.HasDisplay || env.DisplayType != DisplayTypeMacOS {
-		t.Fatalf("bundle display detection = %t/%s, want true/macos", env.HasDisplay, env.DisplayType)
 	}
 }
 

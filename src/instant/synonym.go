@@ -1,9 +1,8 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SynonymHandler handles synonym lookups
@@ -32,7 +32,7 @@ type SynonymHandler struct {
 // NewSynonymHandler creates a new synonym handler
 func NewSynonymHandler() *SynonymHandler {
 	return &SynonymHandler{
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 		endpoint: "https://api.datamuse.com/words",
 		cache:    cache.NewMemoryCache(500, 24*time.Hour),
 		patterns: []*regexp.Regexp{
@@ -117,7 +117,7 @@ type AntonymHandler struct {
 // NewAntonymHandler creates a new antonym handler
 func NewAntonymHandler() *AntonymHandler {
 	return &AntonymHandler{
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 		endpoint: "https://api.datamuse.com/words",
 		cache:    cache.NewMemoryCache(500, 24*time.Hour),
 		patterns: []*regexp.Regexp{
@@ -207,8 +207,7 @@ func fetchRelated(ctx context.Context, client *http.Client, endpoint string, res
 	if endpoint == "" {
 		endpoint = "https://api.datamuse.com/words"
 	}
-	digest := sha256.Sum256([]byte(strings.ToLower(word) + ":" + metadata))
-	cacheKey := "instant:datamuse:" + relation + ":" + hex.EncodeToString(digest[:])
+	cacheKey := cache.Key("instant:datamuse:"+relation, strings.ToLower(word), metadata)
 	if responseCache != nil {
 		if cached, err := responseCache.GetCacheValue(ctx, cacheKey); err == nil && len(cached) > 0 {
 			return decodeRelatedWords(strings.NewReader(string(cached)))
@@ -223,7 +222,7 @@ func fetchRelated(ctx context.Context, client *http.Client, endpoint string, res
 	query.Set("max", "20")
 	query.Set("md", metadata)
 	parsed.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, err
 	}

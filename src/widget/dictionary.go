@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // DictionaryFetcher fetches word definitions
@@ -42,7 +44,7 @@ type DictionaryDefinition struct {
 // NewDictionaryFetcher creates a new dictionary fetcher
 func NewDictionaryFetcher() *DictionaryFetcher {
 	return &DictionaryFetcher{
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -61,7 +63,7 @@ func (f *DictionaryFetcher) Fetch(ctx context.Context, params map[string]string)
 	apiURL := fmt.Sprintf("https://api.dictionaryapi.dev/api/v2/entries/en/%s",
 		url.PathEscape(word))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

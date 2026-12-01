@@ -264,7 +264,7 @@ func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 	if !strings.Contains(body, "Go Language") {
 		t.Error("expected result title in output")
 	}
-	for _, detail := range []string{`<details class="result-details">`, "Go team", "go.dev", "https://go.dev/path?full=destination", "Show more", "Show less"} {
+	for _, detail := range []string{`<details class="result-details">`, "Go team", "go.dev", "2 sources", "https://go.dev/path?full=destination", "Show more", "Show less"} {
 		if !strings.Contains(body, detail) {
 			t.Errorf("no-JS search details are missing %q", detail)
 		}
@@ -372,6 +372,9 @@ func TestRenderNoJSSearchTemplateEscapesDynamicHTMLAndRejectsUnsafeURLs(t *testi
 	}
 	if strings.Contains(body, `href="javascript:`) {
 		t.Errorf("unsafe result URL was emitted: %s", body)
+	}
+	if strings.Contains(body, `href=""`) {
+		t.Errorf("empty result URL was emitted as a relative link: %s", body)
 	}
 }
 

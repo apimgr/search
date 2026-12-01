@@ -128,6 +128,7 @@ func TestSearchResultsDropNonAbsoluteDestinations(t *testing.T) {
 	results := NewSearchResults("query", CategoryGeneral)
 	results.AddResults([]SearchResult{
 		{Title: "Relative redirect", URL: "/go/v1/encrypted-token", Engine: "fixture"},
+		{Title: "Broken absolute redirect", URL: "https://scour.li/go/v1/encrypted-token", Engine: "fixture"},
 		{Title: "Protocol-relative", URL: "//example.com/path", Engine: "fixture"},
 		{Title: "Unsupported scheme", URL: "javascript:alert(1)", Engine: "fixture"},
 		{Title: "Credential-bearing URL", URL: "https://user:password@example.com/path", Engine: "fixture"},

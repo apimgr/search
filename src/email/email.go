@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/mail"
 	"net/netip"
+	"net/url"
 	"net/smtp"
 	"net/textproto"
 	"regexp"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/i2p"
@@ -175,16 +177,23 @@ func NewMailerFromConfig(cfg *config.ServerConfig) (*Mailer, bool) {
 	if cfg == nil || cfg.Server.Notifications.Email.SMTP.Host == "" {
 		return nil, false
 	}
-	if strings.TrimSpace(cfg.Server.FQDN) == "" {
+	httputil.EnsureStartupURLResolver(cfg)
+	appURL, resolved := httputil.BuildStartupURL("")
+	if !resolved {
 		return nil, false
 	}
+	parsedAppURL, err := url.Parse(appURL)
+	if err != nil || parsedAppURL.Hostname() == "" {
+		return nil, false
+	}
+	fqdn := parsedAppURL.Hostname()
 	if smtpHostIsPrivateIP(cfg.Server.Notifications.Email.SMTP.Host) {
 		slog.Info("SMTP host is a private address: TLS certificate verification skipped", "host", cfg.Server.Notifications.Email.SMTP.Host)
 	}
 
 	fromEmail := cfg.Server.Notifications.Email.From.Email
 	if fromEmail == "" {
-		fromEmail = "no-reply@" + strings.TrimSpace(cfg.Server.FQDN)
+		fromEmail = "no-reply@" + fqdn
 	}
 	fromName := cfg.Server.Notifications.Email.From.Name
 	if fromName == "" {
@@ -221,8 +230,8 @@ func NewMailerFromConfig(cfg *config.ServerConfig) (*Mailer, bool) {
 			Email: fromEmail,
 		},
 		AppTitle:     fromName,
-		FQDN:         cfg.Server.FQDN,
-		AppURL:       cfg.Server.BaseURL,
+		FQDN:         fqdn,
+		AppURL:       appURL,
 		ReplyTo:      cfg.Server.Notifications.Email.ReplyTo,
 		Lang:         emailLang,
 		AdminEmails:  adminEmails,
@@ -1239,7 +1248,7 @@ func (ml *Mailer) TestConnection() error {
 
 var detectSMTP = DetectSMTP
 
-// AutoDetectSMTP fills and persists the SMTP host and port when host is empty.
+// AutoDetectSMTP fills the runtime SMTP host and port when host is empty.
 // It returns false without error when no reachable relay is found.
 func AutoDetectSMTP(cfg *config.ServerConfig, globalIPv4 ...string) (bool, error) {
 	if cfg == nil {
@@ -1263,16 +1272,6 @@ func AutoDetectSMTP(cfg *config.ServerConfig, globalIPv4 ...string) (bool, error
 		server.Notifications.Email.SMTP.TLS = "auto"
 	})
 
-	path := cfg.GetPath()
-	if path == "" {
-		path = config.GetConfigPath()
-	}
-	if path == "" {
-		return true, fmt.Errorf("configuration path is unavailable; detected SMTP settings are active but could not be persisted")
-	}
-	if err := cfg.SaveServerConfigToFile(path); err != nil {
-		return true, fmt.Errorf("persist detected SMTP settings: %w", err)
-	}
 	return true, nil
 }
 

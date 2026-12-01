@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/version"
@@ -53,7 +55,7 @@ type cachedPackageReadme struct {
 // NewPkgHandler creates a new package handler
 func NewPkgHandler() *PkgHandler {
 	return &PkgHandler{
-		client:     &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client:     httputil.RetryingClient(&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
 		popularity: make(map[string]packagePopularity),
 		readmes:    make(map[string]cachedPackageReadme),
 		patterns: []*regexp.Regexp{
@@ -188,7 +190,7 @@ func (h *PkgHandler) detectRegistry(pkgName string) string {
 func (h *PkgHandler) fetchNPM(ctx context.Context, pkgName string) (*Answer, error) {
 	apiURL := fmt.Sprintf("https://registry.npmjs.org/%s", url.PathEscape(pkgName))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +284,7 @@ func (h *PkgHandler) fetchNPM(ctx context.Context, pkgName string) (*Answer, err
 func (h *PkgHandler) fetchPyPI(ctx context.Context, pkgName string) (*Answer, error) {
 	apiURL := fmt.Sprintf("https://pypi.org/pypi/%s/json", url.PathEscape(pkgName))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +378,7 @@ func (h *PkgHandler) fetchPyPI(ctx context.Context, pkgName string) (*Answer, er
 }
 
 func (h *PkgHandler) weeklyDownloads(ctx context.Context, registry, name string) (int64, bool) {
-	key := registry + ":" + strings.ToLower(name)
+	key := cache.Key("instant:package-popularity", registry, strings.ToLower(name))
 	now := time.Now()
 	h.cacheMu.Lock()
 	if cached, ok := h.popularity[key]; ok && now.Before(cached.expiresAt) {
@@ -584,7 +586,7 @@ func (h *PkgHandler) getGoModuleDetails(ctx context.Context, escapedPath string)
 }
 
 func (h *PkgHandler) getPackageBytes(ctx context.Context, endpoint string, maxBytes int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -768,7 +770,7 @@ func (h *PkgHandler) fetchRubyGem(ctx context.Context, name string) (*Answer, er
 }
 
 func (h *PkgHandler) getRubyGemReadme(ctx context.Context, name, version, gemURI string) string {
-	key := strings.ToLower(name) + ":" + version
+	key := cache.Key("instant:package-readme", strings.ToLower(name), version)
 	now := time.Now()
 	h.readmeMu.Lock()
 	if cached, ok := h.readmes[key]; ok && now.Before(cached.expiresAt) {
@@ -867,7 +869,7 @@ func extractRubyGemReadme(packageFile []byte) string {
 }
 
 func (h *PkgHandler) getPackageJSON(ctx context.Context, endpoint string, target interface{}) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
 	}

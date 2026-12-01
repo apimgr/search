@@ -372,7 +372,7 @@ func TestLoadFromEnvWithEnvVars(t *testing.T) {
 }
 
 func TestLoadFromEnvListenParsing(t *testing.T) {
-	// Per AI.md PART 5: LISTEN is the init-only var for bind address
+	// Per AI.md PART 5: LISTEN is read as a runtime bind override.
 	originalListen := os.Getenv("LISTEN")
 	originalPort := os.Getenv("PORT")
 	defer func() {

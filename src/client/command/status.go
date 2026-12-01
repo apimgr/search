@@ -5,7 +5,12 @@ package cmd
 import (
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
+
+	commonformat "github.com/apimgr/search/src/common/format"
+	"github.com/apimgr/search/src/common/i18n"
 )
 
 // ErrUnhealthy is returned by runStatus when the server reports an unhealthy
@@ -52,7 +57,7 @@ func statusView(data map[string]interface{}) view {
 
 	rows := make([][]string, 0, len(data))
 	for _, k := range keys {
-		rows = append(rows, []string{k, fmt.Sprintf("%v", data[k])})
+		rows = append(rows, []string{k, statusDisplayValue(k, data[k])})
 	}
 	if checks, ok := data["checks"].(map[string]interface{}); ok {
 		flattenHealthFields(&rows, "check", checks)
@@ -68,6 +73,68 @@ func statusView(data map[string]interface{}) view {
 		Rows:    rows,
 		Plain:   plain,
 	}
+}
+
+func statusDisplayValue(key string, value interface{}) string {
+	if key == "uptime" {
+		if raw, ok := value.(string); ok {
+			if duration, err := parseStatusUptime(raw); err == nil {
+				return formatStatusDuration(duration)
+			}
+		}
+		return fmt.Sprintf("%v", value)
+	}
+	if key != "response_time" {
+		return fmt.Sprintf("%v", value)
+	}
+	milliseconds, ok := value.(int64)
+	if !ok {
+		return fmt.Sprintf("%v", value)
+	}
+	return formatStatusDuration(time.Duration(milliseconds) * time.Millisecond)
+}
+
+func formatStatusDuration(value time.Duration) string {
+	manager, err := i18n.CachedDefaultManager()
+	if err != nil || manager == nil {
+		return commonformat.Duration(value, "en", nil)
+	}
+	lang := manager.DefaultLanguage()
+	return commonformat.Duration(value, lang, manager.PluralTranslator(lang))
+}
+
+func parseStatusUptime(value string) (time.Duration, error) {
+	if parsed, err := time.ParseDuration(value); err == nil {
+		return parsed, nil
+	}
+	var result time.Duration
+	for _, part := range strings.Fields(value) {
+		if len(part) < 2 {
+			return 0, fmt.Errorf("invalid uptime")
+		}
+		amount, err := strconv.ParseInt(part[:len(part)-1], 10, 64)
+		if err != nil || amount < 0 {
+			return 0, fmt.Errorf("invalid uptime")
+		}
+		var unit time.Duration
+		switch part[len(part)-1] {
+		case 'd':
+			unit = 24 * time.Hour
+		case 'h':
+			unit = time.Hour
+		case 'm':
+			unit = time.Minute
+		case 's':
+			unit = time.Second
+		default:
+			return 0, fmt.Errorf("invalid uptime")
+		}
+		if amount > int64((time.Duration(1<<63-1)-result)/unit) {
+			return 0, fmt.Errorf("uptime is out of range")
+		}
+		result += time.Duration(amount) * unit
+	}
+	return result, nil
 }
 
 func flattenHealthFields(rows *[][]string, prefix string, values map[string]interface{}) {

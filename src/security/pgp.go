@@ -16,15 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/gopenpgp/v2/crypto"
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	"github.com/apimgr/search/src/common/requestid"
+	"github.com/apimgr/search/src/common/retryhttp"
 )
 
-// PGPKeyLifetime is the application-enforced key expiry per AI.md PART 11
-// "GPG Keypair Management" (Generate: "Expires 2 years from generation").
-// gopenpgp/v2's GenerateKey does not accept an OpenPGP self-signature
-// expiration parameter, so expiry is tracked as DB/application metadata
-// (expires_at = created_at + PGPKeyLifetime) rather than embedded in the key
-// itself. Callers must check IsKeypairExpired before relying on a keypair.
+// PGPKeyLifetime is the key expiration required by AI.md PART 11.
 const PGPKeyLifetime = 2 * 365 * 24 * time.Hour
 
 // PGPOldKeyGracePeriod is how long a rotated-out key stays valid for
@@ -76,7 +75,7 @@ const PGPKeyserversStateFilename = "keyservers.state"
 // keypair along with the metadata AI.md PART 11 requires callers to persist
 // in the {prefix}pgp_keypair DB table (never the keys themselves).
 type Keypair struct {
-	Key                 *crypto.Key
+	Key                 *openpgp.Entity
 	Fingerprint         string
 	CreatedAt           time.Time
 	ExpiresAt           time.Time
@@ -95,7 +94,12 @@ func GenerateKeypair(appName, securityContact, installationSecret string) (*Keyp
 	}
 
 	identityName := fmt.Sprintf("%s Security", appName)
-	key, err := crypto.GenerateKey(identityName, securityContact, "x25519", 0)
+	lifetimeSeconds := uint32(PGPKeyLifetime / time.Second)
+	key, err := openpgp.NewEntity(identityName, "", securityContact, &packet.Config{
+		Algorithm:       packet.PubKeyAlgoEdDSA,
+		Curve:           packet.Curve25519,
+		KeyLifetimeSecs: lifetimeSeconds,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("pgp: generate keypair: %w", err)
 	}
@@ -103,30 +107,110 @@ func GenerateKeypair(appName, securityContact, installationSecret string) (*Keyp
 	return keypairFromKey(key, installationSecret)
 }
 
-// keypairFromKey builds a Keypair (armored public key, encrypted-armored
-// private key, fingerprint, timestamps) from an unlocked *crypto.Key.
-func keypairFromKey(key *crypto.Key, installationSecret string) (*Keypair, error) {
-	pubArmor, err := key.GetArmoredPublicKey()
+func encodeEntity(entity *openpgp.Entity, private bool) (string, error) {
+	var raw bytes.Buffer
+	var err error
+	if private {
+		err = entity.SerializePrivateWithoutSigning(&raw, nil)
+	} else {
+		err = entity.Serialize(&raw)
+	}
+	if err != nil {
+		return "", err
+	}
+	var armored bytes.Buffer
+	armorType := openpgp.PublicKeyType
+	if private {
+		armorType = openpgp.PrivateKeyType
+	}
+	writer, err := armor.Encode(&armored, armorType, nil)
+	if err != nil {
+		return "", err
+	}
+	if _, err := writer.Write(raw.Bytes()); err != nil {
+		_ = writer.Close()
+		return "", err
+	}
+	if err := writer.Close(); err != nil {
+		return "", err
+	}
+	return armored.String(), nil
+}
+
+// ArmorPrivateKey serializes an unlocked private-key entity as ASCII armor.
+func ArmorPrivateKey(entity *openpgp.Entity) (string, error) {
+	if entity == nil || entity.PrivateKey == nil {
+		return "", fmt.Errorf("pgp: private key entity is incomplete")
+	}
+	return encodeEntity(entity, true)
+}
+
+func entityFromArmored(armored string) (*openpgp.Entity, error) {
+	entities, err := openpgp.ReadArmoredKeyRing(strings.NewReader(armored))
+	if err != nil {
+		return nil, err
+	}
+	if len(entities) == 0 {
+		return nil, fmt.Errorf("no OpenPGP entity found")
+	}
+	return entities[0], nil
+}
+
+func entityPrivateKeys(entity *openpgp.Entity) []*packet.PrivateKey {
+	keys := make([]*packet.PrivateKey, 0, 1+len(entity.Subkeys))
+	if entity.PrivateKey != nil {
+		keys = append(keys, entity.PrivateKey)
+	}
+	for i := range entity.Subkeys {
+		if entity.Subkeys[i].PrivateKey != nil {
+			keys = append(keys, entity.Subkeys[i].PrivateKey)
+		}
+	}
+	return keys
+}
+
+func cloneEntity(entity *openpgp.Entity) (*openpgp.Entity, error) {
+	armored, err := encodeEntity(entity, true)
+	if err != nil {
+		return nil, err
+	}
+	return entityFromArmored(armored)
+}
+
+// keypairFromKey builds armored key material and metadata from an unlocked entity.
+func keypairFromKey(key *openpgp.Entity, installationSecret string) (*Keypair, error) {
+	if installationSecret == "" {
+		return nil, fmt.Errorf("pgp: installation secret must not be empty")
+	}
+	if key == nil || key.PrimaryKey == nil || key.PrivateKey == nil {
+		return nil, fmt.Errorf("pgp: private key entity is incomplete")
+	}
+	pubArmor, err := encodeEntity(key, false)
 	if err != nil {
 		return nil, fmt.Errorf("pgp: armor public key: %w", err)
 	}
-
-	locked, err := key.Lock(pgpDerivePassphrase(installationSecret))
+	locked, err := cloneEntity(key)
 	if err != nil {
+		return nil, fmt.Errorf("pgp: copy private key: %w", err)
+	}
+	if err := packet.EncryptPrivateKeys(entityPrivateKeys(locked), pgpDerivePassphrase(installationSecret), &packet.Config{}); err != nil {
 		return nil, fmt.Errorf("pgp: lock private key: %w", err)
 	}
-
-	privArmor, err := locked.Armor()
+	privArmor, err := encodeEntity(locked, true)
 	if err != nil {
 		return nil, fmt.Errorf("pgp: armor private key: %w", err)
 	}
 
-	now := time.Now()
+	created := key.PrimaryKey.CreationTime
+	lifetime := PGPKeyLifetime
+	if signature, _ := key.PrimarySelfSignature(); signature != nil && signature.KeyLifetimeSecs != nil {
+		lifetime = time.Duration(*signature.KeyLifetimeSecs) * time.Second
+	}
 	return &Keypair{
 		Key:                 key,
-		Fingerprint:         key.GetFingerprint(),
-		CreatedAt:           now,
-		ExpiresAt:           now.Add(PGPKeyLifetime),
+		Fingerprint:         strings.ToUpper(hex.EncodeToString(key.PrimaryKey.Fingerprint)),
+		CreatedAt:           created,
+		ExpiresAt:           created.Add(lifetime),
 		PublicKeyArmor:      pubArmor,
 		EncryptedPrivateKey: privArmor,
 	}, nil
@@ -191,16 +275,21 @@ func LoadEncryptedPrivateKey(configDir string) (string, error) {
 
 // UnlockPrivateKey parses the armored, locked private key and unlocks it
 // with the passphrase derived from installationSecret.
-func UnlockPrivateKey(privArmor, installationSecret string) (*crypto.Key, error) {
-	locked, err := crypto.NewKeyFromArmored(privArmor)
+func UnlockPrivateKey(privArmor, installationSecret string) (*openpgp.Entity, error) {
+	if installationSecret == "" {
+		return nil, fmt.Errorf("pgp: installation secret must not be empty")
+	}
+	entity, err := entityFromArmored(privArmor)
 	if err != nil {
 		return nil, fmt.Errorf("pgp: parse private key: %w", err)
 	}
-	unlocked, err := locked.Unlock(pgpDerivePassphrase(installationSecret))
-	if err != nil {
+	if entity.PrivateKey == nil {
+		return nil, fmt.Errorf("pgp: armored key does not contain a private key")
+	}
+	if err := packet.DecryptPrivateKeys(entityPrivateKeys(entity), pgpDerivePassphrase(installationSecret)); err != nil {
 		return nil, fmt.Errorf("pgp: unlock private key: %w", err)
 	}
-	return unlocked, nil
+	return entity, nil
 }
 
 // RelockPrivateKey re-encrypts an existing at-rest private key under a new
@@ -208,32 +297,38 @@ func UnlockPrivateKey(privArmor, installationSecret string) (*crypto.Key, error)
 // "Secret Rotation": rotating installation_secret "re-encrypts the PGP private
 // key". Returns the new locked, armored private key.
 func RelockPrivateKey(privArmor, oldSecret, newSecret string) (string, error) {
+	if newSecret == "" {
+		return "", fmt.Errorf("pgp: installation secret must not be empty")
+	}
 	unlocked, err := UnlockPrivateKey(privArmor, oldSecret)
 	if err != nil {
 		return "", err
 	}
-	locked, err := unlocked.Lock(pgpDerivePassphrase(newSecret))
+	locked, err := cloneEntity(unlocked)
 	if err != nil {
+		return "", fmt.Errorf("pgp: copy private key: %w", err)
+	}
+	if err := packet.EncryptPrivateKeys(entityPrivateKeys(locked), pgpDerivePassphrase(newSecret), &packet.Config{}); err != nil {
 		return "", fmt.Errorf("pgp: lock private key: %w", err)
 	}
-	armored, err := locked.Armor()
+	armored, err := encodeEntity(locked, true)
 	if err != nil {
 		return "", fmt.Errorf("pgp: armor private key: %w", err)
 	}
 	return armored, nil
 }
 
-// KeyFingerprint returns the SHA-256 fingerprint of an armored public key.
+// KeyFingerprint returns the canonical uppercase OpenPGP v4 fingerprint.
 func KeyFingerprint(pubArmor string) (string, error) {
-	key, err := crypto.NewKeyFromArmored(pubArmor)
+	key, err := entityFromArmored(pubArmor)
 	if err != nil {
 		return "", fmt.Errorf("pgp: parse public key: %w", err)
 	}
-	return key.GetFingerprint(), nil
+	return strings.ToUpper(hex.EncodeToString(key.PrimaryKey.Fingerprint)), nil
 }
 
-// IsKeypairExpired reports whether a keypair's application-tracked expiry
-// (PGPKeyLifetime from createdAt) has passed.
+// IsKeypairExpired reports whether the keypair's configured lifetime from its
+// creation time has passed.
 func IsKeypairExpired(createdAt time.Time, now time.Time) bool {
 	return now.After(createdAt.Add(PGPKeyLifetime))
 }
@@ -347,7 +442,7 @@ func (e *KeyserverPublishError) Retryable() bool {
 // (spec: "Failures are logged + retried with exponential backoff").
 func PublishToKeyservers(ctx context.Context, httpClient *http.Client, pubArmor string, keyservers []string) []KeyserverPublishResult {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = retryhttp.RetryingClient(http.DefaultClient)
 	}
 
 	results := make([]KeyserverPublishResult, 0, len(keyservers))
@@ -390,7 +485,7 @@ func publishToOneKeyserver(ctx context.Context, httpClient *http.Client, keyserv
 	if err != nil {
 		return fmt.Errorf("pgp: encode keyserver request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
 	if err != nil {
 		return &KeyserverPublishError{StatusCode: http.StatusBadRequest, Err: fmt.Errorf("pgp: build request: %w", err)}
 	}
@@ -443,20 +538,17 @@ func DeleteKeypairFiles(configDir string) error {
 // installationSecret for storage, matching the same on-disk format
 // GenerateKeypair produces.
 func ImportPrivateKey(armored, appName, securityContact, installationSecret string) (*Keypair, error) {
-	key, err := crypto.NewKeyFromArmored(armored)
+	key, err := entityFromArmored(armored)
 	if err != nil {
 		return nil, fmt.Errorf("pgp: parse imported key: %w", err)
 	}
-	if !key.IsPrivate() {
+	if key.PrivateKey == nil {
 		return nil, fmt.Errorf("pgp: imported key is not a private key")
 	}
-
-	locked, err := key.IsLocked()
-	if err != nil {
-		return nil, fmt.Errorf("pgp: check imported key lock state: %w", err)
-	}
-	if locked {
-		return nil, fmt.Errorf("pgp: imported private key is passphrase-protected; export it decrypted first")
+	for _, privateKey := range entityPrivateKeys(key) {
+		if privateKey.Encrypted {
+			return nil, fmt.Errorf("pgp: imported private key is passphrase-protected; export it decrypted first")
+		}
 	}
 
 	return keypairFromKey(key, installationSecret)
@@ -466,14 +558,13 @@ func ImportPrivateKey(armored, appName, securityContact, installationSecret stri
 // user IDs) matches the project's expected "{appName} Security
 // <{securityContact}>" identity, per AI.md PART 11 Import "Validates the
 // key's identity matches the project's expected identity".
-func IdentityMatches(key *crypto.Key, appName, securityContact string) bool {
+func IdentityMatches(key *openpgp.Entity, appName, securityContact string) bool {
 	expectedName := fmt.Sprintf("%s Security", appName)
 	expectedEmail := securityContact
-	entity := key.GetEntity()
-	if entity == nil {
+	if key == nil {
 		return false
 	}
-	for _, identity := range entity.Identities {
+	for _, identity := range key.Identities {
 		if identity.UserId != nil &&
 			identity.UserId.Email == expectedEmail &&
 			identity.UserId.Name == expectedName {
@@ -499,62 +590,71 @@ func FormatFingerprint(fp string) string {
 // security-report bodies and notification emails to the maintainer's or a
 // researcher's public key.
 func EncryptMessageToArmoredKey(recipientPubKeyArmor string, plaintext []byte) (string, error) {
-	recipientKey, err := crypto.NewKeyFromArmored(recipientPubKeyArmor)
+	recipientKey, err := entityFromArmored(recipientPubKeyArmor)
 	if err != nil {
 		return "", fmt.Errorf("parse recipient public key: %w", err)
 	}
-	keyRing, err := crypto.NewKeyRing(recipientKey)
-	if err != nil {
-		return "", fmt.Errorf("build recipient keyring: %w", err)
-	}
-	message := crypto.NewPlainMessage(plaintext)
-	encrypted, err := keyRing.Encrypt(message, nil)
-	if err != nil {
-		return "", fmt.Errorf("encrypt message: %w", err)
-	}
-	armored, err := encrypted.GetArmored()
+	var armored bytes.Buffer
+	armorWriter, err := armor.Encode(&armored, "PGP MESSAGE", nil)
 	if err != nil {
 		return "", fmt.Errorf("armor encrypted message: %w", err)
 	}
-	return armored, nil
+	writer, err := openpgp.Encrypt(armorWriter, []*openpgp.Entity{recipientKey}, nil, nil, nil)
+	if err != nil {
+		_ = armorWriter.Close()
+		return "", fmt.Errorf("encrypt message: %w", err)
+	}
+	if _, err := writer.Write(plaintext); err != nil {
+		_ = writer.Close()
+		_ = armorWriter.Close()
+		return "", fmt.Errorf("write encrypted message: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		_ = armorWriter.Close()
+		return "", fmt.Errorf("close encrypted message: %w", err)
+	}
+	if err := armorWriter.Close(); err != nil {
+		return "", fmt.Errorf("close encrypted armor: %w", err)
+	}
+	return armored.String(), nil
 }
 
 // DecryptArmoredMessage decrypts an ASCII-armored PGP message using an
 // already-unlocked private key (see UnlockPrivateKey), returning the
 // plaintext bytes. Used to decrypt security-report bodies at read time.
-func DecryptArmoredMessage(unlockedKey *crypto.Key, armoredMessage string) ([]byte, error) {
-	keyRing, err := crypto.NewKeyRing(unlockedKey)
-	if err != nil {
-		return nil, fmt.Errorf("build decryption keyring: %w", err)
+func DecryptArmoredMessage(unlockedKey *openpgp.Entity, armoredMessage string) ([]byte, error) {
+	if unlockedKey == nil || unlockedKey.PrivateKey == nil {
+		return nil, fmt.Errorf("decrypt message: private key is required")
 	}
-	pgpMessage, err := crypto.NewPGPMessageFromArmored(armoredMessage)
+	block, err := armor.Decode(strings.NewReader(armoredMessage))
 	if err != nil {
 		return nil, fmt.Errorf("parse armored message: %w", err)
 	}
-	plainMessage, err := keyRing.Decrypt(pgpMessage, nil, 0)
+	if block.Type != "PGP MESSAGE" {
+		return nil, fmt.Errorf("parse armored message: unexpected block type %q", block.Type)
+	}
+	message, err := openpgp.ReadMessage(block.Body, openpgp.EntityList{unlockedKey}, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt message: %w", err)
 	}
-	return plainMessage.GetBinary(), nil
+	plaintext, err := io.ReadAll(message.UnverifiedBody)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt message: %w", err)
+	}
+	return plaintext, nil
 }
 
 // SignDetached produces an armored detached signature over data using
 // signingKey, per AI.md PART 11 GPG Keypair Management "Rotate" ("sign new
 // pubkey with old key" so recipients can verify the rotation chain of
 // custody). signingKey must already be unlocked (see UnlockPrivateKey).
-func SignDetached(signingKey *crypto.Key, data []byte) (string, error) {
-	keyRing, err := crypto.NewKeyRing(signingKey)
-	if err != nil {
-		return "", fmt.Errorf("build signing keyring: %w", err)
+func SignDetached(signingKey *openpgp.Entity, data []byte) (string, error) {
+	if signingKey == nil || signingKey.PrivateKey == nil {
+		return "", fmt.Errorf("sign detached: private key is required")
 	}
-	message := crypto.NewPlainMessage(data)
-	signature, err := keyRing.SignDetached(message)
-	if err != nil {
+	var armored bytes.Buffer
+	if err := openpgp.ArmoredDetachSign(&armored, signingKey, bytes.NewReader(data), nil); err != nil {
 		return "", fmt.Errorf("sign detached: %w", err)
 	}
-	armored, err := signature.GetArmored()
-	if err != nil {
-		return "", fmt.Errorf("armor signature: %w", err)
-	}
-	return armored, nil
+	return armored.String(), nil
 }

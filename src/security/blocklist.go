@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	"github.com/apimgr/search/src/common/retryhttp"
 	"golang.org/x/net/idna"
 )
 
@@ -72,9 +74,9 @@ func NewBlocklistManager(dataDir string, sources []BlocklistSource) *BlocklistMa
 		dataDir:        dataDir,
 		securityDir:    filepath.Join(dataDir, "security"),
 		sources:        sources,
-		client: &http.Client{
+		client: retryhttp.RetryingClient(&http.Client{
 			Timeout: 30 * time.Second,
-		},
+		}),
 	}
 }
 
@@ -281,7 +283,7 @@ func (m *BlocklistManager) downloadAndParse(ctx context.Context, source Blocklis
 	}
 
 	// Download file
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create blocklist request")
 	}

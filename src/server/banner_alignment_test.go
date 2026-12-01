@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"strings"
@@ -10,6 +11,16 @@ import (
 	"github.com/apimgr/search/src/common/display"
 	"github.com/apimgr/search/src/config"
 )
+
+type bannerWriteCounter struct {
+	writes int
+	bytes.Buffer
+}
+
+func (writer *bannerWriteCounter) Write(value []byte) (int, error) {
+	writer.writes++
+	return writer.Buffer.Write(value)
+}
 
 func TestBuildBannerInfoUsesResolvedFQDN(t *testing.T) {
 	t.Setenv("DOMAIN", "search.example.com")
@@ -32,15 +43,16 @@ func TestBuildBannerInfoUsesResolvedFQDN(t *testing.T) {
 	}
 }
 
-func TestBuildBannerInfoUsesGlobalAddressForDevelopmentTLD(t *testing.T) {
+func TestBuildBannerInfoAllowsDevelopmentTLD(t *testing.T) {
 	t.Setenv("DOMAIN", "search.localhost")
 	cfg := config.DefaultServerConfig()
 	cfg.Server.Address = "0.0.0.0"
 	cfg.Server.Port = 8080
+	cfg.Server.Mode = "development"
 
 	info := BuildBannerInfo(cfg, "")
-	if strings.Contains(info.HTTPAddr, "search.localhost") {
-		t.Fatalf("HTTPAddr = %q, want global address or empty when no global IP is available", info.HTTPAddr)
+	if info.HTTPAddr != "http://search.localhost:8080" {
+		t.Fatalf("HTTPAddr = %q, want configured development hostname", info.HTTPAddr)
 	}
 	if info.ListenAddr != "search.localhost:8080" {
 		t.Fatalf("ListenAddr = %q, want resolved FQDN and port", info.ListenAddr)
@@ -106,6 +118,23 @@ func TestBannerPrintsSetupTokenOnceOutsideBanner(t *testing.T) {
 	}
 }
 
+func TestStartupBannerUsesOneWrite(t *testing.T) {
+	t.Setenv("TERM", "dumb")
+	writer := &bannerWriteCounter{}
+	if err := writeBanner(writer, &BannerInfo{
+		AppName: "Search", Language: "en", Version: "1.0.0", Mode: "production",
+		SetupToken: "adm_example",
+	}); err != nil {
+		t.Fatalf("writeBanner() error = %v", err)
+	}
+	if writer.writes != 1 {
+		t.Fatalf("startup banner writes = %d, want 1", writer.writes)
+	}
+	if !strings.Contains(writer.String(), "Admin token (shown once): adm_example") {
+		t.Fatalf("one-time token disclosure missing from single startup write: %s", writer.String())
+	}
+}
+
 func TestCompactBannerIncludesI2PAddress(t *testing.T) {
 	previous := os.Stdout
 	reader, writer, err := os.Pipe()
@@ -116,7 +145,7 @@ func TestCompactBannerIncludesI2PAddress(t *testing.T) {
 	t.Cleanup(func() { os.Stdout = previous })
 	printBannerCompact(&BannerInfo{
 		AppName: "Search", Language: "en", Version: "1.0.0", Mode: "production",
-		I2PAddr: "http://search.b32.i2p", ListenAddr: "search.example.test:8080",
+		I2PAddr: "http://search.b32.i2p", ListenAddr: "search.example.com:8080",
 		StartupDatetime: "November 28, 2026 at 12:00:00 EST", SMTPAddress: "smtp.example.test:2525",
 	})
 	if err := writer.Close(); err != nil {
@@ -187,7 +216,7 @@ func TestFormatBannerTimestampUsesHumanReadableFormat(t *testing.T) {
 }
 
 func TestBuildBannerInfoKeepsTorHTTPInHTTPSOnlyMode(t *testing.T) {
-	t.Setenv("DOMAIN", "search.example.test")
+	t.Setenv("DOMAIN", "search.example.com")
 	cfg := config.DefaultServerConfig()
 	cfg.Server.Address = "0.0.0.0"
 	cfg.Server.Port = 443

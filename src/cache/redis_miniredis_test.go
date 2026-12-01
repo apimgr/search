@@ -65,6 +65,73 @@ func TestNewRedisCacheWithMiniredisHostPort(t *testing.T) {
 	}
 }
 
+func TestRedisCacheProbeRecoversAfterStartupOutage(t *testing.T) {
+	initial, address := startMiniredis(t)
+	initial.Close()
+
+	cacheBackend, err := NewRedisCache(&RedisConfig{
+		URL:     "redis://" + address + "/0",
+		Prefix:  "recovery:",
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("create Redis cache while server is unavailable: %v", err)
+	}
+	defer cacheBackend.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	if err := cacheBackend.Ping(ctx); err == nil {
+		t.Fatal("Redis ping succeeded while the configured server was unavailable")
+	}
+	cancel()
+	if cacheBackend.stats.Connected {
+		t.Fatal("cache stats report connected during startup outage")
+	}
+
+	recovered := miniredis.NewMiniRedis()
+	if err := recovered.StartAddr(address); err != nil {
+		t.Fatalf("restart Redis at configured address: %v", err)
+	}
+	defer recovered.Close()
+	recoveryContext, cancelRecovery := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelRecovery()
+	if err := cacheBackend.Ping(recoveryContext); err != nil {
+		t.Fatalf("Redis client did not reconnect after service recovery: %v", err)
+	}
+	if !cacheBackend.stats.Connected {
+		t.Fatal("cache stats do not report connected after recovery")
+	}
+	if err := cacheBackend.SetCacheValue(recoveryContext, "healthz:probe", []byte("search-health-probe"), time.Second); err != nil {
+		t.Fatalf("write health probe after recovery: %v", err)
+	}
+	value, err := cacheBackend.GetCacheValue(recoveryContext, "healthz:probe")
+	if err != nil || string(value) != "search-health-probe" {
+		t.Fatalf("read health probe after recovery = %q, error %v", value, err)
+	}
+	if err := cacheBackend.DeleteCacheValue(recoveryContext, "healthz:probe"); err != nil {
+		t.Fatalf("delete health probe after recovery: %v", err)
+	}
+	recovered.Close()
+	outageContext, cancelOutage := context.WithTimeout(context.Background(), time.Second)
+	if err := cacheBackend.Ping(outageContext); err == nil {
+		t.Fatal("Redis ping succeeded during a runtime outage")
+	}
+	cancelOutage()
+	if cacheBackend.stats.Connected {
+		t.Fatal("cache stats report connected during runtime outage")
+	}
+
+	restarted := miniredis.NewMiniRedis()
+	if err := restarted.StartAddr(address); err != nil {
+		t.Fatalf("restart Redis after runtime outage: %v", err)
+	}
+	defer restarted.Close()
+	finalContext, cancelFinal := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFinal()
+	if err := cacheBackend.Ping(finalContext); err != nil {
+		t.Fatalf("Redis client did not recover from runtime outage: %v", err)
+	}
+}
+
 func newTestRedisCache(t *testing.T) (*RedisCache, *miniredis.Miniredis) {
 	t.Helper()
 	mr, _ := startMiniredis(t)

@@ -15,6 +15,7 @@
 ## Key rules
 - Build locally without publishing; CI owns image publication.
 - Verify the produced image using the project image checks.
+- The container health command uses `search-cli --status`; exit 0 means healthy and exit 1 means degraded or unhealthy.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

@@ -22,7 +22,7 @@ func TestReencryptTokenCopiesIsRestartable(t *testing.T) {
 	}
 	oldKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
 	newKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
-	manager, err := NewManagerWithDB(dm.ServerDB(), "", oldKey, 5)
+	manager, err := NewManagerWithDB(dm.ServerDB(), oldKey, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +30,11 @@ func TestReencryptTokenCopiesIsRestartable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count, err := ReencryptTokenCopies(ctx, dm.ServerDB(), "", oldKey, newKey)
+	count, err := ReencryptTokenCopies(ctx, dm.ServerDB(), oldKey, newKey)
 	if err != nil || count != 1 {
 		t.Fatalf("first migration = %d, %v", count, err)
 	}
-	rotated, err := NewManagerWithDB(dm.ServerDB(), "", newKey, 5)
+	rotated, err := NewManagerWithDB(dm.ServerDB(), newKey, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestReencryptTokenCopiesIsRestartable(t *testing.T) {
 	if err != nil || got != token {
 		t.Fatalf("Reveal() = %q, %v; want original token", got, err)
 	}
-	count, err = ReencryptTokenCopies(ctx, dm.ServerDB(), "", oldKey, newKey)
+	count, err = ReencryptTokenCopies(ctx, dm.ServerDB(), oldKey, newKey)
 	if err != nil || count != 0 {
 		t.Fatalf("resume migration = %d, %v; want no changed rows", count, err)
 	}

@@ -100,7 +100,7 @@ enabled features, dependency checks and request statistics.`,
 					{"version", h.Version},
 					{"go_version", h.GoVersion},
 					{"mode", h.Mode},
-					{"uptime", h.Uptime},
+					{"uptime", statusDisplayValue("uptime", h.Uptime)},
 				}
 				if h.Build != nil {
 					rows = append(rows, []string{"commit", h.Build.Commit}, []string{"build_date", h.Build.Date})
@@ -144,7 +144,7 @@ func newInfoCommand() *command {
 					{"version", info.Version},
 					{"status", info.Status},
 					{"mode", info.Mode},
-					{"uptime", info.Uptime},
+					{"uptime", statusDisplayValue("uptime", info.Uptime)},
 				}
 				for name, value := range info.Features {
 					rows = append(rows, []string{"feature." + name, fmt.Sprint(value)})

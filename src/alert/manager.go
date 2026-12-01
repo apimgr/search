@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -22,6 +23,7 @@ import (
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/ssl"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 type Frequency string
@@ -145,14 +147,14 @@ func NewManager(db database.Reader, serverConfig *config.ServerConfig, aggregato
 		aggregator:   aggregator,
 		mailer:       mailer,
 		templates:    email.NewEmailTemplate(),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
 			// SSRF guard: reject connections to internal addresses at dial time,
 			// closing the DNS-rebinding gap left by up-front URL validation.
 			Transport: &http.Transport{
 				DialContext: newWebhookDialContext(),
 			},
-		},
+		}),
 	}
 }
 
@@ -173,6 +175,13 @@ func (m *Manager) execWrite(ctx context.Context, query string, args ...interface
 		return err
 	})
 	return result, err
+}
+
+func (m *Manager) tableName(name string) string {
+	if m.writer != nil {
+		return database.ServerTableName(m.writer, name)
+	}
+	return name
 }
 
 func (m *Manager) CreateAlert(ctx context.Context, req CreateRequest) (*CreateResponse, error) {
@@ -226,8 +235,8 @@ func (m *Manager) CreateAlert(ctx context.Context, req CreateRequest) (*CreateRe
 
 	now := time.Now().UTC()
 
-	_, err = m.execWrite(ctx, `
-		INSERT INTO search_alerts (
+	_, err = m.execWrite(ctx, fmt.Sprintf(`
+		INSERT INTO %s (
 			id, owner_id, email, query, category, language, region, engines_json, safe_search, frequency,
 			deliver_email, deliver_rss, deliver_webhook,
 			webhook_url, webhook_secret_encrypted,
@@ -235,7 +244,7 @@ func (m *Manager) CreateAlert(ctx context.Context, req CreateRequest) (*CreateRe
 			manage_token_hash, rss_token_hash, manage_token_encrypted, rss_token_encrypted, base_url, created_from_ip,
 			created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
+	`, m.tableName("search_alerts")),
 		alertID, req.OwnerID, req.Email, req.Query, category.String(), req.Language, req.Region, marshalAlertEngines(req.Engines), req.SafeSearch, string(req.Frequency),
 		boolToInt(req.DeliverEmail), boolToInt(req.DeliverRSS), boolToInt(req.DeliverWebhook),
 		req.WebhookURL, webhookSecretEncrypted,
@@ -416,11 +425,11 @@ func (m *Manager) UpdateAlert(ctx context.Context, manageToken string, req Updat
 		}
 	}
 
-	_, err = m.execWrite(ctx, `
-		UPDATE search_alerts
+	_, err = m.execWrite(ctx, fmt.Sprintf(`
+		UPDATE %s
 		SET query = ?, category = ?, language = ?, region = ?, engines_json = ?, frequency = ?, safe_search = ?, deliver_email = ?, deliver_rss = ?, deliver_webhook = ?, webhook_url = ?, status = ?, paused_at = ?
 		WHERE manage_token_hash = ?
-	`,
+	`, m.tableName("search_alerts")),
 		req.Query, category.String(), req.Language, req.Region, marshalAlertEngines(req.Engines), string(req.Frequency), req.SafeSearch, boolToInt(req.DeliverEmail), boolToInt(req.DeliverRSS), boolToInt(req.DeliverWebhook), req.WebhookURL, status, pausedAt, hashTokenHex(manageToken),
 	)
 	if err != nil {
@@ -436,7 +445,7 @@ func (m *Manager) SetPaused(ctx context.Context, manageToken string, paused bool
 		status = StatusPaused
 		pausedAt = time.Now().UTC()
 	}
-	result, err := m.execWrite(ctx, `UPDATE search_alerts SET status = ?, paused_at = ? WHERE manage_token_hash = ?`, status, pausedAt, hashTokenHex(manageToken))
+	result, err := m.execWrite(ctx, `UPDATE `+m.tableName("search_alerts")+` SET status = ?, paused_at = ? WHERE manage_token_hash = ?`, status, pausedAt, hashTokenHex(manageToken))
 	if err != nil {
 		return fmt.Errorf("update alert status: %w", err)
 	}
@@ -451,7 +460,7 @@ func (m *Manager) SetPaused(ctx context.Context, manageToken string, paused bool
 }
 
 func (m *Manager) DeleteAlert(ctx context.Context, manageToken string) error {
-	result, err := m.execWrite(ctx, `DELETE FROM search_alerts WHERE manage_token_hash = ?`, hashTokenHex(manageToken))
+	result, err := m.execWrite(ctx, `DELETE FROM `+m.tableName("search_alerts")+` WHERE manage_token_hash = ?`, hashTokenHex(manageToken))
 	if err != nil {
 		return fmt.Errorf("delete alert: %w", err)
 	}
@@ -475,7 +484,7 @@ func (m *Manager) Feed(ctx context.Context, rssToken string, limit int) (*Feed, 
 	}
 	rows, err := database.QueryContext(ctx, m.db, database.TimeoutSimpleQuery, `
 		SELECT id, title, url, content, engine, published_at, first_seen_at, notified_email_at, notified_webhook_at
-		FROM search_alert_results
+		FROM `+m.tableName("search_alert_results")+`
 		WHERE alert_id = ?
 		ORDER BY first_seen_at DESC
 		LIMIT ?
@@ -590,7 +599,7 @@ func (m *Manager) CleanupResults(ctx context.Context) error {
 		retention = 30
 	}
 	threshold := time.Now().UTC().AddDate(0, 0, -retention)
-	_, err := m.execWrite(ctx, `DELETE FROM search_alert_results WHERE first_seen_at < ?`, threshold)
+	_, err := m.execWrite(ctx, `DELETE FROM `+m.tableName("search_alert_results")+` WHERE first_seen_at < ?`, threshold)
 	return err
 }
 
@@ -616,7 +625,7 @@ func (m *Manager) processAlert(ctx context.Context, alert *Alert) error {
 		}
 	}
 	now := time.Now().UTC()
-	if _, err := m.execWrite(ctx, `UPDATE search_alerts SET last_checked_at = ?, last_error = '' WHERE id = ?`, now, alert.ID); err != nil {
+	if _, err := m.execWrite(ctx, `UPDATE `+m.tableName("search_alerts")+` SET last_checked_at = ?, last_error = '' WHERE id = ?`, now, alert.ID); err != nil {
 		return err
 	}
 
@@ -660,14 +669,14 @@ func (m *Manager) processAlert(ctx context.Context, alert *Alert) error {
 }
 
 func (m *Manager) recordAlertFailure(ctx context.Context, alertID string, cause error) error {
-	if _, err := m.execWrite(ctx, `UPDATE search_alerts SET last_error = ? WHERE id = ?`, cause.Error(), alertID); err != nil {
+	if _, err := m.execWrite(ctx, `UPDATE `+m.tableName("search_alerts")+` SET last_error = ? WHERE id = ?`, cause.Error(), alertID); err != nil {
 		return errors.Join(cause, fmt.Errorf("record alert failure: %w", err))
 	}
 	return cause
 }
 
 func (m *Manager) recordAlertSent(ctx context.Context, alertID string, sentAt time.Time) error {
-	if _, err := m.execWrite(ctx, `UPDATE search_alerts SET last_sent_at = ? WHERE id = ?`, sentAt, alertID); err != nil {
+	if _, err := m.execWrite(ctx, `UPDATE `+m.tableName("search_alerts")+` SET last_sent_at = ? WHERE id = ?`, sentAt, alertID); err != nil {
 		return fmt.Errorf("record alert delivery time: %w", err)
 	}
 	return nil
@@ -739,7 +748,7 @@ func (m *Manager) sendWebhook(ctx context.Context, alert *Alert, results []Alert
 	delay = delay * time.Minute
 
 	for attempt := 0; attempt < retries; attempt++ {
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, alert.WebhookURL, strings.NewReader(string(data)))
+		req, err := requestid.NewRequestWithContext(context.Background(), http.MethodPost, alert.WebhookURL, strings.NewReader(string(data)))
 		if err != nil {
 			return err
 		}
@@ -766,7 +775,7 @@ func (m *Manager) enforceCreateRateLimit(ctx context.Context, ip string) error {
 		return nil
 	}
 	var count int
-	err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT COUNT(*) FROM search_alerts WHERE created_from_ip = ? AND created_at >= ?`, ip, time.Now().UTC().Add(-1*time.Hour)).Scan(&count)
+	err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT COUNT(*) FROM `+m.tableName("search_alerts")+` WHERE created_from_ip = ? AND created_at >= ?`, ip, time.Now().UTC().Add(-1*time.Hour)).Scan(&count)
 	if err != nil {
 		return fmt.Errorf("check alert rate limit: %w", err)
 	}
@@ -782,7 +791,7 @@ func (m *Manager) loadAlertsByFrequency(ctx context.Context, frequency Frequency
 		       deliver_email, deliver_rss, deliver_webhook, webhook_url,
 		       status, base_url, last_checked_at, last_sent_at,
 		       last_error, created_from_ip, created_at, paused_at
-		FROM search_alerts
+		FROM `+m.tableName("search_alerts")+`
 		WHERE status = ? AND frequency = ?
 	`, StatusActive, string(frequency))
 	if err != nil {
@@ -809,7 +818,7 @@ func (m *Manager) ListAll(ctx context.Context) ([]*Alert, error) {
 		       deliver_email, deliver_rss, deliver_webhook, webhook_url,
 		       status, base_url, last_checked_at, last_sent_at,
 		       last_error, created_from_ip, created_at, paused_at
-		FROM search_alerts
+		FROM `+m.tableName("search_alerts")+`
 		ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -833,10 +842,7 @@ func (m *Manager) ListByOwner(ctx context.Context, ownerID string) ([]*Alert, er
 	if strings.TrimSpace(ownerID) == "" {
 		return nil, errors.New("owner id is required")
 	}
-	table := "search_alerts"
-	if m.writer != nil {
-		table = database.ServerTableName(m.writer, table)
-	}
+	table := m.tableName("search_alerts")
 	rows, err := database.QueryContext(ctx, m.db, database.TimeoutSimpleQuery, fmt.Sprintf(`
 		SELECT id, email, query, category, language, region, engines_json, safe_search, frequency,
 		       deliver_email, deliver_rss, deliver_webhook, webhook_url,
@@ -870,12 +876,8 @@ func (m *Manager) CountOwnerResources(ctx context.Context, ownerID string) (int6
 	if ownerID == "" {
 		return 0, errors.New("owner id is required")
 	}
-	alertsTable := "search_alerts"
-	resultsTable := "search_alert_results"
-	if m.writer != nil {
-		alertsTable = database.ServerTableName(m.writer, alertsTable)
-		resultsTable = database.ServerTableName(m.writer, resultsTable)
-	}
+	alertsTable := m.tableName("search_alerts")
+	resultsTable := m.tableName("search_alert_results")
 	var alerts, results int64
 	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery,
 		fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE owner_id = ?`, alertsTable), ownerID).Scan(&alerts); err != nil {
@@ -894,8 +896,8 @@ func (m *Manager) getAlertByTokenHash(ctx context.Context, column, tokenHash str
 		       deliver_email, deliver_rss, deliver_webhook, webhook_url,
 		       status, base_url, last_checked_at, last_sent_at,
 		       last_error, created_from_ip, created_at, paused_at
-		FROM search_alerts WHERE %s = ?
-	`, column)
+		FROM %s WHERE %s = ?
+	`, m.tableName("search_alerts"), column)
 	row := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, query, tokenHash)
 	alert, err := scanAlert(row)
 	if err != nil {
@@ -913,21 +915,21 @@ func (m *Manager) insertResult(ctx context.Context, alertID string, result model
 	if err != nil {
 		return err
 	}
-	_, err = m.execWrite(ctx, `
-		INSERT OR IGNORE INTO search_alert_results (
+	_, err = m.execWrite(ctx, fmt.Sprintf(`
+		INSERT OR IGNORE INTO %s (
 			id, alert_id, fingerprint, title, url, content, engine, published_at, first_seen_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, resultID, alertID, fingerprint, result.Title, result.URL, result.Content, result.Engine, nullableTime(result.PublishedAt), time.Now().UTC())
+	`, m.tableName("search_alert_results")), resultID, alertID, fingerprint, result.Title, result.URL, result.Content, result.Engine, nullableTime(result.PublishedAt), time.Now().UTC())
 	return err
 }
 
 func (m *Manager) pendingResults(ctx context.Context, alertID, column string) ([]AlertResult, error) {
 	query := fmt.Sprintf(`
 		SELECT id, title, url, content, engine, published_at, first_seen_at, notified_email_at, notified_webhook_at
-		FROM search_alert_results
+		FROM %s
 		WHERE alert_id = ? AND %s IS NULL
 		ORDER BY first_seen_at ASC
-	`, column)
+	`, m.tableName("search_alert_results"), column)
 	rows, err := database.QueryContext(ctx, m.db, database.TimeoutSimpleQuery, query, alertID)
 	if err != nil {
 		return nil, err
@@ -951,9 +953,9 @@ func (m *Manager) markResultsDelivered(ctx context.Context, results []AlertResul
 	var query string
 	switch column {
 	case "notified_email_at":
-		query = `UPDATE search_alert_results SET notified_email_at = ? WHERE id = ?`
+		query = `UPDATE ` + m.tableName("search_alert_results") + ` SET notified_email_at = ? WHERE id = ?`
 	case "notified_webhook_at":
-		query = `UPDATE search_alert_results SET notified_webhook_at = ? WHERE id = ?`
+		query = `UPDATE ` + m.tableName("search_alert_results") + ` SET notified_webhook_at = ? WHERE id = ?`
 	default:
 		return fmt.Errorf("invalid delivery column: %s", column)
 	}
@@ -979,7 +981,7 @@ func (m *Manager) WebhookSecretForManageToken(ctx context.Context, manageToken s
 
 func (m *Manager) ensureWebhookSecret(ctx context.Context, alertID string) error {
 	var encrypted string
-	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT webhook_secret_encrypted FROM search_alerts WHERE id = ?`, alertID).Scan(&encrypted); err != nil {
+	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT webhook_secret_encrypted FROM `+m.tableName("search_alerts")+` WHERE id = ?`, alertID).Scan(&encrypted); err != nil {
 		return err
 	}
 	if encrypted != "" {
@@ -993,7 +995,7 @@ func (m *Manager) ensureWebhookSecret(ctx context.Context, alertID string) error
 	if err != nil {
 		return fmt.Errorf("encrypt webhook secret: %w", err)
 	}
-	if _, err := m.execWrite(ctx, `UPDATE search_alerts SET webhook_secret_encrypted = ? WHERE id = ? AND COALESCE(webhook_secret_encrypted, '') = ''`, encrypted, alertID); err != nil {
+	if _, err := m.execWrite(ctx, `UPDATE `+m.tableName("search_alerts")+` SET webhook_secret_encrypted = ? WHERE id = ? AND COALESCE(webhook_secret_encrypted, '') = ''`, encrypted, alertID); err != nil {
 		return fmt.Errorf("store webhook secret: %w", err)
 	}
 	return nil
@@ -1001,7 +1003,7 @@ func (m *Manager) ensureWebhookSecret(ctx context.Context, alertID string) error
 
 func (m *Manager) webhookSecret(ctx context.Context, alert *Alert) (string, error) {
 	var encrypted string
-	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT webhook_secret_encrypted FROM search_alerts WHERE id = ?`, alert.ID).Scan(&encrypted); err != nil {
+	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT webhook_secret_encrypted FROM `+m.tableName("search_alerts")+` WHERE id = ?`, alert.ID).Scan(&encrypted); err != nil {
 		return "", err
 	}
 	creds, err := ssl.DecryptCredentials(encrypted, m.serverConfig.Server.SecretKey)
@@ -1023,9 +1025,9 @@ func (m *Manager) alertToken(ctx context.Context, alertID, column string) (strin
 	var query string
 	switch column {
 	case "rss_token_encrypted":
-		query = "SELECT rss_token_encrypted FROM search_alerts WHERE id = ?"
+		query = "SELECT rss_token_encrypted FROM " + m.tableName("search_alerts") + " WHERE id = ?"
 	case "manage_token_encrypted":
-		query = "SELECT manage_token_encrypted FROM search_alerts WHERE id = ?"
+		query = "SELECT manage_token_encrypted FROM " + m.tableName("search_alerts") + " WHERE id = ?"
 	default:
 		return "", fmt.Errorf("invalid token column: %s", column)
 	}

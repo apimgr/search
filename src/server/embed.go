@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	stdhtml "html"
 	"html/template"
 	"io"
 	"io/fs"
@@ -18,11 +17,13 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/apimgr/search/src/api"
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/theme"
@@ -31,8 +32,11 @@ import (
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/health"
 	"github.com/apimgr/search/src/mode"
+	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 	xhtml "golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -200,23 +204,30 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 		// humanDuration formats a float64 seconds value as a human-readable duration.
 		// Shows milliseconds for sub-second values, seconds for longer durations.
 		"humanDuration": func(secs float64) string {
-			if secs < 0.001 {
-				return "< 1ms"
-			}
-			if secs < 1.0 {
-				return fmt.Sprintf("%dms", int(secs*1000))
-			}
-			return fmt.Sprintf("%.1fs", secs)
+			return formatLocalizedSeconds(secs, resolvedLanguage, tr.i18nManager)
 		},
-		"formatVideoDuration": formatVideoDuration,
-		"formatViewCount":     formatViewCount,
-		"formatSearchFileSize": formatSearchFileSize,
+		"formatVideoDuration": func(seconds int) string {
+			return formatLocalizedSeconds(float64(seconds), resolvedLanguage, tr.i18nManager)
+		},
+		"formatViewCount": func(count int64) string {
+			if count <= 0 {
+				return ""
+			}
+			return formatLocalizedCount(count, resolvedLanguage)
+		},
+		"formatSearchFileSize": func(size int64) string {
+			return formatLocalizedSize(size, resolvedLanguage, tr.i18nManager)
+		},
 		// Use a numeric date format so search results do not hardcode English month names.
 		"formatSearchDate": formatSearchDate,
-		"healthDuration":   formatDurationForHuman,
-		"healthTimestamp":  formatHealthTimestamp,
-		"healthTimeISO":    healthTimeISO,
-		"healthCount":      formatHealthCount,
+		"healthDuration": func(value string) string {
+			return formatLocalizedHealthDuration(value, resolvedLanguage, tr.i18nManager)
+		},
+		"healthTimestamp": formatHealthTimestamp,
+		"healthTimeISO":   healthTimeISO,
+		"healthCount": func(value interface{}) string {
+			return formatLocalizedCount(value, resolvedLanguage)
+		},
 		"healthLabel": func(kind, key string) string {
 			translationKey := "health." + kind + "." + key
 			if i18nFuncs != nil {
@@ -608,7 +619,8 @@ func staticETag(urlPath string) (string, bool) {
 	if name == "" || name == "." {
 		return "", false
 	}
-	if cached, ok := staticETags.Load(name); ok {
+	cacheKey := cache.Key("static:etag", name)
+	if cached, ok := staticETags.Load(cacheKey); ok {
 		return cached.(string), true
 	}
 
@@ -618,7 +630,7 @@ func staticETag(urlPath string) (string, bool) {
 	}
 	sum := sha256.Sum256(data)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-	staticETags.Store(name, etag)
+	staticETags.Store(cacheKey, etag)
 	return etag, true
 }
 
@@ -853,9 +865,11 @@ type HealthResponse struct {
 	GoVersion string    `json:"go_version"`
 	Build     BuildInfo `json:"build"`
 	// 4. Runtime info (PART 6)
-	Uptime    string `json:"uptime"`
-	Mode      string `json:"mode"`
-	Timestamp string `json:"timestamp"`
+	Uptime     string    `json:"uptime"`
+	Mode       string    `json:"mode"`
+	DBType     string    `json:"db_type"`
+	DBLocality string    `json:"db_locality"`
+	Timestamp  time.Time `json:"timestamp"`
 	// 5. Features - PUBLIC only (PARTS 19, 31)
 	Features FeaturesInfo `json:"features"`
 	// 6. Component health checks
@@ -904,10 +918,10 @@ type BuildInfo struct {
 
 // FeaturesInfo represents PUBLIC feature status per AI.md PART 13.
 type FeaturesInfo struct {
-	Tor   TorInfo           `json:"tor"`
-	I2P   I2PInfo           `json:"i2p"`
-	GeoIP string            `json:"geoip"`
-	Cache *CacheFeatureInfo `json:"cache,omitempty"`
+	Tor   TorInfo          `json:"tor"`
+	I2P   I2PInfo          `json:"i2p"`
+	GeoIP string           `json:"geoip"`
+	Cache CacheFeatureInfo `json:"cache"`
 }
 
 // CacheFeatureInfo reports that rate counters are using the local fallback.
@@ -1138,57 +1152,11 @@ func NewPageData(cfg *config.ServerConfig, title, page string) *PageData {
 	return pd
 }
 
-// formatVideoDuration formats seconds to MM:SS or H:MM:SS format for video durations
-func formatVideoDuration(seconds int) string {
-	if seconds <= 0 {
-		return ""
-	}
-	h := seconds / 3600
-	m := (seconds % 3600) / 60
-	s := seconds % 60
-	if h > 0 {
-		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
-	}
-	return fmt.Sprintf("%d:%02d", m, s)
-}
-
-// formatViewCount formats large numbers with K, M, B suffixes
-func formatViewCount(count int64) string {
-	if count <= 0 {
-		return ""
-	}
-	if count >= 1000000000 {
-		v := float64(count) / 1000000000
-		if v >= 10 {
-			return fmt.Sprintf("%.0fB", v)
-		}
-		s := fmt.Sprintf("%.1f", v)
-		return strings.TrimSuffix(s, ".0") + "B"
-	}
-	if count >= 1000000 {
-		v := float64(count) / 1000000
-		if v >= 10 {
-			return fmt.Sprintf("%.0fM", v)
-		}
-		s := fmt.Sprintf("%.1f", v)
-		return strings.TrimSuffix(s, ".0") + "M"
-	}
-	if count >= 1000 {
-		v := float64(count) / 1000
-		if v >= 10 {
-			return fmt.Sprintf("%.0fK", v)
-		}
-		s := fmt.Sprintf("%.1f", v)
-		return strings.TrimSuffix(s, ".0") + "K"
-	}
-	return fmt.Sprintf("%d", count)
-}
-
 func formatSearchFileSize(size int64) string {
 	if size <= 0 {
 		return ""
 	}
-	return formatDiskBytes(uint64(size))
+	return formatLocalizedSize(size, "en", nil)
 }
 
 func formatSearchDate(t time.Time) string {
@@ -1317,89 +1285,67 @@ func parseWidgetCookie(r *http.Request) []string {
 
 func markdownToHTML(source string) template.HTML {
 	var rendered bytes.Buffer
-	if err := goldmark.Convert([]byte(source), &rendered); err != nil {
+	if err := goldmark.New(goldmark.WithExtensions(extension.Table)).Convert([]byte(source), &rendered); err != nil {
 		return template.HTML(template.HTMLEscapeString(source))
 	}
-	document, err := xhtml.Parse(bytes.NewReader(rendered.Bytes()))
+	safe := markdownHTMLPolicy.SanitizeBytes(rendered.Bytes())
+	linked, err := addMarkdownLinkRel(safe)
 	if err != nil {
 		return template.HTML(template.HTMLEscapeString(source))
 	}
-	var safe strings.Builder
-	var renderBody func(*xhtml.Node)
-	renderBody = func(node *xhtml.Node) {
-		if node.Type == xhtml.ElementNode && node.Data == "body" {
-			for child := node.FirstChild; child != nil; child = child.NextSibling {
-				renderMarkdownNode(&safe, child)
-			}
-			return
-		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			renderBody(child)
-		}
-	}
-	renderBody(document)
-	normalized, err := demoteDirectContentHeadings(safe.String(), "")
+	normalized, err := demoteDirectContentHeadings(string(linked), "")
 	if err != nil {
-		return template.HTML(safe.String())
+		return template.HTML(string(safe))
 	}
-	return template.HTML(normalized)
+	return template.HTML(markdownHTMLPolicy.Sanitize(normalized))
 }
 
-var safeMarkdownElements = map[string]bool{
-	"a": true, "blockquote": true, "br": true, "code": true, "del": true,
-	"em": true, "h1": true, "h2": true, "h3": true, "h4": true,
-	"h5": true, "h6": true, "hr": true, "li": true, "ol": true,
-	"p": true, "pre": true, "strong": true, "table": true, "tbody": true,
-	"td": true, "th": true, "thead": true, "tr": true, "ul": true,
+var markdownHTMLPolicy = newMarkdownHTMLPolicy()
+
+func newMarkdownHTMLPolicy() *bluemonday.Policy {
+	policy := bluemonday.NewPolicy()
+	policy.AllowElements(
+		"a", "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6",
+		"hr", "li", "ol", "p", "pre", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul",
+	)
+	policy.AllowAttrs("href", "title", "rel").OnElements("a")
+	policy.AllowAttrs("class").Matching(regexp.MustCompile(`^language-[A-Za-z0-9_+-]+$`)).OnElements("code")
+	policy.RequireParseableURLs(true)
+	policy.AllowRelativeURLs(true)
+	policy.AllowURLSchemes("http", "https")
+	return policy
 }
 
-func renderMarkdownNode(output *strings.Builder, node *xhtml.Node) {
-	switch node.Type {
-	case xhtml.TextNode:
-		output.WriteString(stdhtml.EscapeString(node.Data))
-	case xhtml.ElementNode:
-		if node.Data == "script" || node.Data == "style" || node.Data == "iframe" || node.Data == "object" || node.Data == "svg" || node.Data == "math" {
-			return
-		}
-		allowed := safeMarkdownElements[node.Data]
-		if allowed {
-			output.WriteByte('<')
-			output.WriteString(node.Data)
-			for _, attr := range node.Attr {
-				value, keep := "", false
-				switch attr.Key {
-				case "title":
-					value, keep = attr.Val, true
-				case "href":
-					parsed, err := url.Parse(strings.TrimSpace(attr.Val))
-					if err == nil && parsed.User == nil && (parsed.Scheme == "https" || parsed.Scheme == "http" || strings.HasPrefix(attr.Val, "#")) {
-						value, keep = attr.Val, true
-					}
+func addMarkdownLinkRel(source []byte) ([]byte, error) {
+	context := &xhtml.Node{Type: xhtml.ElementNode, DataAtom: atom.Div, Data: "div"}
+	nodes, err := xhtml.ParseFragment(bytes.NewReader(source), context)
+	if err != nil {
+		return nil, err
+	}
+	var visit func(*xhtml.Node)
+	visit = func(node *xhtml.Node) {
+		if node.Type == xhtml.ElementNode && node.Data == "a" {
+			for index := range node.Attr {
+				if node.Attr[index].Key != "href" {
+					continue
 				}
-				if keep {
-					output.WriteByte(' ')
-					output.WriteString(attr.Key)
-					output.WriteString(`="`)
-					output.WriteString(stdhtml.EscapeString(value))
-					output.WriteByte('"')
+				parsed, parseErr := url.Parse(strings.TrimSpace(node.Attr[index].Val))
+				if parseErr == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+					node.Attr = append(node.Attr, xhtml.Attribute{Key: "rel", Val: "noopener noreferrer nofollow ugc"})
 				}
+				break
 			}
-			if node.Data == "a" {
-				output.WriteString(` rel="noopener noreferrer nofollow ugc"`)
-			}
-			output.WriteByte('>')
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			renderMarkdownNode(output, child)
-		}
-		if allowed && node.Data != "br" && node.Data != "hr" {
-			output.WriteString("</")
-			output.WriteString(node.Data)
-			output.WriteByte('>')
-		}
-	case xhtml.DocumentNode:
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			renderMarkdownNode(output, child)
+			visit(child)
 		}
 	}
+	var output bytes.Buffer
+	for _, node := range nodes {
+		visit(node)
+		if err := xhtml.Render(&output, node); err != nil {
+			return nil, err
+		}
+	}
+	return output.Bytes(), nil
 }

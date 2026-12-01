@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SafeHandler performs basic URL safety checks
@@ -53,7 +55,7 @@ type CertInfo struct {
 // NewSafeHandler creates a new safety check handler
 func NewSafeHandler() *SafeHandler {
 	return &SafeHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				// Allow up to 10 redirects
@@ -62,7 +64,7 @@ func NewSafeHandler() *SafeHandler {
 				}
 				return nil
 			},
-		},
+		}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^safe[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^safety[:\s]+(.+)$`),
@@ -331,7 +333,7 @@ func (h *SafeHandler) checkSafety(ctx context.Context, urlStr string) *SafetyRes
 	}
 
 	// Check 6: HTTP Response
-	req, err := http.NewRequestWithContext(ctx, "HEAD", urlStr, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "HEAD", urlStr, nil)
 	if err == nil {
 		req.Header.Set("User-Agent", version.BrowserUserAgent)
 		resp, err := h.client.Do(req)

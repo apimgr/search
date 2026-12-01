@@ -2,6 +2,8 @@
 package update
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -46,7 +48,7 @@ const maxClientBinarySize = 512 << 20
 // and atomically replaces the running executable.
 func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token, binaryName, expectedSHA256 string) (installedPath string, resultErr error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = commonhttputil.RetryingClient(http.DefaultClient)
 	}
 	if len(expectedSHA256) != sha256.Size*2 {
 		return "", fmt.Errorf("server supplied an invalid SHA-256 checksum")
@@ -66,7 +68,7 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + version.APIPrefix + "/cli/binaries/" + url.PathEscape(binaryName)
 	parsedBase.RawQuery = ""
 	parsedBase.Fragment = ""
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedBase.String(), nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsedBase.String(), nil)
 	if err != nil {
 		return "", fmt.Errorf("create client update request: %w", err)
 	}

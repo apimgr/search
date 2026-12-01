@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/display"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/logging"
@@ -225,7 +226,7 @@ func pgpPublish(cfg *config.ServerConfig, dm *database.DatabaseManager, id int64
 	}
 	fingerprint, _ := security.KeyFingerprint(pubArmor)
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 30 * time.Second})
 	results, err := security.PublishKeyserversOnce(context.Background(), client, config.GetConfigDir(), pubArmor, cfg.Web.Security.Keyservers, time.Now().UTC())
 	if err != nil {
 		fmt.Fprintln(os.Stderr, display.Emoji("⚠️", "[WARN]")+" "+serverCLITf("server_cli.pgp.failed_persist_retry_state", "error", err))
@@ -576,7 +577,7 @@ func runPGPExportPrivate(path string) {
 		exitFunc(1)
 		return
 	}
-	decrypted, err := unlocked.Armor()
+	decrypted, err := security.ArmorPrivateKey(unlocked)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.pgp.failed_armor_private_key", "error", err))
 		exitFunc(1)

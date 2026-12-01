@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ProtonMail/gopenpgp/v2/crypto"
+	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/apimgr/search/src/database"
 )
 
@@ -287,7 +287,7 @@ func MigrateLegacyReportPlaintext(ctx context.Context, db *database.DB, encrypti
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		var oldPrivate *crypto.Key
+		var oldPrivate *openpgp.Entity
 		for _, r := range pending {
 			body := string(r.body)
 			if len(r.body) > 0 {
@@ -546,7 +546,7 @@ func InsertReport(ctx context.Context, db *database.DB, report Report) error {
 // ReencryptPGPReportBodiesTx moves every PGP-encrypted report body to newPublic
 // inside the caller's key-rotation transaction. Contact ciphertext is AES-GCM
 // and is intentionally untouched.
-func ReencryptPGPReportBodiesTx(ctx context.Context, tx database.Tx, db *database.DB, oldKey *crypto.Key, newPublic string) (int, error) {
+func ReencryptPGPReportBodiesTx(ctx context.Context, tx database.Tx, db *database.DB, oldKey *openpgp.Entity, newPublic string) (int, error) {
 	table := database.ServerTableName(db, "security_reports")
 	rows, err := database.QueryContext(ctx, tx, database.TimeoutBulk, fmt.Sprintf("SELECT tracking_id, body_enc FROM %s WHERE body_alg = ?", table), EncryptionMethodPGP)
 	if err != nil {

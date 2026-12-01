@@ -8,9 +8,8 @@ import (
 	"strings"
 )
 
-// EnvConfig holds environment variable values per AI.md PART 5.
-// Runtime variables are checked on every startup.
-// Init-only variables are used once during first run, then ignored.
+// EnvConfig holds environment variable values per AI.md PART 5, grouped by
+// runtime, directory, and first-run initialization scope.
 type EnvConfig struct {
 	// Runtime Variables (Always Checked) - per AI.md PART 5
 	// NO_COLOR and TERM are checked directly where needed (not stored here)
@@ -26,6 +25,16 @@ type EnvConfig struct {
 	// I2P_ENABLED overrides the configured and container-derived value.
 	I2PEnabled string
 
+	// Directory Variables (Every Startup) - per AI.md PART 5
+	ConfigDir   string // Configuration directory
+	DataDir     string // Data directory
+	LogDir      string // Log directory
+	DatabaseDir string // SQLite database directory
+	BackupDir   string // Backup directory
+	// Runtime bind overrides (every startup).
+	Port   string // Server port
+	Listen string // Listen address
+
 	// Init-Only Variables (First Run Only) - per AI.md PART 5
 	// First-run database driver; aliases are normalized by the database layer.
 	DatabaseDriver string
@@ -33,13 +42,6 @@ type EnvConfig struct {
 	DatabaseURL string
 	// First-run cache connection URL.
 	CacheURL           string
-	ConfigDir          string // Configuration directory
-	DataDir            string // Data directory
-	LogDir             string // Log directory
-	DatabaseDir        string // SQLite database directory
-	BackupDir          string // Backup directory
-	Port               string // Server port
-	Listen             string // Listen address
 	ApplicationName    string // Application title
 	ApplicationTagline string // Application description
 }
@@ -72,17 +74,21 @@ func LoadFromEnv() *EnvConfig {
 	cfg.SMTPTLS = os.Getenv("SMTP_TLS")
 	cfg.I2PEnabled = os.Getenv("I2P_ENABLED")
 
-	// Init-Only Variables (First Run Only) - per AI.md PART 5
-	cfg.DatabaseDriver = os.Getenv("DATABASE_DRIVER")
-	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
-	cfg.CacheURL = os.Getenv("CACHE_URL")
+	// Directory Variables (Every Startup) - per AI.md PART 5
 	cfg.ConfigDir = os.Getenv("CONFIG_DIR")
 	cfg.DataDir = os.Getenv("DATA_DIR")
 	cfg.LogDir = os.Getenv("LOG_DIR")
 	cfg.DatabaseDir = os.Getenv("DATABASE_DIR")
 	cfg.BackupDir = os.Getenv("BACKUP_DIR")
+
+	// Runtime bind overrides (Every Startup) - per AI.md PART 5
 	cfg.Port = os.Getenv("PORT")
 	cfg.Listen = os.Getenv("LISTEN")
+
+	// Init-Only Variables (First Run Only) - per AI.md PART 5
+	cfg.DatabaseDriver = os.Getenv("DATABASE_DRIVER")
+	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
+	cfg.CacheURL = os.Getenv("CACHE_URL")
 	cfg.ApplicationName = os.Getenv("APPLICATION_NAME")
 	cfg.ApplicationTagline = os.Getenv("APPLICATION_TAGLINE")
 

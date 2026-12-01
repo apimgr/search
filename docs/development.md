@@ -165,6 +165,9 @@ tests/e2e.sh         # browser end-to-end, on demand
 Set `PWA_SCREENSHOT_DIR=1` when invoking `tests/e2e.sh` to capture the PWA
 install-dialog screenshots. The script writes them under its project-scoped
 temporary output directory and removes them when it exits.
+Server-side outbound GET requests retry transient network failures and HTTP
+503 responses up to five attempts, waiting 1, 2, 4, and 8 seconds between
+attempts. Client errors and non-GET requests are not retried.
 The browser runtime exposes its rendered build stamp to the client and sends
 the same stamp in `X-Build` responses. App and service-worker requests have
 bounded abort timeouts; safe GET requests retry during restarts, respect
@@ -181,29 +184,30 @@ container resources.
 The browser suite uses an internal-only Docker network; if Docker has exhausted
 its bridge address pools, it falls back to Docker's built-in `none` network,
 which keeps Chromium and the test process isolated from public hosts. Its Go
-test container bind-mounts the project-scoped host temporary directory at
-`/tmp/{PROJECTORG}` and sets `TMPDIR` there, keeping test output outside the
-repository. Its shared Go module and build caches default to
+test container bind-mounts the project-scoped host temporary directory at the
+same absolute path and sets `TMPDIR` to its base, so project temp paths resolve
+to the same host directories. Test output stays outside the repository. Shared
+Go module and build caches default to
 `$PROJECT_TMP_DIR/go/mod/` and `$PROJECT_TMP_DIR/go/build/`; set `GO_CACHE` or
 `GO_BUILD` to override either cache location. Each invocation's disposable
 output remains under `$PROJECT_TMP_DIR/runs/` and is removed on exit.
 
-`tests/docker.sh` creates a project-scoped run directory for its config and
-data, plus an isolated Docker network, then removes those runtime artifacts on
-exit. Local-platform debug binaries go to `$PROJECT_TMP_DIR/go/bin/`, matching
-the Makefile; set `BINDIR` to select another build output directory.
+`tests/docker.sh` creates a project-scoped run directory for its config, data,
+and host-platform debug binaries, plus an isolated Docker network, then removes
+those runtime artifacts on exit. Its binary output is isolated from Makefile
+outputs under `$PROJECT_TMP_DIR/go/bin/`.
 If Docker cannot allocate a new bridge because its address pools are exhausted,
 the test uses Docker's existing default bridge. It builds and runs the Tor
 owner SIGKILL check in its Tor-equipped container, and checks Tor and I2P bootstrap;
 when outbound network access is unavailable, those checks are skipped unless
 `REQUIRE_OVERLAY=1` is set. `TOR_WAIT` and `I2P_WAIT` set the bootstrap wait
 limits in seconds (defaults: 300 and 600).
-`tests/incus.sh` writes host-platform debug binaries to `BINDIR` (default
-`$PROJECT_TMP_DIR/go/bin/`) and keeps runtime config/data under
-`$PROJECT_TMP_DIR/runs/`. It runs the Tor owner SIGKILL check in each Tor-equipped
-systemd/OpenRC container and removes the temporary runtime directory, private
-bridge, and test instances on exit. Its optional first argument selects
-`systemd`, `openrc`, or `all` (the default). `INCUS_CPUS` (default `2`),
+`tests/incus.sh` builds host-platform debug binaries directly in its run-scoped
+temporary directory, uses the shared Go module/build caches, and keeps runtime
+config/data under `$PROJECT_TMP_DIR/runs/`. It runs the Tor owner SIGKILL check
+in each Tor-equipped systemd/OpenRC container and removes the temporary runtime
+directory, private bridge, and test instances on exit. Its optional first
+argument selects `systemd`, `openrc`, or `all` (the default). `INCUS_CPUS` (default `2`),
 `INCUS_MEM` (default `4GiB`), and `INCUS_CPU_PRIORITY` (default `2`) set
 container resources. `INCUS_OP_TIMEOUT`, `INCUS_INSTALL_TIMEOUT`, and
 `INCUS_RUN_TIMEOUT` default to `60`, `900`, and `3600` seconds respectively.

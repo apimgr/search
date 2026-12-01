@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -32,6 +33,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/config"
 	"github.com/go-chi/chi/v5"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const (
@@ -570,7 +572,7 @@ func fetchBrandingImage(ctx context.Context, target *url.URL) ([]byte, string, e
 			return dialer.DialContext(ctx, network, net.JoinHostPort(publicIP.String(), port))
 		},
 	}
-	client := &http.Client{
+	client := commonhttputil.RetryingClient(&http.Client{
 		Transport: transport,
 		Timeout:   30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -582,8 +584,8 @@ func fetchBrandingImage(ctx context.Context, target *url.URL) ([]byte, string, e
 			}
 			return nil
 		},
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	})
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return nil, "", fmt.Errorf("create branding image request: %w", err)
 	}

@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "Kontrola: {key}"},
-    "stat": {"unknown": "Statystyka: {key}"},
+    "check": {
+      "unknown": "Kontrola: {key}"
+    },
+    "stat": {
+      "unknown": "Statystyka: {key}"
+    },
     "status": "Status",
     "healthy": "Zdrowy",
     "degraded": "Pogorszony",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Ukryta usluga Tor",
     "active": "Aktywne",
     "starting": "Uruchamianie",
+    "cache_fallback": "Zapasowy tryb pamięci podręcznej",
     "geoip": "GeoIP",
     "multi_user": "Wielu uzytkownikow",
     "organizations": "Organizacje",
@@ -2329,6 +2334,20 @@
     "offline_title": "Offline"
   },
   "email": {
+    "preview_samples": {
+      "event": "Przekroczono limit żądań",
+      "details": "100 żądań w 10 sekund",
+      "action_required": "Przejrzyj aktywność",
+      "error": "Błąd przykładowy",
+      "alert_type": "Ostrzeżenie systemowe",
+      "message": "Wykryto wysokie użycie procesora",
+      "release_notes": "Poprawki błędów i ulepszenia wydajności.",
+      "cause": "Przywrócono połączenie z bazą danych",
+      "reason": "Konserwacja bazy danych",
+      "breach_description": "Wykryto nietypowy wzorzec dostępu do API",
+      "heading": "Przykładowe powiadomienie",
+      "intro": "Przykładowe powiadomienie jest dostępne."
+    },
     "common": {
       "label_from": "Od:",
       "label_time": "Czas:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "Zainstalować usługę systemową? Wymaga podwyższonych uprawnień. [Y/n]: ",
+    "runas_account_prompt": "Konto Windows dla runas: ",
     "confirm_uninstall": "Wszystkie dane, konfiguracje i użytkownik systemowy zostaną usunięte. Kontynuować? [y/N] ",
     "uninstalled_remove_binary": "Usługa odinstalowana. Usuń plik binarny ręcznie: rm %s",
     "uninstall_cancelled": "Odinstalowanie anulowane."
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "Opis narzędzi preferencji",
+      "homepage_data_e256d0201d3a": "Dane strony głównej",
+      "per_service_bearer_token_3505a5adaf93": "Token Bearer dla usługi",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "Prawidłowy token Bearer właściciela lub powiązany",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "Istniejący prawidłowy token właściciela powoduje odpowiedź o konflikcie",
       "about_page_content_3fdc20be69ad": "O zawartości strony",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "O zawartości strony jako danych strukturalnych",
@@ -3632,10 +3656,11 @@
       "i2p_label": "Witryna I2P:"
     },
     "main": {
+      "privileged_port_prompt": "Port {port} wymaga podwyższonych uprawnień. Uruchomić ponownie z podwyższonymi uprawnieniami? [Y/n]: ",
       "service_heading": "Działanie usługi: {action}",
       "service_action_required": "Błąd: wymagane jest działanie usługi",
       "maintenance_action_required": "Błąd: wymagane jest działanie konserwacyjne",
-      "valid_service_actions": "Prawidłowe działania: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "Prawidłowe działania: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "Nie udało się wczytać konfiguracji: {error}",
       "installing_service": "Instalowanie usługi systemowej {os}...",
       "privilege_escalation_failed": "Nie udało się podnieść uprawnień: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "Zatrzymywanie usługi...",
       "failed_stop_service": "Nie udało się zatrzymać usługi: {error}",
       "service_stopped": "Usługa została zatrzymana",
-      "failed_service_status": "Nie udało się pobrać stanu usługi: {error}",
-      "service_status": "Stan usługi: {status}",
       "restarting_service": "Ponowne uruchamianie usługi...",
       "failed_restart_service": "Nie udało się ponownie uruchomić usługi: {error}",
       "service_restarted": "Usługa została ponownie uruchomiona",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "Nie udało się wyłączyć usługi: {error}",
       "service_disabled": "Usługa została wyłączona",
       "unknown_service_action": "Nieznane działanie usługi: {action}",
-      "service_help": "Polecenia zarządzania usługą:\n  --install     Zainstaluj, włącz i uruchom usługę systemową\n  --uninstall   Zatrzymaj i usuń usługę oraz dane aplikacji\n  start         Uruchom usługę\n  stop          Zatrzymaj usługę\n  status        Pokaż stan usługi\n  restart       Uruchom ponownie usługę\n  reload        Ponownie wczytaj konfigurację usługi\n  --disable     Zatrzymaj usługę i wyłącz autostart\n\nUżyj --install, aby ponownie włączyć wyłączoną usługę.",
+      "service_help": "Polecenia zarządzania usługą:\n  --install     Zainstaluj, włącz i uruchom usługę systemową\n  --uninstall   Zatrzymaj i usuń usługę oraz dane aplikacji\n  start         Uruchom usługę\n  stop          Zatrzymaj usługę\n  restart       Uruchom ponownie usługę\n  reload        Ponownie wczytaj konfigurację usługi\n  --disable     Zatrzymaj usługę i wyłącz autostart\n\nUżyj --install, aby ponownie włączyć wyłączoną usługę.",
       "argument_parse_failed": "Nieprawidłowe argumenty wiersza poleceń: {error}",
       "path_override_failed": "Nieprawidłowe nadpisanie ścieżki wiersza poleceń: {error}",
       "unknown_subcommand": "Błąd: nieznane podpolecenie {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "Nie udało się utworzyć systemowego konta usługi"
     },
     "help": {
-      "full": "{binary} — szanujący prywatność silnik metawyszukiwarki\n\nSposób użycia:\n  {binary} [opcje] Uruchom serwer z opcjonalnymi flagami\n  {binary} [polecenie] Wykonaj polecenie\n\nFlagi środowiska wykonawczego:\n  --mode <mode> Ustaw tryb aplikacji (produkcja|rozwój|debugowanie)\n  --data <dir> Ustaw katalog danych\n  --config <dir> Ustaw katalog konfiguracyjny\n  --cache <dir> Ustaw katalog pamięci podręcznej\n  --log <dir> Ustaw katalog logów\n  --backup <dir> Ustaw katalog kopii zapasowych\n  --pid <file> Ustaw ścieżkę pliku PID\n  --address <addr> Ustaw adres nasłuchiwania\n  --port <port[,https]> Ustaw port(y) nasłuchiwania\n  --i2p Włącz witrynę eepsite I2P (domyślnie włączona w kontenerach aplikacji)\n  --baseurl <path> Ustaw prefiks ścieżki URL dla odwrotnego proxy (domyślnie: /)\n  --color <mode> Ustaw tryb wyjścia koloru (auto|tak|nie)\n  --lang <code> Ustaw język wyjściowy (domyślnie: auto, z LANG env)\n  --daemon Demonize (odłącz od terminala, tylko Unix)\n  --debug Włącz tryb debugowania (pełne rejestrowanie, punkty końcowe debugowania)\n\nInformacje:\n  --help, -h Pokaż ten komunikat pomocy\n  --version, -v Wyświetla informacje o wersji\n  --status Pokaż status i kondycję serwera\n\nIntegracja powłoki:\n  Uzupełnienia --shell [SHELL] Drukuj skrypt uzupełnień powłoki\n  --shell init [SHELL] Wydrukuj polecenie inicjowania powłoki dla eval\n  --shell --help Pokaż pomoc powłoki\n\nZarządzanie usługami:\n  --service <action> Zarządzanie usługami (wymaga uprawnień):\n    --install Zainstaluj, włącz i uruchom usługę systemową\n    --uninstall Zatrzymaj, wyłącz i usuń usługę systemową\n    start Uruchom usługę\n    stop Zatrzymaj usługę\n    status Sprawdź status usługi\n    uruchom ponownie Uruchom ponownie usługę\n    przeładuj Przeładuj konfigurację (SIGHUP)\n    --disable Zatrzymaj i wyłącz autostart usługi\n    --help Wyświetla polecenia serwisowe i bieżący stan\n\nKonserwacja:--maintenance <action> Polecenia konserwacyjne:\n    kopia zapasowa [plik] Utwórz archiwum kopii zapasowej\n    test kopii zapasowej [plik] Weryfikacja kopii zapasowej bez jej przywracania\n                           Skonfiguruj hasło_server.backup.encryption_password w secrets.yml do szyfrowania\n    przywróć <file> Przywróć z kopii zapasowej\n                           Wprowadź hasło, gdy zostaniesz o to poproszony, jeśli jest zaszyfrowane\n    zaktualizuj alias dla --update tak\n    mode Przełącz tryb konserwacji\n    setup Zresetuj konfigurację do ustawień domyślnych\n    pgp <action> PGP zarządzanie parami kluczy (generowanie/eksportowanie/importowanie)\n    Obróć sekret <name> Zmień sekret instalacji lub szyfrowania\n    lista tokenów|unieważnij <prefix> Zarządzaj tokenami API\n    eksport danych --owner <prefix> [--output FILE]\n                             Eksportuj dane jednego właściciela (może to być FILE - na standardowe wyjście)\n    usuwanie danych --owner <prefix> [--yes]\n                             Usuń jednego właściciela i jego zasoby\n    raport zgodności Wydrukuj podsumowanie zgodności\n    test e-mailowy [--to ADDRESS] [--dry-run]\n                           Wysyłaj lub przeglądaj szablony e-maili\n    lista harmonogramów|pokaż|uruchom|włącz|wyłącz|historię\n                           Sprawdzaj i kontroluj zaplanowane zadania\n    --help Pokaż polecenia konserwacji\n\nAktualizacje:\n  --update [podkomenda] Zarządzanie aktualizacjami:\n    check Sprawdź dostępne aktualizacje\n    tak Pobierz i zainstaluj aktualizację (domyślnie)\n    gałąź <name> Ustaw gałąź aktualizacji (stabilna|beta|devel; aliasy: Daily, Rolling, Dev, Development)\n\nUkryta usługa Tor:\n  --maintenance tor <subcommand> Zarządzanie usługami ukrytymi Tor (komunikuje się z uruchomionym\n                           serwer przez jego punkt końcowy kontroli pętli zwrotnej):\n    status Wyświetl status usługi ukrytej Tor\n    zatwierdź. Sprawdź poprawność konfiguracji Tora\n    restart Uruchom ponownie proces Tora\n    regenerate Regeneruje adres .onion\n    start próżności <prefix> Rozpocznij wyszukiwanie adresu próżności\n    vanity Apply Zastosuj znaleziony adres vanityimport-keys <path> Importuj istniejący plik klucza Tor\n\nZmienne środowiskowe:\n  DOMAIN Zastąpienie publicznej nazwy hosta\n  MODE Tryb aplikacji (produkcja|rozwój|debugowanie)\n  DATABASE_DRIVER Sterownik bazy danych\n  DATABASE_URL Parametry połączenia z bazą danych\n  Połączenie z serwerem SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Uwierzytelnianie SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identyfikacja nadawcy i transport\n  I2P_ENABLED Włącz lub wyłącz witrynę eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Katalogi konfiguracji, danych i dzienników\n  DATABASE_DIR, BACKUP_DIR Baza danych i katalogi kopii zapasowych\n  PORT, LISTEN Port serwera pierwszego uruchomienia i adres nasłuchiwania\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Tytuł i opis pierwszego uruchomienia\n  DEBUG Włącz funkcje debugowania\n  NO_COLOR, TERM Standardowe zachowanie terminala\n\nPrzykłady:\n  {binary} Uruchom serwer z ustawieniami domyślnymi\n  {binary} --port 8080 Start na porcie 8080\n  {binary} --mode programowanie Rozpocznij w trybie deweloperskim\n  {binary} --config /etc/search --data /var/lib/search Katalogi niestandardowe\n  {binary} --service --install Zainstaluj jako usługę systemową\n  {binary} --service przeładuj Przeładuj konfigurację\n  {binary} --update sprawdź Sprawdź dostępność aktualizacji\n\nWięcej informacji: https://github.com/apimgr/search"
+      "full": "{binary} — szanujący prywatność silnik metawyszukiwarki\n\nSposób użycia:\n  {binary} [opcje] Uruchom serwer z opcjonalnymi flagami\n  {binary} [polecenie] Wykonaj polecenie\n\nFlagi środowiska wykonawczego:\n  --mode <mode> Ustaw tryb aplikacji (produkcja|rozwój|debugowanie)\n  --data <dir> Ustaw katalog danych\n  --config <dir> Ustaw katalog konfiguracyjny\n  --cache <dir> Ustaw katalog pamięci podręcznej\n  --log <dir> Ustaw katalog logów\n  --backup <dir> Ustaw katalog kopii zapasowych\n  --pid <file> Ustaw ścieżkę pliku PID\n  --address <addr> Ustaw adres nasłuchiwania\n  --port <port[,https]> Ustaw port(y) nasłuchiwania\n  --i2p Włącz witrynę eepsite I2P (domyślnie włączona w kontenerach aplikacji)\n  --baseurl <path> Ustaw prefiks ścieżki URL dla odwrotnego proxy (domyślnie: /)\n  --color <mode> Ustaw tryb wyjścia koloru (auto|tak|nie)\n  --lang <code> Ustaw język wyjściowy (domyślnie: auto, z LANG env)\n  --daemon Demonize (odłącz od terminala, tylko Unix)\n  --debug Włącz tryb debugowania (pełne rejestrowanie, punkty końcowe debugowania)\n\nInformacje:\n  --help, -h Pokaż ten komunikat pomocy\n  --version, -v Wyświetla informacje o wersji\n  --status Pokaż status i kondycję serwera\n\nIntegracja powłoki:\n  Uzupełnienia --shell [SHELL] Drukuj skrypt uzupełnień powłoki\n  --shell init [SHELL] Wydrukuj polecenie inicjowania powłoki dla eval\n  --shell --help Pokaż pomoc powłoki\n\nZarządzanie usługami:\n  --service <action> Zarządzanie usługami (wymaga uprawnień):\n    --install Zainstaluj, włącz i uruchom usługę systemową\n    --uninstall Zatrzymaj, wyłącz i usuń usługę systemową\n    start Uruchom usługę\n    stop Zatrzymaj usługę\n    uruchom ponownie Uruchom ponownie usługę\n    przeładuj Przeładuj konfigurację (SIGHUP)\n    --disable Zatrzymaj i wyłącz autostart usługi\n    --help Wyświetla polecenia serwisowe i bieżący stan\n\nKonserwacja:--maintenance <action> Polecenia konserwacyjne:\n    kopia zapasowa [plik] Utwórz archiwum kopii zapasowej\n    test kopii zapasowej [plik] Weryfikacja kopii zapasowej bez jej przywracania\n                           Skonfiguruj hasło_server.backup.encryption_password w secrets.yml do szyfrowania\n    przywróć <file> Przywróć z kopii zapasowej\n                           Wprowadź hasło, gdy zostaniesz o to poproszony, jeśli jest zaszyfrowane\n    zaktualizuj alias dla --update tak\n    mode Przełącz tryb konserwacji\n    setup Zresetuj konfigurację do ustawień domyślnych\n    pgp <action> PGP zarządzanie parami kluczy (generowanie/eksportowanie/importowanie)\n    Obróć sekret <name> Zmień sekret instalacji lub szyfrowania\n    lista tokenów|unieważnij <prefix> Zarządzaj tokenami API\n    eksport danych --owner <prefix> [--output FILE]\n                             Eksportuj dane jednego właściciela (może to być FILE - na standardowe wyjście)\n    usuwanie danych --owner <prefix> [--yes]\n                             Usuń jednego właściciela i jego zasoby\n    raport zgodności Wydrukuj podsumowanie zgodności\n    test e-mailowy [--to ADDRESS] [--dry-run]\n                           Wysyłaj lub przeglądaj szablony e-maili\n    lista harmonogramów|pokaż|uruchom|włącz|wyłącz|historię\n                           Sprawdzaj i kontroluj zaplanowane zadania\n    --help Pokaż polecenia konserwacji\n\nAktualizacje:\n  --update [podkomenda] Zarządzanie aktualizacjami:\n    check Sprawdź dostępne aktualizacje\n    tak Pobierz i zainstaluj aktualizację (domyślnie)\n    gałąź <name> Ustaw gałąź aktualizacji (stabilna|beta|devel; aliasy: Daily, Rolling, Dev, Development)\n\nUkryta usługa Tor:\n  --maintenance tor <subcommand> Zarządzanie usługami ukrytymi Tor (komunikuje się z uruchomionym\n                           serwer przez jego punkt końcowy kontroli pętli zwrotnej):\n    status Wyświetl status usługi ukrytej Tor\n    zatwierdź. Sprawdź poprawność konfiguracji Tora\n    restart Uruchom ponownie proces Tora\n    regenerate Regeneruje adres .onion\n    start próżności <prefix> Rozpocznij wyszukiwanie adresu próżności\n    vanity Apply Zastosuj znaleziony adres vanityimport-keys <path> Importuj istniejący plik klucza Tor\n\nZmienne środowiskowe:\n  DOMAIN Zastąpienie publicznej nazwy hosta\n  MODE Tryb aplikacji (produkcja|rozwój|debugowanie)\n  DATABASE_DRIVER Sterownik bazy danych\n  DATABASE_URL Parametry połączenia z bazą danych\n  Połączenie z serwerem SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Uwierzytelnianie SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identyfikacja nadawcy i transport\n  I2P_ENABLED Włącz lub wyłącz witrynę eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Katalogi konfiguracji, danych i dzienników\n  DATABASE_DIR, BACKUP_DIR Baza danych i katalogi kopii zapasowych\n  PORT, LISTEN Port serwera i adres nasłuchiwania, sprawdzane przy każdym uruchomieniu\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Tytuł i opis pierwszego uruchomienia\n  DEBUG Włącz funkcje debugowania\n  NO_COLOR, TERM Standardowe zachowanie terminala\n\nPrzykłady:\n  {binary} Uruchom serwer z ustawieniami domyślnymi\n  {binary} --port 8080 Start na porcie 8080\n  {binary} --mode programowanie Rozpocznij w trybie deweloperskim\n  {binary} --config /etc/search --data /var/lib/search Katalogi niestandardowe\n  {binary} --service --install Zainstaluj jako usługę systemową\n  {binary} --service przeładuj Przeładuj konfigurację\n  {binary} --update sprawdź Sprawdź dostępność aktualizacji\n\nWięcej informacji: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,90 @@
       "requests_s": "żądania/s",
       "running": "uruchomione"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "sekunda",
+        "few": "sekundy",
+        "many": "sekund",
+        "other": "sekundy"
+      },
+      "minutes": {
+        "one": "minuta",
+        "few": "minuty",
+        "many": "minut",
+        "other": "minuty"
+      },
+      "hours": {
+        "one": "godzina",
+        "few": "godziny",
+        "many": "godzin",
+        "other": "godziny"
+      },
+      "days": {
+        "one": "dzień",
+        "few": "dni",
+        "many": "dni",
+        "other": "dni"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "bajt",
+        "few": "bajty",
+        "many": "bajtów",
+        "other": "bajty"
+      },
+      "kilobytes": {
+        "one": "kilobajt",
+        "few": "kilobajty",
+        "many": "kilobajtów",
+        "other": "kilobajty"
+      },
+      "megabytes": {
+        "one": "megabajt",
+        "few": "megabajty",
+        "many": "megabajtów",
+        "other": "megabajty"
+      },
+      "gigabytes": {
+        "one": "gigabajt",
+        "few": "gigabajty",
+        "many": "gigabajtów",
+        "other": "gigabajty"
+      },
+      "terabytes": {
+        "one": "terabajt",
+        "few": "terabajty",
+        "many": "terabajtów",
+        "other": "terabajty"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "Zasady indeksowania dla wyszukiwarek",
+      "api_heading": "API",
+      "base_url": "Podstawowy URL",
+      "authentication": "Uwierzytelnianie",
+      "rest_open": "Punkty końcowe REST przyjmują żądania anonimowe.",
+      "token_ownership": "Tokeny przypisują utworzone zasoby do ich właściciela.",
+      "mcp_bearer": "MCP wymaga tokenu Bearer.",
+      "rate_limit_read": "Limit odczytu",
+      "rate_limit_write": "Limit zapisu",
+      "rate_per_minute": "{count} żądań na minutę",
+      "rate_per_window": "{count} żądań na {seconds} sekund",
+      "mcp": "MCP",
+      "endpoints": "Punkty końcowe",
+      "capabilities": "Możliwości",
+      "capability_metasearch": "Prywatna metawyszukiwarka korzystająca z wielu silników",
+      "capability_instant": "Natychmiastowe odpowiedzi (kalkulator, konwersja jednostek, definicje)",
+      "capability_direct": "Bezpośrednie odpowiedzi (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "Brak śledzenia, reklam i wymogu posiadania konta",
+      "contact": "Kontakt",
+      "api_issues": "Problemy z API",
+      "security": "Bezpieczeństwo",
+      "owner_token_required": "Wymagany token właściciela",
+      "schemas": "Schematy"
   }
 }

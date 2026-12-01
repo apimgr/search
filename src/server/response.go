@@ -10,6 +10,7 @@ import (
 
 	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/model"
 )
 
 func writeResponseText(w io.Writer, value string) {
@@ -70,7 +71,7 @@ func mapHTTPStatusToCode(status int) string {
 	case http.StatusNotAcceptable:
 		return "NOT_ACCEPTABLE"
 	case http.StatusRequestEntityTooLarge:
-		return "REQUEST_TOO_LARGE"
+		return model.ErrCodeContentTooLarge
 	case http.StatusUnsupportedMediaType:
 		return "UNSUPPORTED_MEDIA_TYPE"
 	case http.StatusUnprocessableEntity:

@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "בדיקה: {key}"},
-    "stat": {"unknown": "נתון: {key}"},
+    "check": {
+      "unknown": "בדיקה: {key}"
+    },
+    "stat": {
+      "unknown": "נתון: {key}"
+    },
     "status": "סטטוס",
     "healthy": "תקין",
     "degraded": "ירידה בביצועים",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "שירות Tor מוסתר",
     "active": "פעיל",
     "starting": "מתחיל",
+    "cache_fallback": "גיבוי מטמון",
     "geoip": "GeoIP",
     "multi_user": "ריבוי משתמשים",
     "organizations": "ארגונים",
@@ -2329,6 +2334,20 @@
     "offline_title": "לא מקוון"
   },
   "email": {
+    "preview_samples": {
+      "event": "חריגה ממגבלת הבקשות",
+      "details": "100 בקשות בתוך 10 שניות",
+      "action_required": "בדיקת הפעילות",
+      "error": "שגיאה לדוגמה",
+      "alert_type": "אזהרת מערכת",
+      "message": "זוהה שימוש גבוה במעבד",
+      "release_notes": "תיקוני באגים ושיפורי ביצועים.",
+      "cause": "החיבור למסד הנתונים שוחזר",
+      "reason": "תחזוקת מסד הנתונים",
+      "breach_description": "זוהה דפוס גישה חריג ל־API",
+      "heading": "התראה לדוגמה",
+      "intro": "התראה לדוגמה זמינה."
+    },
     "common": {
       "label_from": "מאת:",
       "label_time": "זמן:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "להתקין את שירות המערכת? נדרשות הרשאות מוגברות. [Y/n]: ",
+    "runas_account_prompt": "חשבון Windows עבור runas: ",
     "confirm_uninstall": "כל הנתונים, ההגדרות ומשתמש המערכת יימחקו. להמשיך? [y/N] ",
     "uninstalled_remove_binary": "השירות הוסר. יש למחוק את קובץ ההרצה ידנית: rm %s",
     "uninstall_cancelled": "הסרת ההתקנה בוטלה."
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "תיאור כלי ההעדפות",
+      "homepage_data_e256d0201d3a": "נתוני דף הבית",
+      "per_service_bearer_token_3505a5adaf93": "אסימון Bearer לכל שירות",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "אסימון Bearer תקף של בעלים או משויך",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "אסימון בעלים תקף קיים גורם לתגובת התנגשות",
       "about_page_content_3fdc20be69ad": "תוכן דף אודות",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "תוכן דף אודות כנתונים מובנים",
@@ -3632,10 +3656,11 @@
       "i2p_label": "אתר I2P:"
     },
     "main": {
+      "privileged_port_prompt": "היציאה {port} דורשת הרשאות מוגברות. להפעיל מחדש בהרשאות מוגברות? [Y/n]: ",
       "service_heading": "פעולת שירות: {action}",
       "service_action_required": "שגיאה: נדרשת פעולת שירות",
       "maintenance_action_required": "שגיאה: נדרשת פעולת תחזוקה",
-      "valid_service_actions": "פעולות תקינות: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "פעולות תקינות: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "טעינת התצורה נכשלה: {error}",
       "installing_service": "מתקין שירות מערכת {os}...",
       "privilege_escalation_failed": "העלאת הרשאות נכשלה: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "עוצר שירות...",
       "failed_stop_service": "עצירת השירות נכשלה: {error}",
       "service_stopped": "השירות נעצר בהצלחה",
-      "failed_service_status": "קבלת מצב השירות נכשלה: {error}",
-      "service_status": "מצב השירות: {status}",
       "restarting_service": "מפעיל מחדש את השירות...",
       "failed_restart_service": "הפעלה מחדש של השירות נכשלה: {error}",
       "service_restarted": "השירות הופעל מחדש בהצלחה",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "השבתת השירות נכשלה: {error}",
       "service_disabled": "השירות הושבת בהצלחה",
       "unknown_service_action": "פעולת שירות לא מוכרת: {action}",
-      "service_help": "פקודות לניהול השירות:\n  --install     התקנה, הפעלה ואפשור של שירות המערכת\n  --uninstall   עצירת השירות והסרתו ונתוני היישום\n  start         הפעלת השירות\n  stop          עצירת השירות\n  status        הצגת מצב השירות\n  restart       הפעלה מחדש של השירות\n  reload        טעינה מחדש של תצורת השירות\n  --disable     עצירת השירות והשבתת הפעלה אוטומטית\n\nהשתמש ב--install כדי להפעיל מחדש שירות שהושבת.",
+      "service_help": "פקודות לניהול השירות:\n  --install     התקנה, הפעלה ואפשור של שירות המערכת\n  --uninstall   עצירת השירות והסרתו ונתוני היישום\n  start         הפעלת השירות\n  stop          עצירת השירות\n  restart       הפעלה מחדש של השירות\n  reload        טעינה מחדש של תצורת השירות\n  --disable     עצירת השירות והשבתת הפעלה אוטומטית\n\nהשתמש ב--install כדי להפעיל מחדש שירות שהושבת.",
       "argument_parse_failed": "ארגומנטים לא תקינים בשורת הפקודה: {error}",
       "path_override_failed": "עקיפת נתיב לא תקינה בשורת הפקודה: {error}",
       "unknown_subcommand": "שגיאה: תת־פקודה לא מוכרת {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "יצירת חשבון שירות המערכת נכשלה"
     },
     "help": {
-      "full": "{binary} - מנוע מטא-חיפוש המכבד פרטיות\n\nשימוש:\n  {binary} [אפשרויות] הפעל את השרת עם דגלים אופציונליים\n  {binary} [פקודה] בצע פקודה\n\nדגלים בזמן ריצה:\n  --mode <mode> הגדר מצב יישום (ייצור|פיתוח|ניפוי באגים)\n  --data <dir> הגדר ספריית נתונים\n  --config <dir> הגדר ספריית הגדרות\n  --cache <dir> הגדר את ספריית המטמון\n  --log <dir> הגדר ספריית יומן\n  --backup <dir> הגדר ספריית גיבוי\n  --pid <file> הגדר נתיב קובץ PID\n  --address <addr> הגדר כתובת האזנה\n  --port <port[,https]> הגדר יציאות האזנה\n  --i2p אפשר את ה-eepsite I2P (ברירת המחדל פועלת במכולות של יישומים)\n  --baseurl <path> הגדר קידומת נתיב URL עבור פרוקסי הפוך (ברירת מחדל: /)\n  --color <mode> הגדר מצב פלט צבעוני (אוטומטי|כן|לא)\n  --lang <code> הגדר שפה לפלט (ברירת מחדל: אוטומטי, מ-LANG env)\n  --daemon דהמוניזציה (ניתוק מהמסוף, יוניקס בלבד)\n  --debug אפשר מצב ניפוי באגים (רישום מלא, ניפוי נקודות קצה)\n\nמידע:\n  --help, -h הצג הודעת עזרה זו\n  --version, -v הצג מידע גרסה\n  --status הצג מצב שרת ותקינות\n\nשילוב מעטפת:\n  --shell השלמות [SHELL] סקריפט השלמות מעטפת הדפסה\n  --shell init [SHELL] פקודת הדפסת מעטפת init עבור eval\n  --shell --help הצג עזרה של מעטפת\n\nניהול שירות:\n  --service <action> ניהול שירות (דורש הרשאות):\n    --install התקן, הפעל והפעל את שירות המערכת\n    --uninstall עצור, השבת והסר את שירות המערכת\n    התחל התחל את השירות\n    להפסיק להפסיק את השירות\n    סטטוס בדוק את מצב השירות\n    הפעל מחדש הפעל מחדש את השירות\n    טען מחדש טען מחדש תצורה (SIGHUP)\n    --disable עצור והשבת את ההפעלה האוטומטית של השירות\n    --help הצג פקודות שירות ומצב נוכחי\n\nתחזוקה:--maintenance <action> פקודות תחזוקה:\n    גיבוי [קובץ] צור ארכיון גיבוי\n    בדיקת גיבוי [קובץ] אמת גיבוי מבלי לשחזר אותו\n                           הגדר את server.backup.encryption_password ב-secrets.yml להצפנה\n    שחזור <file> שחזור מגיבוי\n                           הזן את הסיסמה כאשר תתבקש אם מוצפן\n    עדכון כינוי עבור --update כן\n    מצב החלפת מצב תחזוקה\n    הגדרה אפס את התצורה לברירות המחדל\n    pgp <action> PGP ניהול צמד מפתחות (יצירה/ייצוא/ייבוא)\n    סיבוב סודי <name> סובב סוד התקנה או הצפנה\n    רשימת אסימונים|בטל <prefix> נהל אסימוני API\n    ייצוא נתונים --owner <prefix> [--output FILE]\n                             ייצוא נתונים של בעלים אחד (ייתכן כי FILE - עבור סטדout)\n    מחיקת נתונים --owner <prefix> [--yes]\n                             מחק בעלים אחד והמשאבים שלו\n    דוח ציות הדפס סיכום ציות\n    בדיקת דוא\"ל [--to ADDRESS] [--dry-run]\n                           שלח או תצוגה מקדימה של תבניות דוא\"ל\n    רשימת מתזמן|הצג|הפעל|הפעל|השבת|היסטוריה\n                           בדוק ובקרה על משימות מתוזמנות\n    --help הצג פקודות תחזוקה\n\nעדכונים:\n  --update [תת-פקודה] ניהול עדכונים:\n    סמן בדוק אם קיימים עדכונים זמינים\n    כן הורד והתקן עדכון (ברירת מחדל)\n    branch <name> ענף עדכון סט (יציב|בטא|פיתוח; כינויים: יומי, מתגלגל, פיתוח, פיתוח)\n\nשירות נסתר Tor:\n  --maintenance tor <subcommand> Tor ניהול שירות נסתר (מדבר עם פועל\n                           שרת דרך נקודת הקצה שלו בקרה חוזרת:\n    סטטוס הצג סטטוס שירות מוסתר של Tor\n    לאמת את תצורת Tor\n    הפעל מחדש הפעל מחדש את תהליך Tor\n    regenerate צור מחדש את כתובת ה-.onion\n    התחל יהירות <prefix> התחל חיפוש כתובות יהירות\n    יהירות החלה החל את כתובת יהירות שנמצאהייבוא מפתחות <path> ייבא קובץ מפתח Tor קיים\n\nמשתני סביבה:\n  DOMAIN עקיפה של שם מארח ציבורי\n  MODE מצב יישום (ייצור|פיתוח|ניפוי באגים)\n  מנהל ההתקן של מסד נתונים DATABASE_DRIVER\n  DATABASE_URL מחרוזת חיבור למסד נתונים\n  SMTP_HOST, SMTP_PORT SMTP חיבור שרת\n  SMTP_USERNAME, SMTP_PASSWORD\n                           אימות SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP זהות השולח והובלה\n  I2P_ENABLED הפעל או השבת את האתר I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           ספריות תצורה, נתונים ויומן\n  DATABASE_DIR, BACKUP_DIR מסד נתונים וספריות גיבוי\n  PORT, LISTEN יציאת שרת וכתובת האזנה בהפעלה ראשונה\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           כותרת ותיאור של הפעלה ראשונה\n  DEBUG אפשר תכונות ניפוי באגים\n  NO_COLOR, TERM התנהגות מסוף סטנדרטית\n\nדוגמאות:\n  {binary} התחל שרת עם ברירות מחדל\n  {binary} --port 8080 התחל ביציאה 8080\n  {binary} --mode פיתוח התחל במצב פיתוח\n  {binary} --config /etc/search --data /var/lib/search ספריות מותאמות אישית\n  {binary} --service --install התקן כשירות מערכת\n  {binary} --service טען מחדש תצורה\n  {binary} --update בדוק בדוק אם קיימים עדכונים\n\nלמידע נוסף: https://github.com/apimgr/search"
+      "full": "{binary} - מנוע מטא-חיפוש המכבד פרטיות\n\nשימוש:\n  {binary} [אפשרויות] הפעל את השרת עם דגלים אופציונליים\n  {binary} [פקודה] בצע פקודה\n\nדגלים בזמן ריצה:\n  --mode <mode> הגדר מצב יישום (ייצור|פיתוח|ניפוי באגים)\n  --data <dir> הגדר ספריית נתונים\n  --config <dir> הגדר ספריית הגדרות\n  --cache <dir> הגדר את ספריית המטמון\n  --log <dir> הגדר ספריית יומן\n  --backup <dir> הגדר ספריית גיבוי\n  --pid <file> הגדר נתיב קובץ PID\n  --address <addr> הגדר כתובת האזנה\n  --port <port[,https]> הגדר יציאות האזנה\n  --i2p אפשר את ה-eepsite I2P (ברירת המחדל פועלת במכולות של יישומים)\n  --baseurl <path> הגדר קידומת נתיב URL עבור פרוקסי הפוך (ברירת מחדל: /)\n  --color <mode> הגדר מצב פלט צבעוני (אוטומטי|כן|לא)\n  --lang <code> הגדר שפה לפלט (ברירת מחדל: אוטומטי, מ-LANG env)\n  --daemon דהמוניזציה (ניתוק מהמסוף, יוניקס בלבד)\n  --debug אפשר מצב ניפוי באגים (רישום מלא, ניפוי נקודות קצה)\n\nמידע:\n  --help, -h הצג הודעת עזרה זו\n  --version, -v הצג מידע גרסה\n  --status הצג מצב שרת ותקינות\n\nשילוב מעטפת:\n  --shell השלמות [SHELL] סקריפט השלמות מעטפת הדפסה\n  --shell init [SHELL] פקודת הדפסת מעטפת init עבור eval\n  --shell --help הצג עזרה של מעטפת\n\nניהול שירות:\n  --service <action> ניהול שירות (דורש הרשאות):\n    --install התקן, הפעל והפעל את שירות המערכת\n    --uninstall עצור, השבת והסר את שירות המערכת\n    התחל התחל את השירות\n    להפסיק להפסיק את השירות\n    הפעל מחדש הפעל מחדש את השירות\n    טען מחדש טען מחדש תצורה (SIGHUP)\n    --disable עצור והשבת את ההפעלה האוטומטית של השירות\n    --help הצג פקודות שירות ומצב נוכחי\n\nתחזוקה:--maintenance <action> פקודות תחזוקה:\n    גיבוי [קובץ] צור ארכיון גיבוי\n    בדיקת גיבוי [קובץ] אמת גיבוי מבלי לשחזר אותו\n                           הגדר את server.backup.encryption_password ב-secrets.yml להצפנה\n    שחזור <file> שחזור מגיבוי\n                           הזן את הסיסמה כאשר תתבקש אם מוצפן\n    עדכון כינוי עבור --update כן\n    מצב החלפת מצב תחזוקה\n    הגדרה אפס את התצורה לברירות המחדל\n    pgp <action> PGP ניהול צמד מפתחות (יצירה/ייצוא/ייבוא)\n    סיבוב סודי <name> סובב סוד התקנה או הצפנה\n    רשימת אסימונים|בטל <prefix> נהל אסימוני API\n    ייצוא נתונים --owner <prefix> [--output FILE]\n                             ייצוא נתונים של בעלים אחד (ייתכן כי FILE - עבור סטדout)\n    מחיקת נתונים --owner <prefix> [--yes]\n                             מחק בעלים אחד והמשאבים שלו\n    דוח ציות הדפס סיכום ציות\n    בדיקת דוא\"ל [--to ADDRESS] [--dry-run]\n                           שלח או תצוגה מקדימה של תבניות דוא\"ל\n    רשימת מתזמן|הצג|הפעל|הפעל|השבת|היסטוריה\n                           בדוק ובקרה על משימות מתוזמנות\n    --help הצג פקודות תחזוקה\n\nעדכונים:\n  --update [תת-פקודה] ניהול עדכונים:\n    סמן בדוק אם קיימים עדכונים זמינים\n    כן הורד והתקן עדכון (ברירת מחדל)\n    branch <name> ענף עדכון סט (יציב|בטא|פיתוח; כינויים: יומי, מתגלגל, פיתוח, פיתוח)\n\nשירות נסתר Tor:\n  --maintenance tor <subcommand> Tor ניהול שירות נסתר (מדבר עם פועל\n                           שרת דרך נקודת הקצה שלו בקרה חוזרת:\n    סטטוס הצג סטטוס שירות מוסתר של Tor\n    לאמת את תצורת Tor\n    הפעל מחדש הפעל מחדש את תהליך Tor\n    regenerate צור מחדש את כתובת ה-.onion\n    התחל יהירות <prefix> התחל חיפוש כתובות יהירות\n    יהירות החלה החל את כתובת יהירות שנמצאהייבוא מפתחות <path> ייבא קובץ מפתח Tor קיים\n\nמשתני סביבה:\n  DOMAIN עקיפה של שם מארח ציבורי\n  MODE מצב יישום (ייצור|פיתוח|ניפוי באגים)\n  מנהל ההתקן של מסד נתונים DATABASE_DRIVER\n  DATABASE_URL מחרוזת חיבור למסד נתונים\n  SMTP_HOST, SMTP_PORT SMTP חיבור שרת\n  SMTP_USERNAME, SMTP_PASSWORD\n                           אימות SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP זהות השולח והובלה\n  I2P_ENABLED הפעל או השבת את האתר I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           ספריות תצורה, נתונים ויומן\n  DATABASE_DIR, BACKUP_DIR מסד נתונים וספריות גיבוי\n  PORT, LISTEN יציאת השרת וכתובת ההאזנה, נבדקות בכל הפעלה\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           כותרת ותיאור של הפעלה ראשונה\n  DEBUG אפשר תכונות ניפוי באגים\n  NO_COLOR, TERM התנהגות מסוף סטנדרטית\n\nדוגמאות:\n  {binary} התחל שרת עם ברירות מחדל\n  {binary} --port 8080 התחל ביציאה 8080\n  {binary} --mode פיתוח התחל במצב פיתוח\n  {binary} --config /etc/search --data /var/lib/search ספריות מותאמות אישית\n  {binary} --service --install התקן כשירות מערכת\n  {binary} --service טען מחדש תצורה\n  {binary} --update בדוק בדוק אם קיימים עדכונים\n\nלמידע נוסף: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,81 @@
       "requests_s": "בקשות/שנייה",
       "running": "פועל"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "שנייה",
+        "two": "שניות",
+        "other": "שניות"
+      },
+      "minutes": {
+        "one": "דקה",
+        "two": "דקות",
+        "other": "דקות"
+      },
+      "hours": {
+        "one": "שעה",
+        "two": "שעות",
+        "other": "שעות"
+      },
+      "days": {
+        "one": "יום",
+        "two": "ימים",
+        "other": "ימים"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "בייט",
+        "two": "בייטים",
+        "other": "בייטים"
+      },
+      "kilobytes": {
+        "one": "קילובייט",
+        "two": "קילובייטים",
+        "other": "קילובייטים"
+      },
+      "megabytes": {
+        "one": "מגהבייט",
+        "two": "מגהבייטים",
+        "other": "מגהבייטים"
+      },
+      "gigabytes": {
+        "one": "גיגהבייט",
+        "two": "גיגהבייטים",
+        "other": "גיגהבייטים"
+      },
+      "terabytes": {
+        "one": "טרהבייט",
+        "two": "טרהבייטים",
+        "other": "טרהבייטים"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "כללי סריקה למנועי חיפוש",
+      "api_heading": "API",
+      "base_url": "כתובת בסיס",
+      "authentication": "אימות",
+      "rest_open": "נקודות הקצה של REST פתוחות לבקשות אנונימיות.",
+      "token_ownership": "אסימונים מקשרים משאבים שנוצרו לבעליהם.",
+      "mcp_bearer": "MCP דורש אסימון Bearer.",
+      "rate_limit_read": "מגבלת קריאה",
+      "rate_limit_write": "מגבלת כתיבה",
+      "rate_per_minute": "{count} בקשות לדקה",
+      "rate_per_window": "{count} בקשות בכל {seconds} שניות",
+      "mcp": "MCP",
+      "endpoints": "נקודות קצה",
+      "capabilities": "יכולות",
+      "capability_metasearch": "חיפוש־על מרובה מנועים המכבד פרטיות",
+      "capability_instant": "תשובות מיידיות (מחשבון, המרת יחידות והגדרות)",
+      "capability_direct": "תשובות ישירות (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "ללא מעקב, פרסומות או צורך בחשבון משתמש",
+      "contact": "יצירת קשר",
+      "api_issues": "בעיות API",
+      "security": "אבטחה",
+      "owner_token_required": "נדרש אסימון בעלים",
+      "schemas": "סכמות"
   }
 }

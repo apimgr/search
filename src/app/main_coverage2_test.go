@@ -230,13 +230,13 @@ func TestRunServiceDefault(t *testing.T) {
 	}
 }
 
-// TestRunServiceStatus verifies runService("status") runs without panic.
-func TestRunServiceStatus(t *testing.T) {
+// TestRunServiceRejectsUnlistedStatus verifies service status is available through --status, not --service status.
+func TestRunServiceRejectsUnlistedStatus(t *testing.T) {
 	withExitFunc(t)
 	withArgs(t, []string{"search", "--service", "status"})
-	out := captureStdout(t, func() { runService("status") })
-	if out == "" {
-		t.Error("runService(status) produced no output")
+	out := captureStderr(t, func() { runService("status") })
+	if !strings.Contains(out, "status") {
+		t.Errorf("runService(status) did not report the unsupported action: %q", out)
 	}
 }
 

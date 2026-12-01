@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // NutritionFetcher fetches nutrition facts from USDA FoodData Central and Open Food Facts
@@ -66,7 +68,7 @@ func NewNutritionFetcher(usdaAPIKey string) *NutritionFetcher {
 		usdaAPIKey = "DEMO_KEY"
 	}
 	return &NutritionFetcher{
-		httpClient: &http.Client{Timeout: 15 * time.Second},
+		httpClient: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		usdaAPIKey: usdaAPIKey,
 	}
 }
@@ -182,7 +184,7 @@ func (f *NutritionFetcher) fetchFromUSDA(ctx context.Context, foodItem string) (
 	apiURL := fmt.Sprintf("https://api.nal.usda.gov/fdc/v1/foods/search?api_key=%s&query=%s&pageSize=1&dataType=Foundation,SR Legacy",
 		f.usdaAPIKey, url.QueryEscape(foodItem))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +338,7 @@ func (f *NutritionFetcher) fetchFromOpenFoodFacts(ctx context.Context, foodItem 
 	apiURL := fmt.Sprintf("https://world.openfoodfacts.org/cgi/search.pl?search_terms=%s&search_simple=1&action=process&json=1&page_size=1",
 		url.QueryEscape(foodItem))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

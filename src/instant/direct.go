@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // DirectAnswerManager handles "type:query" pattern instant answers
@@ -75,7 +77,7 @@ type TLDRHandler struct {
 // NewTLDRHandler creates a new TLDR handler
 func NewTLDRHandler() *TLDRHandler {
 	return &TLDRHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^tldr[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^man[:\s]+(.+)$`),
@@ -117,7 +119,7 @@ func (h *TLDRHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	for _, platform := range platforms {
 		apiURL := fmt.Sprintf("https://raw.githubusercontent.com/tldr-pages/tldr/main/pages/%s/%s.md", platform, url.PathEscape(command))
 
-		req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+		req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 		if err != nil {
 			continue
 		}

@@ -29,6 +29,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/apimgr/search/src/config"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/security"
 )
 
@@ -544,6 +545,7 @@ func (m *Manager) initDNS01() error {
 	// Configure lego client
 	legoConfig := lego.NewConfig(user)
 	legoConfig.Certificate.KeyType = certcrypto.EC256
+	legoConfig.HTTPClient = commonhttputil.RetryingClient(legoConfig.HTTPClient)
 
 	if m.config.LetsEncrypt.Staging {
 		legoConfig.CADirURL = "https://acme-staging-v02.api.letsencrypt.org/directory"

@@ -1047,8 +1047,8 @@ func TestLoadFromFSMissingDefaultLanguage(t *testing.T) {
 	}
 }
 
-// TestKeyConsistency verifies all locale files have the same flat keys as en.json.
-// Per AI.md PART 30: "Build-time check ensures all languages have the same keys as en.json"
+// TestKeyConsistency verifies all locales share the same message keys; plural
+// categories are checked separately against the language registry.
 func TestKeyConsistency(t *testing.T) {
 	lfs := LocalesFS()
 
@@ -1062,7 +1062,7 @@ func TestKeyConsistency(t *testing.T) {
 		t.Fatalf("cannot parse en.json: %v", err)
 	}
 	enKeys := make(map[string]string)
-	flattenTranslations("", enRaw, enKeys)
+	flattenMessageKeys("", enRaw, enKeys)
 
 	// Collect sorted reference keys for deterministic error messages
 	refKeys := make([]string, 0, len(enKeys))
@@ -1095,7 +1095,7 @@ func TestKeyConsistency(t *testing.T) {
 			continue
 		}
 		langKeys := make(map[string]string)
-		flattenTranslations("", raw, langKeys)
+		flattenMessageKeys("", raw, langKeys)
 
 		// Check for keys in en that are missing in this locale
 		for _, k := range refKeys {
@@ -1108,6 +1108,36 @@ func TestKeyConsistency(t *testing.T) {
 			if _, ok := enKeys[k]; !ok {
 				t.Errorf("lang %s: extra key %q (not in en.json)", lang, k)
 			}
+		}
+	}
+}
+
+func flattenMessageKeys(prefix string, value interface{}, result map[string]string) {
+	switch current := value.(type) {
+	case map[string]interface{}:
+		if strings.HasPrefix(prefix, "plurals.") {
+			pluralMessage := true
+			for _, child := range current {
+				if _, ok := child.(string); !ok {
+					pluralMessage = false
+					break
+				}
+			}
+			if pluralMessage {
+				result[prefix] = "plural"
+				return
+			}
+		}
+		for key, child := range current {
+			childPrefix := key
+			if prefix != "" {
+				childPrefix = prefix + "." + key
+			}
+			flattenMessageKeys(childPrefix, child, result)
+		}
+	case string:
+		if prefix != "" {
+			result[prefix] = current
 		}
 	}
 }

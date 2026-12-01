@@ -14,6 +14,7 @@
 ## Key rules
 - Preserve the rule that nothing after privilege drop requires root.
 - Test service lifecycle in the prescribed full OS environment.
+- Detect service managers using the specified platform checks and print exact restart/start commands without changing host service configuration unexpectedly.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

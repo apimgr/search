@@ -1206,6 +1206,7 @@ func TestGetFQDN(t *testing.T) {
 }
 
 func TestGetFQDNWithDomainEnv(t *testing.T) {
+	t.Setenv("MODE", "production")
 	original := os.Getenv("DOMAIN")
 	defer os.Setenv("DOMAIN", original)
 
@@ -1217,6 +1218,7 @@ func TestGetFQDNWithDomainEnv(t *testing.T) {
 }
 
 func TestGetFQDNWithCommaSeparatedDomains(t *testing.T) {
+	t.Setenv("MODE", "production")
 	original := os.Getenv("DOMAIN")
 	defer os.Setenv("DOMAIN", original)
 
@@ -1228,6 +1230,7 @@ func TestGetFQDNWithCommaSeparatedDomains(t *testing.T) {
 }
 
 func TestGetFQDNWithHostnameEnv(t *testing.T) {
+	t.Setenv("MODE", "production")
 	originalDomain := os.Getenv("DOMAIN")
 	originalHostname := os.Getenv("HOSTNAME")
 	defer func() {

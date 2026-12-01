@@ -68,10 +68,14 @@ func TestAddAndMountBindsNamedPathModelFields(t *testing.T) {
 func TestAddAndMountGETProvidesBodylessHEADWithMatchingRepresentationHeaders(t *testing.T) {
 	registry := NewRouteRegistry()
 	router := chi.NewRouter()
+	headOnlyObserved := false
 	route := Route{
 		Method: http.MethodGet, Path: "/api/v1/items", OperationID: "listItems",
 		Summary: "List items", Auth: "none", Listed: true,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if IsHeadOnlyRequest(r) {
+				headOnlyObserved = true
+			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Cache-Control", "public, max-age=60")
 			w.Header().Add("Set-Cookie", "preference=dark")
@@ -102,6 +106,9 @@ func TestAddAndMountGETProvidesBodylessHEADWithMatchingRepresentationHeaders(t *
 	}
 	if head.Header().Get("Set-Cookie") != "" {
 		t.Errorf("HEAD set a cookie: %q", head.Header().Get("Set-Cookie"))
+	}
+	if !headOnlyObserved {
+		t.Error("synthesized HEAD request did not mark its GET handler context")
 	}
 }
 

@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "جانچ: {key}"},
-    "stat": {"unknown": "اعداد و شمار: {key}"},
+    "check": {
+      "unknown": "جانچ: {key}"
+    },
+    "stat": {
+      "unknown": "اعداد و شمار: {key}"
+    },
     "status": "حیثیت",
     "healthy": "صحت مند",
     "degraded": "کمزور",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Tor hidden service",
     "active": "فعال",
     "starting": "شروع ہو رہا ہے",
+    "cache_fallback": "کیش فال بیک",
     "geoip": "GeoIP",
     "multi_user": "کثير المستخدم",
     "organizations": "تنظيمات",
@@ -2329,6 +2334,20 @@
     "offline_title": "آف لائن"
   },
   "email": {
+    "preview_samples": {
+      "event": "درخواستوں کی حد سے تجاوز",
+      "details": "10 سیکنڈ میں 100 درخواستیں",
+      "action_required": "سرگرمی کا جائزہ لیں",
+      "error": "نمونہ خرابی",
+      "alert_type": "سسٹم کی تنبیہ",
+      "message": "CPU کا زیادہ استعمال دریافت ہوا",
+      "release_notes": "بگ کی اصلاحات اور کارکردگی میں بہتری۔",
+      "cause": "ڈیٹابیس کنکشن بحال ہوگیا",
+      "reason": "ڈیٹابیس کی دیکھ بھال",
+      "breach_description": "API تک رسائی کا غیر معمولی انداز دریافت ہوا",
+      "heading": "نمونہ اطلاع",
+      "intro": "نمونہ اطلاع دستیاب ہے۔"
+    },
     "common": {
       "label_from": "از:",
       "label_time": "وقت:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "سسٹم سروس انسٹال کریں؟ اعلیٰ اختیارات درکار ہیں۔ [Y/n]: ",
+    "runas_account_prompt": "runas کے لیے Windows اکاؤنٹ: ",
     "confirm_uninstall": "تمام ڈیٹا، ترتیبات اور سسٹم صارف حذف ہوں گے۔ جاری رکھیں؟ [y/N] ",
     "uninstalled_remove_binary": "سروس اَن انسٹال ہو گئی۔ بائنری فائل خود حذف کریں: rm %s",
     "uninstall_cancelled": "اَن انسٹال منسوخ کر دیا گیا۔"
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "ترجیحات کے ٹولز کی وضاحت",
+      "homepage_data_e256d0201d3a": "ہوم پیج کا ڈیٹا",
+      "per_service_bearer_token_3505a5adaf93": "فی سروس Bearer ٹوکن",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "درست مالک یا منسلک Bearer ٹوکن",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "پہلے سے موجود درست مالک ٹوکن پر تعارض کا جواب ملتا ہے",
       "about_page_content_3fdc20be69ad": "تعارف کے صفحے کا مواد",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "تعارف کے صفحے کا ساختہ ڈیٹا کی صورت میں مواد",
@@ -3632,10 +3656,11 @@
       "i2p_label": "I2P ایپ سائٹ:"
     },
     "main": {
+      "privileged_port_prompt": "پورٹ {port} کے لیے بلند اختیارات درکار ہیں۔ بلند اختیارات کے ساتھ دوبارہ چلائیں؟ [Y/n]: ",
       "service_heading": "سروس عمل: {action}",
       "service_action_required": "خرابی: a سروس عمل درکار ہے",
       "maintenance_action_required": "خرابی: a maintenance عمل درکار ہے",
-      "valid_service_actions": "درست actions: --install, --uninstall, start, stop, حالت, دوبارہ شروع, reload, --disable",
+      "valid_service_actions": "درست actions: --install, --uninstall, start, stop, دوبارہ شروع, reload, --disable",
       "failed_load_config": "ناکام:  load ترتیب: {error}",
       "installing_service": "Installing {os} سسٹم سروس...",
       "privilege_escalation_failed": "Privilege escalation ناکام: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "Stopping سروس...",
       "failed_stop_service": "ناکام:  stop سروس: {error}",
       "service_stopped": "سروس stopped کامیابی سے",
-      "failed_service_status": "ناکام:  get سروس حالت: {error}",
-      "service_status": "سروس حالت: {status}",
       "restarting_service": "Restarting سروس...",
       "failed_restart_service": "ناکام:  دوبارہ شروع سروس: {error}",
       "service_restarted": "سروس restarted کامیابی سے",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "ناکام:  disable سروس: {error}",
       "service_disabled": "سروس غیر فعال کامیابی سے",
       "unknown_service_action": "نامعلوم سروس عمل: {action}",
-      "service_help": "سروس کا انتظام کمانڈز:\n  --install     انسٹال, enable, and start the سسٹم سروس\n  --uninstall   Stop and ہٹائیں the سروس and ایپلیکیشن data\n  start         Start the سروس\n  stop          Stop the سروس\n  حالت        دکھائیں سروس حالت\n  دوبارہ شروع       دوبارہ شروع the سروس\n  reload        Reload سروس ترتیب\n  --disable     Stop the سروس and disable autostart\n\nUse --install to re-enable a غیر فعال سروس.",
+      "service_help": "سروس کا انتظام کمانڈز:\n  --install     انسٹال, enable, and start the سسٹم سروس\n  --uninstall   Stop and ہٹائیں the سروس and ایپلیکیشن data\n  start         Start the سروس\n  stop          Stop the سروس\n  دوبارہ شروع       دوبارہ شروع the سروس\n  reload        Reload سروس ترتیب\n  --disable     Stop the سروس and disable autostart\n\nUse --install to re-enable a غیر فعال سروس.",
       "argument_parse_failed": "غلط command-سطر arguments: {error}",
       "path_override_failed": "غلط command-سطر راستہ override: {error}",
       "unknown_subcommand": "خرابی: نامعلوم subcommand {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "سسٹم سروس اکاؤنٹ بنانے میں ناکامی"
     },
     "help": {
-      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|yes|no)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    status                 Check service status\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without restoring it\n                           Configure server.backup.encryption_password in secrets.yml for encryption\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Toggle maintenance mode\n    setup                  Reset configuration to defaults\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             First-run server port and listen address\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search\n"
+      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|yes|no)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without restoring it\n                           Configure server.backup.encryption_password in secrets.yml for encryption\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Toggle maintenance mode\n    setup                  Reset configuration to defaults\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             Server port and listen address, checked at every startup\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search\n"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,72 @@
       "requests_s": "درخواستیں/سیکنڈ",
       "running": "چل رہا ہے"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "سیکنڈ",
+        "other": "سیکنڈ"
+      },
+      "minutes": {
+        "one": "منٹ",
+        "other": "منٹ"
+      },
+      "hours": {
+        "one": "گھنٹہ",
+        "other": "گھنٹے"
+      },
+      "days": {
+        "one": "دن",
+        "other": "دن"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "بائٹ",
+        "other": "بائٹس"
+      },
+      "kilobytes": {
+        "one": "کلو بائٹ",
+        "other": "کلو بائٹس"
+      },
+      "megabytes": {
+        "one": "میگا بائٹ",
+        "other": "میگا بائٹس"
+      },
+      "gigabytes": {
+        "one": "گیگا بائٹ",
+        "other": "گیگا بائٹس"
+      },
+      "terabytes": {
+        "one": "ٹیرا بائٹ",
+        "other": "ٹیرا بائٹس"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "سرچ انجن کرالنگ کے قواعد",
+      "api_heading": "API",
+      "base_url": "بنیادی URL",
+      "authentication": "توثیق",
+      "rest_open": "REST endpoints گمنام درخواستیں قبول کرتے ہیں۔",
+      "token_ownership": "ٹوکن بنائے گئے وسائل کو ان کے مالک سے جوڑتے ہیں۔",
+      "mcp_bearer": "MCP کے لیے Bearer ٹوکن درکار ہے۔",
+      "rate_limit_read": "پڑھنے کی حد",
+      "rate_limit_write": "لکھنے کی حد",
+      "rate_per_minute": "{count} درخواستیں فی منٹ",
+      "rate_per_window": "{seconds} سیکنڈ میں {count} درخواستیں",
+      "mcp": "MCP",
+      "endpoints": "اینڈ پوائنٹس",
+      "capabilities": "صلاحیتیں",
+      "capability_metasearch": "کئی انجنوں پر رازداری کے ساتھ میٹا سرچ",
+      "capability_instant": "فوری جوابات (کیلکولیٹر، اکائیوں کی تبدیلی، تعریفیں)",
+      "capability_direct": "براہ راست جوابات (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "کوئی ٹریکنگ، اشتہارات یا صارف اکاؤنٹ درکار نہیں",
+      "contact": "رابطہ",
+      "api_issues": "API مسائل",
+      "security": "سیکیورٹی",
+      "owner_token_required": "مالک ٹوکن درکار ہے",
+      "schemas": "اسکیما"
   }
 }

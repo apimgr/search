@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -31,6 +32,7 @@ import (
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // RobotsHandler handles robots:{domain} queries
@@ -68,7 +70,7 @@ func (h *RobotsHandler) HandleDirectQuery(ctx context.Context, term string) (*An
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", robotsURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", robotsURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +253,7 @@ func (h *SitemapHandler) HandleDirectQuery(ctx context.Context, term string) (*A
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", sitemapURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", sitemapURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +434,7 @@ func (h *TechHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +609,7 @@ func (h *FeedHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -695,7 +697,7 @@ func (h *FeedHandler) fetchDiscoveredFeeds(ctx context.Context, feeds []feedInfo
 			continue
 		}
 		feedCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		request, err := http.NewRequestWithContext(feedCtx, http.MethodGet, feed.URL, nil)
+		request, err := requestid.NewRequestWithContext(feedCtx, http.MethodGet, feed.URL, nil)
 		if err == nil {
 			request.Header.Set("User-Agent", version.BrowserUserAgent)
 			response, requestErr := h.client.Do(request)
@@ -1018,7 +1020,7 @@ func (h *ExpandHandler) HandleDirectQuery(ctx context.Context, term string) (*An
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1328,7 +1330,7 @@ func (h *SafeHandler) checkGoogleSafeBrowsing(ctx context.Context, targetURL str
 	if err != nil {
 		return false, false
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(string(body)))
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(string(body)))
 	if err != nil {
 		return false, false
 	}
@@ -1435,7 +1437,7 @@ func (h *SafeHandler) checkPhishTank(ctx context.Context, targetURL string) (boo
 		"format":  {"json"},
 		"app_key": {h.phishTankAPIKey},
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
 	if err != nil {
 		return false, false, "PhishTank reputation is unavailable"
 	}
@@ -1596,7 +1598,7 @@ func performNetworkSafetyChecks(ctx context.Context, client *http.Client, domain
 	if err != nil || parsed.Scheme != "https" {
 		checks = append(checks, safetyCheck{Name: "TLS Certificate", Details: "HTTPS certificate cannot be checked for a non-HTTPS URL"})
 	} else {
-		request, requestErr := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
+		request, requestErr := requestid.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
 		if requestErr != nil {
 			checks = append(checks, safetyCheck{Name: "TLS Certificate", Details: "Certificate check could not be started"})
 		} else {
@@ -1661,7 +1663,7 @@ func fetchDomainRegistrationInfo(ctx context.Context, client *http.Client, domai
 	lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	lookupCtx = context.WithValue(lookupCtx, safeRedirectsContextKey{}, nil)
-	request, err := http.NewRequestWithContext(lookupCtx, http.MethodGet, "https://rdap.org/domain/"+url.PathEscape(domain), nil)
+	request, err := requestid.NewRequestWithContext(lookupCtx, http.MethodGet, "https://rdap.org/domain/"+url.PathEscape(domain), nil)
 	if err != nil {
 		return time.Time{}, false, false, false
 	}
@@ -1880,9 +1882,9 @@ type archiveSnapshot struct {
 // NewCacheHandler creates a new web cache/archive handler
 func NewCacheHandler() *CacheHandler {
 	return &CacheHandler{
-		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		}},
+		}}),
 		liveClient: newPublicHTTPClient(8 * time.Second),
 	}
 }
@@ -2042,7 +2044,7 @@ func (h *CacheHandler) fetchLivePreview(ctx context.Context, targetURL string) s
 	if err != nil || validatePublicDirectoryHost(ctx, parsed.Hostname()) != nil {
 		return ""
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return ""
 	}
@@ -2109,14 +2111,14 @@ func (h *CacheHandler) DownloadArchiveTodaySnapshot(ctx context.Context, origina
 	if h.liveClient == nil || h.liveClient.Transport == nil {
 		return nil, "", fmt.Errorf("public archive transport is unavailable")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, snapshot.String(), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, snapshot.String(), nil)
 	if err != nil {
 		return nil, "", ErrInvalidArchiveTodaySnapshot
 	}
 	request.Header.Set("User-Agent", version.BrowserUserAgent)
-	client := &http.Client{Transport: h.liveClient.Transport, Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+	client := commonhttputil.RetryingClient(&http.Client{Transport: h.liveClient.Transport, Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
-	}}
+	}})
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, "", err
@@ -2147,7 +2149,7 @@ func archiveTodayDownloadURL(snapshot archiveSnapshot) string {
 }
 
 func (h *CacheHandler) fetchArchivePreview(ctx context.Context, target string) string {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return ""
 	}
@@ -2188,7 +2190,7 @@ func validArchiveTodayHost(host string) bool {
 
 func (h *CacheHandler) lookupArchiveToday(ctx context.Context, targetURL string) []archiveSnapshot {
 	timemapURL := (&url.URL{Scheme: "https", Host: "archive.today", Path: "/timemap/" + targetURL}).String()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, timemapURL, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, timemapURL, nil)
 	if err != nil {
 		return nil
 	}
@@ -2279,7 +2281,7 @@ func (h *CacheHandler) fetchSnapshot(ctx context.Context, snapshot archiveSnapsh
 		return ""
 	}
 	archiveURL := "https://web.archive.org/web/" + snapshot.Timestamp + "id_/" + snapshot.Original
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, archiveURL, nil)
 	if err != nil {
 		return ""
 	}
@@ -2333,7 +2335,7 @@ func (h *CacheHandler) fetchCommonCrawlRecord(ctx context.Context, snapshot arch
 	if h.client == nil || !validCommonCrawlFilename(snapshot.Filename) || snapshot.Offset < 0 || snapshot.Length <= 0 || snapshot.Length > 20<<20 || snapshot.Offset > int64(^uint64(0)>>1)-snapshot.Length+1 {
 		return nil, "", fmt.Errorf("invalid Common Crawl record location")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://data.commoncrawl.org/"+snapshot.Filename, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://data.commoncrawl.org/"+snapshot.Filename, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -2461,7 +2463,7 @@ func commonCrawlDownloadURL(snapshot archiveSnapshot) string {
 
 func (h *CacheHandler) lookupWayback(ctx context.Context, targetURL string) []archiveSnapshot {
 	query := url.Values{"url": []string{targetURL}, "output": []string{"json"}, "filter": []string{"statuscode:200"}, "fl": []string{"timestamp,original"}, "limit": []string{"5"}, "sort": []string{"descending"}}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://web.archive.org/cdx/search/cdx?"+query.Encode(), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://web.archive.org/cdx/search/cdx?"+query.Encode(), nil)
 	if err != nil {
 		return nil
 	}
@@ -2489,7 +2491,7 @@ func (h *CacheHandler) lookupWayback(ctx context.Context, targetURL string) []ar
 }
 
 func (h *CacheHandler) lookupCommonCrawl(ctx context.Context, targetURL string) []archiveSnapshot {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://index.commoncrawl.org/collinfo.json", nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://index.commoncrawl.org/collinfo.json", nil)
 	if err != nil {
 		return nil
 	}
@@ -2510,7 +2512,7 @@ func (h *CacheHandler) lookupCommonCrawl(ctx context.Context, targetURL string) 
 	}
 	query := url.Values{"url": []string{targetURL}, "output": []string{"json"}, "filter": []string{"status:200", "mime-detected:text/html"}, "limit": []string{"5"}}
 	indexURL := "https://index.commoncrawl.org/" + collections[0].ID + "-index?" + query.Encode()
-	request, err = http.NewRequestWithContext(ctx, http.MethodGet, indexURL, nil)
+	request, err = requestid.NewRequestWithContext(ctx, http.MethodGet, indexURL, nil)
 	if err != nil {
 		return nil
 	}

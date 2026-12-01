@@ -50,13 +50,19 @@ type ProcessOptions struct {
 func Load(arguments []string) (*ServerConfig, error) {
 	options, err := parseProcessOptions(arguments)
 	if err != nil {
-		return nil, &processLoadError{message: i18n.Tf(cliErrorLanguage(arguments), "server_cli.main.argument_parse_failed", "error", err), cause: err}
+		language := cliErrorLanguage(arguments)
+		return nil, &processLoadError{
+			message: i18n.Tf(language, "server_cli.main.argument_parse_failed", "error", err),
+			usage:   i18n.Tf(language, "server_cli.main.root_usage", "binary", filepath.Base(os.Args[0])),
+			cause:   err,
+		}
 	}
 	options.BinaryName = filepath.Base(os.Args[0])
 	if err := applyProcessOptions(options); err != nil {
 		return nil, &processLoadError{message: i18n.Tf(cliErrorLanguage(arguments), "server_cli.main.path_override_failed", "error", err), cause: err}
 	}
 	display.InitOutput(options.Color)
+	display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), "", nil)
 
 	serverConfig := DefaultServerConfig()
 	serverConfig.Version = Version
@@ -70,12 +76,16 @@ func Load(arguments []string) (*ServerConfig, error) {
 
 type processLoadError struct {
 	message string
+	usage   string
 	cause   error
 }
 
 func (e *processLoadError) Error() string { return e.message }
 
 func (e *processLoadError) Unwrap() error { return e.cause }
+
+// UsageHint returns the localized usage hint for a command-line parse failure.
+func (e *processLoadError) UsageHint() string { return e.usage }
 
 func cliErrorLanguage(arguments []string) string {
 	for index, argument := range arguments {
@@ -182,7 +192,6 @@ func applyProcessOptions(options ProcessOptions) error {
 		}
 	}
 	if options.DebugSet {
-		SetDebugOverride(options.Debug)
 		if err := os.Setenv("DEBUG", strconv.FormatBool(options.Debug)); err != nil {
 			return err
 		}
@@ -217,7 +226,6 @@ func applyProcessOptions(options ProcessOptions) error {
 		if !strings.EqualFold(options.Color, "auto") && !strings.EqualFold(options.Color, "yes") && !strings.EqualFold(options.Color, "no") {
 			return fmt.Errorf("invalid color mode %q", options.Color)
 		}
-		SetColorMode(options.Color)
 	}
 	return nil
 }

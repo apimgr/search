@@ -2,13 +2,20 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/search/src/swagger"
+	"github.com/go-chi/chi/v5"
 )
+
+type contentNegotiationItemPath struct {
+	ID string `path:"id" required:"true"`
+}
 
 func TestContentNegotiationMiddlewareFormatsTxtAlias(t *testing.T) {
 	var routedPath string
@@ -101,6 +108,94 @@ func TestContentNegotiationPreservesHandlerTextMedia(t *testing.T) {
 	}
 	if got, want := response.Body.String(), "plain protocol response\n"; got != want {
 		t.Fatalf("body = %q, want unchanged handler response %q", got, want)
+	}
+}
+
+func TestContentNegotiationUsesGETMetadataForHEAD(t *testing.T) {
+	registry := swagger.NewRouteRegistry()
+	if err := registry.Add(swagger.Route{
+		Method: http.MethodGet, Path: APIPrefix + "/items/{id}", OperationID: "getItem",
+		Summary: "Get item", Auth: "none", Message: "Retrieved successfully", PathParams: contentNegotiationItemPath{},
+	}); err != nil {
+		t.Fatalf("register route: %v", err)
+	}
+	handler := &Handler{routeRegistry: registry}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"id":"item-7","name":"Example"}}`))
+	})
+	request := httptest.NewRequest(http.MethodHead, APIPrefix+"/items/item-7", nil)
+	request.Header.Set("Accept", "text/plain")
+	response := httptest.NewRecorder()
+	handler.ContentNegotiationMiddleware(next).ServeHTTP(response, request)
+	serializedGET := "OK: Retrieved successfully\nid: item-7\nname: Example\n"
+	if got := response.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+		t.Fatalf("HEAD Content-Type = %q, want text/plain", got)
+	}
+	if got, want := response.Header().Get("Content-Length"), fmt.Sprint(len(serializedGET)); got != want {
+		t.Fatalf("HEAD Content-Length = %q, want serialized GET length %q", got, want)
+	}
+	if response.Body.Len() != 0 {
+		t.Fatalf("HEAD returned body %q", response.Body.String())
+	}
+}
+
+func TestContentNegotiationHEADUsesGETRepresentation(t *testing.T) {
+	registry := swagger.NewRouteRegistry()
+	route := swagger.Route{
+		Method: http.MethodGet, Path: APIPrefix + "/items/{id}", OperationID: "getHeadFixture",
+		Summary: "Get item", Auth: "none", Message: "Retrieved successfully", PathParams: contentNegotiationItemPath{},
+	}
+	route.Handler = func(w http.ResponseWriter, _ *http.Request) {
+		body := []byte("{\"ok\":true,\"data\":{\"id\":\"item-7\",\"name\":\"Example\"}}\n")
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("ETag", `"head-fixture"`)
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		w.Header().Add("Set-Cookie", "fixture=one")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
+	}
+	router := chi.NewRouter()
+	if err := registry.AddAndMount(router, route); err != nil {
+		t.Fatalf("mount route: %v", err)
+	}
+	contentNegotiationHandler := &Handler{routeRegistry: registry}
+	handler := contentNegotiationHandler.ContentNegotiationMiddleware(router)
+	for _, accept := range []string{"application/json", "text/plain", "text/html"} {
+		t.Run(accept, func(t *testing.T) {
+			getRequest := httptest.NewRequest(http.MethodGet, APIPrefix+"/items/item-7", nil)
+			getRequest.Header.Set("Accept", accept)
+			get := httptest.NewRecorder()
+			handler.ServeHTTP(get, getRequest)
+			headRequest := httptest.NewRequest(http.MethodHead, APIPrefix+"/items/item-7", nil)
+			headRequest.Header.Set("Accept", accept)
+			head := httptest.NewRecorder()
+			handler.ServeHTTP(head, headRequest)
+			if head.Code != get.Code {
+				t.Errorf("HEAD status = %d, GET = %d", head.Code, get.Code)
+			}
+			for _, name := range []string{"Content-Type", "Cache-Control", "ETag"} {
+				if got, want := head.Header().Get(name), get.Header().Get(name); got != want {
+					t.Errorf("HEAD %s = %q, GET = %q", name, got, want)
+				}
+			}
+			if got, want := head.Header().Get("Content-Length"), fmt.Sprint(get.Body.Len()); got != want {
+				t.Errorf("HEAD Content-Length = %q, want GET representation length %q", got, want)
+			}
+			if head.Body.Len() != 0 {
+				t.Errorf("HEAD returned %d body bytes", head.Body.Len())
+			}
+			if head.Header().Get("Set-Cookie") != "" {
+				t.Error("HEAD set a cookie")
+			}
+			if accept == "text/plain" && !strings.HasPrefix(get.Header().Get("Content-Type"), "text/plain") {
+				t.Errorf("GET text Content-Type = %q, want text/plain", get.Header().Get("Content-Type"))
+			}
+			if accept != "text/plain" && !strings.HasPrefix(get.Header().Get("Content-Type"), "application/json") {
+				t.Errorf("GET %q Content-Type = %q, want JSON", accept, get.Header().Get("Content-Type"))
+			}
+		})
 	}
 }
 
@@ -298,13 +393,15 @@ func TestHealthRouteTextNegotiationUsesCanonicalFlatFormatter(t *testing.T) {
 		Build:     BuildInfo{Commit: "abc1234", Date: "2026-11-01T00:00:00Z"},
 		Uptime:    "2d 1h",
 		Mode:      "production",
-		Timestamp: "2026-11-29T12:00:00Z",
+		Timestamp: time.Date(2026, time.November, 29, 12, 0, 0, 0, time.UTC),
 	}
 	body, err := json.Marshal(health)
 	if err != nil {
 		t.Fatalf("marshal health fixture: %v", err)
 	}
 	want := formatHealthText(health)
+	handler := &Handler{}
+	handler.RegisterRoutes(chi.NewRouter())
 	for _, path := range []string{APIPrefix + "/server/healthz", APIPrefix + "/server/healthz.txt", "/api/healthz"} {
 		t.Run(path, func(t *testing.T) {
 			next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -314,7 +411,7 @@ func TestHealthRouteTextNegotiationUsesCanonicalFlatFormatter(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, path, nil)
 			request.Header.Set("User-Agent", "curl/8.0")
 			response := httptest.NewRecorder()
-			(&Handler{}).ContentNegotiationMiddleware(next).ServeHTTP(response, request)
+			handler.ContentNegotiationMiddleware(next).ServeHTTP(response, request)
 			if response.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200", response.Code)
 			}

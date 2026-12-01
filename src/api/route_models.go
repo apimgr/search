@@ -113,16 +113,21 @@ type contactCaptchaResponse struct {
 }
 
 type securityOverviewResponse struct {
-	Contacts  []string            `json:"contacts"`
-	Expires   string              `json:"expires"`
-	PGP       securityPGPResponse `json:"pgp"`
-	PolicyURL string              `json:"policy_url"`
-	ThanksURL string              `json:"thanks_url"`
+	Contacts  []securityContactResponse `json:"contacts"`
+	Expires   string                   `json:"expires"`
+	PGP       securityPGPResponse      `json:"pgp"`
+	PolicyURL string                   `json:"policy_url"`
+	ThanksURL string                   `json:"thanks_url"`
+	ReportURL string                   `json:"report_url,omitempty"`
+}
+type securityContactResponse struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
 }
 type securityPGPResponse struct {
-	Available   bool   `json:"available"`
-	URL         string `json:"url"`
-	Fingerprint string `json:"fingerprint"`
+	Available   bool    `json:"available"`
+	URL         *string `json:"url"`
+	Fingerprint *string `json:"fingerprint"`
 }
 
 type securityPolicyResponse struct {
@@ -457,4 +462,3 @@ type directAnswerPath struct {
 	Type string `path:"type" required:"true" description:"Answer type"`
 	Term string `path:"term" required:"true" description:"Term to look up"`
 }
-

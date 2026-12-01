@@ -93,7 +93,7 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | Spam alert subscriptions / abuse for email amplification | Mass alert creation, bogus addresses | Rate limit alert creation. Per-email cap. |
 | Phish via alert manage links | Signed-token forgery, link confusion | Alert manage tokens are cryptographically signed and unguessable; emails sent from the configured sender address. |
 | SSRF via webhook destinations | User-supplied webhook URL | Validate URL scheme; block private/loopback ranges; signed payload so target can verify origin; outbound timeout. |
-| Inject malicious content into result snippets | Hostile engine response | Result content cannot execute markup or scripts; relative, malformed, and non-HTTP(S) destination URLs are omitted; result links are never opened automatically; tracking parameters are stripped. |
+| Inject malicious content into result snippets | Hostile engine response | Result content cannot execute markup or scripts; relative, malformed, non-HTTP(S), and obsolete local `/go/v1/` redirect destinations are omitted; result links are never opened automatically; tracking parameters are stripped. |
 | Steal operator bearer token | Disk read on the server host, MitM on plain-HTTP traffic | Operator credential access is restricted; the token is never logged, can be rotated, and requires TLS for remote use. |
 | Deny availability | DDoS, engine bans | Rate limits, engine rotation, cached fallback. Admin-tunable. |
 | Exfiltrate alert subscriber list | Server DB read by attacker with host access | Operator actions are auditable, and access to subscriber data is restricted. |
@@ -164,7 +164,7 @@ The following inventory records product-specific API capabilities and routes dec
 
 #### Privacy & Security
 
-- **Zero Tracking**: No server-side logging of queries, IPs, or user behavior
+- **Zero Tracking**: No server-side logging of queries or user behavior. Error logs may include the canonical client IP and request context required by AI.md PART 9; these diagnostics are not associated with search queries or used for tracking.
 - **No Cookies Required**: Fully functional without cookies
 - **No JavaScript Required**: Core search works with JS disabled (progressive enhancement)
 - **Tor Integration**: SOCKS5 proxy support, automatic circuit rotation, .onion hidden service
@@ -178,7 +178,7 @@ GeoIP provides IP country, city, and network-operator details to the lookup page
 
 #### User Preferences
 
-Preferences persist across sessions without accounts. Visitors edit them from the server-rendered preferences page and can transfer the supported theme, language, search preference values, and Custom CSS on the separate separate preferences page using a sync URL or code. Custom CSS is limited to 64 characters so it fits the preference sync contract. Bangs, filters, OpenSearch settings, and search history remain local to the browser and are not part of preference export/import. The preferences page links to the tools, sync, and (when owner tokens are enabled) token pages from its More preferences card.
+Preferences persist across sessions without accounts. Visitors edit them from the server-rendered preferences page and can transfer the supported theme, language, search preference values, and Custom CSS on the separate preferences page using a sync URL or code. Custom CSS is limited to 64 characters so it fits the preference sync contract. Bangs, filters, OpenSearch settings, and search history remain local to the browser and are not part of preference export/import. The preferences page links to the tools, sync, and (when owner tokens are enabled) token pages from its More preferences card.
 
 Custom bangs are non-core browser-only state stored solely in `localStorage`. Their create, update, and delete controls require JavaScript and are identified as unavailable when JavaScript is disabled. Core search remains usable without JavaScript.
 
@@ -1955,7 +1955,7 @@ Click image → Side panel with:
 ├─────────────────────────────────────────────────────────┤
 │                                                         │
 │ ┌──────────┐  Video Title                               │
-│ │ ▶ 10:34  │  channel-name · 1.2M views · 2 days ago   │
+│ │ ▶ 10 minutes 34 seconds │  channel-name · 1,200,000 views · 2 days ago │
 │ │ thumbnail │  Video description snippet text showing   │
 │ │  [hover]  │  what this video is about...              │
 │ └──────────┘                                            │
@@ -2122,7 +2122,7 @@ used by these features.
 ### Business Rules
 
 #### Privacy
-- No server-side logging of user queries, IPs, or behavior
+- No server-side logging of user queries or behavior. Error diagnostics may include canonical client IP, request ID, status, path, and method as required by AI.md PART 9; they must not include query content or associate diagnostics with search activity.
 - No cookies required for core functionality
 - All user preferences stored client-side only
 - Search queries never associated with user identifiers

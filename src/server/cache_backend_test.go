@@ -32,3 +32,47 @@ func TestDefaultCacheConfigurationCreatesProbeableMemoryBackend(t *testing.T) {
 		t.Fatal("default memory cache retains the health probe key")
 	}
 }
+
+func TestCacheNoneDisablesSearchResultsAndKeepsHealthProbe(t *testing.T) {
+	if searchResultCachingEnabled("none") {
+		t.Fatal("cache type none must disable search-result caching")
+	}
+	aggregator := search.NewAggregator(nil, search.AggregatorConfig{
+		CacheEnabled: searchResultCachingEnabled("none"),
+	})
+	if aggregator.Cache() != nil {
+		t.Fatal("cache type none unexpectedly created a search-result cache")
+	}
+
+	probeBackend := newMemoryCacheBackend(60)
+	defer func() {
+		if err := probeBackend.Close(); err != nil {
+			t.Errorf("close local health probe backend: %v", err)
+		}
+	}()
+	registry := newHealthRegistry(&Server{cacheProbeBackend: search.NewResultCache(probeBackend, time.Second)})
+	registry.RefreshCore()
+	for _, check := range registry.CoreChecks() {
+		if check.Key == "cache" {
+			if check.Status != "ok" {
+				t.Fatalf("health cache probe = %q, want ok with local memory backend", check.Status)
+			}
+			return
+		}
+	}
+	t.Fatal("health registry omitted the cache check")
+}
+
+func TestConfiguredCacheWithoutProbeBackendReportsFailure(t *testing.T) {
+	registry := newHealthRegistry(&Server{})
+	registry.RefreshCore()
+	for _, check := range registry.CoreChecks() {
+		if check.Key == "cache" {
+			if check.Status != "error" {
+				t.Fatalf("health cache check = %q, want error when configured backend cannot be initialized", check.Status)
+			}
+			return
+		}
+	}
+	t.Fatal("health registry omitted the cache check")
+}

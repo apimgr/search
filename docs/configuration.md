@@ -15,7 +15,7 @@ Default location:
 - Linux (user): `~/.config/apimgr/search/server.yml`
 - macOS (root): `/Library/Application Support/apimgr/search/server.yml`
 - macOS (user): `~/Library/Application Support/apimgr/search/server.yml`
-- Windows (administrator): `%ProgramData%\apimgr\search\server.yml`
+- Windows (administrator): `%ProgramData%\apimgr\search\config\server.yml`
 - Windows (user): `%AppData%\apimgr\search\server.yml`
 - FreeBSD (root): `/usr/local/etc/apimgr/search/server.yml`
 - FreeBSD (user): `~/.config/apimgr/search/server.yml`
@@ -32,7 +32,9 @@ The native configuration roots are `server`, `search`, `engines`, `data`,
 `healthz`, `backup`, `compliance`, `database`, `maintenance`, `update`, and
 `debug`. The sections below document settings with additional operational
 requirements; the server validates all configuration on load and reports
-invalid values without exposing secrets.
+invalid values without exposing secrets. Invalid individual values use their
+built-in defaults with a warning; a malformed file uses its last-good snapshot
+or is skipped when no snapshot exists.
 
 Each successfully parsed configuration source has an owner-only atomic
 `*.last-good` snapshot beside it. If `server.yml`, a `yaml.d/` drop-in, or
@@ -41,14 +43,27 @@ Without a snapshot, it uses built-in defaults for `server.yml` and secrets,
 and skips a malformed drop-in. The malformed source is left in place for the
 operator to inspect and correct.
 
+The `yaml.d/` directory is secured to `0700`, and accepted configuration files
+are secured to `0600`. Drop-ins whose permissions cannot be secured, or whose
+symlink targets leave `yaml.d/`, are ignored with a warning so an unsafe file
+cannot override the merged configuration.
+
 `server.trusted_proxies.additional` accepts IP addresses, CIDR ranges, and DNS
-names for upstream proxies. DNS names are resolved during startup and refreshed
-after five minutes. Forwarded host, protocol, port, path, and client-IP headers
-are honored only when the immediate TCP peer matches one of these trusted
-proxies or an always-trusted private network. Supported URL headers include
+names for upstream proxies. `server.trusted_proxies.client_ip_header` defaults
+to `auto`, which selects the first present header in this order:
+`X-Forwarded-For`, `Forwarded`, `CF-Connecting-IP`, `True-Client-IP`,
+`X-Real-IP`, and `X-Client-IP`. It may instead pin one of those header names;
+only the pinned header is then read. DNS names are resolved during startup and
+refreshed after five minutes. Forwarded headers are honored only when the
+immediate TCP peer matches one of these trusted proxies, an always-trusted
+private network, or the configured listen address's `/24` (IPv4) or `/64`
+(IPv6). Supported URL headers include
 `X-Forwarded-Host`, `X-Real-Host`, `X-Original-Host`, `X-Forwarded-Proto`,
 `X-Forwarded-Ssl`, `X-Url-Scheme`, `Front-End-Https`, `X-Forwarded-Port`,
 `X-Real-Port`, `X-Forwarded-Prefix`, `X-Forwarded-Path`, and `X-Script-Name`.
+For `X-Forwarded-For` and `Forwarded`, the server walks the rightmost 32 hops
+from right to left, skipping trusted proxies. An invalid hop stops the walk and
+uses the nearest valid hop to its right, or the TCP peer when none exists.
 Matched configured Tor and enabled I2P hosts take priority over these headers
 and always resolve to plain HTTP without a port.
 
@@ -226,6 +241,36 @@ server:
   # Operator token (auto-generated on first run)
   token: ""
 ```
+
+Without a saved port, a host install selects an available port in `64000-64999`
+and stores it; an application container defaults to port `80`. Set one port for
+HTTP, or `HTTP,HTTPS` for dual listeners. Ports below `1024` require elevated
+privileges; an interactive run may offer to relaunch with elevation, while a
+port of `1024` or higher runs without it.
+
+### Request Limits
+
+`server.limits.max_active_requests` caps executing request handlers. When
+omitted, the cap is `max(32, min(4096, logical CPUs × 64))`. A configured value
+must be from 1 through 65,536; invalid values warn and use the default. At the
+cap, new requests receive HTTP 503 with `Retry-After: 1` and are rejected
+immediately without a waiting queue. Changing the cap takes effect on config
+reload without interrupting requests already in progress.
+
+```yaml
+server:
+  limits:
+    max_active_requests: 128
+    max_body_size: 10MB
+    read_timeout: 30s
+    write_timeout: 30s
+    idle_timeout: 120s
+```
+
+Changes to these limits apply on a graceful configuration reload without
+restarting the process. The HTTP server keeps its bound listener, routes new
+connections to a server generation using the new timeout values, and lets
+in-flight requests on the previous generation finish for up to 30 seconds.
 
 ### Cross-Origin Resource Sharing (CORS)
 
@@ -512,6 +557,11 @@ server:
     ttl: 300
 ```
 
+Set `server.cache.type` to `none` to disable search-result caching. The health
+endpoint still probes a small in-process cache so its required cache check
+remains available; rate-limit counters continue to use `server.db` unless a
+configured Redis or Valkey backend is temporarily unavailable.
+
 The REST API uses its own `limit` parameter (default 250, maximum 250); it does
 not inherit `search.results_per_page`.
 
@@ -604,6 +654,26 @@ If no hostname or public IP assigned to a local interface can be resolved,
 the server omits the public URL and logs one warning; it never substitutes
 `localhost`.
 
+Trusted reverse-proxy hosts can be learned using the rolling settings in
+`server.url_detection`. Learning defaults to enabled, requires three samples
+within five minutes before inferring a wildcard, and updates URL/CORS state
+immediately. Only host headers from configured or built-in trusted proxies are
+observed. A configured multi-domain list takes precedence; with one `DOMAIN`,
+only learned subdomains of its base domain are accepted. Set `learning: false`
+to disable observation or `live_reload: false` to keep learned patterns from
+affecting inferred base and wildcard values. A trusted forwarded host still
+controls the URL for its own request.
+
+```yaml
+server:
+  url_detection:
+    learning: true
+    min_samples: 3
+    sample_window: 5m
+    log_changes: true
+    live_reload: true
+```
+
 When `server.notifications.email.smtp.host` is empty on first run, Search probes
 local SMTP servers on ports 25, 465, and 587. It tries loopback, the Docker
 bridge and default gateway, then the detected FQDN, public IPv4 address, and
@@ -662,7 +732,27 @@ lifetime, and a 1 minute maximum idle time.
 SQLite opens separate read and write handles for each database file. The write
 handle is limited to one connection; the read handle is query-only, and
 `server.database.pool.max_open` sets its open-connection limit. Remote libSQL
-uses one pool for its connection.
+uses one pool for its connection. The database layer maps server table and
+index names to `srv_`-prefixed names for libSQL; configuration and application
+queries use the same logical names as SQLite.
+
+The server creates and updates its schema automatically at startup. Schema
+changes are idempotent and additive; an unsuccessful update leaves the server
+in degraded maintenance mode while recovery retries run. SQLite databases must
+remain on local storage. Each file uses WAL mode, `synchronous=NORMAL`, and a
+10-second busy timeout on every connection. Writes are serialized through one
+connection, while reads use the query-only pool. Database queries have bounded
+timeouts, and concurrent SQLite writes retry busy/locked errors within their
+request deadline.
+
+Timeout defaults are 5 seconds for simple reads, 15 seconds for joined reads,
+and 10 seconds for writes. A remote multi-statement transaction is limited to
+30 seconds; a SQLite write transaction remains limited to 10 seconds. Bulk work
+receives 60 seconds, schema updates 5 minutes, and reports 2 minutes.
+
+SQLite backups use a consistent online snapshot that includes committed WAL
+data. Do not copy a live database file directly. During shutdown, the server
+checkpoints the WAL before closing the reader and writer handles.
 
 For a remote database, keep the URL and token in the secret configuration:
 
@@ -744,6 +834,19 @@ warning thresholds are accepted and logged.
 |----------|-------------|
 | `NO_COLOR` | Disable ANSI color output when set and non-empty |
 | `TERM` | `dumb` disables ANSI output and selects CLI mode |
+| `SEARCH_OUTPUT_COLOR` | Server `output.color` override (`auto`, `yes`, or `no`) |
+
+The server reads `output.color` and `output.emoji` from `yaml.d/app.yml`.
+Explicit color settings override `NO_COLOR`, but not `TERM=dumb`; only
+`--color=yes` may force ANSI color on that terminal. Explicit `output.emoji`
+overrides `NO_COLOR`, but emojis remain disabled for `TERM=dumb`. Output to
+pipes and files is always plain.
+
+```yaml
+output:
+  color: auto
+  emoji: true
+```
 
 Client-side (`search-cli` talking to a remote server):
 
@@ -753,6 +856,7 @@ Client-side (`search-cli` talking to a remote server):
 | `SEARCH_TOKEN` | Operator token for privileged CLI actions |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
+| `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
 | `SEARCH_PAGE` | Default client result page when `--page` is omitted |
 | `SEARCH_LIMIT` | Default client results per page when `--limit` is omitted |
 
@@ -993,15 +1097,8 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.group` | `search` |
 | `server.healthz.root.enabled` | `false` |
 | `server.https_port` | `0` |
-| `server.i18n.auto_detect` | `true` |
 | `server.i18n.default_language` | `en` |
 | `server.i18n.enabled` | `true` |
-| `server.i18n.fallback_language` | `en` |
-| `server.i18n.rtl_languages[0]` | `ar` |
-| `server.i18n.rtl_languages[1]` | `fa` |
-| `server.i18n.rtl_languages[2]` | `he` |
-| `server.i18n.rtl_languages[3]` | `ur` |
-| `server.i18n.show_selector` | `true` |
 | `server.i18n.available_languages[0]` | `en` |
 | `server.i18n.available_languages[1]` | `ar` |
 | `server.i18n.available_languages[2]` | `de` |
@@ -1017,7 +1114,6 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.i18n.available_languages[12]` | `ru` |
 | `server.i18n.available_languages[13]` | `ur` |
 | `server.i18n.available_languages[14]` | `zh` |
-| `server.i18n.translations_dir` | `/data/translations` |
 | `server.i2p.binary` | `` |
 | `server.i2p.enabled` | `false` (effective default: `true` in application containers) |
 | `server.i2p.expose` | `false` |
@@ -1033,6 +1129,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.image_proxy.max_size` | `10485760` |
 | `server.image_proxy.timeout` | `30` |
 | `server.limits.idle_timeout` | `120s` |
+| `server.limits.max_active_requests` | CPU-scaled default (`max(32, min(4096, logical CPUs × 64))`) |
 | `server.limits.max_body_size` | `10MB` |
 | `server.limits.read_timeout` | `30s` |
 | `server.limits.write_timeout` | `30s` |
@@ -1079,13 +1176,11 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.maintenance.self_healing.enabled` | `true` |
 | `server.maintenance.self_healing.max_attempts` | `0` |
 | `server.maintenance.self_healing.retry_interval` | `30s` |
-| `server.maintenance_mode` | `false` |
 | `server.metrics.auth.allow_unauthenticated` | `false` |
 | `server.metrics.auth.tokens.grafana` | `<redacted>` |
 | `server.metrics.auth.tokens.loki` | `<redacted>` |
 | `server.metrics.auth.tokens.prometheus` | `<redacted>` |
 | `server.metrics.enabled` | `true` |
-| `server.metrics.endpoint` | `/server/metrics` |
 | `server.metrics.include_runtime` | `true` |
 | `server.metrics.include_system` | `true` |
 | `server.metrics.root.enabled` | `true` |
@@ -1154,56 +1249,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.privacy.consent.preferences_text` | `Manage Preferences` |
 | `server.privacy.consent.show_preferences` | `true` |
 | `server.privacy.consent.show_until_acknowledged` | `true` |
-| `server.privacy.content.data_collection` | `**We collect only what is necessary to provide our service:**
-
-**Usage Information (with consent):**
-- Pages visited and features used
-- Browser type and device information
-- Approximate location (country/region from IP, not precise)
-
-**Technical Information:**
-- IP address (for security and abuse prevention)
-- API token identifiers (hashed, never stored in plain text)
-
-**We do NOT collect:**
-- Payment information (unless explicitly required by the service)
-- Data from other websites or apps
-
-Precise location coordinates are sent only when you explicitly request current-location weather. They are not stored or reused.
-` |
-| `server.privacy.content.data_security` | `**How we protect your data:**
-
-- All data is stored on our servers (not third-party cloud services unless specified)
-- API tokens are stored as SHA-256 hashes (never in plain text)
-- All connections are encrypted (HTTPS/TLS)
-- Regular security audits and updates
-- Access controls and audit logging for operator actions
-` |
-| `server.privacy.content.data_usage_if_sold` | `**Your data may be used to:**
-
-- **Provide the service:** Authentication, core functionality
-- **Improve the experience:** Performance optimization, bug fixes, feature improvements
-- **Ensure security:** Prevent abuse, detect fraud, protect your account
-- **Communicate:** Service updates, security alerts, and (with consent) product news
-- **Third-party sharing:** Your data may be shared with or sold to third parties for analytics, advertising, or other purposes as described below
-
-**Your rights:**
-- You can opt out of data sales via your account privacy settings
-- You can request deletion of your data at any time
-- See "Your Rights" section below for details
-` |
-| `server.privacy.content.data_usage` | `**Your data is used solely to:**
-
-- **Provide the service:** Authentication, core functionality
-- **Improve the experience:** Performance optimization, bug fixes, feature improvements
-- **Ensure security:** Prevent abuse, detect fraud, protect your account
-- **Communicate:** Service updates, security alerts, and (with consent) product news
-
-**Your data is NEVER:**
-- Sold to third parties
-- Used for targeted advertising
-- Shared without your explicit consent (except as required by law)
-` |
 | `server.privacy.cookies.analytics.description_suffix_not_sold` | `Analytics data is anonymized and never sold.` |
 | `server.privacy.cookies.analytics.description_suffix_sold` | `Analytics data may be shared with third parties.` |
 | `server.privacy.cookies.analytics.description` | `Help us understand how visitors use our site to improve the experience.` |
@@ -1264,12 +1309,6 @@ Precise location coordinates are sent only when you explicitly request current-l
 | `server.scheduler.tasks.update_check.enabled` | `true` |
 | `server.scheduler.tasks.update_check.schedule` | `0 6 * * *` |
 | `server.scheduler.timezone` | `America/New_York` |
-| `server.secret_key` | `<redacted>` |
-| `server.security.csrf.cookie_name` | `csrf_token` |
-| `server.security.csrf.enabled` | `true` |
-| `server.security.csrf.field_name` | `csrf_token` |
-| `server.security.csrf.header_name` | `X-CSRF-Token` |
-| `server.security.csrf.secure` | `auto` |
 | `server.security.encryption_key_version` | `1` |
 | `server.security.encryption_key` | `<redacted>` |
 | `server.security.headers.clear_site_data.execution_contexts` | `false` |
@@ -1359,6 +1398,9 @@ Precise location coordinates are sent only when you explicitly request current-l
 | `web.announcements.enabled` | `true` |
 | `web.reports.rate_limit_per_minute` | `60` |
 | `web.reports.rate_limit_per_ip_burst` | `10` |
+| `web.llms.include_endpoints` | `true` |
+| `web.llms.include_schemas` | `false` |
+| `web.llms.custom_sections` | `[]` |
 | `web.robots.allow[0]` | `/` |
 | `web.robots.allow[1]` | `/api` |
 | `web.security.contact` | `` |
@@ -1370,5 +1412,7 @@ Precise location coordinates are sent only when you explicitly request current-l
 | `tor.onion_address` | `` |
 | `web.csp.frame_src_extra` | `` |
 | `web.headers.honor_dnt` | `false` |
+
+`web.llms` controls the generated `/.well-known/llms.txt` and `/llms.txt` output. Endpoint listings default on and schemas default off. Up to ten custom sections may be appended; each title is 1–80 characters and each Markdown body is at most 4096 characters. HTML is escaped and links are limited to HTTPS or relative paths.
 
 Cookie consent is always enabled because the server uses essential cookies for owner tokens, CSRF protection, and preferences.

@@ -907,6 +907,8 @@ docker:build:
     - docker pull "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
     - bash tests/docker-image-check.sh "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
   rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_TAG =~ /^\d{14}-beta$/
     - if: $CI_COMMIT_BRANCH == "main"
@@ -932,6 +934,7 @@ docker:devel:
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
     - |
+      VERSION="${CI_COMMIT_SHA:0:7}"
       BUILD_EPOCH="$(date -u +%s)"
       BUILD_DATE="$(date -u -d @${BUILD_EPOCH} +"%Y-%m-%dT%H:%M:%SZ")"
       if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
@@ -939,6 +942,7 @@ docker:devel:
       docker buildx build \
         -f docker/Dockerfile.dev \
         --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="${VERSION}" \
         --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" \
         --build-arg BUILD_DATE="${BUILD_DATE}" \
         --build-arg BUILD_EPOCH="${BUILD_EPOCH}" \
@@ -950,8 +954,8 @@ docker:devel:
         --label "org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --label "org.opencontainers.image.description=${PROJECT_NAME} - Privacy-respecting self-hosted metasearch engine" \
         --label "org.opencontainers.image.licenses=MIT" \
-        --label "org.opencontainers.image.version=devel" \
-        --label "org.opencontainers.image.schema-version=devel" \
+        --label "org.opencontainers.image.version=${VERSION}" \
+        --label "org.opencontainers.image.schema-version=${VERSION}" \
         --label "org.opencontainers.image.created=${BUILD_DATE}" \
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
@@ -966,8 +970,8 @@ docker:devel:
         --annotation "manifest:org.opencontainers.image.base.name=${PROJECT_NAME}" \
         --annotation "manifest:org.opencontainers.image.description=${PROJECT_NAME} - Privacy-respecting self-hosted metasearch engine" \
         --annotation "manifest:org.opencontainers.image.licenses=MIT" \
-        --annotation "manifest:org.opencontainers.image.version=devel" \
-        --annotation "manifest:org.opencontainers.image.schema-version=devel" \
+        --annotation "manifest:org.opencontainers.image.version=${VERSION}" \
+        --annotation "manifest:org.opencontainers.image.schema-version=${VERSION}" \
         --annotation "manifest:org.opencontainers.image.created=${BUILD_DATE}" \
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
@@ -996,7 +1000,9 @@ image-scan:
       optional: true
   script:
     - |
-      if [ -n "$CI_COMMIT_TAG" ] || [ "$CI_COMMIT_BRANCH" = "main" ]; then
+      if [ "$CI_PIPELINE_SOURCE" = "schedule" ]; then
+        IMAGE_TAG="devel"
+      elif [ -n "$CI_COMMIT_TAG" ] || [ "$CI_COMMIT_BRANCH" = "main" ]; then
         IMAGE_TAG="${CI_COMMIT_SHA:0:7}"
       else
         IMAGE_TAG="devel"

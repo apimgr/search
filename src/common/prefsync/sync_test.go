@@ -104,6 +104,18 @@ func TestExportCanonicalIncludesOnlyPreferences(t *testing.T) {
 	}
 }
 
+func TestExportOmitsURLWhenRequestOriginIsUnresolved(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	request := httptest.NewRequest(http.MethodGet, "http://localhost/server/preferences/sync", nil)
+	_, fullURL, code := Export(request, "search", "en", testLanguages)
+	if fullURL != "" {
+		t.Fatalf("unresolved-origin export URL = %q, want empty", fullURL)
+	}
+	if code == "" {
+		t.Fatal("preference code should remain available when the public origin is unresolved")
+	}
+}
+
 func TestEnginePreferenceCookiesCanBeExportedAndImported(t *testing.T) {
 	value := "AQIDBA"
 	request := httptest.NewRequest(http.MethodGet, "/server/preferences/sync", nil)

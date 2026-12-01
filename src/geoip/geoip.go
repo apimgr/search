@@ -12,20 +12,21 @@ import (
 	"strings"
 	"sync"
 	"time"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Database URLs from canonical sapics/ip-location-db release assets.
 const (
-	ASNURL      = "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-asn.mmdb"
-	CountryURL  = "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb"
+	ASNURL      = "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb"
+	CountryURL  = "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb"
 	CityIPv4URL = "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv4.mmdb"
 	CityIPv6URL = "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb"
 )
 
 // On-disk file names for the downloaded databases.
 const (
-	asnFile      = "iptoasn-asn.mmdb"
-	countryFile  = "iptoasn-country.mmdb"
+	asnFile      = "origin-asn.mmdb"
+	countryFile  = "user-country.mmdb"
 	cityIPv4File = "dbip-city-ipv4.mmdb"
 	cityIPv6File = "dbip-city-ipv6.mmdb"
 )
@@ -120,7 +121,7 @@ func NewLookup(cfg *GeoIPConfig) *Lookup {
 		countries:  make(map[string]*Country),
 		dbDir:      cfg.Dir,
 		config:     cfg,
-		httpClient: &http.Client{Timeout: 5 * time.Minute},
+		httpClient: commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Minute}),
 		degraded:   make(map[string]bool),
 	}
 
@@ -160,8 +161,8 @@ func (l *Lookup) LoadDatabases() error {
 		marker  string
 		target  **mmdbReader
 	}{
-		{l.config.Country, "country", CountryURL, countryFile, "iptoasn-country.last_updated", &l.countryDB},
-		{l.config.ASN, "asn", ASNURL, asnFile, "iptoasn-asn.last_updated", &l.asnDB},
+		{l.config.Country, "country", CountryURL, countryFile, "country.last_updated", &l.countryDB},
+		{l.config.ASN, "asn", ASNURL, asnFile, "asn.last_updated", &l.asnDB},
 		{l.config.City, "city ipv4", CityIPv4URL, cityIPv4File, "dbip-city-ipv4.last_updated", &l.cityDB4},
 		{l.config.City, "city ipv6", CityIPv6URL, cityIPv6File, "dbip-city-ipv6.last_updated", &l.cityDB6},
 	}
@@ -223,7 +224,7 @@ func (l *Lookup) removeLegacyFiles() error {
 func (l *Lookup) downloadDatabase(url, destPath string) error {
 	client := l.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Minute}
+		client = commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Minute})
 	}
 	resp, err := client.Get(url)
 	if err != nil {
@@ -280,14 +281,14 @@ func validateGeoIPDatabase(path, filename string) error {
 	expectedIPVersion := uint16(0)
 	switch filename {
 	case asnFile:
-		expectedType = "asn"
+		expectedType = "ASN (compat=GeoLite2-ASN)"
 	case countryFile:
-		expectedType = "country"
+		expectedType = "Country (compat=GeoLite2-Country)"
 	case cityIPv4File:
-		expectedType = "city"
+		expectedType = "DBIP-Location (compat=City)"
 		expectedIPVersion = 4
 	case cityIPv6File:
-		expectedType = "city"
+		expectedType = "DBIP-Location (compat=City)"
 		expectedIPVersion = 6
 	default:
 		return fmt.Errorf("unrecognized GeoIP database filename %q", filename)
@@ -299,7 +300,7 @@ func validateGeoIPDatabase(path, filename string) error {
 		metadata.BuildEpoch > uint64(time.Now().Add(24*time.Hour).Unix()) {
 		return fmt.Errorf("MMDB metadata is incomplete or out of range")
 	}
-	if !strings.HasPrefix(strings.ToLower(metadata.DatabaseType), expectedType) {
+	if metadata.DatabaseType != expectedType {
 		return fmt.Errorf("MMDB database_type %q does not match expected %q", metadata.DatabaseType, expectedType)
 	}
 	if expectedIPVersion != 0 && metadata.IPVersion != expectedIPVersion {
@@ -338,8 +339,8 @@ func (l *Lookup) UpdateDatabases() error {
 		marker  string
 		target  **mmdbReader
 	}{
-		{l.config.Country, "country", CountryURL, countryFile, "iptoasn-country.last_updated", &l.countryDB},
-		{l.config.ASN, "asn", ASNURL, asnFile, "iptoasn-asn.last_updated", &l.asnDB},
+		{l.config.Country, "country", CountryURL, countryFile, "country.last_updated", &l.countryDB},
+		{l.config.ASN, "asn", ASNURL, asnFile, "asn.last_updated", &l.asnDB},
 		{l.config.City, "city ipv4", CityIPv4URL, cityIPv4File, "dbip-city-ipv4.last_updated", &l.cityDB4},
 		{l.config.City, "city ipv6", CityIPv6URL, cityIPv6File, "dbip-city-ipv6.last_updated", &l.cityDB6},
 	}
@@ -611,9 +612,9 @@ func readLastUpdated(path string) (time.Time, error) {
 func geoIPMarkerName(database string) string {
 	switch database {
 	case "country":
-		return "iptoasn-country.last_updated"
+		return "country.last_updated"
 	case "asn":
-		return "iptoasn-asn.last_updated"
+		return "asn.last_updated"
 	case "city ipv4", "city_ipv4":
 		return "dbip-city-ipv4.last_updated"
 	case "city ipv6", "city_ipv6":

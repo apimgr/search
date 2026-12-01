@@ -45,7 +45,7 @@ func TestWindowsDirectoryPathsResolveKnownFolders(t *testing.T) {
 	wantDatabase := filepath.Join(userBase, "db")
 	wantBinary := filepath.Join(userBase, ProjectName+".exe")
 	if root {
-		wantConfig = base
+		wantConfig = filepath.Join(base, "config")
 		wantData = filepath.Join(base, "data")
 		wantLogs = filepath.Join(base, "logs")
 		wantCache = filepath.Join(base, "cache")

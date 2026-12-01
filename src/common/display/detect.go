@@ -26,20 +26,20 @@ var (
 // InitOutput initializes color and emoji output state based on environment
 // Per AI.md PART 8: Must be called early, before any output
 // colorFlag: "auto", "yes", or "no" (from --color flag)
-// Also accepts "always"/"never" for backwards compatibility
+// Accepted values are "auto", "yes", and "no".
 func InitOutput(colorFlag string) {
 	stdoutIsTerminal := isTerminalFunc(int(os.Stdout.Fd()))
 	stderrIsTerminal := isTerminalFunc(int(os.Stderr.Fd()))
 	// Handle --color flag (highest priority)
 	// Per AI.md PART 8: --color {auto|yes|no}
 	switch colorFlag {
-	case "yes", "always":
+	case "yes":
 		t := true
 		colorForce = &t
 		colorEnabled = stdoutIsTerminal
 		emojiEnabled = stdoutIsTerminal && stderrIsTerminal && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 		return
-	case "no", "never":
+	case "no":
 		f := false
 		colorForce = &f
 		colorEnabled = false
@@ -67,6 +67,42 @@ func InitOutput(colorFlag string) {
 	// Default: enabled
 	colorEnabled = true
 	emojiEnabled = stdoutIsTerminal && stderrIsTerminal
+}
+
+// ApplyOutputConfig applies the output.color and output.emoji configuration
+// after a binary has loaded its file-backed configuration.
+func ApplyOutputConfig(environmentColor, configColor string, emojiOverride *bool) {
+	stdoutIsTerminal := isTerminalFunc(int(os.Stdout.Fd()))
+	stderrIsTerminal := isTerminalFunc(int(os.Stderr.Fd()))
+	termDumb := os.Getenv("TERM") == "dumb"
+	if !stdoutIsTerminal {
+		colorEnabled = false
+		emojiEnabled = false
+		return
+	}
+
+	if colorForce == nil {
+		color := configColor
+		if environmentColor != "" {
+			color = environmentColor
+		}
+		switch color {
+		case "yes":
+			colorEnabled = !termDumb
+		case "no":
+			colorEnabled = false
+		default:
+			colorEnabled = !termDumb && os.Getenv("NO_COLOR") == ""
+		}
+	}
+
+	if termDumb || !stderrIsTerminal {
+		emojiEnabled = false
+	} else if emojiOverride != nil {
+		emojiEnabled = *emojiOverride
+	} else {
+		emojiEnabled = os.Getenv("NO_COLOR") == ""
+	}
 }
 
 // IsColorOutputEnabled returns whether color output is enabled
@@ -221,6 +257,17 @@ func (e DisplayEnv) DetectDisplayMode() DisplayMode {
 
 	// Default to CLI mode
 	return DisplayModeCLI
+}
+
+// detectMacOSDisplay follows the platform rule: macOS is display-capable unless remote.
+func (e *DisplayEnv) detectMacOSDisplay() {
+	if e.IsSSH || e.IsMosh {
+		e.HasDisplay = false
+		e.DisplayType = DisplayTypeNone
+		return
+	}
+	e.HasDisplay = true
+	e.DisplayType = DisplayTypeMacOS
 }
 
 // IsDisplayEnvironmentRemoteSession returns true if running in a remote session

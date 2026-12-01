@@ -83,7 +83,7 @@ func Export(r *http.Request, projectName, defaultLang string, supported []string
 	query := values.Encode()
 	code := base64.RawURLEncoding.EncodeToString([]byte(query))
 	base, err := url.Parse(httputil.BuildURL(r, "/server/preferences/sync/import"))
-	if err != nil {
+	if err != nil || !base.IsAbs() || base.Host == "" {
 		return state, "", code
 	}
 	base.RawQuery = query

@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1873,5 +1875,20 @@ func TestYouTubeSearchFallbackToHTML(t *testing.T) {
 		if r.Thumbnail == "" {
 			t.Errorf("HTML fallback result should have a thumbnail")
 		}
+	}
+}
+
+func TestYouTubeFallbackLogsDoNotExposeSearchQuery(t *testing.T) {
+	previousOutput := log.Writer()
+	var output bytes.Buffer
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
+
+	engine := NewYouTubeEngine()
+	if _, err := engine.parseResults("<html><body>fallback</body></html>", &model.Query{Text: "private search phrase"}); err != nil {
+		t.Fatalf("parseResults() error = %v", err)
+	}
+	if strings.Contains(output.String(), "private search phrase") {
+		t.Fatalf("YouTube fallback log exposed the search query: %s", output.String())
 	}
 }

@@ -231,22 +231,28 @@ func buildSchema(lang string) (graphql.Schema, error) {
 		Name: "HealthTorInfo",
 		Fields: graphql.Fields{
 			"enabled": &graphql.Field{Type: graphql.Boolean}, "running": &graphql.Field{Type: graphql.Boolean},
-			"status": &graphql.Field{Type: graphql.String}, "hostname": &graphql.Field{Type: graphql.String},
+			"state": &graphql.Field{Type: graphql.String}, "status": &graphql.Field{Type: graphql.String}, "hostname": &graphql.Field{Type: graphql.String},
 		},
 	})
 	i2pInfoType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "HealthI2PInfo",
 		Fields: graphql.Fields{
 			"enabled": &graphql.Field{Type: graphql.Boolean}, "running": &graphql.Field{Type: graphql.Boolean},
-			"status": &graphql.Field{Type: graphql.String}, "hostname": &graphql.Field{Type: graphql.String},
+			"state": &graphql.Field{Type: graphql.String}, "status": &graphql.Field{Type: graphql.String}, "hostname": &graphql.Field{Type: graphql.String},
 			"provider": &graphql.Field{Type: graphql.String},
+		},
+	})
+	cacheInfoType := graphql.NewObject(graphql.ObjectConfig{
+		Name: "HealthCacheInfo",
+		Fields: graphql.Fields{
+			"fallback": &graphql.Field{Type: graphql.Boolean},
 		},
 	})
 	featuresInfoType := graphql.NewObject(graphql.ObjectConfig{
 		Name: "HealthFeaturesInfo",
 		Fields: graphql.Fields{
 			"tor": &graphql.Field{Type: torInfoType}, "i2p": &graphql.Field{Type: i2pInfoType},
-			"geoip": &graphql.Field{Type: graphql.String},
+			"geoip": &graphql.Field{Type: graphql.String}, "cache": &graphql.Field{Type: cacheInfoType},
 		},
 	})
 	checksInfoType := graphql.NewObject(graphql.ObjectConfig{
@@ -277,6 +283,8 @@ func buildSchema(lang string) (graphql.Schema, error) {
 			"build":          &graphql.Field{Type: buildInfoType},
 			"uptime":         &graphql.Field{Type: graphql.String},
 			"mode":           &graphql.Field{Type: graphql.String},
+			"dbType":         &graphql.Field{Type: graphql.String},
+			"dbLocality":     &graphql.Field{Type: graphql.String},
 			"timestamp":      &graphql.Field{Type: graphql.String},
 			"features":       &graphql.Field{Type: featuresInfoType},
 			"checks":         &graphql.Field{Type: checksInfoType},

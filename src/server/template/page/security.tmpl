@@ -41,8 +41,10 @@
       <dt>{{t "security.encryption_label"}}</dt>
       <dd><a class="long-string" href="{{.PGPKeyURL}}">{{.PGPKeyURL}}</a></dd>
       {{end}}
+      {{if .SecurityTxtURL}}
       <dt>{{t "security.machine_readable_label"}}</dt>
       <dd><a class="long-string" href="{{.SecurityTxtURL}}">{{.SecurityTxtURL}}</a></dd>
+      {{end}}
     </dl>
   </section>
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log"
 	"net"
@@ -558,7 +559,7 @@ func (d *RemoteDispatcher) sendLoki(ctx context.Context, events []remoteEvent) e
 		return err
 	}
 	for attempt := 0; attempt < remoteRetryCount; attempt++ {
-		request, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, d.options.Loki.PushURL, bytes.NewReader(body))
+		request, requestErr := requestid.NewRequestWithContext(ctx, http.MethodPost, d.options.Loki.PushURL, bytes.NewReader(body))
 		if requestErr != nil {
 			return requestErr
 		}

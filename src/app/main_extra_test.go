@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -11,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // ============================================================
@@ -75,47 +74,47 @@ func newMinimalConfig(addr string, port int) *config.ServerConfig {
 
 func TestBuildListenURLs(t *testing.T) {
 	t.Run("basic http uses resolved host independent of bind address", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		urls := buildListenURLs(cfg)
 		if len(urls) == 0 {
 			t.Fatal("buildListenURLs() returned empty slice")
 		}
-		want := "http://search.example.test:8080"
+		want := "http://search.example.com:8080/"
 		if urls[0] != want {
 			t.Errorf("urls[0] = %q, want %q", urls[0], want)
 		}
 	})
 
 	t.Run("wildcard address uses resolved host", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("0.0.0.0", 9090)
 		urls := buildListenURLs(cfg)
-		if !strings.HasPrefix(urls[0], "http://search.example.test:") {
+		if !strings.HasPrefix(urls[0], "http://search.example.com:") {
 			t.Errorf("urls[0] = %q, want resolved public host", urls[0])
 		}
 	})
 
 	t.Run("empty address uses resolved host", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("", 7070)
 		urls := buildListenURLs(cfg)
-		if !strings.HasPrefix(urls[0], "http://search.example.test:") {
+		if !strings.HasPrefix(urls[0], "http://search.example.com:") {
 			t.Errorf("urls[0] = %q, want resolved public host for empty address", urls[0])
 		}
 	})
 
 	t.Run("ipv6 wildcard uses resolved host", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("::", 6060)
 		urls := buildListenURLs(cfg)
-		if !strings.HasPrefix(urls[0], "http://search.example.test:") {
+		if !strings.HasPrefix(urls[0], "http://search.example.com:") {
 			t.Errorf("urls[0] = %q, want resolved public host for :: address", urls[0])
 		}
 	})
 
 	t.Run("https url added when SSL enabled and HTTPSPort set", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		cfg.Server.SSL.Enabled = true
 		cfg.Server.HTTPSPort = 8443
@@ -132,21 +131,19 @@ func TestBuildListenURLs(t *testing.T) {
 		}
 	})
 
-	t.Run("https not added when SSL enabled but HTTPSPort is 0", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+	t.Run("single-port TLS uses HTTPS when HTTPSPort is 0", func(t *testing.T) {
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		cfg.Server.SSL.Enabled = true
 		cfg.Server.HTTPSPort = 0
 		urls := buildListenURLs(cfg)
-		for _, u := range urls {
-			if strings.HasPrefix(u, "https://") {
-				t.Errorf("buildListenURLs() produced %q but HTTPSPort is 0", u)
-			}
+		if len(urls) == 0 || !strings.HasPrefix(urls[0], "https://") {
+			t.Errorf("buildListenURLs() = %v, want HTTPS for the single TLS listener", urls)
 		}
 	})
 
 	t.Run("tor onion address added when tor enabled and address set", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		cfg.Server.Tor.Enabled = true
 		cfg.Server.Tor.OnionAddress = "abc123fake.onion"
@@ -164,7 +161,7 @@ func TestBuildListenURLs(t *testing.T) {
 	})
 
 	t.Run("tor url not added when onion address is empty", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		cfg.Server.Tor.Enabled = true
 		cfg.Server.Tor.OnionAddress = ""
@@ -177,7 +174,7 @@ func TestBuildListenURLs(t *testing.T) {
 	})
 
 	t.Run("all three urls http https tor", func(t *testing.T) {
-		t.Setenv("DOMAIN", "search.example.test")
+		t.Setenv("DOMAIN", "search.example.com")
 		cfg := newMinimalConfig("127.0.0.1", 8080)
 		cfg.Server.SSL.Enabled = true
 		cfg.Server.HTTPSPort = 8443
@@ -299,20 +296,20 @@ func TestPrintCompletions(t *testing.T) {
 	}{
 		{
 			shell:    "bash",
-			mustHave: []string{"COMPREPLY", "--service", "--maintenance", "--update", "tor"},
+			mustHave: []string{"COMPREPLY", "--service", "--maintenance", "--update", "tor", "production", "development", "debug"},
 		},
 		{
 			shell:    "zsh",
-			mustHave: []string{"_arguments", "--service", "--update", "scheduler tor"},
+			mustHave: []string{"_arguments", "--service", "--update", "scheduler tor", "production development debug"},
 		},
 		{
 			// fish uses -l <name> (no leading --) for long option names
 			shell:    "fish",
-			mustHave: []string{"complete", "-l service", "-l update", "scheduler tor"},
+			mustHave: []string{"complete", "-l service", "-l update", "scheduler tor", "production development debug"},
 		},
 		{
 			shell:    "powershell",
-			mustHave: []string{"Register-ArgumentCompleter", "--service", "--update", "--maintenance tor"},
+			mustHave: []string{"Register-ArgumentCompleter", "--service", "--update", "--maintenance tor", "production", "development", "debug"},
 		},
 	}
 	for _, tt := range tests {
@@ -360,6 +357,35 @@ func TestMaintenanceTorHelpDispatch(t *testing.T) {
 	out := captureStdout(t, func() { runMaintenance("tor") })
 	if !strings.Contains(out, "Usage: search --maintenance tor <subcommand>") {
 		t.Fatalf("Tor maintenance dispatch help = %q", out)
+	}
+}
+
+func TestTopLevelTorCommandIsRejected(t *testing.T) {
+	oldArgs, oldRawArgs := os.Args, processRawArgs
+	oldConfig, oldExit := loadedServerConfig, exitFunc
+	oldColor := flagColor
+	oldVersion, oldHelp, oldStatus := flagVersion, flagHelp, flagStatus
+	oldService, oldMaintenance, oldUpdate, oldShell := flagService, flagMaintenance, flagUpdate, flagShell
+	oldBackupSSL, oldBackupData := flagBackupIncludeSSL, flagBackupIncludeData
+	os.Args = []string{"search", "tor"}
+	processRawArgs = []string{"tor"}
+	loadedServerConfig = nil
+	flagColor = "no"
+	flagVersion, flagHelp, flagStatus = false, false, false
+	flagService, flagMaintenance, flagUpdate, flagShell = "", "", "", ""
+	flagBackupIncludeSSL, flagBackupIncludeData = false, false
+	exitCode := 0
+	exitFunc = func(code int) { exitCode = code }
+	t.Cleanup(func() {
+		os.Args, processRawArgs, loadedServerConfig = oldArgs, oldRawArgs, oldConfig
+		exitFunc, flagColor = oldExit, oldColor
+		flagVersion, flagHelp, flagStatus = oldVersion, oldHelp, oldStatus
+		flagService, flagMaintenance, flagUpdate, flagShell = oldService, oldMaintenance, oldUpdate, oldShell
+		flagBackupIncludeSSL, flagBackupIncludeData = oldBackupSSL, oldBackupData
+	})
+	stderr := captureStderr(t, runProcess)
+	if exitCode != 2 || !strings.Contains(strings.ToLower(stderr), "unknown subcommand") {
+		t.Fatalf("top-level tor command exit=%d stderr=%q, want usage error", exitCode, stderr)
 	}
 }
 
@@ -449,42 +475,6 @@ func TestPrintShellHelp(t *testing.T) {
 }
 
 // ============================================================
-// formatUptime edge cases not in main_test.go
-// ============================================================
-
-func TestFormatUptimeAdditionalEdges(t *testing.T) {
-	tests := []struct {
-		name string
-		d    time.Duration
-		want string
-	}{
-		{
-			name: "sub-minute duration rounds down to 0m",
-			d:    30 * time.Second,
-			want: "0m",
-		},
-		{
-			name: "23 hours 59 minutes — just below 1 day",
-			d:    23*time.Hour + 59*time.Minute,
-			want: "23h 59m",
-		},
-		{
-			name: "large uptime 365 days",
-			d:    365 * 24 * time.Hour,
-			want: fmt.Sprintf("%dd %dh %dm", 365, 0, 0),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := formatUptime(tt.d)
-			if got != tt.want {
-				t.Errorf("formatUptime(%v) = %q, want %q", tt.d, got, tt.want)
-			}
-		})
-	}
-}
-
-// ============================================================
 // formatBytes edge cases not in main_test.go
 // ============================================================
 
@@ -508,29 +498,16 @@ func TestGenerateSetupTokenEntropy(t *testing.T) {
 }
 
 // ============================================================
-// applyCliOverrides — color and cache/log/backup dir overrides
+// applyCliOverrides — cache/log/backup directory overrides
 // ============================================================
 
-func TestApplyCliOverridesColorAndDirs(t *testing.T) {
+func TestApplyCliOverridesDirectories(t *testing.T) {
 	t.Cleanup(func() {
 		resetFlagVars()
-		config.SetColorMode("")
 		config.SetCacheDirOverride("")
 		config.SetLogDirOverride("")
 		config.SetBackupDirOverride("")
 		config.SetPIDFileOverride("")
-	})
-
-	t.Run("flagColor sets the config override", func(t *testing.T) {
-		resetFlagVars()
-
-		flagColor = "never"
-		applyCliOverrides()
-
-		if got := config.GetColorMode(); got != "never" {
-			t.Errorf("GetColorMode() = %q, want never", got)
-		}
-		config.SetColorMode("")
 	})
 
 	t.Run("flagCache sets the config override", func(t *testing.T) {

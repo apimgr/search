@@ -215,7 +215,7 @@ func TestLinuxPathsAllFields(t *testing.T) {
 	// Unprivileged
 	p := getLinuxPaths("testorg", "testapp", false)
 	if p.PIDFile == "" {
-		t.Error("Unprivileged PIDFile should not be empty")
+		t.Error("Unprivileged Linux PIDFile should not be empty")
 	}
 	if p.SSLDir == "" {
 		t.Error("Unprivileged SSLDir should not be empty")
@@ -252,7 +252,7 @@ func TestDarwinPathsAllFields(t *testing.T) {
 	// Unprivileged
 	p := getDarwinPaths("testorg", "testapp", false)
 	if p.PIDFile == "" {
-		t.Error("Unprivileged PIDFile should not be empty")
+		t.Error("Unprivileged Darwin PIDFile should not be empty")
 	}
 	if p.LogDir == "" {
 		t.Error("Unprivileged LogDir should not be empty")
@@ -352,8 +352,8 @@ func TestWindowsPathsAllFields(t *testing.T) {
 
 	// Unprivileged
 	p := getWindowsPaths("testorg", "testapp", false)
-	if p.PIDFile == "" {
-		t.Error("Unprivileged PIDFile should not be empty")
+	if p.PIDFile != "" {
+		t.Errorf("Unprivileged Windows PIDFile = %q, want empty because SCM tracks services", p.PIDFile)
 	}
 	if p.LogDir == "" {
 		t.Error("Unprivileged LogDir should not be empty")
@@ -379,8 +379,8 @@ func TestWindowsPathsAllFields(t *testing.T) {
 	if want := filepath.Join(p.DataDir, "db"); p.DBDir != want {
 		t.Errorf("Privileged Windows DBDir = %q, want %q", p.DBDir, want)
 	}
-	if p.PIDFile == "" {
-		t.Error("Privileged PIDFile should not be empty")
+	if p.PIDFile != "" {
+		t.Errorf("Privileged Windows PIDFile = %q, want empty because SCM tracks services", p.PIDFile)
 	}
 	if p.LogDir == "" {
 		t.Error("Privileged LogDir should not be empty")
@@ -418,15 +418,37 @@ func TestWindowsPathsWithEnvVars(t *testing.T) {
 	// Test privileged with ProgramData set
 	os.Setenv("ProgramData", "C:\\TestProgramData")
 	p := getWindowsPaths("testorg", "testapp", true)
-	if !strings.Contains(p.ConfigDir, "TestProgramData") {
-		t.Errorf("Privileged Windows ConfigDir should use ProgramData env, got %s", p.ConfigDir)
+	windowsRoot := filepath.Join("C:\\TestProgramData", "testorg", "testapp")
+	if want := filepath.Join(windowsRoot, "config"); p.ConfigDir != want {
+		t.Errorf("Privileged Windows ConfigDir = %q, want %q", p.ConfigDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "data"); p.DataDir != want {
+		t.Errorf("Privileged Windows DataDir = %q, want %q", p.DataDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "cache"); p.CacheDir != want {
+		t.Errorf("Privileged Windows CacheDir = %q, want %q", p.CacheDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "logs"); p.LogDir != want {
+		t.Errorf("Privileged Windows LogDir = %q, want %q", p.LogDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "ssl"); p.SSLDir != want {
+		t.Errorf("Privileged Windows SSLDir = %q, want %q", p.SSLDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "data", "security"); p.SecurityDir != want {
+		t.Errorf("Privileged Windows SecurityDir = %q, want %q", p.SecurityDir, want)
+	}
+	if want := filepath.Join(windowsRoot, "data", "db"); p.DBDir != want {
+		t.Errorf("Privileged Windows DBDir = %q, want %q", p.DBDir, want)
+	}
+	if p.PIDFile != "" {
+		t.Errorf("Privileged Windows PIDFile = %q, want empty because SCM tracks the service", p.PIDFile)
 	}
 
 	// Test privileged with empty ProgramData (should fallback)
 	os.Setenv("ProgramData", "")
 	p = getWindowsPaths("testorg", "testapp", true)
-	if !strings.Contains(p.ConfigDir, "ProgramData") {
-		t.Errorf("Privileged Windows ConfigDir should fallback to C:\\ProgramData, got %s", p.ConfigDir)
+	if want := filepath.Join("C:\\ProgramData", "testorg", "testapp", "config"); p.ConfigDir != want {
+		t.Errorf("Privileged Windows ConfigDir = %q, want fallback path %q", p.ConfigDir, want)
 	}
 
 	// Test unprivileged with AppData set

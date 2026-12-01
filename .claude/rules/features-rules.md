@@ -15,6 +15,7 @@
 
 ## Key rules
 - GeoIP sources are ip-location-db GitHub Release assets; do not use upstream checksum files.
+- The Loki metrics service is a read-only delivery-status JSON endpoint; it never exposes log content, target URLs, tenant IDs, credentials, or raw errors.
 - Keep operator-facing feature pages, APIs, config, and docs paired and synchronized.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.

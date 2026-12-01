@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // BingEngine implements Bing search
@@ -31,10 +33,10 @@ func NewBing() *BingEngine {
 	config.Categories = []string{"general", "images", "news", "videos"}
 	config.SupportsTor = false
 
-	client := &http.Client{
+	client := commonhttputil.RetryingClient(&http.Client{
 		Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 		Transport: SharedTransport,
-	}
+	})
 
 	return &BingEngine{
 		BaseEngine: search.NewBaseEngine(config),
@@ -51,7 +53,7 @@ func (e *BingEngine) Search(ctx context.Context, query *model.Query) ([]model.Se
 	searchURL := e.buildURL(query)
 
 	// Create request
-	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
 		return nil, err
 	}

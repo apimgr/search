@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
 )
@@ -224,7 +225,7 @@ func resolveOperatorBody(body any, lang string) string {
 }
 
 func operatorContentCacheKey(root, name, lang string) string {
-	return root + "\x00" + name + "\x00" + lang
+	return cache.Key("server:operator-content", root, name, lang)
 }
 
 func cachedOperatorContent(root, name, lang string) (operatorContentCacheEntry, bool) {

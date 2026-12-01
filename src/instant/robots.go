@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"context"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeRobots is the answer type for robots.txt analysis
@@ -41,9 +43,9 @@ type RobotsHandler struct {
 // NewRobotsHandler creates a new robots.txt handler
 func NewRobotsHandler() *RobotsHandler {
 	return &RobotsHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
-		},
+		}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^robots[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^robots\.txt[:\s]+(.+)$`),
@@ -99,7 +101,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	robotsURL := fmt.Sprintf("https://%s/robots.txt", domain)
 
 	// Fetch robots.txt
-	req, err := http.NewRequestWithContext(ctx, "GET", robotsURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", robotsURL, nil)
 	if err != nil {
 		return &Answer{
 			Type:    AnswerTypeRobots,
@@ -115,7 +117,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	if err != nil {
 		// Try HTTP if HTTPS fails
 		robotsURL = fmt.Sprintf("http://%s/robots.txt", domain)
-		req, _ = http.NewRequestWithContext(ctx, "GET", robotsURL, nil)
+		req, _ = requestid.NewRequestWithContext(ctx, "GET", robotsURL, nil)
 		req.Header.Set("User-Agent", version.BrowserUserAgent)
 		resp, err = h.client.Do(req)
 		if err != nil {

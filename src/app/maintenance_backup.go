@@ -345,7 +345,15 @@ func verifyBackupPGPKeypair(backupPath, password string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("parse backed-up PGP public key: %w", err)
 	}
-	if privateKey.GetFingerprint() != publicFingerprint {
+	privateArmor, err := security.ArmorPrivateKey(privateKey)
+	if err != nil {
+		return false, fmt.Errorf("armor backed-up PGP private key: %w", err)
+	}
+	privateFingerprint, err := security.KeyFingerprint(privateArmor)
+	if err != nil {
+		return false, fmt.Errorf("parse backed-up PGP private key: %w", err)
+	}
+	if privateFingerprint != publicFingerprint {
 		return false, fmt.Errorf("backed-up PGP public and private key fingerprints do not match")
 	}
 	return true, nil

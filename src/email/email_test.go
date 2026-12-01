@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -204,23 +205,34 @@ func TestNewMessageIDRequiresValidFQDN(t *testing.T) {
 	}
 }
 
-func TestNewMailerFromConfigRequiresFQDN(t *testing.T) {
+func TestNewMailerFromConfigDoesNotUseAbsoluteBaseURLAsOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.net")
 	for _, customFrom := range []string{"", "operator@example.net"} {
 		cfg := &config.ServerConfig{}
 		cfg.Server.Notifications.Email.SMTP.Host = "smtp.example.net"
 		cfg.Server.BaseURL = "https://example.net"
 		cfg.Server.Notifications.Email.From.Email = customFrom
+		httputil.ConfigureStartupURLResolver(cfg)
+		t.Cleanup(func() { httputil.ConfigureStartupURLResolver(nil) })
 		mailer, ok := NewMailerFromConfig(cfg)
-		if ok || mailer != nil {
-			t.Errorf("NewMailerFromConfig(FQDN empty, from %q) = (%v, %v), want (nil, false)", customFrom, mailer, ok)
+		if !ok || mailer == nil {
+			t.Fatalf("NewMailerFromConfig(absolute base URL, from %q) = (%v, %v), want a resolved mailer", customFrom, mailer, ok)
+		}
+		if strings.Contains(mailer.config.AppURL, "https://example.net") {
+			t.Errorf("AppURL = %q, must not use the absolute base URL as its origin", mailer.config.AppURL)
 		}
 	}
 }
 
-func TestNewMailerFromConfigUsesConfiguredFQDN(t *testing.T) {
+func TestNewMailerFromConfigUsesResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.net")
 	cfg := &config.ServerConfig{}
-	cfg.Server.FQDN = "search.example.net"
+	cfg.Server.FQDN = "wrong.example.org"
+	cfg.Server.BaseURL = "/search"
+	cfg.Server.Port = 80
 	cfg.Server.Notifications.Email.SMTP.Host = "smtp.example.net"
+	httputil.ConfigureStartupURLResolver(cfg)
+	t.Cleanup(func() { httputil.ConfigureStartupURLResolver(nil) })
 	mailer, ok := NewMailerFromConfig(cfg)
 	if !ok || mailer == nil {
 		t.Fatalf("NewMailerFromConfig() = (%v, %v), want configured mailer", mailer, ok)
@@ -228,9 +240,12 @@ func TestNewMailerFromConfigUsesConfiguredFQDN(t *testing.T) {
 	if got, want := mailer.config.From.Email, "no-reply@search.example.net"; got != want {
 		t.Errorf("From.Email = %q, want %q", got, want)
 	}
+	if got, want := mailer.config.AppURL, "http://search.example.net/search"; got != want {
+		t.Errorf("AppURL = %q, want %q", got, want)
+	}
 }
 
-func TestAutoDetectSMTPPersistsDetectedRelay(t *testing.T) {
+func TestAutoDetectSMTPKeepsDetectedRelayInMemory(t *testing.T) {
 	cfg := config.DefaultServerConfig()
 	cfg.Server.FQDN = "search.example.net"
 	path := filepath.Join(t.TempDir(), "server.yml")
@@ -255,21 +270,20 @@ func TestAutoDetectSMTPPersistsDetectedRelay(t *testing.T) {
 	if got := cfg.GetServerSettingsSnapshot().Notifications.Email.SMTP; got.Host != "127.0.0.1" || got.Port != 25 || got.TLS != "auto" {
 		t.Fatalf("in-memory SMTP config = %+v, want detected host, port, and auto TLS", got)
 	}
-	persisted, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "notifications.yml"))
-	if err != nil {
-		t.Fatalf("read persisted config: %v", err)
-	}
-	if !strings.Contains(string(persisted), "host: 127.0.0.1") || !strings.Contains(string(persisted), "port: 25") {
-		t.Fatalf("persisted config is missing detected relay settings:\n%s", persisted)
+	if persisted, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "notifications.yml")); err == nil && strings.Contains(string(persisted), "host: 127.0.0.1") {
+		t.Fatalf("autodetected SMTP relay was persisted: %s", persisted)
 	}
 }
 
 func TestBootstrapMailerDisablesUnreachableSMTP(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.net")
 	cfg := config.DefaultServerConfig()
 	cfg.Server.FQDN = "search.example.net"
 	cfg.Server.Notifications.Email.SMTP.Host = "127.0.0.1"
 	cfg.Server.Notifications.Email.SMTP.Port = 587
 	cfg.Server.Notifications.Email.SMTP.TLS = "auto"
+	httputil.ConfigureStartupURLResolver(cfg)
+	t.Cleanup(func() { httputil.ConfigureStartupURLResolver(nil) })
 
 	originalDial := netDialTimeout
 	netDialTimeout = func(network, addr string, timeout time.Duration) (net.Conn, error) {
@@ -283,13 +297,14 @@ func TestBootstrapMailerDisablesUnreachableSMTP(t *testing.T) {
 	}
 }
 
-func TestBootstrapMailerSkipsWhenFQDNIsEmpty(t *testing.T) {
+func TestBootstrapMailerProbesLocalRelayWithoutFQDN(t *testing.T) {
 	cfg := config.DefaultServerConfig()
-	cfg.Server.Notifications.Email.SMTP.Host = "127.0.0.1"
 
 	originalDetector := detectSMTP
-	detectSMTP = func(string, string) *DetectedSMTP {
-		t.Fatal("SMTP detection must not run without the configured FQDN")
+	detectSMTP = func(fqdn, globalIPv4 string) *DetectedSMTP {
+		if fqdn != "" || globalIPv4 != "" {
+			t.Fatalf("detectSMTP(%q, %q), want local-only probes", fqdn, globalIPv4)
+		}
 		return nil
 	}
 	t.Cleanup(func() { detectSMTP = originalDetector })
@@ -1049,7 +1064,7 @@ func TestEmailTemplateRenderUpdateFailedAcrossSupportedLocales(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PreviewTemplateLocalized(): %v", err)
 			}
-			for _, required := range []string{"1.0.0", "sample error"} {
+			for _, required := range []string{"1.0.0", i18n.T(locale, "email.preview_samples.error")} {
 				if !strings.Contains(body, required) {
 					t.Errorf("localized update failure body missing %q", required)
 				}
@@ -1058,6 +1073,20 @@ func TestEmailTemplateRenderUpdateFailedAcrossSupportedLocales(t *testing.T) {
 				t.Fatalf("invalid localized update failure template: subject=%q body=%q", subject, body)
 			}
 		})
+	}
+}
+
+func TestEmailTemplatePreviewSamplesFollowLocale(t *testing.T) {
+	templates := NewEmailTemplate()
+	subject, body, err := templates.PreviewTemplateLocalized(TemplateUpdateFailed, "es", "TestApp", "https://example.com")
+	if err != nil {
+		t.Fatalf("PreviewTemplateLocalized(): %v", err)
+	}
+	if subject == "" || !strings.Contains(body, i18n.T("es", "email.preview_samples.error")) {
+		t.Fatalf("preview sample did not use Spanish: subject=%q body=%q", subject, body)
+	}
+	if strings.Contains(body, "sample error") {
+		t.Fatalf("preview retained English sample prose: %q", body)
 	}
 }
 

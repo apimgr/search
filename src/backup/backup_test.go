@@ -1475,12 +1475,12 @@ func TestBackupInfoFormatSize(t *testing.T) {
 		size     int64
 		expected string
 	}{
-		{512, "512 B"},
-		{1024, "1.0 KB"},
-		{1024 * 1024, "1.0 MB"},
-		{1024 * 1024 * 1024, "1.0 GB"},
-		{1536, "1.5 KB"},
-		{2 * 1024 * 1024, "2.0 MB"},
+		{512, "512 bytes"},
+		{1024, "1 kilobyte"},
+		{1024 * 1024, "1 megabyte"},
+		{1024 * 1024 * 1024, "1 gigabyte"},
+		{1536, "1.5 kilobytes"},
+		{2 * 1024 * 1024, "2 megabytes"},
 	}
 
 	for _, tt := range tests {
@@ -1497,8 +1497,8 @@ func TestBackupInfoFormatSize(t *testing.T) {
 func TestBackupInfoFormatSizeSmall(t *testing.T) {
 	info := BackupInfo{Size: 100}
 	result := info.FormatSize()
-	if result != "100 B" {
-		t.Errorf("FormatSize() = %q, want '100 B'", result)
+	if result != "100 bytes" {
+		t.Errorf("FormatSize() = %q, want '100 bytes'", result)
 	}
 }
 
@@ -1786,8 +1786,8 @@ func TestRetentionPolicyJSON(t *testing.T) {
 func TestBackupInfoFormatSizeZero(t *testing.T) {
 	info := BackupInfo{Size: 0}
 	result := info.FormatSize()
-	if result != "0 B" {
-		t.Errorf("FormatSize() = %q, want '0 B'", result)
+	if result != "0 bytes" {
+		t.Errorf("FormatSize() = %q, want '0 bytes'", result)
 	}
 }
 
@@ -3796,8 +3796,8 @@ func TestBackupInfoFormatSizeTB(t *testing.T) {
 	// Test terabyte range
 	info := BackupInfo{Size: 1024 * 1024 * 1024 * 1024}
 	result := info.FormatSize()
-	if result != "1.0 TB" {
-		t.Errorf("FormatSize() = %q, want '1.0 TB'", result)
+	if result != "1 terabyte" {
+		t.Errorf("FormatSize() = %q, want '1 terabyte'", result)
 	}
 }
 
@@ -3805,8 +3805,8 @@ func TestBackupInfoFormatSizePB(t *testing.T) {
 	// Test petabyte range
 	info := BackupInfo{Size: 1024 * 1024 * 1024 * 1024 * 1024}
 	result := info.FormatSize()
-	if result != "1.0 PB" {
-		t.Errorf("FormatSize() = %q, want '1.0 PB'", result)
+	if result != "1,024 terabytes" {
+		t.Errorf("FormatSize() = %q, want locale-formatted '1,024 terabytes'", result)
 	}
 }
 
@@ -4692,10 +4692,10 @@ func TestBackupInfoFormatSizeExactBoundaries(t *testing.T) {
 		size     int64
 		contains string
 	}{
-		{1023, "B"},
-		{1025, "KB"},
-		{1024*1024 - 1, "KB"},
-		{1024*1024 + 1, "MB"},
+		{1023, "bytes"},
+		{1025, "kilobyte"},
+		{1024*1024 - 1, "kilobyte"},
+		{1024*1024 + 1, "megabyte"},
 	}
 
 	for _, tt := range tests {

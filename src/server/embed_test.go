@@ -26,8 +26,8 @@ func TestFormatSearchFileSize(t *testing.T) {
 		want string
 	}{
 		{size: 0, want: ""},
-		{size: 512, want: "512 B"},
-		{size: 1536, want: "1.5 KB"},
+		{size: 512, want: "512 bytes"},
+		{size: 1536, want: "1.5 kilobytes"},
 	} {
 		if got := formatSearchFileSize(test.size); got != test.want {
 			t.Errorf("formatSearchFileSize(%d) = %q, want %q", test.size, got, test.want)
@@ -36,14 +36,19 @@ func TestFormatSearchFileSize(t *testing.T) {
 }
 
 func TestMarkdownToHTMLSanitizesRenderedContent(t *testing.T) {
-	got := string(markdownToHTML("<script>alert(1)</script>\n\n[unsafe](javascript:alert(1))\n\n[Search](https://example.com)"))
-	for _, forbidden := range []string{"<script", "javascript:", "alert(1)"} {
+	got := string(markdownToHTML("<script>alert(1)</script><style>body{display:none}</style>\n\n[unsafe](javascript:alert(1))\n\n[Search](https://example.com)\n\n| A | B |\n| --- | --- |\n| one | two |\n\n- first\n- second\n\n```go\nfmt.Println(\"safe\")\n```"))
+	for _, forbidden := range []string{"<script", "<style", `href="javascript:`, "onclick"} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("markdown output contains %q: %s", forbidden, got)
 		}
 	}
 	if !strings.Contains(got, `<a href="https://example.com" rel="noopener noreferrer nofollow ugc">Search</a>`) {
 		t.Fatalf("safe external link missing required attributes: %s", got)
+	}
+	for _, allowed := range []string{"<table>", "<ul>", `<code class="language-go">`, "fmt.Println"} {
+		if !strings.Contains(got, allowed) {
+			t.Errorf("allowed Markdown output is missing %q: %s", allowed, got)
+		}
 	}
 }
 

@@ -14,8 +14,52 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 )
+
+func TestWebhookAppURLUsesConfiguredResolver(t *testing.T) {
+	t.Setenv("DOMAIN", "public.example.com")
+	cfg := config.DefaultServerConfig()
+	cfg.Server.FQDN = "reference-only.example.test"
+	cfg.Server.BaseURL = "/search"
+	cfg.Server.Contact.General.Webhooks = config.WebhookNotifyConfig{
+		"generic":        "https://hooks.example.test/events",
+		"generic_secret": "test-secret",
+	}
+	httputil.ConfigureStartupURLResolver(cfg)
+	t.Cleanup(func() { httputil.ConfigureStartupURLResolver(nil) })
+
+	manager := NewManager(func() *config.ServerConfig { return cfg }, nil, nil)
+	if err := manager.Dispatch(context.Background(), Event{Role: "general", Name: "test.event", Subject: "test", Body: "test"}); err != nil {
+		t.Fatalf("Dispatch() error = %v", err)
+	}
+	job := <-manager.queue
+	if got, want := job.event.AppURL, "http://public.example.com/search"; got != want {
+		t.Errorf("webhook AppURL = %q, want %q", got, want)
+	}
+}
+
+func TestWebhookAppURLRemainsEmptyWithoutResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultServerConfig()
+	cfg.Server.FQDN = "reference-only.example.test"
+	cfg.Server.Contact.General.Webhooks = config.WebhookNotifyConfig{
+		"generic":        "https://hooks.example.test/events",
+		"generic_secret": "test-secret",
+	}
+	httputil.ConfigureStartupURLResolver(nil)
+	t.Cleanup(func() { httputil.ConfigureStartupURLResolver(nil) })
+
+	manager := NewManager(func() *config.ServerConfig { return cfg }, nil, nil)
+	if err := manager.Dispatch(context.Background(), Event{Role: "general", Name: "test.event", Subject: "test", Body: "test"}); err != nil {
+		t.Fatalf("Dispatch() error = %v", err)
+	}
+	job := <-manager.queue
+	if job.event.AppURL != "" {
+		t.Errorf("webhook AppURL = %q, want empty when no origin resolves", job.event.AppURL)
+	}
+}
 
 func TestWebhookRequestAdapters(t *testing.T) {
 	event := Event{Role: "general", Name: "contact.received", Subject: "Question", Body: "Hello", Severity: "info", AppName: "Search", ProjectName: "search", ProjectVersion: "1.0", AppURL: "https://search.example", Timestamp: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), SourceIP: "192.0.2.4"}

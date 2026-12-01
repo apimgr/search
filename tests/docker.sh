@@ -33,7 +33,6 @@ fi
 TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/$PROJECTORG"
 PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-$TMP_ROOT/$INTERNAL_NAME}"
 RUNS_DIR="$PROJECT_TMP_DIR/runs"
-BINDIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
 GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
 GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
 
@@ -58,7 +57,8 @@ cleanup() {
     # The container shell expands these positional arguments at runtime.
     # shellcheck disable=SC2016
     timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
-      --name "$cleanup_container" --network none \
+      --name "$cleanup_container" --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+      --cpu-shares="${DOCKER_CPU_SHARES:-256}" --network none \
       -v "$RUNTIME_DIR:/cleanup" alpine:latest sh -c \
       'chown -R "$1:$2" /cleanup' sh "$(id -u)" "$(id -g)" >/dev/null 2>&1 || cleanup_status=1
   fi
@@ -75,20 +75,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-mkdir -p "$RUNS_DIR" "$BINDIR" "$GO_CACHE" "$GO_BUILD"
+mkdir -p "$RUNS_DIR" "$GO_CACHE" "$GO_BUILD"
 chmod 700 "$RUNS_DIR"
 RUNTIME_DIR=$(mktemp -d "$RUNS_DIR/$INTERNAL_NAME-XXXXXX")
 mkdir -p "$RUNTIME_DIR/config" "$RUNTIME_DIR/data"
 chmod 700 "$RUNTIME_DIR"
 chmod 755 "$RUNTIME_DIR/config" "$RUNTIME_DIR/data"
-# Build artifacts go to the Makefile's project-scoped temporary directory.
-BIN_DIR="$BINDIR"
-echo "Building host-platform debug binaries in the toolchain container into $BIN_DIR..."
-case "$BIN_DIR" in
-  /*) BIN_PATH="$BIN_DIR" ;;
-  *) BIN_PATH="$PWD/$BIN_DIR" ;;
-esac
+# Test binaries stay in this run directory, separate from Makefile outputs.
+BIN_DIR="$RUNTIME_DIR/bin"
+BIN_PATH="$BIN_DIR"
 mkdir -p "$BIN_PATH"
+echo "Building host-platform debug binaries in the toolchain container into $BIN_DIR..."
 BUILD_VERSION=$(if [ -r release.txt ]; then tr -d '[:space:]' <release.txt; fi)
 BUILD_VERSION=${BUILD_VERSION:-$(git rev-parse --short=7 HEAD 2>/dev/null || printf devel)}
 BUILD_COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null || printf N/A)
@@ -114,8 +111,10 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   '
 
 echo "Building the Tor owner SIGKILL integration test into $BIN_DIR..."
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "$PROJECTNAME-tor-test-$(random_suffix)" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" \
   -v "$BIN_PATH:/out" \
   -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
@@ -134,8 +133,9 @@ else
 fi
 
 echo "Testing in Docker (Alpine)..."
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm -i \
-  --name "$CONTAINER_NAME" --memory=4g --cpus=2 \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck -i \
+  --name "$CONTAINER_NAME" --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   --network "$NETWORK_NAME" \
   -e PROJECTNAME="$PROJECTNAME" \
   -e PROJECTORG="$PROJECTORG" \
@@ -376,9 +376,16 @@ else
     echo 'FAILED: browser Accept header did not receive HTML' >&2
     printf '%s\n' "$HTML_HEADERS" >&2
     printf 'curl exit status: %s\n' "${HTML_CURL_STATUS:-0}" >&2
-    kill -ABRT "$SERVER_PID" 2>/dev/null || true
-    sleep 1
-    echo 'Server goroutine dump at HTML request timeout:' >&2
+    kill "$SERVER_PID" 2>/dev/null || true
+    for _ in $(seq 1 5); do
+        kill -0 "$SERVER_PID" 2>/dev/null || break
+        sleep 1
+    done
+    if kill -0 "$SERVER_PID" 2>/dev/null; then
+        kill -9 "$SERVER_PID" 2>/dev/null || true
+    fi
+    wait "$SERVER_PID" 2>/dev/null || true
+    echo 'Server log after HTML negotiation failure:' >&2
     tail -160 "$SERVER_LOG" >&2
     sed -E 's/(Operator Token: ).*/\1[REDACTED]/' "$SERVER_LOG" | tail -40 >&2
     exit 1

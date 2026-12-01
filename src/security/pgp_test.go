@@ -5,10 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/ProtonMail/gopenpgp/v2/crypto"
+	legacycrypto "github.com/ProtonMail/gopenpgp/v2/crypto"
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
 // generateTestKeypair is a shared helper so every test that needs a real
@@ -60,6 +64,110 @@ func TestGenerateKeypair(t *testing.T) {
 	}
 }
 
+func TestGeneratedKeyUsesRequiredAlgorithmsAndEmbeddedExpiry(t *testing.T) {
+	keypair := generateTestKeypair(t)
+	if keypair.Key.PrimaryKey.PubKeyAlgo != packet.PubKeyAlgoEdDSA {
+		t.Fatalf("primary algorithm = %v, want EdDSA", keypair.Key.PrimaryKey.PubKeyAlgo)
+	}
+	if len(keypair.Key.Subkeys) != 1 || keypair.Key.Subkeys[0].PublicKey.PubKeyAlgo != packet.PubKeyAlgoECDH {
+		t.Fatalf("encryption subkeys = %#v, want one Curve25519 ECDH subkey", keypair.Key.Subkeys)
+	}
+	identity := keypair.Key.PrimaryIdentity()
+	if identity == nil || identity.SelfSignature == nil || identity.SelfSignature.KeyLifetimeSecs == nil {
+		t.Fatal("primary identity self-signature has no key expiry")
+	}
+	if got := time.Duration(*identity.SelfSignature.KeyLifetimeSecs) * time.Second; got != PGPKeyLifetime {
+		t.Fatalf("embedded key lifetime = %s, want %s", got, PGPKeyLifetime)
+	}
+	if len(keypair.Fingerprint) != 40 {
+		t.Fatalf("fingerprint length = %d, want OpenPGP v4 40-hex fingerprint", len(keypair.Fingerprint))
+	}
+	for armored, wantType := range map[string]string{
+		keypair.PublicKeyArmor:      openpgp.PublicKeyType,
+		keypair.EncryptedPrivateKey: openpgp.PrivateKeyType,
+	} {
+		block, err := armor.Decode(strings.NewReader(armored))
+		if err != nil || block.Type != wantType {
+			t.Fatalf("armored key type = %v, %v; want %q", block, err, wantType)
+		}
+	}
+}
+
+func TestOpenPGPInteroperatesWithLegacyGopenPGP(t *testing.T) {
+	const passphrase = "legacy-test-passphrase"
+	legacyKey, err := legacycrypto.GenerateKey("Legacy Test", "legacy@example.com", "x25519", 0)
+	if err != nil {
+		t.Fatalf("generate legacy key: %v", err)
+	}
+	legacyLocked, err := legacyKey.Lock(pgpDerivePassphrase(passphrase))
+	if err != nil {
+		t.Fatalf("lock legacy key: %v", err)
+	}
+	legacyPrivateArmor, err := legacyLocked.Armor()
+	if err != nil {
+		t.Fatalf("armor legacy key: %v", err)
+	}
+	legacyPublicArmor, err := legacyKey.GetArmoredPublicKey()
+	if err != nil {
+		t.Fatalf("armor legacy public key: %v", err)
+	}
+	legacyCiphertext, err := encryptWithLegacyGopenPGP(t, legacyPublicArmor, []byte("legacy ciphertext"))
+	if err != nil {
+		t.Fatalf("encrypt legacy message: %v", err)
+	}
+	legacyUnlocked, err := UnlockPrivateKey(legacyPrivateArmor, passphrase)
+	if err != nil {
+		t.Fatalf("unlock legacy private armor: %v", err)
+	}
+	plaintext, err := DecryptArmoredMessage(legacyUnlocked, legacyCiphertext)
+	if err != nil || string(plaintext) != "legacy ciphertext" {
+		t.Fatalf("decrypt legacy ciphertext = %q, %v", plaintext, err)
+	}
+
+	keypair := generateTestKeypair(t)
+	newCiphertext, err := EncryptMessageToArmoredKey(keypair.PublicKeyArmor, []byte("new ciphertext"))
+	if err != nil {
+		t.Fatalf("encrypt direct OpenPGP message: %v", err)
+	}
+	newPrivate, err := legacycrypto.NewKeyFromArmored(keypair.EncryptedPrivateKey)
+	if err != nil {
+		t.Fatalf("parse direct private armor with gopenpgp: %v", err)
+	}
+	newUnlocked, err := newPrivate.Unlock(pgpDerivePassphrase("test-installation-secret"))
+	if err != nil {
+		t.Fatalf("unlock direct private armor with gopenpgp: %v", err)
+	}
+	legacyRing, err := legacycrypto.NewKeyRing(newUnlocked)
+	if err != nil {
+		t.Fatalf("create legacy keyring: %v", err)
+	}
+	message, err := legacycrypto.NewPGPMessageFromArmored(newCiphertext)
+	if err != nil {
+		t.Fatalf("parse direct ciphertext with gopenpgp: %v", err)
+	}
+	decrypted, err := legacyRing.Decrypt(message, nil, 0)
+	if err != nil || string(decrypted.GetBinary()) != "new ciphertext" {
+		t.Fatalf("gopenpgp decrypt direct ciphertext = %q, %v", decrypted.GetBinary(), err)
+	}
+}
+
+func encryptWithLegacyGopenPGP(t *testing.T, publicArmor string, plaintext []byte) (string, error) {
+	t.Helper()
+	publicKey, err := legacycrypto.NewKeyFromArmored(publicArmor)
+	if err != nil {
+		return "", err
+	}
+	keyring, err := legacycrypto.NewKeyRing(publicKey)
+	if err != nil {
+		return "", err
+	}
+	encrypted, err := keyring.Encrypt(legacycrypto.NewPlainMessage(plaintext), nil)
+	if err != nil {
+		return "", err
+	}
+	return encrypted.GetArmored()
+}
+
 func TestKeypair_LockUnlockRoundTrip(t *testing.T) {
 	kp := generateTestKeypair(t)
 
@@ -82,15 +190,10 @@ func TestKeypair_LockUnlockRoundTrip(t *testing.T) {
 			if tt.wantErr {
 				return
 			}
-			if !unlocked.IsPrivate() {
-				t.Error("UnlockPrivateKey() result is not a private key")
-			}
-			locked, err := unlocked.IsLocked()
-			if err != nil {
-				t.Fatalf("IsLocked() error = %v", err)
-			}
-			if locked {
-				t.Error("UnlockPrivateKey() result should be unlocked")
+			for _, privateKey := range entityPrivateKeys(unlocked) {
+				if privateKey.Encrypted {
+					t.Error("UnlockPrivateKey() result should be unlocked")
+				}
 			}
 		})
 	}
@@ -212,9 +315,9 @@ func TestImportPrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UnlockPrivateKey() error = %v", err)
 	}
-	decryptedArmor, err := unlocked.Armor()
+	decryptedArmor, err := encodeEntity(unlocked, true)
 	if err != nil {
-		t.Fatalf("Armor() error = %v", err)
+		t.Fatalf("encode unlocked private key: %v", err)
 	}
 
 	t.Run("unlocked private key imports successfully", func(t *testing.T) {
@@ -274,7 +377,7 @@ func TestIdentityMatches(t *testing.T) {
 }
 
 func TestIdentityMatches_NilEntity(t *testing.T) {
-	if IdentityMatches(&crypto.Key{}, "TestApp", "security@example.com") {
+	if IdentityMatches(&openpgp.Entity{}, "TestApp", "security@example.com") {
 		t.Error("IdentityMatches() should reject a key with no entity")
 	}
 }

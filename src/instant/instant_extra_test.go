@@ -738,7 +738,7 @@ func TestStopwatchFormatDuration(t *testing.T) {
 		{1, "1 second"},
 		{60, "1 minute"},
 		{3600, "1 hour"},
-		{3661, "1 hour 1 minute 1 second"},
+		{3661, "1 hour 1 minute"},
 		{7200, "2 hours"},
 		{120, "2 minutes"},
 	}

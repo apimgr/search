@@ -459,7 +459,7 @@
     "invalid_request_direct": "Please specify a direct answer type and term. Example: /direct/tldr/git",
     "invalid_request_term": "Please specify a term to look up.",
     "validation_failed": "The submitted information is invalid.",
-    "request_too_large": "The request body exceeds the allowed size.",
+    "request_too_large": "Request body exceeds the maximum allowed size",
     "scheduler_unavailable": "The scheduler is unavailable.",
     "history_unavailable": "Task history is unavailable.",
     "owner_tokens_unavailable": "Owner token management is unavailable.",
@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "Check: {key}"},
-    "stat": {"unknown": "Stat: {key}"},
+    "check": {
+      "unknown": "Check: {key}"
+    },
+    "stat": {
+      "unknown": "Stat: {key}"
+    },
     "status": "Status",
     "healthy": "Healthy",
     "degraded": "Degraded",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Tor Hidden Service",
     "active": "Active",
     "starting": "Starting",
+    "cache_fallback": "Cache fallback",
     "geoip": "GeoIP",
     "multi_user": "Multi-User",
     "organizations": "Organizations",
@@ -2329,6 +2334,20 @@
     "offline_title": "Offline"
   },
   "email": {
+    "preview_samples": {
+      "event": "Rate limit exceeded",
+      "details": "100 requests in 10 seconds",
+      "action_required": "Review the activity",
+      "error": "Sample error",
+      "alert_type": "System warning",
+      "message": "High CPU usage detected",
+      "release_notes": "Bug fixes and performance improvements.",
+      "cause": "Database connection recovered",
+      "reason": "Database maintenance",
+      "breach_description": "Unusual API access pattern detected",
+      "heading": "Sample notification",
+      "intro": "A sample notification is available."
+    },
     "common": {
       "label_from": "From:",
       "label_time": "Time:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "Install system service? Requires elevated privileges. [Y/n]: ",
+    "runas_account_prompt": "Windows account for runas: ",
     "confirm_uninstall": "This will delete ALL data, configs, and the system user. Continue? [y/N] ",
     "uninstalled_remove_binary": "Service uninstalled. Delete binary manually: rm %s",
     "uninstall_cancelled": "Uninstall cancelled."
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "Describe preferences tools",
+      "homepage_data_e256d0201d3a": "Homepage data",
+      "per_service_bearer_token_3505a5adaf93": "Per-service bearer token",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "Valid owner or linked bearer token",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "A valid existing owner token receives a conflict response",
       "about_page_content_3fdc20be69ad": "About page content",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "About page content as structured data",
@@ -3773,6 +3797,7 @@
       "usage": "Usage: {binary} --update --help"
     },
     "main": {
+      "privileged_port_prompt": "Port {port} requires elevated privileges. Relaunch with elevation? [Y/n]: ",
       "service_heading": "Service action: {action}",
       "daemon_started": "Daemon started with PID {pid}",
       "argument_parse_failed": "Invalid command-line arguments: {error}",
@@ -3780,7 +3805,7 @@
       "service_action_required": "Error: a service action is required",
       "failed_create_system_user": "Failed to create the system service account",
       "maintenance_action_required": "Error: a maintenance action is required",
-      "valid_service_actions": "Valid actions: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "Valid actions: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "Failed to load configuration: {error}",
       "installing_service": "Installing {os} system service...",
       "privilege_escalation_failed": "Privilege escalation failed: {error}",
@@ -3804,8 +3829,6 @@
       "stopping_service": "Stopping service...",
       "failed_stop_service": "Failed to stop service: {error}",
       "service_stopped": "Service stopped successfully",
-      "failed_service_status": "Failed to get service status: {error}",
-      "service_status": "Service status: {status}",
       "restarting_service": "Restarting service...",
       "failed_restart_service": "Failed to restart service: {error}",
       "service_restarted": "Service restarted successfully",
@@ -3838,7 +3861,7 @@
       "shell_usage": "Usage: {binary} --shell <completions|init> [shell]",
       "unsupported_shell": "Unsupported shell: {shell}",
       "supported_shells": "Supported shells: bash, zsh, fish, sh, dash, ksh, powershell, pwsh",
-      "service_help": "Service management commands:\n  --install     Install, enable, and start the system service\n  --uninstall   Stop and remove the service and application data\n  start         Start the service\n  stop          Stop the service\n  status        Show service status\n  restart       Restart the service\n  reload        Reload service configuration\n  --disable     Stop the service and disable autostart\n\nUse --install to re-enable a disabled service.",
+      "service_help": "Service management commands:\n  --install     Install, enable, and start the system service\n  --uninstall   Stop and remove the service and application data\n  start         Start the service\n  stop          Stop the service\n  restart       Restart the service\n  reload        Reload service configuration\n  --disable     Stop the service and disable autostart\n\nUse --install to re-enable a disabled service.",
       "shell_help_heading": "Shell integration for {binary}",
       "shell_help_usage": "Usage:",
       "shell_help_completions": "  {binary} --shell completions [SHELL]  Generate a completion script",
@@ -3848,7 +3871,7 @@
       "shell_help_auto_detect": "The shell is detected automatically when you omit it."
     },
     "help": {
-      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|yes|no)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    status                 Check service status\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without touching live data\n                           Without a file, tests the newest full backup; encrypted backups prompt for a password\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Set application mode\n    setup                  Initialize first-run state or provide privileged recovery guidance; never reset existing configuration\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             First-run server port and listen address\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search\n"
+      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|yes|no)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without touching live data\n                           Without a file, tests the newest full backup; encrypted backups prompt for a password\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Set application mode\n    setup                  Initialize first-run state or provide privileged recovery guidance; never reset existing configuration\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             Server port and listen address, checked at every startup\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search\n"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,72 @@
       "circuit": "circuit",
       "requests_s": "requests/s"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "one": "second",
+        "other": "seconds"
+      },
+      "minutes": {
+        "one": "minute",
+        "other": "minutes"
+      },
+      "hours": {
+        "one": "hour",
+        "other": "hours"
+      },
+      "days": {
+        "one": "day",
+        "other": "days"
+      }
+    },
+    "size": {
+      "bytes": {
+        "one": "byte",
+        "other": "bytes"
+      },
+      "kilobytes": {
+        "one": "kilobyte",
+        "other": "kilobytes"
+      },
+      "megabytes": {
+        "one": "megabyte",
+        "other": "megabytes"
+      },
+      "gigabytes": {
+        "one": "gigabyte",
+        "other": "gigabytes"
+      },
+      "terabytes": {
+        "one": "terabyte",
+        "other": "terabytes"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "Search engine crawling rules",
+      "api_heading": "API",
+      "base_url": "Base URL",
+      "authentication": "Authentication",
+      "rest_open": "REST endpoints are open to anonymous requests.",
+      "token_ownership": "Tokens associate resources you create with their owner.",
+      "mcp_bearer": "MCP requires a Bearer token.",
+      "rate_limit_read": "Read limit",
+      "rate_limit_write": "Write limit",
+      "rate_per_minute": "{count} requests per minute",
+      "rate_per_window": "{count} requests per {seconds} seconds",
+      "mcp": "MCP",
+      "endpoints": "Endpoints",
+      "capabilities": "Capabilities",
+      "capability_metasearch": "Privacy-respecting metasearch across multiple engines",
+      "capability_instant": "Instant answers (calculator, unit conversion, definitions)",
+      "capability_direct": "Direct answers (wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "No tracking, no ads, no user accounts required",
+      "contact": "Contact",
+      "api_issues": "API issues",
+      "security": "Security",
+      "owner_token_required": "Owner token required",
+      "schemas": "Schemas"
   }
 }

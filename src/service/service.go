@@ -23,6 +23,9 @@ var ErrServiceNotInstalled = errors.New("service is not installed")
 // ErrNoUserServiceAvailable means the current platform has no per-user service manager.
 var ErrNoUserServiceAvailable = errors.New("no user service is available on this platform")
 
+// ErrEscalationHandled means the elevated child completed the requested operation.
+var ErrEscalationHandled = errors.New("elevated child handled the requested operation")
+
 // IsContainerServiceManager reports whether the process is managed by an application container runtime.
 func IsContainerServiceManager() bool {
 	return isContainerServiceManager()

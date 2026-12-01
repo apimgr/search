@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -19,8 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 	"github.com/google/uuid"
 )
 
@@ -68,7 +70,7 @@ type Manager struct {
 
 func NewManager(configSource func() *config.ServerConfig, client *http.Client, logger *slog.Logger) *Manager {
 	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
+		client = httputil.RetryingClient(&http.Client{Timeout: 10 * time.Second})
 	}
 	copyClient := *client
 	copyClient.Timeout = 10 * time.Second
@@ -126,7 +128,7 @@ func (m *Manager) dispatch(ctx context.Context, event Event, fallback bool) erro
 		event.AppName = serverConfig.Branding.Title
 	}
 	if event.AppURL == "" {
-		event.AppURL = configuredAppURL(serverConfig)
+		event.AppURL, _ = httputil.BuildStartupURL("")
 	}
 	webhooks := resolveWebhooks(serverConfig.Contact, event.Role)
 	if !fallback {
@@ -171,21 +173,6 @@ func (m *Manager) HasWebhook(role string) bool {
 		return false
 	}
 	return HasConfiguredWebhook(configSnapshot.GetServerSettingsSnapshot().Contact, role)
-}
-
-func configuredAppURL(server config.ServerSettings) string {
-	host := strings.TrimSpace(server.FQDN)
-	if host == "" {
-		return ""
-	}
-	if strings.Contains(host, "://") {
-		return strings.TrimRight(host, "/") + strings.TrimRight(server.BaseURL, "/")
-	}
-	scheme := "http"
-	if server.HTTPSPort > 0 || server.SSL.Enabled {
-		scheme = "https"
-	}
-	return scheme + "://" + strings.TrimRight(host, "/") + strings.TrimRight(server.BaseURL, "/")
 }
 
 type webhookTarget struct {
@@ -347,7 +334,7 @@ func (m *Manager) deliver(ctx context.Context, job delivery) error {
 	}
 	mac := hmac.New(sha256.New, []byte(job.secret))
 	_, _ = mac.Write(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(body))
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

@@ -76,6 +76,24 @@ func TestSetAndGetPIDFileOverride(t *testing.T) {
 	}
 }
 
+func TestWindowsPIDFileIsDisabled(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows tracks the server process through SCM")
+	}
+	SetPIDFileEnabled(true)
+	SetPIDFileOverride(`C:\\ProgramData\\apimgr\\search\\server.pid`)
+	t.Cleanup(func() {
+		SetPIDFileOverride("")
+		SetPIDFileEnabled(true)
+	})
+	if PIDFileEnabled() {
+		t.Fatal("PIDFileEnabled() = true on Windows, want false")
+	}
+	if got := GetPIDFile(); got != "" {
+		t.Fatalf("GetPIDFile() = %q on Windows, want empty", got)
+	}
+}
+
 func TestSetAndGetCacheDirOverride(t *testing.T) {
 	SetCacheDirOverride("/test/cache")
 	defer SetCacheDirOverride("")

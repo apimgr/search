@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeCVE is the answer type for CVE lookups
@@ -25,7 +27,7 @@ type CVEHandler struct {
 // NewCVEHandler creates a new CVE handler
 func NewCVEHandler() *CVEHandler {
 	return &CVEHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^cve[:\s-]+(CVE-)?(\d{4})[:\s-]+(\d{4,})$`),
 			regexp.MustCompile(`(?i)^cve[:\s-]+(CVE-)?(\d{4})-(\d{4,})$`),
@@ -62,7 +64,7 @@ func (h *CVEHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	// Query NVD API
 	apiURL := fmt.Sprintf("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=%s", cveID)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

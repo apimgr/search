@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -23,6 +24,7 @@ import (
 	"github.com/apimgr/search/src/geoip"
 	"github.com/apimgr/search/src/common/version"
 	"github.com/miekg/dns"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 var dnsResolverAddress = "8.8.8.8:53"
@@ -213,7 +215,7 @@ type WhoisHandler struct {
 // NewWhoisHandler creates a new WHOIS handler
 func NewWhoisHandler() *WhoisHandler {
 	return &WhoisHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 	}
 }
 
@@ -231,7 +233,7 @@ func (h *WhoisHandler) HandleDirectQuery(ctx context.Context, term string) (*Ans
 	// Use RDAP API for WHOIS data (modern replacement)
 	apiURL := fmt.Sprintf("https://rdap.org/domain/%s", url.PathEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -804,7 +806,7 @@ func (h *CertHandler) lookupCertificateTransparency(ctx context.Context, hostnam
 	clientCopy := *client
 	clientCopy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	requestURL := "https://crt.sh/?q=" + url.QueryEscape(hostname) + "&output=json"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, false
 	}
@@ -1007,7 +1009,7 @@ func (h *HeadersHandler) HandleDirectQuery(ctx context.Context, term string) (*A
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "HEAD", targetURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "HEAD", targetURL, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -185,7 +185,7 @@ func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(
 		if err := fn(observedTx{tx: tx, ctx: ctx, observe: db.observeQueryDuration}); err != nil {
 			rollbackErr := tx.Rollback()
 			err = errors.Join(err, rollbackErr)
-			if IsSerializationError(err) && attempt < maxRetries-1 {
+			if isSerializationError(err) && attempt < maxRetries-1 {
 				time.Sleep(time.Duration(attempt*10) * time.Millisecond)
 				continue
 			}
@@ -193,7 +193,7 @@ func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(
 		}
 
 		if err := tx.Commit(); err != nil {
-			if IsSerializationError(err) && attempt < maxRetries-1 {
+			if isSerializationError(err) && attempt < maxRetries-1 {
 				time.Sleep(time.Duration(attempt*10) * time.Millisecond)
 				continue
 			}
@@ -204,9 +204,9 @@ func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(
 	return errors.New("max retries exceeded")
 }
 
-// IsSerializationError reports whether err is a SQLite/libsql write
+// isSerializationError reports whether err is a SQLite/libsql write
 // conflict that is safe to retry.
-func IsSerializationError(err error) bool {
+func isSerializationError(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -215,14 +215,12 @@ func IsSerializationError(err error) bool {
 		strings.Contains(msg, "database is locked")
 }
 
-// IsColumnExistsError reports whether err is the "duplicate column" error
-// raised by an idempotent ALTER TABLE ADD COLUMN that has already been
-// applied. AI.md PART 10 "Remote Database Updates".
-func IsColumnExistsError(err error) bool {
+// isColumnExistsError reports whether an additive schema update raced with an
+// already-applied column addition.
+func isColumnExistsError(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "duplicate column") ||
-		strings.Contains(msg, "already exists")
+	return strings.Contains(msg, "duplicate column")
 }

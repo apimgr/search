@@ -2,9 +2,42 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"time"
 )
+
+// Key builds a versioned, lowercase hierarchical cache key without embedding
+// arbitrary input values in the key itself.
+func Key(namespace string, values ...string) string {
+	var normalized strings.Builder
+	previousColon := false
+	for _, char := range strings.ToLower(namespace) {
+		switch {
+		case char >= 'a' && char <= 'z', char >= '0' && char <= '9':
+			normalized.WriteRune(char)
+			previousColon = false
+		case normalized.Len() > 0 && !previousColon:
+			normalized.WriteByte(':')
+			previousColon = true
+		}
+	}
+	name := strings.Trim(normalized.String(), ":")
+	if name == "" {
+		name = "app"
+	}
+	hash := sha256.New()
+	var length [8]byte
+	for _, value := range values {
+		binary.BigEndian.PutUint64(length[:], uint64(len(value)))
+		_, _ = hash.Write(length[:])
+		_, _ = hash.Write([]byte(value))
+	}
+	return "v1:" + name + ":" + hex.EncodeToString(hash.Sum(nil))
+}
 
 // DiagnosticObserver reports a cache operation without exposing its key or value.
 type DiagnosticObserver func(operation, outcome string, duration time.Duration, evictions int64)

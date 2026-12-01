@@ -56,12 +56,12 @@ func newHealthRegistry(server *Server) *health.Registry {
 		return "ok"
 	})
 	registerCore("cache", func() string {
-		if server.aggregator == nil || server.aggregator.Cache() == nil {
+		if server.cacheProbeBackend == nil {
 			return "error"
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		if err := server.aggregator.Cache().Probe(ctx); err != nil {
+		if err := server.cacheProbeBackend.Probe(ctx); err != nil {
 			slog.Warn("health probe failed", "check", "cache", "err", err)
 			return "error"
 		}

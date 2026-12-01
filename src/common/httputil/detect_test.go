@@ -7,11 +7,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 func TestTrustedProxyDNSNamesResolveAndRefresh(t *testing.T) {
@@ -373,7 +374,22 @@ func TestGetProtoFromRequest(t *testing.T) {
 	}
 }
 
+func TestProxyURLHeadersRejectMalformedValues(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-Proto", "javascript")
+	req.Header.Set("X-Forwarded-Port", "443;evil=1")
+	req.Host = "example.com:8443"
+	if got := GetProtoFromRequest(req); got != "http" {
+		t.Errorf("GetProtoFromRequest() = %q, want http for invalid proxy protocol", got)
+	}
+	if got := GetPortFromRequest(req); got != "8443" {
+		t.Errorf("GetPortFromRequest() = %q, want host port after invalid proxy port", got)
+	}
+}
+
 func TestGetHostFromRequest(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	tests := []struct {
 		name          string
 		forwardedHost string
@@ -383,7 +399,7 @@ func TestGetHostFromRequest(t *testing.T) {
 		{"X-Forwarded-Host single", "example.com", "", "example.com"},
 		{"X-Forwarded-Host multiple takes first", "example.com, proxy.internal", "", "example.com"},
 		{"X-Forwarded-Host with port", "example.com:8443", "", "example.com:8443"},
-		{"falls back to r.Host", "", "localhost:8080", "localhost:8080"},
+		{"rejects loopback host", "", "localhost:8080", ""},
 		{"no headers no host", "", "", ""},
 	}
 
@@ -402,6 +418,110 @@ func TestGetHostFromRequest(t *testing.T) {
 				t.Errorf("GetHostFromRequest() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGetHostFromRequestEnforcesDomainAllowlist(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com,api.example.com")
+	tests := []struct {
+		name          string
+		remoteAddr    string
+		forwardedHost string
+		requestHost   string
+		want          string
+	}{
+		{
+			name:        "exact configured host",
+			remoteAddr:  "198.51.100.9:1234",
+			requestHost: "api.example.com",
+			want:        "api.example.com",
+		},
+		{
+			name:        "inferred configured wildcard",
+			remoteAddr:  "198.51.100.9:1234",
+			requestHost: "assets.example.com",
+			want:        "assets.example.com",
+		},
+		{
+			name:        "unlisted host falls back to primary domain",
+			remoteAddr:  "198.51.100.9:1234",
+			requestHost: "attacker.example.net",
+			want:        "example.com",
+		},
+		{
+			name:          "untrusted proxy header is ignored",
+			remoteAddr:    "198.51.100.9:1234",
+			forwardedHost: "attacker.example.net",
+			requestHost:   "api.example.com",
+			want:          "api.example.com",
+		},
+		{
+			name:          "trusted proxy host takes precedence",
+			remoteAddr:    "127.0.0.1:1234",
+			forwardedHost: "proxy.example.net:8443",
+			requestHost:   "example.com",
+			want:          "proxy.example.net:8443",
+		},
+		{
+			name:          "invalid trusted host falls back to allowlisted request host",
+			remoteAddr:    "127.0.0.1:1234",
+			forwardedHost: "attacker.example.net/path",
+			requestHost:   "api.example.com",
+			want:          "api.example.com",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+			request.RemoteAddr = test.remoteAddr
+			request.Host = test.requestHost
+			if test.forwardedHost != "" {
+				request.Header.Set("X-Forwarded-Host", test.forwardedHost)
+			}
+			if got := GetHostFromRequest(request); got != test.want {
+				t.Errorf("GetHostFromRequest() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestGetHostFromRequestWildcardRequiresEveryDomainToShareBase(t *testing.T) {
+	tests := []struct {
+		name   string
+		domain string
+	}{
+		{name: "mixed bases", domain: "example.com,other.net"},
+		{name: "malformed configured entry", domain: "example.com,bad/path"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("DOMAIN", test.domain)
+			request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+			request.RemoteAddr = "198.51.100.9:1234"
+			request.Host = "assets.example.com"
+			if got, want := GetHostFromRequest(request), "example.com"; got != want {
+				t.Errorf("GetHostFromRequest() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestBuildURLDoesNotBuildFromUnresolvedHost(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+	request.Host = "localhost:8080"
+	if got := BuildURL(request, "/resource"); got != "" {
+		t.Fatalf("BuildURL() = %q, want empty for an unresolved public host", got)
+	}
+}
+
+func TestBuildURLBracketsIPv6Host(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
+	request.Host = "[2001:db8::1]"
+	if got, want := BuildURL(request, "/resource"), "http://[2001:db8::1]/resource"; got != want {
+		t.Fatalf("BuildURL() = %q, want %q", got, want)
 	}
 }
 
@@ -515,7 +635,7 @@ func TestBuildFullURL(t *testing.T) {
 			name:        "plain http localhost with port",
 			requestHost: "localhost:8080",
 			path:        "/search",
-			want:        "http://localhost:8080/search",
+			want:        "",
 		},
 		{
 			name:           "https via forwarded headers default port omitted",
@@ -552,7 +672,7 @@ func TestBuildFullURL(t *testing.T) {
 			name:        "path without leading slash gets one added",
 			requestHost: "localhost:9000",
 			path:        "search",
-			want:        "http://localhost:9000/search",
+			want:        "",
 		},
 	}
 
@@ -697,122 +817,55 @@ func TestSetAdditionalTrustedProxies(t *testing.T) {
 // GetClientIP: covers all header-priority branches and the untrusted-proxy path.
 
 func TestGetClientIP(t *testing.T) {
-	SetAdditionalTrustedProxies(nil)
-	defer SetAdditionalTrustedProxies(nil)
+	SetTrustedProxySettings([]string{"203.0.113.0/24"}, "auto", "192.0.2.5:8080")
+	defer SetTrustedProxySettings(nil, "auto", "")
 
 	tests := []struct {
 		name           string
 		remoteAddr     string
-		cfConnectingIP string
-		trueClientIP   string
-		xClientIP      string
-		xRealIP        string
-		xForwardedFor  string
+		headers        map[string][]string
+		clientIPHeader string
 		want           string
 	}{
-		{
-			name:       "untrusted proxy — RemoteAddr used directly",
-			remoteAddr: "8.8.8.8:1234",
-			xRealIP:    "1.2.3.4",
-			want:       "8.8.8.8",
-		},
-		{
-			name:           "trusted proxy — CF-Connecting-IP highest priority",
-			remoteAddr:     "127.0.0.1:1234",
-			cfConnectingIP: " 1.2.3.4 ",
-			trueClientIP:   "5.6.7.8",
-			xRealIP:        "9.10.11.12",
-			want:           "1.2.3.4",
-		},
-		{
-			name:         "trusted proxy — True-Client-IP second priority",
-			remoteAddr:   "127.0.0.1:1234",
-			trueClientIP: "1.2.3.4",
-			xRealIP:      "5.6.7.8",
-			want:         "1.2.3.4",
-		},
-		{
-			name:       "trusted proxy — X-Real-IP third priority",
-			remoteAddr: "127.0.0.1:1234",
-			xRealIP:    "1.2.3.4",
-			want:       "1.2.3.4",
-		},
-		{
-			name:          "trusted proxy — X-Real-IP wins over X-Forwarded-For",
-			remoteAddr:    "127.0.0.1:1234",
-			xRealIP:       "1.2.3.4",
-			xForwardedFor: "5.6.7.8",
-			want:          "1.2.3.4",
-		},
-		{
-			name:          "trusted proxy — X-Client-IP fifth priority (no higher headers)",
-			remoteAddr:    "127.0.0.1:1234",
-			xClientIP:     "1.2.3.4",
-			xForwardedFor: "",
-			xRealIP:       "",
-			want:          "1.2.3.4",
-		},
-		{
-			name:       "trusted proxy — X-Real-IP wins over X-Client-IP",
-			remoteAddr: "127.0.0.1:1234",
-			xRealIP:    "5.6.7.8",
-			xClientIP:  "1.2.3.4",
-			want:       "5.6.7.8",
-		},
-		{
-			name:          "trusted proxy — X-Forwarded-For single IP",
-			remoteAddr:    "127.0.0.1:1234",
-			xForwardedFor: "1.2.3.4",
-			want:          "1.2.3.4",
-		},
-		{
-			name:          "trusted proxy — X-Forwarded-For multi-IP takes leftmost",
-			remoteAddr:    "127.0.0.1:1234",
-			xForwardedFor: " 1.2.3.4 , 5.6.7.8, 9.10.11.12",
-			want:          "1.2.3.4",
-		},
-		{
-			name:       "trusted proxy — no forwarding headers falls back to RemoteAddr IP",
-			remoteAddr: "127.0.0.1:1234",
-			want:       "127.0.0.1",
-		},
-		{
-			name:       "RemoteAddr without port (no SplitHostPort)",
-			remoteAddr: "8.8.8.8",
-			want:       "8.8.8.8",
-		},
-		{
-			name:       "RFC1918 trusted proxy — X-Real-IP honored",
-			remoteAddr: "10.0.0.1:1234",
-			xRealIP:    "203.0.113.5",
-			want:       "203.0.113.5",
-		},
+		{name: "untrusted peer ignores headers", remoteAddr: "8.8.8.8:1234", headers: map[string][]string{"X-Real-IP": {"1.2.3.4"}}, want: "8.8.8.8"},
+		{name: "configured listen subnet is trusted", remoteAddr: "192.0.2.9:1234", headers: map[string][]string{"CF-Connecting-IP": {"[2001:DB8::1]:443"}}, want: "2001:db8::1"},
+		{name: "walks from nearest hop and skips trusted proxy", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"X-Forwarded-For": {"198.51.100.7, 203.0.113.9"}}, want: "198.51.100.7"},
+		{name: "joins multiple XFF header fields in order", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"X-Forwarded-For": {"198.51.100.7", "203.0.113.9"}}, want: "198.51.100.7"},
+		{name: "stops on invalid hop and uses nearest valid hop to its right", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"X-Forwarded-For": {"198.51.100.7, unknown, 203.0.113.9"}}, want: "203.0.113.9"},
+		{name: "invalid rightmost hop falls back to TCP peer", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"X-Forwarded-For": {"_hidden"}}, want: "203.0.113.8"},
+		{name: "all trusted hops return leftmost", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"X-Forwarded-For": {"10.0.0.1, 203.0.113.9"}}, want: "10.0.0.1"},
+		{name: "Forwarded IPv6 chain", remoteAddr: "203.0.113.8:1234", headers: map[string][]string{"Forwarded": {`for="[2001:db8::1]:4711";proto=https, for=203.0.113.9`}}, want: "2001:db8::1"},
+		{name: "auto prefers XFF over other present headers", remoteAddr: "127.0.0.1:1234", headers: map[string][]string{"X-Forwarded-For": {"198.51.100.7"}, "CF-Connecting-IP": {"198.51.100.8"}}, want: "198.51.100.7"},
+		{name: "invalid single-value source falls through in auto mode", remoteAddr: "127.0.0.1:1234", headers: map[string][]string{"CF-Connecting-IP": {"unknown"}, "True-Client-IP": {"198.51.100.8"}}, want: "198.51.100.8"},
+		{name: "mapped IPv4 peer is normalized before trust", remoteAddr: "[::ffff:127.0.0.1]:1234", headers: map[string][]string{"X-Real-IP": {"::ffff:192.0.2.4"}}, want: "192.0.2.4"},
+		{name: "pinned header selects only configured source", remoteAddr: "127.0.0.1:1234", headers: map[string][]string{"X-Forwarded-For": {"198.51.100.7"}, "CF-Connecting-IP": {"198.51.100.8"}}, clientIPHeader: "cf-connecting-ip", want: "198.51.100.8"},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			header := tt.clientIPHeader
+			if header == "" {
+				header = "auto"
+			}
+			SetTrustedProxySettings([]string{"203.0.113.0/24"}, header, "192.0.2.5:8080")
 			req := httptest.NewRequest("GET", "/", nil)
 			req.RemoteAddr = tt.remoteAddr
-			if tt.cfConnectingIP != "" {
-				req.Header.Set("CF-Connecting-IP", tt.cfConnectingIP)
+			for name, values := range tt.headers {
+				for _, value := range values {
+					req.Header.Add(name, value)
+				}
 			}
-			if tt.trueClientIP != "" {
-				req.Header.Set("True-Client-IP", tt.trueClientIP)
-			}
-			if tt.xClientIP != "" {
-				req.Header.Set("X-Client-IP", tt.xClientIP)
-			}
-			if tt.xRealIP != "" {
-				req.Header.Set("X-Real-IP", tt.xRealIP)
-			}
-			if tt.xForwardedFor != "" {
-				req.Header.Set("X-Forwarded-For", tt.xForwardedFor)
-			}
-			got := GetClientIP(req)
-			if got != tt.want {
+			if got := GetClientIP(req); got != tt.want {
 				t.Errorf("GetClientIP() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+
+	SetTrustedProxySettings([]string{"203.0.113.0/24"}, "auto", "")
+	request := httptest.NewRequest("GET", "/", nil)
+	request.RemoteAddr = "203.0.113.8:1234"
+	request.Header.Set("X-Forwarded-For", "10.0.0.1,"+strings.Repeat("203.0.113.9,", 31)+"203.0.113.7")
+	if got := GetClientIP(request); got != "203.0.113.9" {
+		t.Errorf("GetClientIP() with capped chain = %q, want leftmost retained hop 203.0.113.9", got)
 	}
 }
 
@@ -982,17 +1035,17 @@ func TestGetProtoAndPortFromAdditionalTrustedProxyHeaders(t *testing.T) {
 		wantPort   string
 	}{
 		{
-			name: "trusted Microsoft HTTPS and nginx port",
+			name:       "trusted Microsoft HTTPS and nginx port",
 			remoteAddr: "127.0.0.1:1234", frontEnd: "On", realPort: "8443",
 			wantProto: "https", wantPort: "8443",
 		},
 		{
-			name: "untrusted forwarded compatibility headers ignored",
+			name:       "untrusted forwarded compatibility headers ignored",
 			remoteAddr: "8.8.8.8:1234", frontEnd: "on", realPort: "8443",
 			wantProto: "http", wantPort: "80",
 		},
 		{
-			name: "trusted Front-End-Https off",
+			name:       "trusted Front-End-Https off",
 			remoteAddr: "127.0.0.1:1234", frontEnd: "off", wantProto: "http", wantPort: "80",
 		},
 	}

@@ -71,11 +71,16 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.ContentLength > 1<<20 {
-		h.errorResponse(w, http.StatusRequestEntityTooLarge, "BAD_REQUEST", "", r)
+		h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+			return
+		}
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "", r)
 		return
 	}
@@ -523,9 +528,6 @@ func (h *Handler) validMCPOrigin(r *http.Request) bool {
 		return true
 	}
 	domains := strings.Split(os.Getenv("DOMAIN"), ",")
-	if os.Getenv("DOMAIN") == "" && h.config.Server.FQDN != "" {
-		domains = strings.Split(h.config.Server.FQDN, ",")
-	}
 	for _, domain := range domains {
 		domain = strings.TrimSpace(domain)
 		if domain == "" {

@@ -57,12 +57,16 @@ func execElevated() error {
 }
 
 func reExecCurrentProcessWithPrivileges() error {
+	return reExecCurrentProcessWithPrivilegesArgs(os.Args[1:])
+}
+
+func reExecCurrentProcessWithPrivilegesArgs(args []string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to resolve executable path: %w", err)
 	}
-	args := append([]string{self}, os.Args[1:]...)
-	return runDetectedEscalation(args)
+	command := append([]string{self}, args...)
+	return runDetectedEscalation(command)
 }
 
 // detectPrivilegeEscalationMethod returns the first method that passed the

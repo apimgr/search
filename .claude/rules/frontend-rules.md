@@ -16,6 +16,8 @@
 ## Key rules
 - Reuse shared components and styles; keep all server pages consistent with PART 16.
 - Keep theme and direction handling in server-rendered HTML/CSS.
+- Use the shared `path` helper for same-origin links, actions, and asset paths so reverse-proxy prefixes remain correct.
+- A browser-only feature may depend on localStorage only when IDEA.md declares it unavailable without JavaScript.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

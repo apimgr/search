@@ -25,6 +25,7 @@ import (
 	"github.com/go-acme/lego/v4/providers/dns/rfc2136"
 	"github.com/go-acme/lego/v4/providers/dns/route53"
 
+	"github.com/apimgr/search/src/config"
 	appdata "github.com/apimgr/search/src/data"
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/net/publicsuffix"
@@ -616,28 +617,29 @@ func GetHostFromRequest(r *http.Request, projectName string) string {
 // Per AI.md PART 21: use this when no request context available (startup, background tasks)
 // Returns first domain from DOMAIN env var (comma-separated list supported)
 func GetFQDN(projectName string) string {
+	development := isDevelopmentMode(os.Getenv("MODE"))
 	// 1. DOMAIN env var (explicit user override, comma-separated)
 	if domain := strings.TrimSpace(os.Getenv("DOMAIN")); domain != "" {
 		// Return first domain as primary
 		if idx := strings.Index(domain, ","); idx > 0 {
 			domain = strings.TrimSpace(domain[:idx])
 		}
-		if domain != "" && !isLoopback(domain) {
-			return domain
+		if hostname, ok := validResolvedHostname(domain, development, projectName); ok {
+			return hostname
 		}
 	}
 
 	// 2. os.Hostname() - cross-platform (Linux, macOS, Windows, BSD)
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		if !isLoopback(hostname) {
-			return hostname
+	if hostname, err := os.Hostname(); err == nil {
+		if resolved, ok := validResolvedHostname(hostname, development, projectName); ok {
+			return resolved
 		}
 	}
 
 	// 3. $HOSTNAME env var (skip loopback)
 	if hostname := os.Getenv("HOSTNAME"); hostname != "" {
-		if !isLoopback(hostname) {
-			return hostname
+		if resolved, ok := validResolvedHostname(hostname, development, projectName); ok {
+			return resolved
 		}
 	}
 
@@ -652,6 +654,42 @@ func GetFQDN(projectName string) string {
 	}
 
 	return ""
+}
+
+func validResolvedHostname(value string, development bool, projectName string) (string, bool) {
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if host == "" || host == "localhost" || net.ParseIP(host) != nil ||
+		strings.HasSuffix(host, ".onion") || strings.HasSuffix(host, ".i2p") || strings.HasSuffix(host, ".exit") ||
+		!validDNSLabels(host) || !config.IsValidHost(host, development, projectName) {
+		return "", false
+	}
+	return host, true
+}
+
+func validDNSLabels(host string) bool {
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, character := range label {
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isDevelopmentMode(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "dev", "devel", "development":
+		return true
+	default:
+		return false
+	}
 }
 
 // isLoopback checks if a hostname is loopback

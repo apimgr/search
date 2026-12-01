@@ -10,7 +10,7 @@ server metadata for CLI clients, agent tools, and other software that needs to
 discover the server's capabilities automatically.
 
 ```bash
-curl -q -LSsf https://scour.li/api/autodiscover
+curl -q -LSsf https://YOUR_SERVER/api/autodiscover
 ```
 
 ### Response fields
@@ -32,7 +32,7 @@ list. The CLI carries its own configuration.
 To let a server distribute CLI updates, provision the release artifacts in
 `{data_dir}/cli/`: `search-cli-{os}-{arch}[.exe]`, `version.txt`, and
 `sha256.txt`. The server recomputes each binary's SHA-256 before publishing it
-or serving `GET https://scour.li/api/v1/cli/binaries/search-cli-{os}-{arch}`. Set
+or serving `GET /api/v1/cli/binaries/search-cli-{os}-{arch}`. Set
 `cli.binary_download.dir` in `yaml.d/maintenance.yml` to override the directory,
 or set `cli.binary_download.require_auth: true` there to require the operator
 Bearer token. Downloads are public by default. `update.cli_min_version` in the
@@ -45,12 +45,11 @@ updates and enforce `cli_min_version`.
 ## Search Bar Widget
 
 Add a native HTML form to another site to send searches to a Search instance.
-The example targets the public service. For a locally deployed instance, replace
-the origin with that instance's public base URL. Change the input ID if the
+Replace `https://YOUR_SERVER` with the instance's public base URL. Change the input ID if the
 page already uses `search-query`:
 
 ```html
-<form action="https://scour.li/search" method="get" role="search">
+<form action="https://YOUR_SERVER/search" method="get" role="search">
   <label for="search-query">Search</label>
   <input id="search-query" type="search" name="q" required>
   <button type="submit">Search</button>
@@ -85,7 +84,7 @@ email and RSS. Configure a webhook URL when creating an alert:
 
 ```bash
 # Via API
-curl -q -LSsf -X POST https://scour.li/api/v1/alerts \
+curl -q -LSsf -X POST https://YOUR_SERVER/api/v1/alerts \
   -H "Content-Type: application/json" \
   -d '{
     "query": "golang security",
@@ -112,7 +111,7 @@ link can access it, so treat that link and the secret as credentials.
     "query": "golang security",
     "category": "general",
     "frequency": "daily",
-    "manage_url": "https://scour.li/alerts/manage/<token>"
+    "manage_url": "https://YOUR_SERVER/alerts/manage/<token>"
   },
   "results": [
     {
@@ -195,7 +194,7 @@ Schema type and field descriptions follow the request language, including in
 GraphQL introspection responses.
 
 ```bash
-curl -q -LSsf -X POST https://scour.li/api/v1/server/graphql \
+curl -q -LSsf -X POST https://YOUR_SERVER/api/v1/server/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ search(q: \"golang\") { results { title url } } }"}'
 ```
@@ -242,7 +241,9 @@ See the [MCP specification](https://modelcontextprotocol.io/specification).
 
 The Atom and RSS feeds list the same recent queries and timestamps, never
 results, client addresses, users, or sessions. Queries matching sensitive
-patterns are dropped before they enter the feed. Both feeds are always served;
+patterns are dropped before they enter the feed. Empty Atom feeds use the
+response-generation time for the required feed-level `updated` element; empty
+RSS feeds omit `lastBuildDate`. Both feeds are always served;
 `server.seo.feed.max_items` controls their entry limit.
 
 Search does not enable WebFinger, OpenID Provider Metadata, Android App Links,

@@ -294,20 +294,23 @@ func (et *EmailTemplate) PreviewTemplate(templateType TemplateType, siteName, si
 
 // PreviewTemplateLocalized renders a preview using the selected email locale.
 func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lang, siteName, siteURL string, replyTo ...string) (subject string, body string, err error) {
+	previewText := func(name string) string {
+		return i18n.T(lang, "email.preview_samples."+name)
+	}
 	vars := map[string]string{
 		"app_name":              siteName,
 		"app_url":               siteURL,
 		"fqdn":                  templateURLHostname(siteURL),
 		"timestamp":             time.Now().Format("2006-01-02 15:04:05 UTC"),
 		"year":                  fmt.Sprintf("%d", time.Now().Year()),
-		"event":                 "Rate limit exceeded",
+		"event":                 previewText("event"),
 		"ip":                    "192.168.1.100",
-		"details":               "100 requests in 10 seconds",
+		"details":               previewText("details"),
 		"severity":              "warning",
-		"action_required":       "Review the activity",
+		"action_required":       previewText("action_required"),
 		"filename":              siteName + "_backup_2006-01-02_150405.tar.gz",
 		"size":                  "12.5 MB",
-		"error":                 "sample error",
+		"error":                 previewText("error"),
 		"since":                 "2026-06-14 02:00:00 UTC",
 		"expires_in":            "14 days",
 		"expiry_date":           "2026-07-01",
@@ -324,9 +327,9 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"free":                  "4.2 GB",
 		"threshold_percent":     "85",
 		"next_run":              "2026-06-14 03:00:00 UTC",
-		"alert_type":            "System Warning",
+		"alert_type":            previewText("alert_type"),
 		"alert_level":           "warning",
-		"message":               "High CPU usage detected",
+		"message":               previewText("message"),
 		"period_start":          "2026-06-06",
 		"period_end":            "2026-06-13",
 		"total_searches":        "15000",
@@ -335,14 +338,14 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"new_version":           "1.1.0",
 		"release_date":          "2026-06-13",
 		"channel":               "stable",
-		"release_notes":         "Bug fixes and performance improvements.",
+		"release_notes":         previewText("release_notes"),
 		"update_url":            siteURL + "/update",
 		"scheduled_at":          "2026-06-14 02:00:00 UTC",
 		"duration":              "30 minutes",
-		"cause":                 "database connection recovered",
-		"reason":                "Database maintenance",
+		"cause":                 previewText("cause"),
+		"reason":                previewText("reason"),
 		"affected_services":     "search, alerts",
-		"breach_description":    "Unusual API access pattern detected",
+		"breach_description":    previewText("breach_description"),
 		"affected_users":        "0",
 		"ip_addresses":          "10.0.0.1, 10.0.0.2",
 		"sent_at":               time.Now().Format("2006-01-02 15:04:05 UTC"),
@@ -374,7 +377,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		vars["label_release_notes"] = i18n.T(lang, "email.update_available.label_release_notes")
 		vars["label_view_update"] = i18n.T(lang, "email.update_available.label_view_update")
 	}
-	for key, value := range previewVariableNames(siteName, siteURL) {
+	for key, value := range previewVariableNamesForLocale(lang, siteName, siteURL) {
 		if _, exists := vars[key]; !exists {
 			vars[key] = value
 		}
@@ -390,12 +393,18 @@ var unresolvedTemplateVariable = regexp.MustCompile(`\{[^{}]+\}`)
 // ValidateTemplates renders every built-in and configured template with the
 // PART 17 preview sample and returns blocking validation errors.
 func (et *EmailTemplate) ValidateTemplates(siteName, siteURL string, replyTo ...string) (map[TemplateType][2]string, []error, []string) {
+	return et.ValidateTemplatesLocalized("en", siteName, siteURL, replyTo...)
+}
+
+// ValidateTemplatesLocalized renders previews and diagnostics in the selected
+// locale while validating embedded and operator-authored templates.
+func (et *EmailTemplate) ValidateTemplatesLocalized(lang, siteName, siteURL string, replyTo ...string) (map[TemplateType][2]string, []error, []string) {
 	previews := make(map[TemplateType][2]string, len(AllTemplateTypes))
 	var validationErrors []error
 	var warnings []string
 	for _, templateType := range AllTemplateTypes {
 		if raw, ok := loadCustomTemplate(templateType); ok {
-			known := previewVariableNames(siteName, siteURL)
+			known := previewVariableNamesForLocale(lang, siteName, siteURL)
 			for _, variable := range unresolvedTemplateVariable.FindAllString(raw, -1) {
 				name := strings.TrimSuffix(strings.TrimPrefix(variable, "{"), "}")
 				if _, exists := known[name]; !exists {
@@ -411,7 +420,7 @@ func (et *EmailTemplate) ValidateTemplates(siteName, siteURL string, replyTo ...
 				validationErrors = append(validationErrors, fmt.Errorf("%s: %w", templateType, err))
 			}
 		}
-		subject, body, err := et.PreviewTemplate(templateType, siteName, siteURL, replyTo...)
+		subject, body, err := et.PreviewTemplateLocalized(templateType, lang, siteName, siteURL, replyTo...)
 		if err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("%s: %w", templateType, err))
 			continue
@@ -471,30 +480,43 @@ func templateEditDistance(left, right string) int {
 }
 
 func previewVariableNames(siteName, siteURL string) map[string]string {
+	return previewVariableNamesForLocale("en", siteName, siteURL)
+}
+
+func previewVariableNamesForLocale(lang, siteName, siteURL string) map[string]string {
+	previewText := func(name string) string {
+		return i18n.T(lang, "email.preview_samples."+name)
+	}
 	return map[string]string{
 		"app_name": siteName, "app_url": siteURL, "fqdn": templateURLHostname(siteURL), "version": "1.0.0",
 		"timestamp": time.Now().Format("2006-01-02 15:04:05 UTC"), "year": fmt.Sprint(time.Now().Year()),
-		"event": "Rate limit exceeded", "ip": "192.168.1.100", "details": "Sample details",
-		"severity": "warning", "action_required": "Review the activity", "filename": "sample.tar.gz",
-		"heading": "Sample notification", "intro": "A sample notification is available.",
-		"label_details": "Details", "label_from": "From", "label_source_ip": "Source IP",
-		"label_time": "Time", "label_current_version": "Current version", "label_new_version": "New version",
-		"label_release_date": "Release date", "label_channel": "Release channel",
-		"label_release_notes": "Release notes", "label_view_update": "View update",
+		"event": previewText("event"), "ip": "192.168.1.100", "details": previewText("details"),
+		"severity": "warning", "action_required": previewText("action_required"), "filename": "sample.tar.gz",
+		"heading": previewText("heading"), "intro": previewText("intro"),
+		"label_details": i18n.T(lang, "email.security_alert.label_details"),
+		"label_from": i18n.T(lang, "email.common.label_from"),
+		"label_source_ip": i18n.T(lang, "email.security_alert.label_source_ip"),
+		"label_time": i18n.T(lang, "email.common.label_time"),
+		"label_current_version": i18n.T(lang, "email.update_available.label_current_version"),
+		"label_new_version": i18n.T(lang, "email.update_available.label_new_version"),
+		"label_release_date": i18n.T(lang, "email.update_available.label_release_date"),
+		"label_channel": i18n.T(lang, "email.update_available.label_channel"),
+		"label_release_notes": i18n.T(lang, "email.update_available.label_release_notes"),
+		"label_view_update": i18n.T(lang, "email.update_available.label_view_update"),
 		"manual_update_command": "search --update yes", "subject_prefix": "[Search]",
-		"size": "12.5 MB", "error": "sample error", "since": "2026-06-14 02:00:00 UTC",
+		"size": "12.5 MB", "error": previewText("error"), "since": "2026-06-14 02:00:00 UTC",
 		"expires_in": "14 days", "expiry_date": "2026-07-01", "valid_until": "2027-07-01",
 		"days_left": "3", "next_retry": "2026-06-14 03:00:00 UTC", "previous_version": "1.0.0",
 		"domain": templateURLHostname(siteURL), "task_name": "geoip_update", "hostname": "search.example.com",
 		"mode": "production", "path": "/var/lib/search", "used_percent": "91.4",
 		"free": "4.2 GB", "threshold_percent": "85", "next_run": "2026-06-14 03:00:00 UTC",
-		"alert_type": "System Warning", "alert_level": "warning", "message": "Sample message",
+		"alert_type": previewText("alert_type"), "alert_level": "warning", "message": previewText("message"),
 		"period_start": "2026-06-06", "period_end": "2026-06-13", "total_searches": "15000",
 		"error_count": "12", "current_version": "1.0.0", "new_version": "1.1.0",
-		"release_date": "2026-06-13", "release_notes": "Sample release notes",
+		"release_date": "2026-06-13", "release_notes": previewText("release_notes"),
 		"update_url": siteURL + "/update", "scheduled_at": "2026-06-14 02:00:00 UTC",
-		"duration": "30 minutes", "reason": "Database maintenance", "cause": "database connection recovered", "affected_services": "search",
-		"breach_description": "Sample security event", "affected_users": "0", "ip_addresses": "192.168.1.100",
+		"duration": "30 minutes", "reason": previewText("reason"), "cause": previewText("cause"), "affected_services": "search",
+		"breach_description": previewText("breach_description"), "affected_users": "0", "ip_addresses": "192.168.1.100",
 		"sent_at": time.Now().Format("2006-01-02 15:04:05 UTC"), "notification_reply_to": "",
 		"onion_url": "", "onion_address": "", "i2p_url": "", "i2p_address": "",
 		"tracking_id": "sec_0123456789abcdef", "status": "Triaged",

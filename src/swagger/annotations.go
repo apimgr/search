@@ -13,11 +13,14 @@ func healthResponseSchema() *Schema {
 		"restart_reason":  {Type: "array", Items: &Schema{Type: "string"}},
 		"version":         {Type: "string", Example: "1.0.0"}, "go_version": {Type: "string"},
 		"build":  {Type: "object", Properties: map[string]Schema{"commit": {Type: "string"}, "date": {Type: "string"}}},
-		"uptime": {Type: "string"}, "mode": {Type: "string"}, "timestamp": {Type: "string"},
+		"uptime": {Type: "string"}, "mode": {Type: "string"},
+		"db_type": {Type: "string", Example: "sqlite"}, "db_locality": {Type: "string", Example: "local"},
+		"timestamp": {Type: "string"},
 		"features": {Type: "object", Properties: map[string]Schema{
-			"tor":   {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean"}, "running": {Type: "boolean"}, "status": {Type: "string"}, "hostname": {Type: "string"}}},
-			"i2p":   {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean"}, "running": {Type: "boolean"}, "status": {Type: "string"}, "hostname": {Type: "string"}, "provider": {Type: "string"}}},
+			"tor":   {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean"}, "running": {Type: "boolean"}, "state": {Type: "string"}, "status": {Type: "string"}, "hostname": {Type: "string"}}},
+			"i2p":   {Type: "object", Properties: map[string]Schema{"enabled": {Type: "boolean"}, "running": {Type: "boolean"}, "state": {Type: "string"}, "status": {Type: "string"}, "hostname": {Type: "string"}, "provider": {Type: "string"}}},
 			"geoip": {Type: "string", Example: "active"},
+			"cache": {Type: "object", Properties: map[string]Schema{"fallback": {Type: "boolean"}}},
 		}},
 		"checks": {Type: "object", Properties: map[string]Schema{
 			"database": {Type: "string"}, "cache": {Type: "string"}, "disk": {Type: "string"},

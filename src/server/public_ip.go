@@ -10,6 +10,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // publicIPProviders is the fallback chain used to discover the server's
@@ -64,7 +66,7 @@ func (s *Server) refreshPublicIP(ctx context.Context) error {
 	if len(s.publicIPProviders) == 0 {
 		return nil
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Second})
 	var lastErr error
 	for _, url := range s.publicIPProviders {
 		ip, err := fetchPublicIP(ctx, client, url)
@@ -92,7 +94,7 @@ func (s *Server) refreshPublicIP(ctx context.Context) error {
 // fetchPublicIP makes a single GET against a "what is my IP" endpoint and
 // validates the response is a public, non-private IPv4 literal.
 func fetchPublicIP(ctx context.Context, client *http.Client, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}

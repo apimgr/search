@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -117,20 +118,18 @@ func TestRedisConfigStructFields(t *testing.T) {
 	}
 }
 
-// TestNewRedisCacheNilConfigDefaults tests that nil config uses defaults
+// TestNewRedisCacheNilConfigDefaults tests that nil config uses defaults.
 func TestNewRedisCacheNilConfigDefaults(t *testing.T) {
-	// This will attempt to connect with defaults and fail (no Redis running)
-	// But we can verify the function handles nil config gracefully
+	// Construction parses defaults but connectivity is checked by Ping.
 	cache, err := NewRedisCache(nil)
 	if err == nil {
 		// If Redis happens to be running, close it
 		if cache != nil {
 			cache.Close()
 		}
-		t.Log("Redis connection succeeded with nil config (Redis is running)")
+		t.Log("Redis cache constructed with nil configuration")
 	} else {
-		// Expected: connection should fail but nil config should be handled
-		t.Log("Redis connection failed as expected:", err)
+		t.Log("Redis cache construction failed:", err)
 	}
 }
 
@@ -262,9 +261,12 @@ func TestRedisCacheStatsStructure(t *testing.T) {
 // Run with: REDIS_URL=redis://localhost:6379 go test -v ./src/cache/
 
 func getTestRedisCache(t *testing.T) *RedisCache {
+	redisURL := strings.TrimSpace(os.Getenv("REDIS_URL"))
+	if redisURL == "" {
+		t.Skip("Skipping Redis integration test: REDIS_URL is not set")
+	}
 	cfg := &RedisConfig{
-		Host:    "localhost",
-		Port:    6379,
+		URL:     redisURL,
 		Timeout: time.Second,
 		Prefix:  "test:",
 	}
@@ -272,6 +274,13 @@ func getTestRedisCache(t *testing.T) *RedisCache {
 	cache, err := NewRedisCache(cfg)
 	if err != nil {
 		t.Skipf("Skipping Redis integration test: %v", err)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := cache.Ping(ctx); err != nil {
+		cache.Close()
+		t.Skipf("Skipping Redis integration test because REDIS_URL is unavailable: %v", err)
 		return nil
 	}
 	return cache

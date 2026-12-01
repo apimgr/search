@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Reddit implements Reddit search engine
@@ -38,10 +40,10 @@ func NewReddit() *Reddit {
 
 	return &Reddit{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -88,7 +90,7 @@ func (e *Reddit) getAccessToken(ctx context.Context, clientID, clientSecret stri
 	tokenURL := "https://www.reddit.com/api/v1/access_token"
 	body := strings.NewReader("grant_type=client_credentials")
 
-	req, err := http.NewRequestWithContext(ctx, "POST", tokenURL, body)
+	req, err := requestid.NewRequestWithContext(ctx, "POST", tokenURL, body)
 	if err != nil {
 		return "", err
 	}
@@ -160,7 +162,7 @@ func (e *Reddit) searchAuthenticated(ctx context.Context, query *model.Query, cl
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

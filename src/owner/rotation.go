@@ -11,22 +11,22 @@ import (
 // ReencryptTokenCopies eagerly migrates every stored owner and linked-token
 // ciphertext. It is restartable: rows already decryptable with newKey are
 // skipped, while any row readable only with oldKey is rewritten in batches.
-func ReencryptTokenCopies(ctx context.Context, db *database.DB, prefix, oldKey, newKey string) (int, error) {
+func ReencryptTokenCopies(ctx context.Context, db *database.DB, oldKey, newKey string) (int, error) {
 	if db == nil {
 		return 0, fmt.Errorf("owner token database is unavailable")
 	}
-	newManager, err := NewManagerWithDB(db, prefix, newKey, 1)
+	newManager, err := NewManagerWithDB(db, newKey, 1)
 	if err != nil {
 		return 0, fmt.Errorf("initialize current owner-token key: %w", err)
 	}
 	var oldManager *Manager
 	if oldKey != "" {
-		oldManager, err = NewManagerWithDB(db, prefix, oldKey, 1)
+		oldManager, err = NewManagerWithDB(db, oldKey, 1)
 		if err != nil {
 			return 0, fmt.Errorf("initialize previous owner-token key: %w", err)
 		}
 	}
-	table := prefix + "api_tokens"
+	table := database.ServerTableName(db, "api_tokens")
 	var cursor string
 	total := 0
 	for {

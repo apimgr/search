@@ -11,10 +11,12 @@
 - Follow the canonical versioned API route patterns and access rules.
 - Document every public route with correct methods, schemas, and responses.
 - Keep TLS and Let's Encrypt configuration secure and operator-controlled.
+- Keep GraphQL public and read-only; operator and owner data stays REST-only.
 
 ## Key rules
 - The server owns API work; clients consume the server contract.
 - Internal routes remain internal and must be excluded from served/generated OpenAPI.
+- Treat documented one-off POST actions as the only exception to noun-only routes; keep route inventory, OpenAPI, GraphQL, and handlers aligned.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

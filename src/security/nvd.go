@@ -1,6 +1,7 @@
 package security
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"errors"
@@ -163,7 +164,7 @@ func (m *CVEManager) updateNVD(ctx context.Context, source CVESource) (int, erro
 func (m *CVEManager) fetchNVDPage(ctx context.Context, endpoint string) (nvdResponse, error) {
 	var empty nvdResponse
 	for attempt := 0; attempt < 4; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return empty, fmt.Errorf("create NVD request: %w", err)
 		}

@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"html"
@@ -16,6 +17,7 @@ import (
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // TLDRHandler handles tldr:{command} queries
@@ -26,7 +28,7 @@ type TLDRHandler struct {
 // NewTLDRHandler creates a new TLDR handler
 func NewTLDRHandler() *TLDRHandler {
 	return &TLDRHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -49,7 +51,7 @@ func (h *TLDRHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 	for _, platform := range platforms {
 		apiURL := fmt.Sprintf("https://raw.githubusercontent.com/tldr-pages/tldr/main/pages/%s/%s.md", platform, url.PathEscape(term))
 
-		req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+		req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 		if err != nil {
 			continue
 		}
@@ -147,7 +149,7 @@ type ManHandler struct {
 // NewManHandler creates a new man page handler
 func NewManHandler() *ManHandler {
 	return &ManHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 	}
 }
 
@@ -180,7 +182,7 @@ func (h *ManHandler) HandleDirectQuery(ctx context.Context, term string) (*Answe
 		apiURL = fmt.Sprintf("https://man.cx/api/doc/%s", url.PathEscape(page))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +237,7 @@ func (h *ManHandler) fetchManHTML(ctx context.Context, page, section string) (*A
 		manURL = fmt.Sprintf("https://man.cx/%s", url.PathEscape(page))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", manURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", manURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -608,7 +610,7 @@ type CheatHandler struct {
 // NewCheatHandler creates a new cheat.sh handler
 func NewCheatHandler() *CheatHandler {
 	return &CheatHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -627,7 +629,7 @@ func (h *CheatHandler) HandleDirectQuery(ctx context.Context, term string) (*Ans
 	// Fetch from cheat.sh
 	apiURL := fmt.Sprintf("https://cheat.sh/%s?T", url.PathEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

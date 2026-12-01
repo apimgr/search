@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // TechHandler detects technology stack of a website
@@ -32,7 +34,7 @@ type TechInfo struct {
 // NewTechHandler creates a new technology detection handler
 func NewTechHandler() *TechHandler {
 	return &TechHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^tech[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^technology[:\s]+(.+)$`),
@@ -142,7 +144,7 @@ func (h *TechHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 // detectTechnologies detects technologies used by a website
 func (h *TechHandler) detectTechnologies(ctx context.Context, baseURL string) ([]TechInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", baseURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", baseURL, nil)
 	if err != nil {
 		return nil, err
 	}

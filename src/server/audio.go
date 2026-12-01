@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"mime"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/direct"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxDictionaryAudioBytes = 5 << 20
@@ -26,12 +28,12 @@ func handleDictionaryAudio(w http.ResponseWriter, r *http.Request) {
 		localizedTextHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
-	client := &http.Client{
+	client := commonhttputil.RetryingClient(&http.Client{
 		Timeout: 10 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}
+	})
 	serveDictionaryAudio(w, r, source, client)
 }
 
@@ -40,7 +42,7 @@ func serveDictionaryAudio(w http.ResponseWriter, r *http.Request, source string,
 		localizedTextHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, source, nil)
+	request, err := requestid.NewRequestWithContext(r.Context(), http.MethodGet, source, nil)
 	if err != nil {
 		localizedTextHTTPError(w, r, http.StatusBadGateway, "errors.server_error")
 		return

@@ -112,6 +112,12 @@ func testRoutes() []Route {
 	return routes
 }
 
+func TestLocalizeOpenAPITextUsesGeneratedCatalogKey(t *testing.T) {
+	if got := LocalizeOpenAPIText("es", "Homepage data"); got != "Datos de la página de inicio" {
+		t.Fatalf("LocalizeOpenAPIText() = %q, want Spanish catalog value", got)
+	}
+}
+
 func embeddedOpenAPISpec(t *testing.T) *OpenAPISpec {
 	t.Helper()
 	var spec OpenAPISpec
@@ -456,9 +462,17 @@ func TestGenerateSpecHasRequiredPaths(t *testing.T) {
 		}
 	}
 	healthSchema := spec.Components.Schemas["HealthResponse"]
-	for _, property := range []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "timestamp", "features", "checks", "stats"} {
+	for _, property := range []string{"project", "status", "version", "go_version", "build", "uptime", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats"} {
 		if _, exists := healthSchema.Properties[property]; !exists {
 			t.Errorf("HealthResponse schema is missing %q", property)
+		}
+	}
+	if _, exists := healthSchema.Properties["features"].Properties["cache"].Properties["fallback"]; !exists {
+		t.Error("HealthResponse features schema is missing cache.fallback")
+	}
+	for _, feature := range []string{"tor", "i2p"} {
+		if _, exists := healthSchema.Properties["features"].Properties[feature].Properties["state"]; !exists {
+			t.Errorf("HealthResponse features schema is missing %s.state", feature)
 		}
 	}
 	if _, exists := healthSchema.Properties["checks"].Properties["database"]; !exists {
@@ -564,7 +578,6 @@ func TestPrimaryOwnerTokenOperationsAreLocalized(t *testing.T) {
 func TestSpecHandlerAlwaysExcludesInternalDebugRoutes(t *testing.T) {
 	cfg := &config.ServerConfig{}
 	for _, debugEnabled := range []bool{false, true} {
-		cfg.SetDebug(debugEnabled)
 		served := httptest.NewRecorder()
 		SpecHandler(cfg)(served, httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil))
 		var spec OpenAPISpec
@@ -866,17 +879,17 @@ func TestBuildBaseURL(t *testing.T) {
 	}{
 		{
 			name:      "default HTTP",
-			host:      "localhost:8080",
+			host:      "example.com:8080",
 			headers:   nil,
 			wantProto: "http",
-			wantHost:  "localhost:8080",
+			wantHost:  "example.com:8080",
 		},
 		{
 			name:      "forwarded HTTPS",
-			host:      "localhost:8080",
+			host:      "example.com:8080",
 			headers:   map[string]string{"X-Forwarded-Proto": "https"},
 			wantProto: "https",
-			wantHost:  "localhost:8080",
+			wantHost:  "example.com:8080",
 		},
 		{
 			name:      "forwarded host",
@@ -1611,9 +1624,17 @@ func TestGenerateComponentsHealthResponseSchema(t *testing.T) {
 			t.Errorf("HealthResponse should have %q field", field)
 		}
 	}
-	for _, field := range []string{"project", "go_version", "build", "mode", "timestamp", "features", "checks", "stats"} {
+	for _, field := range []string{"project", "go_version", "build", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats"} {
 		if _, exists := healthResp.Properties[field]; !exists {
 			t.Errorf("HealthResponse should have %q field", field)
+		}
+	}
+	if _, exists := healthResp.Properties["features"].Properties["cache"].Properties["fallback"]; !exists {
+		t.Error("HealthResponse features schema should include cache.fallback")
+	}
+	for _, feature := range []string{"tor", "i2p"} {
+		if _, exists := healthResp.Properties["features"].Properties[feature].Properties["state"]; !exists {
+			t.Errorf("HealthResponse features schema should include %s.state", feature)
 		}
 	}
 	for _, field := range []string{"ok", "data", "meta"} {

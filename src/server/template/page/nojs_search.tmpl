@@ -51,7 +51,7 @@
         <p class="instant-answer-source">
           {{.Answer.Source}}
           {{if .Answer.SourceURL}}
-          <a href="{{noJSHref .Answer.SourceURL}}" rel="noopener noreferrer">{{index .Labels "search.source_label"}}</a>
+          {{if noJSHref .Answer.SourceURL}}<a href="{{noJSHref .Answer.SourceURL}}" rel="noopener noreferrer">{{index .Labels "search.source_label"}}</a>{{end}}
           {{end}}
         </p>
         {{end}}
@@ -82,7 +82,7 @@
             {{end}}
             <div class="result-body">
               <h2 class="result-title">
-                <a class="result-link" href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.Title}}</a>
+                {{if noJSHref .URL}}<a class="result-link" href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}
               </h2>
               {{if .Domain}}
               <p class="result-url">{{.Domain}}</p>
@@ -98,14 +98,14 @@
                   {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
                   {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.category"}}</dt><dd class="result-detail-value">{{index $.Labels (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
                   {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
-                  {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+                  {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
                   {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
                   {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
                   {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
                   {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
                   {{if gt .Duration 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.video_duration"}}</dt><dd class="result-detail-value">{{formatVideoDuration .Duration}}</dd></div>{{end}}
                   {{if gt .ViewCount 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.views_label"}}</dt><dd class="result-detail-value">{{formatViewCount .ViewCount}}</dd></div>{{end}}
-                  <div class="result-detail result-detail-url"><dt class="result-detail-label">{{index $.Labels "search.destination_url"}}</dt><dd class="result-detail-value"><a href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.URL}}</a></dd></div>
+                  {{if .URL}}<div class="result-detail result-detail-url"><dt class="result-detail-label">{{index $.Labels "search.destination_url"}}</dt><dd class="result-detail-value">{{if noJSHref .URL}}<a href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.URL}}{{end}}</dd></div>{{end}}
                 </dl>
               </details>
               {{end}}

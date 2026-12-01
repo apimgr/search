@@ -410,51 +410,6 @@ func TestIsDumbTerminal(t *testing.T) {
 	}
 }
 
-// TestSetDebugOverride covers the 0% SetDebugOverride function.
-func TestSetDebugOverride(t *testing.T) {
-	origOverride := debugOverride
-	origSet := debugOverrideSet
-	defer func() {
-		debugOverride = origOverride
-		debugOverrideSet = origSet
-	}()
-
-	SetDebugOverride(true)
-	if !debugOverride || !debugOverrideSet {
-		t.Error("SetDebugOverride(true) should set debugOverride=true")
-	}
-
-	SetDebugOverride(false)
-	if debugOverride || !debugOverrideSet {
-		t.Error("SetDebugOverride(false) should set debugOverride=false")
-	}
-}
-
-// TestConfigSetDebug covers the 0% ServerConfig.SetDebug method.
-func TestConfigSetDebug(t *testing.T) {
-	origDebug := os.Getenv("DEBUG")
-	os.Unsetenv("DEBUG")
-	defer func() {
-		if origDebug != "" {
-			os.Setenv("DEBUG", origDebug)
-		} else {
-			os.Unsetenv("DEBUG")
-		}
-	}()
-
-	cfg := DefaultServerConfig()
-
-	cfg.SetDebug(true)
-	if !cfg.IsDebugEnabled() {
-		t.Error("IsDebug() after SetDebug(true) should return true")
-	}
-
-	cfg.SetDebug(false)
-	if cfg.IsDebugEnabled() {
-		t.Error("IsDebug() after SetDebug(false) should return false")
-	}
-}
-
 // TestConfigOnReload covers the 0% ServerConfig.OnReload method; verifies all registered hooks fire.
 func TestConfigOnReload(t *testing.T) {
 	cfg := DefaultServerConfig()

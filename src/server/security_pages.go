@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -34,6 +36,11 @@ type SecurityAcknowledgment struct {
 	Severity string `json:"severity"`
 }
 
+type securityContact struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
 type SecurityPolicyDefaultPageData struct {
 	PageData
 	FQDN    string
@@ -41,45 +48,54 @@ type SecurityPolicyDefaultPageData struct {
 }
 
 func (s *Server) SecurityOverview(r *http.Request) interface{} {
+	r = httputil.WithServerBaseURLContext(r, effectiveBaseURL(s.config.Server.BaseURL))
 	webSecurity := s.config.Web.Security
-	baseURL := s.getBaseURL(r)
 	securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
-	contacts := make([]string, 0, 3)
+	contacts := make([]securityContact, 0, 3)
 	if webSecurity.ReportURL != "" {
-		contacts = append(contacts, webSecurity.ReportURL)
+		contacts = append(contacts, securityContact{Type: "github", Value: webSecurity.ReportURL})
 	}
+	contactFormURL := ""
 	if s.config.Server.Pages.Contact.Enabled {
-		contacts = append(contacts, baseURL+"/server/contact?security_id="+securityID)
-	}
-	contact := webSecurity.Contact
-	if contact == "" {
-		contact = s.config.Server.Contact.Security.Email
-	}
-	if contact == "" {
-		contact = s.config.Server.Contact.Admin.Email
-	}
-	if contact != "" {
-		if !strings.HasPrefix(contact, "mailto:") && strings.Contains(contact, "@") {
-			contact = "mailto:" + contact
+		if contactURL := httputil.BuildURL(r, "/server/contact?security_id="+url.QueryEscape(securityID)); contactURL != "" {
+			contacts = append(contacts, securityContact{Type: "contact_form", Value: contactURL})
 		}
-		contacts = append(contacts, contact)
+		contactFormURL = httputil.BuildURL(r, "/server/contact")
 	}
-	pgp := map[string]interface{}{"available": false, "url": "", "fingerprint": ""}
+	contactEmail := webSecurity.Contact
+	if contactEmail == "" {
+		contactEmail = s.config.Server.Contact.Security.Email
+	}
+	if contactEmail == "" {
+		contactEmail = s.config.Server.Contact.General.Email
+	}
+	if contactEmail != "" {
+		contacts = append(contacts, securityContact{Type: "email", Value: contactEmail})
+	}
+	pgp := map[string]interface{}{"available": false, "url": nil, "fingerprint": nil}
 	if webSecurity.PublishPGPKey {
 		if armor, err := security.LoadPublicKey(config.GetConfigDir()); err == nil && armor != "" {
 			fingerprint, _ := security.KeyFingerprint(armor)
-			pgp = map[string]interface{}{"available": true, "url": baseURL + "/.well-known/pgp-key.asc", "fingerprint": fingerprint}
+			if pgpURL := httputil.BuildURL(r, "/.well-known/pgp-key.asc"); pgpURL != "" {
+				pgp = map[string]interface{}{"available": true, "url": pgpURL, "fingerprint": fingerprint}
+			}
 		}
 	}
 	expires := webSecurity.Expires
 	if expires == "" {
 		expires = time.Now().AddDate(1, 0, 0).UTC().Format(time.RFC3339)
 	}
-	return output.AllowFields(map[string]interface{}{
+	policyURL := httputil.BuildURL(r, "/server/security/policy")
+	thanksURL := httputil.BuildURL(r, "/server/security/thanks")
+	values := map[string]interface{}{
 		"contacts": contacts, "expires": expires,
 		"pgp":        output.AllowFields(pgp, "available", "url", "fingerprint"),
-		"policy_url": baseURL + "/server/security/policy", "thanks_url": baseURL + "/server/security/thanks",
-	}, "contacts", "expires", "pgp", "policy_url", "thanks_url")
+		"policy_url": policyURL, "thanks_url": thanksURL,
+	}
+	if contactFormURL != "" {
+		values["report_url"] = contactFormURL
+	}
+	return output.AllowFields(values, "contacts", "expires", "pgp", "policy_url", "thanks_url", "report_url")
 }
 
 func (s *Server) SecurityPolicy(r *http.Request) interface{} {
@@ -87,7 +103,7 @@ func (s *Server) SecurityPolicy(r *http.Request) interface{} {
 	if policy == "" {
 		lang := s.getI18nManager().ResolveLanguage(nil, r, false)
 		im := s.getI18nManager()
-		fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, r.Host)
+		fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, httputil.GetHostFromRequest(r))
 		onion, i2pAddress := s.securityPolicyOverlayAddresses()
 		policy = defaultSecurityPolicyMarkdown(lang, im.T, fqdn, domains, onion, i2pAddress)
 	}
@@ -195,8 +211,6 @@ func (s *Server) SecurityThanks(ctx context.Context) (interface{}, error) {
 // AI.md PART 11 "Public Pages" table.
 func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) {
 	webSecurity := s.config.Web.Security
-	baseURL := s.getBaseURL(r)
-
 	securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
 
 	contact := webSecurity.Contact
@@ -233,12 +247,13 @@ func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) 
 		MailtoContact:  mailto,
 		Expires:        expires,
 		HasPGPKey:      hasPGPKey,
-		PGPKeyURL:      baseURL + "/.well-known/pgp-key.asc",
-		SecurityTxtURL: baseURL + "/.well-known/security.txt",
+		PGPKeyURL:      httputil.BuildURL(r, "/.well-known/pgp-key.asc"),
+		SecurityTxtURL: httputil.BuildURL(r, "/.well-known/security.txt"),
 	}
 	if s.config.Server.Pages.Contact.Enabled {
-		data.ContactURL = baseURL + "/server/contact?security_id=" + securityID
+		data.ContactURL = httputil.BuildURL(r, "/server/contact?security_id="+url.QueryEscape(securityID))
 	}
+	data.HasPGPKey = hasPGPKey && data.PGPKeyURL != ""
 
 	if err := s.renderer.RenderContext(r.Context(), w, "security", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
@@ -260,7 +275,7 @@ func (s *Server) handleSecurityPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, r.Host)
+	fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, httputil.GetHostFromRequest(r))
 	defaultData := SecurityPolicyDefaultPageData{PageData: *data, FQDN: fqdn, Domains: domains}
 	if err := s.renderer.RenderContext(r.Context(), w, "security_policy", defaultData); err != nil {
 		s.handleInternalError(w, r, "template render", err)

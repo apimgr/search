@@ -1,6 +1,7 @@
 package api
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"bytes"
 	"context"
@@ -31,6 +32,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/apimgr/search/src/alert"
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/hubpages"
@@ -95,7 +97,9 @@ type HealthSnapshot struct {
 	Build          BuildInfo
 	Uptime         string
 	Mode           string
-	Timestamp      string
+	DBType         string
+	DBLocality     string
+	Timestamp      time.Time
 	Features       FeaturesInfo
 	CacheFallback  bool
 	PendingRestart bool
@@ -134,6 +138,11 @@ type ContactSubmitter interface {
 type ContactCaptchaProvider interface {
 	NewContactChallenge(*http.Request) (string, string)
 	VerifyContactChallenge(*http.Request, string, string) bool
+}
+
+// ContactCaptchaPreviewProvider creates a CAPTCHA representation without storing its challenge.
+type ContactCaptchaPreviewProvider interface {
+	PreviewContactChallenge(*http.Request) (string, string)
 }
 
 type ContactProofVerifier interface {
@@ -327,12 +336,12 @@ func NewHandler(cfg *config.ServerConfig, registry *engine.Registry, aggregator 
 		startTime:         time.Now(),
 		validate:          validator.New(),
 		autocompleteCache: make(map[string]autocompleteCacheEntry),
-		autocompleteClient: &http.Client{
+		autocompleteClient: httputil.RetryingClient(&http.Client{
 			Timeout: 2 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 	}
 }
 
@@ -471,7 +480,7 @@ type HealthResponse struct {
 	Project ProjectInfo `json:"project"`
 
 	// 2. Overall status
-	// "healthy", "unhealthy", "degraded"
+	// "healthy", "degraded", "unhealthy", "restart_required", "maintenance", or "shutting_down".
 	Status string `json:"status"`
 	// true if restart needed
 	PendingRestart bool `json:"pending_restart,omitempty"`
@@ -491,8 +500,12 @@ type HealthResponse struct {
 	Uptime string `json:"uptime"`
 	// "production" or "development"
 	Mode string `json:"mode"`
+	// Sanitized database engine family; contains no connection details.
+	DBType string `json:"db_type"`
+	// Database location class; contains no host name or IP.
+	DBLocality string `json:"db_locality"`
 	// current UTC time ISO 8601
-	Timestamp string `json:"timestamp"`
+	Timestamp time.Time `json:"timestamp"`
 
 	// 5. Features - PUBLIC only (PARTS 19, 31)
 	Features FeaturesInfo `json:"features"`
@@ -606,8 +619,8 @@ type FeaturesInfo struct {
 	// PART 31.2: I2P eepsite
 	I2P I2PInfo `json:"i2p"`
 	// GeoIP is always active; dataset availability is reported by checks.geoip_*.
-	GeoIP string            `json:"geoip"`
-	Cache *CacheFeatureInfo `json:"cache,omitempty"`
+	GeoIP string          `json:"geoip"`
+	Cache CacheFeatureInfo `json:"cache"`
 }
 
 // CacheFeatureInfo reports non-critical cache fallback state.
@@ -623,7 +636,7 @@ type TorInfo struct {
 	Running bool `json:"running"`
 	// Full operator lifecycle state per AI.md PART 13 / PART 31.1.
 	State string `json:"state"`
-	// "healthy", "starting", "error"
+	// One of "disabled", "starting", "healthy", or "unavailable".
 	Status string `json:"status"`
 	// "abc123...xyz.onion" (56 chars, v3)
 	Hostname string `json:"hostname"`
@@ -635,7 +648,7 @@ type I2PInfo struct {
 	Enabled bool `json:"enabled"`
 	// Eepsite tunnel active
 	Running bool `json:"running"`
-	// "healthy", "disabled", "starting", "error"
+	// One of "disabled", "starting", "healthy", or "unavailable".
 	Status string `json:"status"`
 	State  string `json:"state"`
 	// ".b32.i2p" eepsite address
@@ -806,9 +819,9 @@ func formatHealthText(health HealthResponse) string {
 			formatNullableHealthTime(health.Maintenance.SelfHealing.LastAttempt),
 			formatNullableHealthTime(health.Maintenance.SelfHealing.NextAttempt))
 	}
-	fmt.Fprintf(&text, "version: %s\ngo_version: %s\nbuild.commit: %s\nbuild.date: %s\nuptime: %s\nmode: %s\ntimestamp: %s\nfeatures.tor: %s\nfeatures.i2p: %s\nfeatures.geoip: %s\nchecks.database: %s\nchecks.cache: %s\nchecks.disk: %s\nchecks.scheduler: %s\n",
+	fmt.Fprintf(&text, "version: %s\ngo_version: %s\nbuild.commit: %s\nbuild.date: %s\nuptime: %s\nmode: %s\ndb_type: %s\ndb_locality: %s\ntimestamp: %s\nfeatures.tor: %s\nfeatures.i2p: %s\nfeatures.geoip: %s\nchecks.database: %s\nchecks.cache: %s\nchecks.disk: %s\nchecks.scheduler: %s\n",
 		health.Version, health.GoVersion, health.Build.Commit, health.Build.Date, health.Uptime,
-		health.Mode, health.Timestamp,
+		health.Mode, health.DBType, health.DBLocality, health.Timestamp.Format(time.RFC3339),
 		healthFeatureText(health.Features.Tor.Status, health.Features.Tor.Hostname),
 		healthFeatureText(health.Features.I2P.Status, health.Features.I2P.Hostname),
 		health.Features.GeoIP, health.Checks.Database,
@@ -933,7 +946,9 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 		// 4. Runtime
 		Uptime:    h.formatDuration(time.Since(h.startTime)),
 		Mode:      h.config.Server.Mode,
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		DBType:    "unknown",
+		DBLocality: "unknown",
+		Timestamp: time.Now().UTC().Truncate(time.Second),
 		// 5. Features per AI.md PART 13
 		Features: FeaturesInfo{
 			Tor: TorInfo{
@@ -965,6 +980,8 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 		health.Build = snapshot.Build
 		health.Uptime = snapshot.Uptime
 		health.Mode = snapshot.Mode
+		health.DBType = snapshot.DBType
+		health.DBLocality = snapshot.DBLocality
 		health.Timestamp = snapshot.Timestamp
 		health.Features = snapshot.Features
 		health.PendingRestart = snapshot.PendingRestart
@@ -974,9 +991,7 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 		health.Stats.RequestsTotal = snapshot.RequestsTotal
 		health.Stats.Requests24h = snapshot.Requests24h
 		health.Stats.ActiveConns = h.getActiveConnections()
-		if snapshot.CacheFallback {
-			health.Features.Cache = &CacheFeatureInfo{Fallback: true}
-		}
+		health.Features.Cache.Fallback = snapshot.CacheFallback
 		health.Stats.Extra = append(health.Stats.Extra[:0], snapshot.StatsExtra...)
 	} else {
 		switch {
@@ -992,6 +1007,10 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 			health.RestartReason = h.config.RestartSettings()
 		default:
 			health.Status = "healthy"
+		}
+		if h.config.PendingRestart() {
+			health.PendingRestart = true
+			health.RestartReason = h.config.RestartSettings()
 		}
 	}
 
@@ -1224,6 +1243,11 @@ func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			var maxBytesError *http.MaxBytesError
+			if errors.As(err, &maxBytesError) {
+				h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+				return
+			}
 			h.errorResponse(w, http.StatusBadRequest, "Invalid JSON body", err.Error(), r)
 			return
 		}
@@ -1485,7 +1509,7 @@ func (h *Handler) fetchAutocompleteSuggestions(ctx context.Context, query string
 	if query == "" || len(query) > maximumAutocompleteQueryBytes {
 		return []string{}
 	}
-	cacheKey := strings.ToLower(query)
+	cacheKey := cache.Key("search:autocomplete", strings.ToLower(query))
 	if suggestions, ok := h.cachedAutocomplete(cacheKey); ok {
 		return suggestions
 	}
@@ -1493,7 +1517,7 @@ func (h *Handler) fetchAutocompleteSuggestions(ctx context.Context, query string
 	// DuckDuckGo autocomplete API
 	apiURL := fmt.Sprintf("https://duckduckgo.com/ac/?q=%s&type=list", url.QueryEscape(query))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return []string{}
 	}
@@ -1502,9 +1526,9 @@ func (h *Handler) fetchAutocompleteSuggestions(ctx context.Context, query string
 
 	client := h.autocompleteClient
 	if client == nil {
-		client = &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		client = httputil.RetryingClient(&http.Client{Timeout: 2 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		}}
+		}})
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -1813,10 +1837,29 @@ func (h *Handler) errorResponseWithDebug(w http.ResponseWriter, status int, mess
 	// Get request ID from response header (set by middleware)
 	requestID := w.Header().Get("X-Request-ID")
 
-	// Log the internal detail for operators — never exposed in the API response
-	// (Tier 3 per AI.md PART 11: internal error details are debug-only)
-	if detail != "" && status >= 500 {
-		slog.Error("API error", "request_id", requestID, "message", message, "detail", detail)
+	// Log every API error with request context; internal details remain server-only.
+	if status >= http.StatusInternalServerError {
+		attributes := []any{
+			"error_code", model.ErrorCodeFromHTTP(status),
+			"request_id", requestID,
+			"http_status", status,
+			"path", h.errorLogPath(r),
+			"method", r.Method,
+			"ip", httputil.GetClientIP(r),
+		}
+		if detail != "" && !queryBearingErrorRoute(h.errorLogPath(r)) {
+			attributes = append(attributes, "internal", detail)
+		}
+		slog.Error(message, attributes...)
+	} else if status >= http.StatusBadRequest {
+		slog.Warn(message,
+			"error_code", model.ErrorCodeFromHTTP(status),
+			"request_id", requestID,
+			"http_status", status,
+			"path", h.errorLogPath(r),
+			"method", r.Method,
+			"ip", httputil.GetClientIP(r),
+		)
 	}
 
 	localizedMessage := i18n.RequestString(r, apiErrorTranslationKey(status, message))
@@ -1840,6 +1883,22 @@ func (h *Handler) errorResponseWithDebug(w http.ResponseWriter, status int, mess
 	}
 	apiResponse.debugContextProvided = debugContext != nil
 	h.jsonResponse(w, status, apiResponse)
+}
+
+func queryBearingErrorRoute(route string) bool {
+	switch route {
+	case "/api/v1/search", "/api/v1/autocomplete", "/api/v1/instant", "/api/v1/search/related":
+		return true
+	default:
+		return strings.HasPrefix(route, "/api/v1/direct/")
+	}
+}
+
+func (h *Handler) errorLogPath(r *http.Request) string {
+	if route, ok := h.findRegisteredRoute(r.Method, r.URL.Path); ok {
+		return route.Path
+	}
+	return "/<unmatched>"
 }
 
 func validationDebugContext(request any, validationError error) map[string]any {
@@ -1880,7 +1939,7 @@ func apiErrorTranslationKey(status int, messages ...string) string {
 		switch code {
 		case "VALIDATION_FAILED":
 			return "errors.validation_failed"
-		case "REQUEST_TOO_LARGE":
+		case "CONTENT_TOO_LARGE":
 			return "errors.request_too_large"
 		case "SCHEDULER_UNAVAILABLE":
 			return "errors.scheduler_unavailable"
@@ -1924,6 +1983,8 @@ func apiErrorTranslationKey(status int, messages ...string) string {
 		return "errors.method_not_allowed"
 	case http.StatusTooManyRequests:
 		return "errors.rate_limit"
+	case http.StatusRequestEntityTooLarge:
+		return "errors.request_too_large"
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return "errors.server_error_message"
 	default:
@@ -2871,6 +2932,11 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 	requestBody, readErr := io.ReadAll(r.Body)
 	if readErr != nil || !utf8.Valid(requestBody) {
 		h.recordContactBlock("shape", r)
+		var maxBytesError *http.MaxBytesError
+		if errors.As(readErr, &maxBytesError) {
+			h.writeError(w, r, "CONTENT_TOO_LARGE", "Request body exceeds the maximum allowed size", http.StatusRequestEntityTooLarge)
+			return
+		}
 		h.writeError(w, r, "BAD_REQUEST", i18n.RequestString(r, apiErrorTranslationKey(http.StatusBadRequest, "VALIDATION_FAILED")), http.StatusBadRequest)
 		return
 	}
@@ -3234,7 +3300,15 @@ func (h *Handler) contactCaptchaInfo(r *http.Request) any {
 	}
 	fallback := map[string]interface{}{"provider": "simple"}
 	if provider != nil {
-		if id, question := provider.NewContactChallenge(r); id != "" {
+		var id, question string
+		if swagger.IsHeadOnlyRequest(r) {
+			if previewer, ok := provider.(ContactCaptchaPreviewProvider); ok {
+				id, question = previewer.PreviewContactChallenge(r)
+			}
+		} else {
+			id, question = provider.NewContactChallenge(r)
+		}
+		if id != "" {
 			fallback["challenge_id"], fallback["question"] = id, question
 		}
 	}
@@ -3346,11 +3420,15 @@ func (h *Handler) handleServerSecurity(w http.ResponseWriter, r *http.Request) {
 	data := h.securityPages.SecurityOverview(r)
 	if overview, ok := data.(map[string]interface{}); ok {
 		pgp, _ := overview["pgp"].(map[string]interface{})
-		data = output.AllowFields(map[string]interface{}{
+		values := map[string]interface{}{
 			"contacts": overview["contacts"], "expires": overview["expires"],
 			"pgp":        output.AllowFields(pgp, "available", "url", "fingerprint"),
 			"policy_url": overview["policy_url"], "thanks_url": overview["thanks_url"],
-		}, "contacts", "expires", "pgp", "policy_url", "thanks_url")
+		}
+		if reportURL, exists := overview["report_url"]; exists {
+			values["report_url"] = reportURL
+		}
+		data = output.AllowFields(values, "contacts", "expires", "pgp", "policy_url", "thanks_url", "report_url")
 	}
 	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data, Meta: &APIMeta{Version: APIVersion}})
 }
@@ -3402,7 +3480,11 @@ func (h *Handler) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if kind == "" && h.currentOwnerManager() != nil {
-			if _, err := h.currentOwnerManager().Resolve(r.Context(), bearerToken(r)); err == nil {
+			resolve := h.currentOwnerManager().Resolve
+			if isHEADOnlyRequest(r) {
+				resolve = h.currentOwnerManager().ResolveReadOnly
+			}
+			if _, err := resolve(r.Context(), bearerToken(r)); err == nil {
 				kind = "owner"
 			} else if bearerToken(r) != "" {
 				authReason = "invalid_owner_token"
@@ -3459,6 +3541,11 @@ func (h *Handler) handlePreferences(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
 			var input map[string]json.RawMessage
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&input); err != nil {
+				var maxBytesError *http.MaxBytesError
+				if errors.As(err, &maxBytesError) {
+					h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+					return
+				}
 				h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 				return
 			}

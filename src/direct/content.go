@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -27,8 +28,10 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/widget"
 	xhtml "golang.org/x/net/html"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 func htmlText(raw string) string {
@@ -78,7 +81,7 @@ func (h *WikiHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 	// Search Wikipedia API
 	searchURL := fmt.Sprintf("https://%s.wikipedia.org/api/rest_v1/page/summary/%s", lang, url.PathEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +189,7 @@ func (h *WikiHandler) searchWikipedia(ctx context.Context, term string) (*Answer
 
 	searchURL := fmt.Sprintf("https://%s.wikipedia.org/w/api.php?action=query&list=search&srsearch=%s&format=json&utf8=1", lang, url.QueryEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", searchURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", searchURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +414,7 @@ func (h *DictHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 	// Wiktionary is the project-defined source for dictionary definitions.
 	apiURL := fmt.Sprintf("https://en.wiktionary.org/api/rest_v1/page/definition/%s", url.PathEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -507,7 +510,7 @@ func (h *DictHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 	}
 	entryWord, phonetic, audioURL, origin := term, "", "", ""
 	metadataURL := fmt.Sprintf("https://api.dictionaryapi.dev/api/v2/entries/en/%s", url.PathEscape(term))
-	metadataReq, metadataErr := http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
+	metadataReq, metadataErr := requestid.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil)
 	if metadataErr == nil {
 		metadataReq.Header.Set("User-Agent", version.BrowserUserAgent)
 		if metadataResp, fetchErr := h.client.Do(metadataReq); fetchErr == nil {
@@ -619,7 +622,7 @@ func (h *DictHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 
 func (h *DictHandler) fetchWordFrequency(ctx context.Context, word string) float64 {
 	query := url.Values{"sp": {word}, "qe": {"sp"}, "md": {"f"}, "max": {"1"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.datamuse.com/words?"+query.Encode(), nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://api.datamuse.com/words?"+query.Encode(), nil)
 	if err != nil {
 		return 0
 	}
@@ -790,9 +793,9 @@ func NewThesaurusHandler() *ThesaurusHandler {
 }
 
 func newNoRedirectHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+	return commonhttputil.RetryingClient(&http.Client{Timeout: timeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
-	}}
+	}})
 }
 
 func (h *ThesaurusHandler) Type() AnswerType {
@@ -940,7 +943,7 @@ type abcThesaurusWord struct {
 func (h *ThesaurusHandler) fetchABCThesaurusSenses(ctx context.Context, word string) ([]abcThesaurusSense, error) {
 	slug := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(word))), "-")
 	apiURL := "https://abcthesaurus.com/api/" + url.PathEscape(slug) + ".json"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1085,7 +1088,7 @@ func (h *ThesaurusHandler) fetchThesaurusEntries(ctx context.Context, apiURL str
 	query := parsed.Query()
 	query.Set("md", "dp")
 	parsed.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1107,7 +1110,7 @@ func (h *ThesaurusHandler) fetchThesaurusEntries(ctx context.Context, apiURL str
 
 func (h *ThesaurusHandler) fetchThesaurusSenses(ctx context.Context, word string) ([]thesaurusSense, error) {
 	apiURL := "https://api.dictionaryapi.dev/api/v2/entries/en/" + url.PathEscape(word)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1327,12 +1330,12 @@ var cratesIOThrottle struct {
 // NewPkgHandler creates a new package handler
 func NewPkgHandler() *PkgHandler {
 	return &PkgHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 	}
 }
 
@@ -1395,7 +1398,7 @@ func (h *PkgHandler) fetchNPM(ctx context.Context, name string) (*Answer, error)
 
 	apiURL := fmt.Sprintf("https://registry.npmjs.org/%s", url.PathEscape(name))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1500,7 +1503,7 @@ func (h *PkgHandler) fetchNPM(ctx context.Context, name string) (*Answer, error)
 }
 
 func (h *PkgHandler) fetchNPMWeeklyDownloads(ctx context.Context, name string) (int, error) {
-	cacheKey := "npm:" + strings.ToLower(strings.TrimSpace(name))
+	cacheKey := cache.Key("provider:npm", strings.ToLower(strings.TrimSpace(name)))
 	if count, cached, available := cachedPackageDownloads(cacheKey); cached {
 		if available {
 			return count, nil
@@ -1543,7 +1546,7 @@ func (h *PkgHandler) fetchPyPI(ctx context.Context, name string) (*Answer, error
 
 	apiURL := fmt.Sprintf("https://pypi.org/pypi/%s/json", url.PathEscape(name))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1688,7 +1691,7 @@ func (h *PkgHandler) fetchPyPI(ctx context.Context, name string) (*Answer, error
 }
 
 func (h *PkgHandler) fetchPyPIWeeklyDownloads(ctx context.Context, name string) (int, error) {
-	cacheKey := "pypi:" + strings.ToLower(strings.TrimSpace(name))
+	cacheKey := cache.Key("provider:pypi", strings.ToLower(strings.TrimSpace(name)))
 	if cached, ok, available := cachedPackageDownloads(cacheKey); ok {
 		if available {
 			return cached, nil
@@ -1822,7 +1825,7 @@ func (h *PkgHandler) fetchGo(ctx context.Context, name string) (*Answer, error) 
 }
 
 func (h *PkgHandler) fetchGoPopularity(ctx context.Context, modulePath string) (int, error) {
-	cacheKey := "go-popularity:" + strings.ToLower(strings.TrimSpace(modulePath))
+	cacheKey := cache.Key("provider:gopopularity", strings.ToLower(strings.TrimSpace(modulePath)))
 	if count, cached, available := cachedPackageDownloads(cacheKey); cached {
 		if available {
 			return count, nil
@@ -1993,7 +1996,7 @@ func (h *PkgHandler) fetchCrates(ctx context.Context, name string) (*Answer, err
 }
 
 func (h *PkgHandler) fetchCratesWeeklyDownloads(ctx context.Context, name string) (int64, error) {
-	cacheKey := "crates:" + strings.ToLower(strings.TrimSpace(name))
+	cacheKey := cache.Key("provider:crates", strings.ToLower(strings.TrimSpace(name)))
 	if cached, ok, available := cachedPackageDownloads(cacheKey); ok {
 		if available {
 			return int64(cached), nil
@@ -2092,7 +2095,7 @@ func (h *PkgHandler) fetchRubyGem(ctx context.Context, name string) (*Answer, er
 		runtimeDependencies = validCount
 	}
 	var readmePreview interface{}
-	readmeCacheKey := "rubygems:" + strings.ToLower(p.Name) + "@" + p.Version
+	readmeCacheKey := cache.Key("provider:rubygems", strings.ToLower(p.Name), p.Version)
 	if preview, ok := cachedPackageReadme(readmeCacheKey); ok {
 		readmePreview = preview
 	} else {
@@ -2238,7 +2241,7 @@ func (h *PkgHandler) fetchPackageJSON(ctx context.Context, apiURL string, destin
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return err
 	}
@@ -2338,7 +2341,7 @@ func (h *PkgHandler) fetchPackageBytes(ctx context.Context, apiURL string, maxim
 			return nil, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2463,7 +2466,7 @@ type CVEHandler struct {
 // NewCVEHandler creates a new CVE handler
 func NewCVEHandler() *CVEHandler {
 	return &CVEHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 	}
 }
 
@@ -2490,7 +2493,7 @@ func (h *CVEHandler) HandleDirectQuery(ctx context.Context, term string) (*Answe
 	// Use NVD API
 	apiURL := fmt.Sprintf("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=%s", url.QueryEscape(term))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2763,7 +2766,7 @@ type RFCHandler struct {
 // NewRFCHandler creates a new RFC handler
 func NewRFCHandler() *RFCHandler {
 	return &RFCHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 	}
 }
 
@@ -2786,7 +2789,7 @@ func (h *RFCHandler) HandleDirectQuery(ctx context.Context, term string) (*Answe
 	// Fetch RFC info from IETF datatracker
 	apiURL := fmt.Sprintf("https://datatracker.ietf.org/doc/rfc%s/doc.json", term)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -2981,7 +2984,7 @@ func newPublicHTTPClient(timeout time.Duration) *http.Client {
 		transport.MaxResponseHeaderBytes = 1 << 20
 		roundTripper = transport
 	}
-	return &http.Client{
+	return commonhttputil.RetryingClient(&http.Client{
 		Timeout:   timeout,
 		Transport: roundTripper,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -2993,7 +2996,7 @@ func newPublicHTTPClient(timeout time.Duration) *http.Client {
 			}
 			return validatePublicDirectoryHost(request.Context(), request.URL.Hostname())
 		},
-	}
+	})
 }
 
 func (h *DirectoryHandler) Type() AnswerType {
@@ -3241,7 +3244,7 @@ func (h *DirectoryHandler) scrapeDirectoryPage(ctx context.Context, rawURL strin
 	if err != nil {
 		return nil, "", 0, 0
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
 		return nil, "", 0, 0
 	}

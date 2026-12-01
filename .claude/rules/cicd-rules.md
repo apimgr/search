@@ -14,6 +14,7 @@
 
 ## Key rules
 - Workflows must match current project commands and generated artifact names.
+- Use the canonical per-project Go cache paths in each toolchain container; provider persistence is optional and cold builds must work.
 - Check CI runs after a push and resolve failures before reporting completion.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,9 +19,19 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 func (s *Server) NewContactChallenge(r *http.Request) (string, string) {
+	return s.contactChallenge(r, true)
+}
+
+// PreviewContactChallenge creates the same challenge representation without persisting it.
+func (s *Server) PreviewContactChallenge(r *http.Request) (string, string) {
+	return s.contactChallenge(r, false)
+}
+
+func (s *Server) contactChallenge(r *http.Request, persist bool) (string, string) {
 	a, errA := rand.Int(rand.Reader, big.NewInt(20))
 	b, errB := rand.Int(rand.Reader, big.NewInt(20))
 	operation, errOperation := rand.Int(rand.Reader, big.NewInt(2))
@@ -45,9 +56,11 @@ func (s *Server) NewContactChallenge(r *http.Request) (string, string) {
 	if s.dbManager == nil || s.dbManager.ServerDB() == nil {
 		return "", ""
 	}
-	answerHash := captchaAnswerHash(strconv.Itoa(answer))
-	if err := s.dbManager.ServerDB().CreateCaptchaChallenge(r.Context(), id, answerHash, time.Now().UTC().Add(10*time.Minute)); err != nil {
-		return "", ""
+	if persist {
+		answerHash := captchaAnswerHash(strconv.Itoa(answer))
+		if err := s.dbManager.ServerDB().CreateCaptchaChallenge(r.Context(), id, answerHash, time.Now().UTC().Add(10*time.Minute)); err != nil {
+			return "", ""
+		}
 	}
 	question := i18n.RequestString(r, "contact.verification_question", strconv.Itoa(aInt), operator, strconv.Itoa(bInt))
 	return id, question
@@ -115,7 +128,7 @@ type contactCaptchaVerifier struct {
 
 func newContactCaptchaVerifier(client *http.Client, recaptchaURL, hcaptchaURL string) contactCaptchaVerifier {
 	if client == nil {
-		client = &http.Client{Timeout: 6 * time.Second}
+		client = commonhttputil.RetryingClient(&http.Client{Timeout: 6 * time.Second})
 	}
 	clientCopy := *client
 	clientCopy.Timeout = 6 * time.Second
@@ -140,7 +153,7 @@ func (v contactCaptchaVerifier) verify(ctx context.Context, provider, secret, to
 	if remoteIP != "" {
 		form.Set("remoteip", remoteIP)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return false
 	}

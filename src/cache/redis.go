@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -22,11 +21,11 @@ import (
 // RedisCache implements Cache interface using Valkey/Redis
 // Per AI.md PART 18: Uses github.com/redis/go-redis/v9
 type RedisCache struct {
-	client redis.UniversalClient
-	prefix string
-	mu     sync.Mutex
-	stats  Stats
-	diagnostic DiagnosticObserver
+	client                  redis.UniversalClient
+	prefix                  string
+	mu                      sync.Mutex
+	stats                   Stats
+	diagnostic              DiagnosticObserver
 	lastDiagnosticEvictions int64
 }
 
@@ -131,18 +130,10 @@ func NewRedisCache(cfg *RedisConfig) (*RedisCache, error) {
 		client = newClient
 	}
 
-	// Test connection
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.Timeout)
-	defer cancel()
-
-	if err := client.Ping(ctx).Err(); err != nil {
-		return nil, fmt.Errorf("failed to connect to cache: %w", errors.Join(err, client.Close()))
-	}
-
 	return &RedisCache{
 		client: client,
 		prefix: cfg.Prefix,
-		stats:  Stats{Backend: cfg.Type, Connected: true},
+		stats:  Stats{Backend: cfg.Type},
 	}, nil
 }
 
@@ -399,7 +390,11 @@ func (c *RedisCache) Close() error {
 
 // Ping checks Redis connectivity
 func (c *RedisCache) Ping(ctx context.Context) error {
-	return c.client.Ping(ctx).Err()
+	err := c.client.Ping(ctx).Err()
+	c.mu.Lock()
+	c.stats.Connected = err == nil
+	c.mu.Unlock()
+	return err
 }
 
 // Stats returns cache statistics

@@ -15,6 +15,7 @@
 ## Key rules
 - CI uses explicit commands; Makefile is for local development only.
 - `test` performs the prescribed lint, vulnerability, coverage, and binary checks.
+- Keep Go module/build caches at `$PROJECT_TMP_DIR/go/mod` and `$PROJECT_TMP_DIR/go/build`, mounted at the toolchain's canonical cache paths.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

@@ -1107,13 +1107,16 @@ func supportedOutputFormat(format string) bool {
 // Sets SEARCH_COLOR env so downstream packages (TUI, formatters) pick it up.
 func applyColorMode() {
 	resolved := colorMode
+	configColor := clicfg.GetString("output.color")
+	environmentColor := os.Getenv("SEARCH_OUTPUT_COLOR")
 
 	// 1. --color flag (already in colorMode from flags).
 	// Only override from config/env if flag is at its default "auto".
 	if resolved == "auto" || resolved == "" {
-		// 2. Config file: output.color.
-		if cfgColor := clicfg.GetString("output.color"); cfgColor != "" && cfgColor != "auto" {
-			resolved = cfgColor
+		if environmentColor != "" {
+			resolved = environmentColor
+		} else if configColor != "" && configColor != "auto" {
+			resolved = configColor
 		}
 	}
 
@@ -1136,6 +1139,20 @@ func applyColorMode() {
 	if err := os.Setenv("SEARCH_COLOR", resolved); err != nil {
 		slog.Warn("failed to set SEARCH_COLOR", "error", err)
 	}
+	display.InitOutput(colorMode)
+	display.ApplyOutputConfig(environmentColor, configColor, outputEmojiOverride())
+}
+
+func outputEmojiOverride() *bool {
+	if !clicfg.IsSet("output.emoji") {
+		return nil
+	}
+	emoji, err := config.ParseBool(clicfg.GetString("output.emoji"), false)
+	if err != nil {
+		slog.Warn("invalid output.emoji setting; using automatic behavior", "setting", "output.emoji")
+		return nil
+	}
+	return &emoji
 }
 
 // applyDebugMode applies the --debug/SEARCH_DEBUG priority chain per AI.md PART 32.

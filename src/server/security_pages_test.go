@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,72 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+func TestSecurityOverviewUsesTypedContactsAndNullUnavailablePGP(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	s := newTestServer(t)
+	s.config.Server.BaseURL = "/prefix"
+	s.config.Server.Pages.Contact.Enabled = true
+	s.config.Web.Security.PublishPGPKey = false
+	s.config.Web.Security.ReportURL = "https://github.com/apimgr/search/security/advisories/new"
+	s.config.Server.Contact.Security.Email = "security@example.com"
+	request := httptest.NewRequest(http.MethodGet, "http://search.example.test/server/security", nil)
+	request.Host = "search.example.test"
+
+	body, err := json.Marshal(s.SecurityOverview(request))
+	if err != nil {
+		t.Fatalf("marshal security overview: %v", err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(body, &result); err != nil {
+		t.Fatalf("unmarshal security overview: %v", err)
+	}
+	contacts, ok := result["contacts"].([]any)
+	if !ok || len(contacts) != 3 {
+		t.Fatalf("contacts = %#v, want three typed contacts", result["contacts"])
+	}
+	for index, wantType := range []string{"github", "contact_form", "email"} {
+		contact, ok := contacts[index].(map[string]any)
+		if !ok || contact["type"] != wantType || contact["value"] == "" {
+			t.Errorf("contacts[%d] = %#v, want non-empty %q contact", index, contacts[index], wantType)
+		}
+	}
+	if got, want := result["report_url"], "http://search.example.test/prefix/server/contact"; got != want {
+		t.Errorf("report_url = %#v, want %q", got, want)
+	}
+	pgp, ok := result["pgp"].(map[string]any)
+	if !ok || pgp["available"] != false || pgp["url"] != nil || pgp["fingerprint"] != nil {
+		t.Errorf("pgp = %#v, want unavailable with null URL and fingerprint", result["pgp"])
+	}
+}
+
+func TestSecurityOverviewPageOmitsAbsoluteLinksWithoutResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	s := newTestServer(t)
+	s.config.Server.Pages.Contact.Enabled = true
+	s.config.Web.Security.PublishPGPKey = false
+	request := httptest.NewRequest(http.MethodGet, "/server/security", nil)
+	request.Host = "localhost"
+	response := httptest.NewRecorder()
+	s.handleSecurityOverview(response, request)
+	if strings.Contains(response.Body.String(), `href=""`) || strings.Contains(response.Body.String(), "http://localhost") {
+		t.Errorf("security page emitted a broken absolute link: %s", response.Body.String())
+	}
+}
+
+func TestSecurityTxtOmitsCanonicalWithoutResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	s := newTestServer(t)
+	s.config.Server.Pages.Contact.Enabled = true
+	s.config.Web.Security.PublishPGPKey = false
+	request := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
+	request.Host = "localhost"
+	response := httptest.NewRecorder()
+	s.handleSecurityTxtEnhanced(response, request)
+	if strings.Contains(response.Body.String(), "Canonical:") || strings.Contains(response.Body.String(), "localhost") {
+		t.Errorf("security.txt emitted an absolute URL from an unresolved host: %s", response.Body.String())
+	}
+}
 
 // ---------- security_pages.go: handleSecurityOverview ----------
 

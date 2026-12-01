@@ -1,7 +1,12 @@
 package server
 
 import (
+	"encoding/json"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,7 +15,10 @@ import (
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/security"
+	"github.com/apimgr/search/src/swagger"
 )
+
+var llmsMarkdownLinkPattern = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 
 // handleWellKnownChangePassword handles /.well-known/change-password per RFC 8615.
 // Per IDEA.md, this project has no user accounts and no admin web UI — there is
@@ -58,7 +66,7 @@ func (s *Server) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 	web := s.config.Web
 
 	// Header comment per AI.md spec
-	writeResponseText(w, "# robots.txt - Search Engine Crawling Rules\n")
+	writeResponseFormatted(w, "# %s\n", i18n.RequestString(r, "wellknown.robots_comment"))
 	writeResponseFormatted(w, "# %s\n", s.config.Server.Title)
 	writeResponseText(w, "\n")
 
@@ -96,8 +104,6 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
 	webSecurity := s.config.Web.Security
-	baseURL := s.getBaseURL(r)
-
 	// Contact 1 (REQUIRED per RFC 9116): primary vulnerability-reporting channel
 	if webSecurity.ReportURL != "" {
 		writeResponseFormatted(w, "Contact: %s\n", webSecurity.ReportURL)
@@ -106,7 +112,9 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	// Contact 2: rotating report-form URL per AI.md PART 11.
 	if s.config.Server.Pages.Contact.Enabled {
 		securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
-		writeResponseFormatted(w, "Contact: %s/server/contact?security_id=%s\n", baseURL, securityID)
+		if contactURL := httputil.BuildURL(r, "/server/contact?security_id="+url.QueryEscape(securityID)); contactURL != "" {
+			writeResponseFormatted(w, "Contact: %s\n", contactURL)
+		}
 	}
 
 	// Contact 3: mailto: fallback
@@ -120,8 +128,9 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	}
 	if contact == "" {
 		// Fallback to fqdn-based security email
-		fqdn := extractHostFromURL(baseURL)
-		contact = "security@" + fqdn
+		if _, fqdn, _ := httputil.GetURLVars(r); fqdn != "" {
+			contact = "security@" + fqdn
+		}
 	}
 	// Ensure mailto: prefix for email addresses
 	if strings.Contains(contact, "@") && !strings.HasPrefix(contact, "mailto:") && !strings.HasPrefix(contact, "https://") && !strings.HasPrefix(contact, "tel:") {
@@ -143,7 +152,9 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	// publishing is enabled, per AI.md PART 11 GPG Keypair Management.
 	if webSecurity.PublishPGPKey {
 		if _, err := security.LoadPublicKey(config.GetConfigDir()); err == nil {
-			writeResponseFormatted(w, "Encryption: %s/.well-known/pgp-key.asc\n", baseURL)
+			if encryptionURL := httputil.BuildURL(r, "/.well-known/pgp-key.asc"); encryptionURL != "" {
+				writeResponseFormatted(w, "Encryption: %s\n", encryptionURL)
+			}
 		}
 	}
 
@@ -156,7 +167,9 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 
 	// Canonical (OPTIONAL per RFC 9116)
 	// Canonical URL of the security.txt file
-	writeResponseFormatted(w, "Canonical: %s/.well-known/security.txt\n", baseURL)
+	if canonicalURL := httputil.BuildURL(r, "/.well-known/security.txt"); canonicalURL != "" {
+		writeResponseFormatted(w, "Canonical: %s\n", canonicalURL)
+	}
 }
 
 // handlePGPKeyAsc serves the project's PGP public key per AI.md PART 11
@@ -217,63 +230,125 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 	// Cache for 1 day per AI.md spec
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
-	baseURL := s.getBaseURL(r)
 	apiVersion := version.APIVersion
 
+	localized := func(key string) string { return i18n.RequestString(r, "wellknown."+key) }
 	// Header
 	writeResponseFormatted(w, "# %s\n", s.config.Server.Title)
+	if description := strings.TrimSpace(s.config.Server.Description); description != "" {
+		writeResponseFormatted(w, "> %s\n", description)
+	}
 	if s.config.Server.Branding.Tagline != "" {
 		writeResponseFormatted(w, "> %s\n", s.config.Server.Branding.Tagline)
 	}
 	writeResponseText(w, "\n")
 
 	// API section
-	writeResponseFormatted(w, "%s\n", "## API")
-	writeResponseFormatted(w, "Base URL: %s/api/%s\n", baseURL, apiVersion)
-	writeResponseFormatted(w, "%s\n", "Authentication: Bearer token (owner token, linked token, or operator token)")
-	writeResponseFormatted(w, "Rate limit: %d requests per %ds (read), %d requests per %ds (write)\n",
-		s.config.Server.RateLimit.Read.Requests, s.config.Server.RateLimit.Read.Window,
-		s.config.Server.RateLimit.Write.Requests, s.config.Server.RateLimit.Write.Window)
-	writeResponseFormatted(w, "MCP: %s/mcp (Streamable HTTP; same Bearer token as the API)\n", baseURL)
+	writeResponseFormatted(w, "## %s\n", localized("api_heading"))
+	if apiURL := httputil.BuildURL(r, "/api/"+apiVersion); apiURL != "" {
+		writeResponseFormatted(w, "%s: %s\n", localized("base_url"), apiURL)
+	}
+	writeResponseFormatted(w, "%s: %s %s %s\n", localized("authentication"), localized("rest_open"), localized("token_ownership"), localized("mcp_bearer"))
+	writeRateLimit := func(label string, limit config.RateLimitEndpointConfig) {
+		if limit.Requests <= 0 || limit.Window <= 0 {
+			return
+		}
+		if limit.Window == 60 {
+			writeResponseFormatted(w, "%s: %s\n", label, i18n.RequestFormat(r, "wellknown.rate_per_minute", "count", strconv.Itoa(limit.Requests)))
+			return
+		}
+		writeResponseFormatted(w, "%s: %s\n", label, i18n.RequestFormat(r, "wellknown.rate_per_window", "count", strconv.Itoa(limit.Requests), "seconds", strconv.Itoa(limit.Window)))
+	}
+	writeRateLimit(localized("rate_limit_read"), s.config.Server.RateLimit.Read)
+	writeRateLimit(localized("rate_limit_write"), s.config.Server.RateLimit.Write)
+	if mcpURL := httputil.BuildURL(r, "/mcp"); mcpURL != "" {
+		writeResponseFormatted(w, "%s: %s (Streamable HTTP; %s)\n", localized("mcp"), mcpURL, localized("mcp_bearer"))
+	}
 	writeResponseText(w, "\n")
 
 	// Endpoints section comes from the shared API route registry.
-	writeResponseFormatted(w, "%s\n", "## Endpoints")
-	for _, route := range s.apiHandler.RegisteredRoutes() {
-		if !route.Listed || route.Path == "/api/mcp" || route.Path == "/mcp" ||
-			(!strings.HasPrefix(route.Path, "/api/"+apiVersion+"/") && route.Path != "/api/autodiscover") {
-			continue
+	if s.config.Web.LLMS.IncludeEndpoints {
+		writeResponseFormatted(w, "## %s\n", localized("endpoints"))
+		for _, route := range s.apiHandler.RegisteredRoutes() {
+			if !route.Listed || route.Internal || route.Auth == "operator" || route.Auth == "service" ||
+				(!strings.HasPrefix(route.Path, "/api/"+apiVersion+"/") && route.Path != "/api/autodiscover") {
+				continue
+			}
+			summary := swagger.LocalizeOpenAPIText(i18n.RequestLanguage(r), route.Summary)
+			switch route.Auth {
+			case "owner":
+				summary += " (" + localized("owner_token_required") + ")"
+			case "token":
+				summary += " (" + localized("mcp_bearer") + ")"
+			}
+			writeResponseFormatted(w, "- %s %s - %s\n", route.Method, strings.TrimPrefix(route.Path, "/api/"+apiVersion), summary)
 		}
-		summary := route.Summary
-		if route.Auth != "none" {
-			summary += " (Bearer token required)"
-		}
-		writeResponseFormatted(w, "- %s %s - %s\n", route.Method, strings.TrimPrefix(route.Path, "/api/"+apiVersion), summary)
+		writeResponseText(w, "\n")
 	}
-	writeResponseText(w, "\n")
 
 	// Capabilities
-	writeResponseFormatted(w, "%s\n", "## Capabilities")
-	writeResponseFormatted(w, "%s\n", "- Privacy-respecting metasearch across multiple engines")
-	writeResponseFormatted(w, "%s\n", "- Instant answers (calculator, unit conversion, definitions)")
-	writeResponseFormatted(w, "%s\n", "- Direct answers (wiki:, dns:, http:, tldr:, port:)")
-	writeResponseFormatted(w, "%s\n", "- No tracking, no ads, no user accounts required")
+	writeResponseFormatted(w, "## %s\n", localized("capabilities"))
+	writeResponseFormatted(w, "- %s\n", localized("capability_metasearch"))
+	writeResponseFormatted(w, "- %s\n", localized("capability_instant"))
+	writeResponseFormatted(w, "- %s\n", localized("capability_direct"))
+	writeResponseFormatted(w, "- %s\n", localized("capability_privacy"))
 	writeResponseText(w, "\n")
 
 	// Contact
-	writeResponseFormatted(w, "%s\n", "## Contact")
-	security := s.config.Web.Security
-	contact := security.Contact
-	if contact == "" && s.config.Server.Contact.Security.Email != "" {
-		contact = s.config.Server.Contact.Security.Email
+	apiContact := strings.TrimSpace(s.config.Server.Contact.General.Email)
+	securityContact := strings.TrimSpace(s.config.Server.Contact.Security.Email)
+	if apiContact != "" || securityContact != "" {
+		writeResponseFormatted(w, "## %s\n", localized("contact"))
+		if apiContact != "" {
+			writeResponseFormatted(w, "%s: %s\n", localized("api_issues"), apiContact)
+		}
+		if securityContact != "" {
+			writeResponseFormatted(w, "%s: %s\n", localized("security"), securityContact)
+		}
 	}
-	if contact == "" && s.config.Server.Contact.General.Email != "" {
-		contact = s.config.Server.Contact.General.Email
+	if s.config.Web.LLMS.IncludeSchemas {
+		if baseURL := httputil.BuildURL(r, "/"); baseURL != "" {
+			specification := swagger.GenerateSpec(s.config, strings.TrimSuffix(baseURL, "/"), s.apiHandler.RegisteredRoutes())
+			swagger.LocalizeSpec(specification, i18n.RequestLanguage(r))
+			if data, err := json.MarshalIndent(specification, "", "  "); err == nil {
+				writeResponseFormatted(w, "\n## %s\n```json\n%s\n```\n", localized("schemas"), data)
+			}
+		}
 	}
-	if contact == "" {
-		fqdn := extractHostFromURL(baseURL)
-		contact = "security@" + fqdn
+	writeLLMSCustomSections(w, s.config.Web.LLMS.CustomSections)
+}
+
+func writeLLMSCustomSections(w http.ResponseWriter, sections []config.LLMSCustomSection) {
+	invalidLogged := false
+	if len(sections) > 10 {
+		sections = sections[:10]
+		invalidLogged = true
+		slog.Warn("web.llms.custom_sections exceeds the maximum of 10 entries; ignoring remaining entries")
 	}
-	writeResponseFormatted(w, "Security: %s\n", contact)
-	writeResponseFormatted(w, "Source: https://github.com/apimgr/search\n")
+	for _, section := range sections {
+		title := strings.TrimSpace(section.Title)
+		content := strings.TrimSpace(section.Content)
+		if len([]rune(title)) < 1 || len([]rune(title)) > 80 || len([]rune(content)) > 4096 {
+			if !invalidLogged {
+				slog.Warn("skipping invalid web.llms.custom_sections entry")
+				invalidLogged = true
+			}
+			continue
+		}
+		title, content = sanitizeLLMSMarkdown(title), sanitizeLLMSMarkdown(content)
+		writeResponseFormatted(w, "\n## %s\n%s\n", title, content)
+	}
+}
+
+func sanitizeLLMSMarkdown(content string) string {
+	content = strings.NewReplacer("<", "&lt;", ">", "&gt;").Replace(content)
+	return llmsMarkdownLinkPattern.ReplaceAllStringFunc(content, func(link string) string {
+		parts := llmsMarkdownLinkPattern.FindStringSubmatch(link)
+		target := strings.TrimSpace(parts[2])
+		parsed, err := url.Parse(target)
+		if err != nil || (parsed.IsAbs() && parsed.Scheme != "https") || strings.HasPrefix(target, "//") || strings.Contains(target, "\\") {
+			return parts[1]
+		}
+		return "[" + parts[1] + "](" + target + ")"
+	})
 }

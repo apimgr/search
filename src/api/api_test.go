@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -1456,13 +1458,14 @@ func TestAutocompleteProviderCachesAndSanitizesSuggestions(t *testing.T) {
 		t.Fatalf("cached suggestions = %q after %d requests, want immutable one-hour cache", second, requests)
 	}
 	handler.autocompleteMu.Lock()
-	entry := handler.autocompleteCache["test query"]
+	cacheKey := cache.Key("search:autocomplete", "test query")
+	entry := handler.autocompleteCache[cacheKey]
 	if time.Until(entry.expiresAt) < 59*time.Minute {
 		handler.autocompleteMu.Unlock()
 		t.Fatalf("autocomplete cache TTL = %s, want one hour", time.Until(entry.expiresAt))
 	}
 	entry.expiresAt = time.Now().Add(-time.Second)
-	handler.autocompleteCache["test query"] = entry
+	handler.autocompleteCache[cacheKey] = entry
 	handler.autocompleteMu.Unlock()
 	handler.fetchAutocompleteSuggestions(context.Background(), "test query")
 	if requests != 2 {
@@ -1523,8 +1526,8 @@ func TestAutocompleteCacheHasBoundedEntriesAndResults(t *testing.T) {
 	if got := len(handler.autocompleteCache); got != maximumAutocompleteCacheEntries {
 		t.Fatalf("autocomplete cache size = %d, want %d", got, maximumAutocompleteCacheEntries)
 	}
-	handler.cacheAutocomplete("bounded-results", make([]string, maximumAutocompleteSuggestions+1))
-	if got := len(handler.autocompleteCache["bounded-results"].suggestions); got != maximumAutocompleteSuggestions {
+	handler.cacheAutocomplete(cache.Key("search:autocomplete", "bounded-results"), make([]string, maximumAutocompleteSuggestions+1))
+	if got := len(handler.autocompleteCache[cache.Key("search:autocomplete", "bounded-results")].suggestions); got != maximumAutocompleteSuggestions {
 		t.Fatalf("cached autocomplete results = %d, want %d", got, maximumAutocompleteSuggestions)
 	}
 }
@@ -1836,7 +1839,7 @@ func TestHealthProviderOverridesChecksAndStatus(t *testing.T) {
 	handler.SetHealthProvider(fakeHealthProvider{snapshot: HealthSnapshot{
 		Status: "maintenance", Project: ProjectInfo{Name: "snapshot-name"}, Version: "snapshot-version",
 		GoVersion: "snapshot-go", Build: BuildInfo{Commit: "snapshot-commit", Date: "2026-11-27T12:00:00Z"},
-		Uptime: "snapshot-uptime", Mode: "snapshot-mode", Timestamp: "2026-11-27T12:00:00Z",
+		Uptime: "snapshot-uptime", Mode: "snapshot-mode", Timestamp: time.Date(2026, time.November, 27, 12, 0, 0, 0, time.UTC),
 		Features: FeaturesInfo{GeoIP: "active"}, RequestsTotal: 42, Requests24h: 17,
 		Maintenance: &MaintenanceInfo{
 			Reason: "schema_migration", Message: "Database schema migration failed", Since: "2026-11-27T12:00:00Z",
@@ -1855,10 +1858,22 @@ func TestHealthProviderOverridesChecksAndStatus(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode health response: %v", err)
 	}
+	var rawHealth map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &rawHealth); err != nil {
+		t.Fatalf("decode raw health response: %v", err)
+	}
+	var rawFeatures map[string]json.RawMessage
+	if err := json.Unmarshal(rawHealth["features"], &rawFeatures); err != nil {
+		t.Fatalf("decode raw health features: %v", err)
+	}
+	var rawCache map[string]bool
+	if err := json.Unmarshal(rawFeatures["cache"], &rawCache); err != nil || rawCache["fallback"] {
+		t.Fatalf("features.cache must always include fallback=false when not in fallback mode: %s (error %v)", rawFeatures["cache"], err)
+	}
 	if body.Status != "maintenance" || body.Checks.Database != "error" {
 		t.Fatalf("health response did not use provider snapshot: %+v", body)
 	}
-	if body.Project.Name != "snapshot-name" || body.Version != "snapshot-version" || body.GoVersion != "snapshot-go" || body.Build.Commit != "snapshot-commit" || body.Uptime != "snapshot-uptime" || body.Mode != "snapshot-mode" || body.Timestamp != "2026-11-27T12:00:00Z" || body.Features.GeoIP != "active" || body.Stats.RequestsTotal != 42 || body.Stats.Requests24h != 17 {
+	if body.Project.Name != "snapshot-name" || body.Version != "snapshot-version" || body.GoVersion != "snapshot-go" || body.Build.Commit != "snapshot-commit" || body.Uptime != "snapshot-uptime" || body.Mode != "snapshot-mode" || body.Timestamp.Format(time.RFC3339) != "2026-11-27T12:00:00Z" || body.Features.GeoIP != "active" || body.Stats.RequestsTotal != 42 || body.Stats.Requests24h != 17 {
 		t.Fatalf("health response did not preserve complete provider snapshot: %+v", body)
 	}
 	if body.Maintenance == nil || body.Maintenance.Reason != "schema_migration" || body.Maintenance.SelfHealing.Attempts != 2 {
@@ -2061,12 +2076,14 @@ func TestBangsEndpointWithSearch(t *testing.T) {
 
 func TestHealthResponseSerialization(t *testing.T) {
 	health := HealthResponse{
-		Status:    "healthy",
-		Version:   "1.0.0",
-		GoVersion: "go1.21",
-		Mode:      "production",
-		Uptime:    "1h 30m",
-		Timestamp: "2024-01-01T00:00:00Z",
+		Status:     "healthy",
+		Version:    "1.0.0",
+		GoVersion:  "go1.21",
+		Mode:       "production",
+		DBType:     "sqlite",
+		DBLocality: "local",
+		Uptime:     "1h 30m",
+		Timestamp:  time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC),
 		Checks: ChecksInfo{
 			Database:  "ok",
 			Cache:     "ok",
@@ -2091,7 +2108,10 @@ func TestHealthResponseSerialization(t *testing.T) {
 	if unmarshaled.Status != health.Status {
 		t.Errorf("Status mismatch: got %q, want %q", unmarshaled.Status, health.Status)
 	}
-	orderedKeys := []string{`"project"`, `"status"`, `"version"`, `"go_version"`, `"build"`, `"uptime"`, `"mode"`, `"timestamp"`, `"features"`, `"checks"`, `"stats"`}
+	if !unmarshaled.Timestamp.Equal(health.Timestamp) {
+		t.Errorf("Timestamp mismatch: got %s, want %s", unmarshaled.Timestamp, health.Timestamp)
+	}
+	orderedKeys := []string{`"project"`, `"status"`, `"version"`, `"go_version"`, `"build"`, `"uptime"`, `"mode"`, `"db_type"`, `"db_locality"`, `"timestamp"`, `"features"`, `"checks"`, `"stats"`}
 	last := -1
 	for _, key := range orderedKeys {
 		index := strings.Index(string(data), key)
@@ -2105,6 +2125,9 @@ func TestHealthResponseSerialization(t *testing.T) {
 func TestHealthResponseBuiltInFeaturesAreAlwaysReported(t *testing.T) {
 	handler := newTestHandler()
 	health := handler.buildHealthResponse()
+	if health.Timestamp.Nanosecond() != 0 || health.Timestamp.Location() != time.UTC {
+		t.Fatalf("health timestamp = %s, want whole-second UTC time", health.Timestamp)
+	}
 	if got := health.Features.Tor.State; got != "disabled" {
 		t.Fatalf("nil Tor provider state = %q, want disabled", got)
 	}
@@ -2120,6 +2143,9 @@ func TestHealthResponseBuiltInFeaturesAreAlwaysReported(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"geoip":"active"`) {
 		t.Fatalf("health response geoip field is not the literal active string: %s", data)
+	}
+	if !strings.Contains(string(data), `"cache":{"fallback":false}`) {
+		t.Fatalf("health response must always include features.cache.fallback=false when healthy: %s", data)
 	}
 }
 
@@ -2137,13 +2163,13 @@ func TestAPIHealthTextGoldenFieldOrder(t *testing.T) {
 	body := formatHealthText(HealthResponse{
 		Project: ProjectInfo{Name: "Search", Tagline: "Private", Description: "Metasearch"},
 		Status:  "healthy", Version: "1.2.3", GoVersion: "go1.x",
-		Build: BuildInfo{Commit: "abc123", Date: "2026-01-02T03:04:05Z"}, Uptime: "2h 5m", Mode: "production", Timestamp: "2026-01-02T03:04:05Z",
+		Build: BuildInfo{Commit: "abc123", Date: "2026-01-02T03:04:05Z"}, Uptime: "2h 5m", Mode: "production", DBType: "sqlite", DBLocality: "local", Timestamp: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
 		Features: FeaturesInfo{Tor: TorInfo{Status: "disabled"}, I2P: I2PInfo{Status: "disabled"}},
 		Checks:   ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok", Extra: []health.Check{{Key: "engine_alpha", Status: "ok"}}},
 		Stats:    StatsInfo{RequestsTotal: 1, Requests24h: 1, ActiveConns: 1, Extra: []health.Stat{{Key: "engines_total", Value: 2}}},
 	})
 	last := -1
-	for _, marker := range []string{"project.name:", "project.tagline:", "project.description:", "status:", "version:", "go_version:", "build.commit:", "build.date:", "uptime:", "mode:", "timestamp:", "features.tor:", "features.i2p:", "features.geoip:", "checks.database:", "checks.cache:", "checks.disk:", "checks.scheduler:", "checks.engine_alpha:", "stats.requests_total:", "stats.requests_24h:", "stats.active_connections:", "stats.engines_total:"} {
+	for _, marker := range []string{"project.name:", "project.tagline:", "project.description:", "status:", "version:", "go_version:", "build.commit:", "build.date:", "uptime:", "mode:", "db_type:", "db_locality:", "timestamp:", "features.tor:", "features.i2p:", "features.geoip:", "checks.database:", "checks.cache:", "checks.disk:", "checks.scheduler:", "checks.engine_alpha:", "stats.requests_total:", "stats.requests_24h:", "stats.active_connections:", "stats.engines_total:"} {
 		index := strings.Index(body, marker)
 		if index <= last {
 			t.Fatalf("API text marker %q missing or out of order in:\n%s", marker, body)
@@ -2216,10 +2242,11 @@ func TestAPIConstants(t *testing.T) {
 }
 
 // Tests for client IP resolution via httputil.GetClientIP.
-// Per AI.md PART 12: headers honored only from trusted proxies (private ranges + configured list).
-// Priority (from trusted proxy): CF-Connecting-IP → True-Client-IP → X-Real-IP → X-Forwarded-For → X-Client-IP → RemoteAddr
+// Per AI.md PART 12: headers honored only from trusted proxies and XFF is walked right to left.
 
 func TestGetClientIP(t *testing.T) {
+	httputil.SetTrustedProxySettings(nil, "auto", "")
+	defer httputil.SetTrustedProxySettings(nil, "auto", "")
 	tests := []struct {
 		name       string
 		remoteAddr string
@@ -2239,9 +2266,9 @@ func TestGetClientIP(t *testing.T) {
 			headers:    map[string]string{"X-Real-IP": "1.2.3.4"},
 			want:       "203.0.113.99",
 		},
-		// Trusted peer (RFC1918): headers honored in correct priority order.
+		// Trusted peer: auto mode prefers XFF and resolves chains right to left.
 		{
-			name:       "trusted peer uses CF-Connecting-IP first",
+			name:       "trusted peer auto prefers X-Forwarded-For",
 			remoteAddr: "10.0.0.1:1234",
 			headers: map[string]string{
 				"CF-Connecting-IP": "203.0.113.1",
@@ -2249,38 +2276,38 @@ func TestGetClientIP(t *testing.T) {
 				"X-Real-IP":        "203.0.113.3",
 				"X-Forwarded-For":  "203.0.113.4",
 			},
-			want: "203.0.113.1",
+			want: "203.0.113.4",
 		},
 		{
-			name:       "trusted peer uses True-Client-IP when no CF header",
+			name:       "trusted peer uses X-Forwarded-For before single-value headers",
 			remoteAddr: "10.0.0.1:1234",
 			headers: map[string]string{
 				"True-Client-IP":  "203.0.113.2",
 				"X-Real-IP":       "203.0.113.3",
 				"X-Forwarded-For": "203.0.113.4",
 			},
-			want: "203.0.113.2",
+			want: "203.0.113.4",
 		},
 		{
-			name:       "trusted peer X-Real-IP beats X-Forwarded-For",
+			name:       "trusted peer X-Forwarded-For chain resolves rightmost client",
 			remoteAddr: "10.0.0.1:1234",
 			headers: map[string]string{
 				"X-Real-IP":       "203.0.113.3",
 				"X-Forwarded-For": "203.0.113.4, 198.51.100.1",
 			},
-			want: "203.0.113.3",
+			want: "198.51.100.1",
 		},
 		{
-			name:       "trusted peer X-Forwarded-For leftmost IP",
+			name:       "trusted peer X-Forwarded-For rightmost client",
 			remoteAddr: "10.0.0.1:1234",
 			headers:    map[string]string{"X-Forwarded-For": "203.0.113.4, 198.51.100.1"},
-			want:       "203.0.113.4",
+			want:       "198.51.100.1",
 		},
 		{
 			name:       "trusted peer X-Forwarded-For with spaces",
 			remoteAddr: "172.16.0.1:1234",
 			headers:    map[string]string{"X-Forwarded-For": "  203.0.113.5  , 198.51.100.1"},
-			want:       "203.0.113.5",
+			want:       "198.51.100.1",
 		},
 		{
 			name:       "trusted peer X-Client-IP when no other headers",
@@ -4422,8 +4449,8 @@ func TestBaseURLFromRequestHTTP(t *testing.T) {
 	req.Host = "localhost:8080"
 	result := baseURLFromRequest(handler, req)
 
-	if result != "http://localhost:8080" {
-		t.Errorf("baseURLFromRequest = %q, want 'http://localhost:8080'", result)
+	if result != "" {
+		t.Errorf("baseURLFromRequest = %q, want empty when no public host resolves", result)
 	}
 }
 
@@ -5233,6 +5260,57 @@ func TestErrorResponseWith4xx(t *testing.T) {
 	}
 }
 
+func TestErrorResponseLogsContextWithoutExposing4xxDetail(t *testing.T) {
+	oldLogger := slog.Default()
+	var logOutput bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logOutput, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	handler := newTestHandler()
+	handler.RegisterRoutes(chi.NewRouter())
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/search", nil)
+	request.RemoteAddr = "[2001:DB8::1]:4567"
+	response := httptest.NewRecorder()
+	response.Header().Set("X-Request-ID", "req-test")
+	handler.errorResponse(response, http.StatusBadRequest, "Invalid request", "private detail", request)
+
+	logged := logOutput.String()
+	for _, field := range []string{`"error_code":"BAD_REQUEST"`, `"request_id":"req-test"`, `"http_status":400`, `"path":"/api/v1/search"`, `"method":"POST"`, `"ip":"2001:db8::1"`} {
+		if !strings.Contains(logged, field) {
+			t.Errorf("error log missing %s: %s", field, logged)
+		}
+	}
+	if strings.Contains(logged, "private detail") {
+		t.Fatal("4xx log exposed internal detail")
+	}
+}
+
+func TestErrorResponseDoesNotLogQueryBearing5xxDetail(t *testing.T) {
+	oldLogger := slog.Default()
+	var logOutput bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logOutput, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	handler := newTestHandler()
+	handler.RegisterRoutes(chi.NewRouter())
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=private+search+phrase", nil)
+	response := httptest.NewRecorder()
+	response.Header().Set("X-Request-ID", "req-private-query")
+	handler.errorResponse(response, http.StatusBadGateway, "Search failed", "upstream https://engine.example/search?q=private+search+phrase", request)
+
+	logged := logOutput.String()
+	for _, field := range []string{`"error_code":"BAD_GATEWAY"`, `"request_id":"req-private-query"`, `"http_status":502`, `"path":"/api/v1/search"`} {
+		if !strings.Contains(logged, field) {
+			t.Errorf("error log missing %s: %s", field, logged)
+		}
+	}
+	for _, privateValue := range []string{"private search phrase", "engine.example", "upstream"} {
+		if strings.Contains(logged, privateValue) {
+			t.Errorf("error log exposed query-bearing detail %q: %s", privateValue, logged)
+		}
+	}
+}
+
 func TestErrorResponseUsesRequestLanguage(t *testing.T) {
 	handler := newTestHandler()
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=test", nil)
@@ -5258,6 +5336,7 @@ func TestErrorResponseUsesRequestLanguage(t *testing.T) {
 
 func TestWriteErrorTranslatesByErrorCode(t *testing.T) {
 	handler := newTestHandler()
+	handler.RegisterRoutes(chi.NewRouter())
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", nil)
 	request.Header.Set("Accept-Language", "es")
 	response := httptest.NewRecorder()
@@ -5276,6 +5355,28 @@ func TestWriteErrorTranslatesByErrorCode(t *testing.T) {
 	}
 	if payload.Message != "La información enviada no es válida." {
 		t.Errorf("message = %q, want Spanish validation translation", payload.Message)
+	}
+}
+
+func TestAlertWriteErrorLogsRequestContext(t *testing.T) {
+	oldLogger := slog.Default()
+	var logOutput bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logOutput, nil)))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	handler := newTestHandler()
+	handler.RegisterRoutes(chi.NewRouter())
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", nil)
+	request.RemoteAddr = "192.0.2.4:1234"
+	response := httptest.NewRecorder()
+	response.Header().Set("X-Request-ID", "req-alert-error")
+	handler.writeError(response, request, "VALIDATION_FAILED", "invalid input", http.StatusBadRequest)
+
+	logged := logOutput.String()
+	for _, field := range []string{`"error_code":"VALIDATION_FAILED"`, `"request_id":"req-alert-error"`, `"http_status":400`, `"path":"/api/v1/alerts"`, `"method":"POST"`, `"ip":"192.0.2.4"`} {
+		if !strings.Contains(logged, field) {
+			t.Errorf("alert API error log missing %s: %s", field, logged)
+		}
 	}
 }
 

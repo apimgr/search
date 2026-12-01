@@ -212,7 +212,6 @@ func CanonicalServerRouteDefinitions() []apiroute.Route {
 	cfg.Server.Metrics.Enabled = true
 	cfg.Server.Metrics.Root.Enabled = true
 	cfg.Server.Healthz.Root.Enabled = true
-	cfg.SetDebug(true)
 	s := &Server{config: cfg, apiHandler: &api.Handler{}}
 	routes := s.routeDefinitions()
 	for index := range routes {

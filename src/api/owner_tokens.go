@@ -23,7 +23,11 @@ func (h *Handler) ownerIdentity(w http.ResponseWriter, r *http.Request) (owner.I
 		h.errorResponseWithDebug(w, http.StatusUnauthorized, "UNAUTHORIZED", "primary owner token required", r, map[string]any{"check": "authentication", "reason": "bearer_token_missing_or_malformed"})
 		return owner.Identity{}, false
 	}
-	identity, err := h.currentOwnerManager().Resolve(r.Context(), strings.TrimSpace(strings.TrimPrefix(value, "Bearer ")))
+	resolve := h.currentOwnerManager().Resolve
+	if isHEADOnlyRequest(r) {
+		resolve = h.currentOwnerManager().ResolveReadOnly
+	}
+	identity, err := resolve(r.Context(), strings.TrimSpace(strings.TrimPrefix(value, "Bearer ")))
 	if err != nil {
 		if errors.Is(err, owner.ErrInvalidToken) {
 			h.recordAuthAttempt("owner_token", "failure", r)
@@ -77,6 +81,10 @@ func (h *Handler) ownerPrimaryRevoke(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
+		if ownerTokenBodyTooLarge(err) {
+			h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+			return
+		}
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 		return
 	}
@@ -152,6 +160,10 @@ func (h *Handler) ownerLinkedCreate(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
+		if ownerTokenBodyTooLarge(err) {
+			h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+			return
+		}
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 		return
 	}
@@ -258,6 +270,10 @@ func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
+		if ownerTokenBodyTooLarge(err) {
+			h.errorResponse(w, http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE", "", r)
+			return
+		}
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 		return
 	}
@@ -304,6 +320,11 @@ func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenResponse]{OK: true, Data: data})
+}
+
+func ownerTokenBodyTooLarge(err error) bool {
+	var maxBytesError *http.MaxBytesError
+	return errors.As(err, &maxBytesError)
 }
 
 func (h *Handler) ownerLinkedRevoke(w http.ResponseWriter, r *http.Request) {

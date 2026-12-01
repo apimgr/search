@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SportsFetcher fetches sports scores from TheSportsDB API
@@ -267,9 +269,9 @@ var teamAliases = map[string]string{
 // NewSportsFetcher creates a new sports fetcher
 func NewSportsFetcher(cfg *config.SportsWidgetConfig) *SportsFetcher {
 	return &SportsFetcher{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
-		},
+		}),
 		config: cfg,
 		// Default to completed games cache duration
 		lastStatus: GameStatusFinal,
@@ -620,7 +622,7 @@ func (f *SportsFetcher) fetchTodaysEvents(ctx context.Context, leagueFilter stri
 
 // doRequest performs an HTTP request and decodes the JSON response
 func (f *SportsFetcher) doRequest(ctx context.Context, apiURL string, target interface{}) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return err
 	}

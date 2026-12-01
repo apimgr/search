@@ -2,9 +2,9 @@
 
 Search provides both REST and GraphQL APIs for programmatic access.
 
-Examples use the public service at `https://scour.li`. For a locally deployed
-instance, replace that origin with the public base URL configured for your
-server.
+Replace `https://YOUR_SERVER` in runnable examples with the public base URL of
+the server you intend to use. Endpoint tables use relative paths so they apply
+to any deployment.
 
 Frontend routes honor `Accept` preferences in this order: JSON, HTML, then
 plain text. With no explicit preference, `search-cli` receives JSON, text
@@ -69,6 +69,11 @@ Convenience aliases that map to the canonical versioned handlers:
 
 ## REST API
 
+Requests may include `X-Request-ID` as a UUID v4. Search validates the value,
+returns the canonical ID in the `X-Request-ID` response header, and propagates
+it to request-scoped downstream calls. Missing or invalid values are replaced
+with a generated UUID v4.
+
 ### Search
 
 #### `GET /api/v1/search`
@@ -93,7 +98,7 @@ Perform a search query.
 **Example Request:**
 
 ```bash
-curl -q -LSsf "https://scour.li/api/v1/search?q=privacy&limit=10&region=us&time_range=week&engines=google,bing"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/search?q=privacy&limit=10&region=us&time_range=week&engines=google,bing"
 ```
 
 Use `POST /api/v1/search` to keep the query out of the request URL. Send a JSON
@@ -103,7 +108,7 @@ Custom ranges require both date bounds, and the request body is capped
 at 1 MiB.
 
 ```bash
-curl -q -LSsf -X POST https://scour.li/api/v1/search \
+curl -q -LSsf -X POST https://YOUR_SERVER/api/v1/search \
   -H 'Content-Type: application/json' \
   -d '{"query":"privacy","limit":10,"region":"us","time_range":"week","engines":["google","bing"]}'
 ```
@@ -160,7 +165,7 @@ Get search suggestions.
 **Example Request:**
 
 ```bash
-curl -q -LSsf "https://scour.li/api/v1/autocomplete?q=priv"
+curl -q -LSsf "https://YOUR_SERVER/api/v1/autocomplete?q=priv"
 ```
 
 **Example Response:**
@@ -343,10 +348,10 @@ non-empty boolean value receives HTTP 400.
       "DeliverRSS": true,
       "DeliverWebhook": false,
       "Status": "active",
-      "BaseURL": "https://scour.li"
+      "BaseURL": "https://YOUR_SERVER"
     },
-    "manage_url": "https://scour.li/alerts/manage/MANAGE_TOKEN",
-    "rss_url": "https://scour.li/alerts/RSS_TOKEN.rss",
+    "manage_url": "https://YOUR_SERVER/alerts/manage/MANAGE_TOKEN",
+    "rss_url": "https://YOUR_SERVER/alerts/RSS_TOKEN.rss",
     "manage_token": "MANAGE_TOKEN",
     "rss_token": "RSS_TOKEN"
   }
@@ -383,7 +388,7 @@ Include the operator token in the Authorization header:
 
 ```bash
 curl -q -LSsf -H "Authorization: Bearer YOUR_OPERATOR_TOKEN" \
-  "https://scour.li/api/v1/alerts"
+  "https://YOUR_SERVER/api/v1/alerts"
 ```
 
 `GET /api/v1/server/auth/check` accepts an operator, owner, or linked-token
@@ -414,11 +419,14 @@ enabled with `server.healthz.root.enabled`.
   "build": {"commit": "a1b2c3d", "date": "2026-01-01T00:00:00Z"},
   "uptime": "3d 14h 22m",
   "mode": "production",
+  "db_type": "sqlite",
+  "db_locality": "local",
   "timestamp": "2026-01-04T14:22:00Z",
   "features": {
     "tor": {"enabled": false, "running": false, "state": "disabled", "status": "disabled", "hostname": ""},
     "i2p": {"enabled": false, "running": false, "status": "disabled", "state": "disabled", "hostname": "", "provider": "none"},
-    "geoip": "active"
+    "geoip": "active",
+    "cache": {"fallback": false}
   },
   "checks": {
     "database": "ok", "cache": "ok", "disk": "ok", "scheduler": "ok",
@@ -432,8 +440,10 @@ enabled with `server.healthz.root.enabled`.
 ```
 
 When the configured Valkey/Redis rate-limit backend is unavailable, the response
-adds `features.cache.fallback: true`. The cache check remains `ok`; counters
-continue from their persisted `server.db` snapshot in process memory.
+always includes `features.cache.fallback` and sets it to `true`; `checks.cache`
+is `error` and overall health is `degraded` while counters continue from their
+persisted `server.db` snapshot in process memory. With no external cache outage,
+the field is `false`.
 
 The health probe itself contributes to `active_connections`, so that value is
 at least `1` while this response is built. Health probes and `/server/metrics`
@@ -451,6 +461,8 @@ A `degraded` result means a non-critical dependency is unavailable while the
 server can still do its core job; for example, some search engines may fail
 while at least one remains available. HTTP 503 is reserved for `unhealthy`,
 `maintenance`, and `shutting_down`.
+`pending_restart` and `restart_reason` report configuration changes that need
+a restart even when a higher-priority status determines the overall status.
 
 When `status` is `maintenance`, the response includes a `maintenance` object
 with `reason`, `message`, UTC `since`, and `self_healing` details (`enabled`,
@@ -566,7 +578,9 @@ GraphQL is query-only and exposes public read operations that are also available
 
 GraphQL type and field descriptions are translated for the request language,
 including introspection results.
-GraphQL responses use `Cache-Control: private, no-store`.
+GraphQL responses containing public data use `Cache-Control: public, max-age=60`.
+REST responses with public data use the same short cache policy; private and
+error responses use `private, no-store` or `no-store` as appropriate.
 
 - **GraphiQL UI** — `GET /server/docs/graphql`
 - **Queries** — `GET` accepts a query plus optional JSON `variables` and
@@ -589,7 +603,8 @@ GraphQL responses use `Cache-Control: private, no-store`.
 - `engines`, `engine(id:)`, `categories`, `bangs(category:, search:)`, and `widgets(category:)` return public catalogs. `widgetData(type:, params:)` fetches data through the same widget manager as REST.
 - `instant(q:)` processes the same instant-answer triggers as web search.
 - `directAnswer(type:, term:)` runs a named direct-answer handler.
-- `health` reports the current application version and uptime.
+- `health` exposes the public health snapshot, including component checks and
+  `features.cache.fallback` when configured cache counters use local fallback.
 - `preferences`, `preferenceTools`, and `preferencesExport` expose the read-only preferences schema, browser-local tools descriptor, and export data.
 - `serverPage(name:)` returns the REST page data for `about`, `privacy`, `dpo`, `security`, `security/policy`, `security/thanks`, `help`, or `terms`.
 
@@ -660,6 +675,7 @@ Common error codes:
 | Code | HTTP Status | Description |
 |------|-------------|-------------|
 | `BAD_REQUEST` | 400 | Invalid request parameters |
+| `CONTENT_TOO_LARGE` | 413 | Request body exceeds the maximum allowed size |
 | `VALIDATION_FAILED` | 400 | Request validation failed |
 | `UNAUTHORIZED` | 401 | Missing or invalid authentication |
 | `FORBIDDEN` | 403 | Insufficient permissions |

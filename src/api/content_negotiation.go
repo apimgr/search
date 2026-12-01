@@ -18,7 +18,24 @@ import (
 // ContentNegotiationMiddleware normalizes API .txt aliases and returns API
 // payloads as plain text for explicit text requests and non-interactive tools.
 func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var middleware http.Handler
+	middleware = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			capture := newAPIResponseCapture()
+			middleware.ServeHTTP(capture, swagger.AsHeadOnlyGET(r))
+			for key, values := range capture.header {
+				if strings.EqualFold(key, "Set-Cookie") || strings.EqualFold(key, "Content-Length") {
+					continue
+				}
+				w.Header()[key] = append([]string(nil), values...)
+			}
+			status := capture.statusCode()
+			if w.Header().Get("Content-Length") == "" && status != http.StatusNoContent && status != http.StatusNotModified {
+				w.Header().Set("Content-Length", fmt.Sprint(capture.body.Len()))
+			}
+			w.WriteHeader(status)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
 			return
@@ -85,15 +102,18 @@ func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
 			slog.Debug("failed to write negotiated API text response", "error", err)
 		}
 	})
+	return middleware
 }
 
 func (h *Handler) findRegisteredRoute(method, path string) (swagger.Route, bool) {
-	for _, route := range h.RegisteredRoutes() {
-		if route.Method == method && route.Path == path {
-			return route, true
-		}
+	if h != nil && h.routeRegistry != nil {
+		return h.routeRegistry.Find(method, path)
 	}
 	return swagger.Route{}, false
+}
+
+func isHEADOnlyRequest(r *http.Request) bool {
+	return swagger.IsHeadOnlyRequest(r)
 }
 
 func isJSONProtocolRoute(path string) bool {

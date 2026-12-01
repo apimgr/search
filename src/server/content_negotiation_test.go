@@ -41,6 +41,7 @@ func TestFrontendAPIPath(t *testing.T) {
 		{path: "/", ok: false},
 		{path: "/search", want: "/api/v1/search", ok: true},
 		{path: "/server/preferences/tools", want: "/api/v1/server/preferences/tools", ok: true},
+		{path: "/server/preferences/tokens", ok: false},
 		{path: "/server/security/policy", want: "/api/v1/server/security/policy", ok: true},
 		{path: "/direct/math:2+2", want: "/api/v1/direct/math:2+2", ok: true},
 		{path: "/server/security/report/sec_123", ok: false},

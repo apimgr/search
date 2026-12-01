@@ -315,6 +315,22 @@ func TestHandleLlmsTxt(t *testing.T) {
 	}
 }
 
+func TestHandleLlmsTxtOmitsAbsoluteURLsWithoutResolvedOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	s := newTestServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
+	request.Host = "localhost"
+	response := httptest.NewRecorder()
+	s.handleLlmsTxt(response, request)
+	body := response.Body.String()
+	if strings.Contains(body, "Base URL:") || strings.Contains(body, "MCP: http") || strings.Contains(body, "security@localhost") {
+		t.Errorf("llms.txt emitted an absolute URL from an unresolved host: %s", body)
+	}
+	if strings.Contains(body, "Source:") {
+		t.Error("llms.txt emitted an undocumented hardcoded source URL")
+	}
+}
+
 // TestHandleLlmsTxt_WithTagline exercises the tagline branch (non-empty Tagline)
 // by temporarily setting the shared server's Branding.Tagline field and
 // restoring it after the test to avoid mutating global state permanently.
@@ -350,6 +366,47 @@ func TestLlmsTxtUsesListedRouteRegistryEntries(t *testing.T) {
 	}
 }
 
+func TestLlmsTxtLocalizesRouteSummaries(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/llms.txt?lang=es", nil)
+	rec := httptest.NewRecorder()
+	s.handleLlmsTxt(rec, req)
+	body := rec.Body.String()
+	if !strings.Contains(body, "- GET /search - ") || strings.Contains(body, "- GET /search - Search") {
+		t.Fatalf("llms.txt did not localize the route summary: %s", body)
+	}
+}
+
+func TestHandleLlmsTxtHonorsOptionsAndSanitizesCustomSections(t *testing.T) {
+	s := newTestServer(t)
+	s.config.Web.LLMS.IncludeEndpoints = false
+	s.config.Web.LLMS.IncludeSchemas = true
+	s.config.Web.LLMS.CustomSections = []config.LLMSCustomSection{{
+		Title:   "Reference",
+		Content: `Read [docs](https://example.test/docs), not [unsafe](javascript:alert(1)). <script>alert(1)</script>`,
+	}}
+	s.config.Server.Contact.General.Email = "api@example.test"
+	s.config.Server.Contact.Security.Email = "security@example.test"
+	req := httptest.NewRequest(http.MethodGet, "/llms.txt?lang=es", nil)
+	rec := httptest.NewRecorder()
+	s.handleLlmsTxt(rec, req)
+	body := rec.Body.String()
+	for _, expected := range []string{
+		"## Esquemas", "## Reference", "api@example.test", "security@example.test",
+		"[docs](https://example.test/docs)", "unsafe", "&lt;script&gt;alert(1)&lt;/script&gt;",
+	} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("llms.txt missing %q; body:\n%s", expected, body)
+		}
+	}
+	if strings.Contains(body, "## Endpoints") {
+		t.Errorf("llms.txt included endpoints when disabled: %s", body)
+	}
+	if strings.Contains(body, "javascript:") || strings.Contains(body, "<script>") {
+		t.Errorf("llms.txt emitted unsafe custom content: %s", body)
+	}
+}
+
 // ---------- response.go – mapHTTPStatusToCode ----------
 
 // TestMapHTTPStatusToCode verifies every explicit switch case and the default.
@@ -359,6 +416,7 @@ func TestMapHTTPStatusToCode(t *testing.T) {
 		want   string
 	}{
 		{http.StatusBadRequest, "BAD_REQUEST"},
+		{http.StatusRequestEntityTooLarge, "CONTENT_TOO_LARGE"},
 		{http.StatusUnauthorized, "UNAUTHORIZED"},
 		{http.StatusForbidden, "FORBIDDEN"},
 		{http.StatusNotFound, "NOT_FOUND"},

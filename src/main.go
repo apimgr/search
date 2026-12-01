@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -13,6 +14,10 @@ func main() {
 	cfg, err := config.Load(os.Args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		var usageError interface{ UsageHint() string }
+		if errors.As(err, &usageError) && usageError.UsageHint() != "" {
+			fmt.Fprintln(os.Stderr, usageError.UsageHint())
+		}
 		os.Exit(2)
 		return
 	}

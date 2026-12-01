@@ -8,7 +8,10 @@ import (
 	"os/exec"
 	"strings"
 
+	"golang.org/x/term"
 	"golang.org/x/sys/windows"
+
+	"github.com/apimgr/search/src/common/i18n"
 )
 
 // dropPrivilegesUnix is a no-op on Windows
@@ -26,12 +29,20 @@ func isElevated() bool {
 // canEscalate returns true only when an unelevated process has an interactive
 // Windows desktop where the UAC prompt can be shown.
 func canEscalate() bool {
-	return !isElevated() && hasInteractiveDesktop()
+	return canRequestWindowsElevation(isElevated(), hasInteractiveDesktop(), hasInteractiveConsole())
+}
+
+func canRequestWindowsElevation(elevated, desktop, console bool) bool {
+	return !elevated && (desktop || console)
 }
 
 func hasInteractiveDesktop() bool {
 	session := strings.TrimSpace(os.Getenv("SESSIONNAME"))
 	return session != "" && !strings.EqualFold(session, "Services")
+}
+
+func hasInteractiveConsole() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && !strings.EqualFold(strings.TrimSpace(os.Getenv("SESSIONNAME")), "Services")
 }
 
 // execElevated re-executes the current binary with UAC elevation via ShellExecute.
@@ -41,18 +52,62 @@ func execElevated() error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve executable path: %w", err)
 	}
-	args := strings.Join(os.Args[1:], " ")
-	cmd := exec.Command("powershell", "-Command",
-		fmt.Sprintf("Start-Process -FilePath '%s' -ArgumentList '%s' -Verb RunAs -Wait",
-			self, strings.ReplaceAll(args, "'", "''")))
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	return execElevatedCommand(self, os.Args[1:], hasInteractiveDesktop(), os.Stdin, os.Stdout, os.Stderr)
+}
+
+func execElevatedCommand(executable string, args []string, desktop bool, stdin *os.File, stdout, stderr *os.File) error {
+	if desktop {
+		workingDirectory, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("resolve working directory for UAC: %w", err)
+		}
+		return windows.ShellExecute(
+			0,
+			windows.StringToUTF16Ptr("runas"),
+			windows.StringToUTF16Ptr(executable),
+			windows.StringToUTF16Ptr(escapeWindowsArguments(args)),
+			windows.StringToUTF16Ptr(workingDirectory),
+			windows.SW_NORMAL,
+		)
+	}
+	if !term.IsTerminal(int(stdin.Fd())) {
+		return fmt.Errorf("Windows runas fallback requires an interactive console")
+	}
+
+	fmt.Print(i18n.TDefault("service.runas_account_prompt"))
+	var account string
+	if _, err := fmt.Fscanln(stdin, &account); err != nil {
+		return fmt.Errorf("read Windows runas account: %w", err)
+	}
+	account = strings.TrimSpace(account)
+	if account == "" {
+		return fmt.Errorf("Windows runas account cannot be empty")
+	}
+
+	command := escapeWindowsArguments(append([]string{executable}, args...))
+	cmd := exec.Command("runas", "/user:"+account, command)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	return cmd.Run()
 }
 
+func escapeWindowsArguments(args []string) string {
+	escaped := make([]string, len(args))
+	for index, arg := range args {
+		escaped[index] = windows.EscapeArg(arg)
+	}
+	return strings.Join(escaped, " ")
+}
+
 func reExecCurrentProcessWithPrivileges() error {
-	return execElevated()
+	return reExecCurrentProcessWithPrivilegesArgs(os.Args[1:])
+}
+
+func reExecCurrentProcessWithPrivilegesArgs(args []string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("failed to resolve executable path: %w", err)
+	}
+	return execElevatedCommand(self, args, hasInteractiveDesktop(), os.Stdin, os.Stdout, os.Stderr)
 }
 
 // detectPrivilegeEscalationMethod returns "runas" on Windows (UAC elevation).

@@ -686,8 +686,8 @@ func TestRunServiceInitError(t *testing.T) {
 	withExitFunc(t)
 	config.SetConfigDirOverride("/dev/null/impossible")
 	t.Cleanup(func() { config.SetConfigDirOverride("") })
-	withArgs(t, []string{"search", "--service", "status"})
-	captureStdout(t, func() { runService("status") })
+	withArgs(t, []string{"search", "--service", "start"})
+	captureStdout(t, func() { runService("start") })
 }
 
 // ============================================================

@@ -84,6 +84,7 @@
       <p>
         {{t "preferences.add_to_browser_instructions"}}
       </p>
+      {{if .ServerURL}}
       <p>
         <strong>{{t "preferences.opensearch_url_label"}}:</strong>
         <code id="opensearch-url" class="copy-value" tabindex="0">{{.ServerURL}}/opensearch.xml</code>
@@ -93,6 +94,7 @@
         <input class="form-input" type="text" id="custom-engine-name" placeholder="{{.Config.Server.Title}}">
         <button type="button" id="copy-opensearch" class="btn btn-secondary">{{t "preferences.copy_opensearch_url"}}</button>
       </div>
+      {{end}}
     </div>
   </section>
 </div>

@@ -1345,6 +1345,12 @@
                         }
                       }
                     },
+                    "db_locality": {
+                      "type": "string"
+                    },
+                    "db_type": {
+                      "type": "string"
+                    },
                     "features": {
                       "type": "object",
                       "properties": {
@@ -1485,7 +1491,7 @@
                       "type": "string"
                     },
                     "timestamp": {
-                      "type": "string"
+                      "type": "object"
                     },
                     "uptime": {
                       "type": "string"
@@ -15216,6 +15222,12 @@
                         }
                       }
                     },
+                    "db_locality": {
+                      "type": "string"
+                    },
+                    "db_type": {
+                      "type": "string"
+                    },
                     "features": {
                       "type": "object",
                       "properties": {
@@ -15356,7 +15368,7 @@
                       "type": "string"
                     },
                     "timestamp": {
-                      "type": "string"
+                      "type": "object"
                     },
                     "uptime": {
                       "type": "string"
@@ -24405,7 +24417,15 @@
                         "contacts": {
                           "type": "array",
                           "items": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            }
                           }
                         },
                         "expires": {
@@ -24426,6 +24446,9 @@
                           }
                         },
                         "policy_url": {
+                          "type": "string"
+                        },
+                        "report_url": {
                           "type": "string"
                         },
                         "thanks_url": {
@@ -29238,9 +29261,25 @@
               }
             }
           },
+          "db_locality": {
+            "type": "string",
+            "example": "local"
+          },
+          "db_type": {
+            "type": "string",
+            "example": "sqlite"
+          },
           "features": {
             "type": "object",
             "properties": {
+              "cache": {
+                "type": "object",
+                "properties": {
+                  "fallback": {
+                    "type": "boolean"
+                  }
+                }
+              },
               "geoip": {
                 "type": "string",
                 "example": "active"
@@ -29260,6 +29299,9 @@
                   "running": {
                     "type": "boolean"
                   },
+                  "state": {
+                    "type": "string"
+                  },
                   "status": {
                     "type": "string"
                   }
@@ -29276,6 +29318,9 @@
                   },
                   "running": {
                     "type": "boolean"
+                  },
+                  "state": {
+                    "type": "string"
                   },
                   "status": {
                     "type": "string"

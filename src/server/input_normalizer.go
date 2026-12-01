@@ -52,8 +52,8 @@ func (s *Server) normalizeRequestInputs(next http.Handler) http.Handler {
 			return
 		}
 		maxBodySize := int64(10 << 20)
-		if s != nil && s.config != nil {
-			maxBodySize = s.config.Server.Limits.GetMaxBodySizeBytes()
+		if s != nil && s.middleware != nil {
+			maxBodySize = s.middleware.MaxBodySizeBytes()
 		}
 		normalizeJSONInputs(r, maxBodySize)
 		next.ServeHTTP(w, r)

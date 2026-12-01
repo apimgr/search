@@ -84,7 +84,7 @@ func (m *Manager) MaxLinked() int {
 	return m.maxLinked
 }
 
-func NewManager(db database.Reader, tablePrefix, encryptionKey string, maxLinked int) (*Manager, error) {
+func newManager(db database.Reader, table, owners, audit, encryptionKey string, maxLinked int) (*Manager, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encryptionKey))
 	if err != nil || len(key) != 32 {
 		return nil, errors.New("owner tokens require a base64-encoded 32-byte encryption key")
@@ -92,12 +92,22 @@ func NewManager(db database.Reader, tablePrefix, encryptionKey string, maxLinked
 	if maxLinked < 1 {
 		maxLinked = 25
 	}
-	manager := &Manager{db: db, table: tablePrefix + "api_tokens", owners: tablePrefix + "owners", audit: tablePrefix + "audit_log", key: key, maxLinked: maxLinked, clock: time.Now}
+	manager := &Manager{db: db, table: table, owners: owners, audit: audit, key: key, maxLinked: maxLinked, clock: time.Now}
 	return manager, nil
 }
 
-func NewManagerWithDB(db *database.DB, tablePrefix, encryptionKey string, maxLinked int) (*Manager, error) {
-	manager, err := NewManager(db.Read(context.Background()), tablePrefix, encryptionKey, maxLinked)
+func NewManagerWithDB(db *database.DB, encryptionKey string, maxLinked int) (*Manager, error) {
+	if db == nil {
+		return nil, errors.New("owner token database is unavailable")
+	}
+	manager, err := newManager(
+		db.Read(context.Background()),
+		database.ServerTableName(db, "api_tokens"),
+		database.ServerTableName(db, "owners"),
+		database.ServerTableName(db, "audit_log"),
+		encryptionKey,
+		maxLinked,
+	)
 	if err == nil {
 		manager.writer = db
 	}
@@ -165,6 +175,15 @@ func (m *Manager) IssueWithSource(ctx context.Context, source string) (identity 
 }
 
 func (m *Manager) Resolve(ctx context.Context, token string) (Identity, error) {
+	return m.resolve(ctx, token, true)
+}
+
+// ResolveReadOnly validates a token without updating last-used or owner-seen timestamps.
+func (m *Manager) ResolveReadOnly(ctx context.Context, token string) (Identity, error) {
+	return m.resolve(ctx, token, false)
+}
+
+func (m *Manager) resolve(ctx context.Context, token string, touch bool) (Identity, error) {
 	if !validToken(token) {
 		return Identity{}, ErrInvalidToken
 	}
@@ -218,7 +237,7 @@ func (m *Manager) Resolve(ctx context.Context, token string) (Identity, error) {
 		return Identity{}, ErrInvalidToken
 	}
 	now := m.clock().Unix()
-	if !lastUsed.Valid || lastUsed.Int64 <= now-300 || !ownerLastSeen.Valid || ownerLastSeen.Int64 <= now-300 {
+	if touch && (!lastUsed.Valid || lastUsed.Int64 <= now-300 || !ownerLastSeen.Valid || ownerLastSeen.Int64 <= now-300) {
 		if err := m.withWrite(ctx, func(tx database.Tx) error {
 			if !lastUsed.Valid || lastUsed.Int64 <= now-300 {
 				if _, err := database.ExecContext(ctx, tx, `UPDATE `+m.table+` SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)`, now, identity.TokenID, now-300); err != nil {
@@ -553,8 +572,8 @@ func (m *Manager) RevokeOwner(ctx context.Context, identity Identity, confirmati
 		if len(confirmation) != len(last4) || subtle.ConstantTimeCompare([]byte(confirmation), []byte(last4)) != 1 {
 			return ErrConfirmation
 		}
-		alerts := strings.TrimSuffix(m.table, "api_tokens") + "search_alerts"
-		results := strings.TrimSuffix(m.table, "api_tokens") + "search_alert_results"
+		alerts := database.ServerTableName(m.writer, "search_alerts")
+		results := database.ServerTableName(m.writer, "search_alert_results")
 		for query, target := range map[string]*int64{
 			`SELECT COUNT(*) FROM ` + m.table + ` WHERE owner_id = ?`: &counts.Tokens,
 			`SELECT COUNT(*) FROM ` + alerts + ` WHERE owner_id = ?`:  &counts.Resources,

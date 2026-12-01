@@ -16,11 +16,12 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // torCLIClient is a short-timeout HTTP client used only to reach the
 // server's own loopback-only /server/tor/* control endpoints (AI.md PART 31).
-var torCLIClient = &http.Client{Timeout: 10 * time.Second}
+var torCLIClient = commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second})
 
 // runningServerPort resolves the running server's bind port using the same
 // PID-file + config mechanism as --status (AI.md PART 31: "identical to how

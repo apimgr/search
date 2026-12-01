@@ -2,13 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/mode"
+	"github.com/apimgr/search/src/swagger"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 )
@@ -57,6 +61,56 @@ func TestRegisteredRoutesAreMountedFromRouteValues(t *testing.T) {
 		if _, exists := seen[key]; !exists {
 			t.Errorf("mounted route %s has no canonical Route value", key)
 		}
+	}
+}
+
+func TestRegisteredGETRoutesProvideHEADRepresentation(t *testing.T) {
+	handler := NewHandler(config.DefaultServerConfig(), nil, nil)
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	for _, definition := range handler.routeDefinitions() {
+		if definition.Method != http.MethodGet {
+			continue
+		}
+		t.Run(definition.OperationID, func(t *testing.T) {
+			route := definition
+			route.Handler = func(w http.ResponseWriter, _ *http.Request) {
+				body := fmt.Sprintf(`{"ok":true,"data":{"path":"%s"}}`, route.Path)
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.Header().Set("Cache-Control", "public, max-age=60")
+				w.Header().Set("ETag", `"route-fixture"`)
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				w.Header().Add("Set-Cookie", "fixture=one")
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = fmt.Fprint(w, body)
+			}
+			registry := swagger.NewRouteRegistry()
+			router := chi.NewRouter()
+			if err := registry.AddAndMount(router, route); err != nil {
+				t.Fatalf("mount GET route %s: %v", route.Path, err)
+			}
+			path := parameter.ReplaceAllString(route.Path, "fixture")
+			get := httptest.NewRecorder()
+			router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, path, nil))
+			head := httptest.NewRecorder()
+			router.ServeHTTP(head, httptest.NewRequest(http.MethodHead, path, nil))
+			if head.Code != get.Code {
+				t.Errorf("HEAD status = %d, GET = %d", head.Code, get.Code)
+			}
+			for _, name := range []string{"Content-Type", "Cache-Control", "ETag", "Content-Length"} {
+				if got, want := head.Header().Get(name), get.Header().Get(name); got != want {
+					t.Errorf("HEAD %s = %q, GET = %q", name, got, want)
+				}
+			}
+			if head.Body.Len() != 0 {
+				t.Errorf("HEAD returned %d body bytes", head.Body.Len())
+			}
+			if cookie := head.Header().Get("Set-Cookie"); cookie != "" {
+				t.Errorf("HEAD Set-Cookie = %q, want absent", cookie)
+			}
+			if !strings.Contains(get.Body.String(), route.Path) {
+				t.Errorf("GET fixture body %q does not identify route %q", get.Body.String(), route.Path)
+			}
+		})
 	}
 }
 

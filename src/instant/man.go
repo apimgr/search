@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/net/html"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeMan is the answer type for man page lookups
@@ -28,7 +30,7 @@ type ManHandler struct {
 // NewManHandler creates a new man page handler
 func NewManHandler() *ManHandler {
 	return &ManHandler{
-		client: &http.Client{Timeout: 15 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 15 * time.Second}),
 		patterns: []*regexp.Regexp{
 			// man:command or man:section:command
 			regexp.MustCompile(`(?i)^man[:\s]+(\d)?[:\s]*([a-zA-Z0-9_.-]+)$`),
@@ -68,7 +70,7 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		manURL = fmt.Sprintf("https://man.cx/%s", url.PathEscape(command))
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", manURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", manURL, nil)
 	if err != nil {
 		return nil, err
 	}

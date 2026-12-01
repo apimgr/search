@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	commonformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 )
 
@@ -1212,9 +1213,9 @@ func (h *TimestampHandler) HandleDirectQuery(ctx context.Context, term string) (
 	diff := now.Sub(t)
 	var relative string
 	if diff > 0 {
-		relative = formatDuration(diff) + " ago"
+		relative = formatDurationForLanguage(diff, lang) + " ago"
 	} else {
-		relative = "in " + formatDuration(-diff)
+		relative = "in " + formatDurationForLanguage(-diff, lang)
 	}
 
 	data := map[string]interface{}{
@@ -1239,23 +1240,15 @@ func (h *TimestampHandler) HandleDirectQuery(ctx context.Context, term string) (
 }
 
 func formatDuration(d time.Duration) string {
-	if d < time.Minute {
-		return fmt.Sprintf("%d seconds", int(d.Seconds()))
+	return formatDurationForLanguage(d, "en")
+}
+
+func formatDurationForLanguage(d time.Duration, lang string) string {
+	manager, err := i18n.CachedDefaultManager()
+	if err != nil || manager == nil {
+		return commonformat.Duration(d, lang, nil)
 	}
-	if d < time.Hour {
-		return fmt.Sprintf("%d minutes", int(d.Minutes()))
-	}
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%d hours", int(d.Hours()))
-	}
-	days := int(d.Hours() / 24)
-	if days < 30 {
-		return fmt.Sprintf("%d days", days)
-	}
-	if days < 365 {
-		return fmt.Sprintf("%d months", days/30)
-	}
-	return fmt.Sprintf("%d years", days/365)
+	return commonformat.Duration(d, lang, manager.PluralTranslator(lang))
 }
 
 func formatTimestampContent(t time.Time, relative string) string {

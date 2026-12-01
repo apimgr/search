@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/prefsync"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // OpenSearchDescription represents the OpenSearch XML format
@@ -52,9 +54,6 @@ type OpenSearchURL struct {
 
 // handleOpenSearch generates the OpenSearch XML description
 func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
-	// Get base URL
-	baseURL := s.getBaseURL(r)
-
 	// Get custom name from query parameter if provided
 	customName := r.URL.Query().Get("name")
 
@@ -86,6 +85,13 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build OpenSearch description
+	urls := make([]OpenSearchURL, 0, 2)
+	if searchURL := httputil.BuildURL(r, "/search?q={searchTerms}"); searchURL != "" {
+		urls = append(urls, OpenSearchURL{Type: "text/html", Method: "get", Template: searchURL})
+	}
+	if suggestionsURL := httputil.BuildURL(r, api.APIPrefix+"/autocomplete?q={searchTerms}"); suggestionsURL != "" {
+		urls = append(urls, OpenSearchURL{Type: "application/x-suggestions+json", Template: suggestionsURL, Rel: "suggestions"})
+	}
 	osd := &OpenSearchDescription{
 		XMLNS:          "http://a9.com/-/spec/opensearch/1.1/",
 		ShortName:      shortName,
@@ -95,31 +101,22 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 		LongName:       longName,
 		InputEncoding:  "UTF-8",
 		OutputEncoding: "UTF-8",
-		URLs: []OpenSearchURL{
-			{
-				Type:     "text/html",
-				Method:   "get",
-				Template: baseURL + "/search?q={searchTerms}",
-			},
-			{
-				Type:     "application/x-suggestions+json",
-				Template: baseURL + api.APIPrefix + "/autocomplete?q={searchTerms}",
-				Rel:      "suggestions",
-			},
-		},
+		URLs:           urls,
 	}
 
 	// Add image if configured
 	if s.config.Search.OpenSearch.Image != "" {
 		imageURL := s.config.Search.OpenSearch.Image
 		if !strings.HasPrefix(imageURL, "http") {
-			imageURL = baseURL + imageURL
+			imageURL = httputil.BuildURL(r, imageURL)
 		}
-		osd.Image = &OpenSearchImage{
-			Width:  64,
-			Height: 64,
-			Type:   "image/png",
-			URL:    imageURL,
+		if imageURL != "" {
+			osd.Image = &OpenSearchImage{
+				Width:  64,
+				Height: 64,
+				Type:   "image/png",
+				URL:    imageURL,
+			}
 		}
 	}
 
@@ -168,7 +165,7 @@ func (s *Server) handleBangProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create HTTP client with timeout
-	client := &http.Client{
+	client := httputil.RetryingClient(&http.Client{
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// Follow up to 10 redirects
@@ -177,13 +174,13 @@ func (s *Server) handleBangProxy(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		},
-	}
+	})
 
 	// Note: Tor SOCKS proxy support can be added here if needed
 	// For now, the proxy makes direct requests
 
 	// Create request
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+	req, err := requestid.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
 	if err != nil {
 		localizedHTTPError(w, r, http.StatusInternalServerError, "opensearch.request_create_failed")
 		return
@@ -596,13 +593,17 @@ func (s *Server) handleWidgetOrderSave(w http.ResponseWriter, r *http.Request) {
 // getBaseURL returns the base URL for the server.
 // Honors reverse-proxy headers only from trusted proxies (per AI.md PART 12).
 func (s *Server) getBaseURL(r *http.Request) string {
-	// Use configured base URL if available
-	if s.config != nil && s.config.Server.BaseURL != "" {
-		return strings.TrimRight(s.config.Server.BaseURL, "/")
+	if s.config != nil {
+		r = httputil.WithServerBaseURLContext(r, effectiveBaseURL(s.config.Server.BaseURL))
 	}
-	scheme := httputil.GetProtoFromRequest(r)
-	host := httputil.GetHostFromRequest(r)
-	return fmt.Sprintf("%s://%s", scheme, host)
+	return httputil.BuildURL(r, "")
+}
+
+func effectiveBaseURL(configured string) string {
+	if override, ok := config.GetBaseURLOverride(); ok {
+		return override
+	}
+	return configured
 }
 
 // lookupProxyHostIP resolves a hostname for the SSRF guard. It is a variable so

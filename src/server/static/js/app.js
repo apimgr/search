@@ -2246,25 +2246,42 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var isLoading = false;
         var hasMore = true;
 
-        // Format duration from seconds to MM:SS or HH:MM:SS
+        // Format duration using the locale's full plural unit names.
         function formatDuration(seconds) {
             if (!seconds || seconds <= 0) return '';
-            var h = Math.floor(seconds / 3600);
-            var m = Math.floor((seconds % 3600) / 60);
-            var s = seconds % 60;
-            if (h > 0) {
-                return h + ':' + m.toString().padStart(2, '0') + ':' + s.toString().padStart(2, '0');
+            var remaining = Math.floor(seconds);
+            var units = [
+                ['days', 86400],
+                ['hours', 3600],
+                ['minutes', 60],
+                ['seconds', 1]
+            ];
+            var formatter = new Intl.NumberFormat(getClientLanguage());
+            var output = [];
+            units.forEach(function(unit) {
+                if (output.length >= 2) return;
+                var amount = Math.floor(remaining / unit[1]);
+                if (amount <= 0 && output.length > 0) return;
+                if (amount > 0 || unit[0] === 'seconds') {
+                    var forms = getTranslationValue('plurals.duration.' + unit[0]);
+                    var category = new Intl.PluralRules(getClientLanguage()).select(amount);
+                    var name = forms && (forms[category] || forms.other);
+                    output.push(formatter.format(amount) + ' ' + (name || unit[0]));
+                    remaining %= unit[1];
+                }
+            });
+            if (output.length === 0) {
+                var secondsForms = getTranslationValue('plurals.duration.seconds');
+                var secondsName = secondsForms && (secondsForms.other || secondsForms.one);
+                return formatter.format(0) + ' ' + (secondsName || 'seconds');
             }
-            return m + ':' + s.toString().padStart(2, '0');
+            return output.join(' ');
         }
 
-        // Format view count (e.g., 1.2M, 500K)
+        // Format counts with locale-specific grouping.
         function formatViewCount(count) {
             if (!count || count <= 0) return '';
-            if (count >= 1000000000) return (count / 1000000000).toFixed(1).replace(/\.0$/, '') + 'B';
-            if (count >= 1000000) return (count / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
-            if (count >= 1000) return (count / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
-            return count.toString();
+            return new Intl.NumberFormat(getClientLanguage()).format(count);
         }
 
         // Escape HTML for safe insertion
@@ -2278,13 +2295,19 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         function formatResultFileSize(bytes) {
             var size = Number(bytes);
             if (!Number.isFinite(size) || size <= 0) return '';
-            var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            var units = ['bytes', 'kilobytes', 'megabytes', 'gigabytes', 'terabytes'];
             var unit = 0;
             while (size >= 1024 && unit < units.length - 1) {
                 size /= 1024;
                 unit += 1;
             }
-            return new Intl.NumberFormat(undefined, { maximumFractionDigits: unit ? 1 : 0 }).format(size) + ' ' + units[unit];
+            var language = getClientLanguage();
+            var amount = new Intl.NumberFormat(language, { maximumFractionDigits: unit ? 1 : 0 }).format(size);
+            var pluralCount = size === 1 ? 1 : 2;
+            var forms = getTranslationValue('plurals.size.' + units[unit]);
+            var category = new Intl.PluralRules(language).select(pluralCount);
+            var unitName = forms && (forms[category] || forms.other);
+            return amount + ' ' + (unitName || units[unit]);
         }
 
         function createResultDetails(result, resultCategory) {
@@ -2304,7 +2327,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 add(t('search.category', 'Category'), t('search.categories.' + category, category));
             }
             if (Number(result.duplicate_count) > 1) {
-                add(t('search.source_label', 'Source'), result.duplicate_count);
+                add(t('search.source_label', 'Source'), t('search.duplicate_count_label', '{count} sources').replace('{count}', String(result.duplicate_count)));
             }
             if (Number(result.image_width) > 0 && Number(result.image_height) > 0) {
                 add(t('search.image_dimensions', 'Image dimensions'), Number(result.image_width) + ' × ' + Number(result.image_height) + ' px');

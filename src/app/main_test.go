@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/apimgr/search/src/backup"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -265,6 +265,12 @@ func TestRunServerStartsBodyOnRegularProcess(t *testing.T) {
 }
 
 func TestServerBannerDebugStateUsesConfigMode(t *testing.T) {
+	previousMode := mode.GetCurrentAppMode()
+	previousDebug := mode.IsDebugEnabled()
+	t.Cleanup(func() {
+		mode.SetAppMode(previousMode.String())
+		mode.SetDebugEnabled(previousDebug)
+	})
 	debugValue, debugSet := os.LookupEnv("DEBUG")
 	if err := os.Unsetenv("DEBUG"); err != nil {
 		t.Fatalf("unset DEBUG: %v", err)
@@ -283,69 +289,42 @@ func TestServerBannerDebugStateUsesConfigMode(t *testing.T) {
 
 	cfg := config.DefaultServerConfig()
 	cfg.Server.Mode = "debug"
+	applyLoadedConfigMode(cfg)
 	if !serverBannerDebugEnabled(cfg) {
 		t.Fatal("server banner did not enable debug state from server.mode=debug")
 	}
 }
 
-// ============================================================
-// formatUptime
-// ============================================================
-
-func TestFormatUptime(t *testing.T) {
-	tests := []struct {
-		name string
-		d    time.Duration
-		want string
-	}{
-		{
-			name: "days hours minutes",
-			d:    (2*24+5)*time.Hour + 30*time.Minute,
-			want: "2d 5h 30m",
-		},
-		{
-			name: "days no extra minutes",
-			d:    3 * 24 * time.Hour,
-			want: "3d 0h 0m",
-		},
-		{
-			name: "hours and minutes no days",
-			d:    4*time.Hour + 15*time.Minute,
-			want: "4h 15m",
-		},
-		{
-			name: "hours only",
-			d:    2 * time.Hour,
-			want: "2h 0m",
-		},
-		{
-			name: "minutes only",
-			d:    45 * time.Minute,
-			want: "45m",
-		},
-		{
-			name: "zero duration",
-			d:    0,
-			want: "0m",
-		},
-		{
-			name: "one minute",
-			d:    time.Minute,
-			want: "1m",
-		},
-		{
-			name: "exactly one day",
-			d:    24 * time.Hour,
-			want: "1d 0h 0m",
-		},
+func TestApplyLoadedConfigModeUsesFileBackedModeAndDebugState(t *testing.T) {
+	previousMode := mode.GetCurrentAppMode()
+	previousDebug := mode.IsDebugEnabled()
+	t.Cleanup(func() {
+		mode.SetAppMode(previousMode.String())
+		mode.SetDebugEnabled(previousDebug)
+	})
+	debugValue, debugSet := os.LookupEnv("DEBUG")
+	if err := os.Unsetenv("DEBUG"); err != nil {
+		t.Fatalf("unset DEBUG: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := formatUptime(tt.d)
-			if got != tt.want {
-				t.Errorf("formatUptime(%v) = %q, want %q", tt.d, got, tt.want)
+	t.Cleanup(func() {
+		if debugSet {
+			if err := os.Setenv("DEBUG", debugValue); err != nil {
+				t.Errorf("restore DEBUG: %v", err)
 			}
-		})
+		}
+	})
+
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Mode = "development"
+	applyLoadedConfigMode(cfg)
+	if mode.GetCurrentAppMode() != mode.Development || mode.IsDebugEnabled() {
+		t.Fatalf("development config mapped to mode=%s debug=%t", mode.GetCurrentAppMode(), mode.IsDebugEnabled())
+	}
+
+	cfg.Server.Mode = "debug"
+	applyLoadedConfigMode(cfg)
+	if mode.GetCurrentAppMode() != mode.Debug || !mode.IsDebugEnabled() {
+		t.Fatalf("debug config mapped to mode=%s debug=%t", mode.GetCurrentAppMode(), mode.IsDebugEnabled())
 	}
 }
 
@@ -702,15 +681,6 @@ func TestApplyCliOverrides(t *testing.T) {
 			t.Errorf("GetBaseURL() = %q, want /app", got)
 		}
 		config.SetBaseURLOverride("")
-	})
-	t.Run("color flag sets config override", func(t *testing.T) {
-		resetFlagVars()
-		flagColor = "never"
-		applyCliOverrides()
-		if got := config.GetColorMode(); got != "never" {
-			t.Errorf("GetColorMode() = %q, want never", got)
-		}
-		config.SetColorMode("")
 	})
 	t.Run("language flag sets locale", func(t *testing.T) {
 		defer saveEnvKeys("SEARCH_LANG", "LANG")()

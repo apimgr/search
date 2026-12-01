@@ -180,11 +180,13 @@ func resolveHealth(p graphql.ResolveParams) (interface{}, error) {
 			"status":  health.Status, "pendingRestart": health.PendingRestart, "restartReason": health.RestartReason,
 			"version": health.Version, "goVersion": health.GoVersion,
 			"build":  map[string]interface{}{"commit": health.Build.Commit, "date": health.Build.Date},
-			"uptime": health.Uptime, "mode": health.Mode, "timestamp": health.Timestamp,
+			"uptime": health.Uptime, "mode": health.Mode, "dbType": health.DBType,
+			"dbLocality": health.DBLocality, "timestamp": health.Timestamp,
 			"features": map[string]interface{}{
-				"tor":   map[string]interface{}{"enabled": health.Features.Tor.Enabled, "running": health.Features.Tor.Running, "status": health.Features.Tor.Status, "hostname": health.Features.Tor.Hostname},
-				"i2p":   map[string]interface{}{"enabled": health.Features.I2P.Enabled, "running": health.Features.I2P.Running, "status": health.Features.I2P.Status, "hostname": health.Features.I2P.Hostname, "provider": health.Features.I2P.Provider},
+				"tor":   map[string]interface{}{"enabled": health.Features.Tor.Enabled, "running": health.Features.Tor.Running, "state": health.Features.Tor.State, "status": health.Features.Tor.Status, "hostname": health.Features.Tor.Hostname},
+				"i2p":   map[string]interface{}{"enabled": health.Features.I2P.Enabled, "running": health.Features.I2P.Running, "state": health.Features.I2P.State, "status": health.Features.I2P.Status, "hostname": health.Features.I2P.Hostname, "provider": health.Features.I2P.Provider},
 				"geoip": health.Features.GeoIP,
+				"cache": map[string]interface{}{"fallback": health.Features.Cache.Fallback},
 			},
 			"checks": map[string]interface{}{
 				"database": health.Checks.Database, "cache": health.Checks.Cache, "disk": health.Checks.Disk,

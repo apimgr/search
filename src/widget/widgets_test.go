@@ -506,14 +506,17 @@ func TestManagerBuildCacheKey(t *testing.T) {
 	m := NewManager(&config.WidgetsConfig{Enabled: true})
 
 	key := m.buildCacheKey(WidgetWeather, nil)
-	if key != "7:weather0:" {
-		t.Errorf("Cache key = %q, want %q", key, "7:weather0:")
+	if !strings.HasPrefix(key, "v1:widget:weather:") || len(key) != len("v1:widget:weather:")+64 {
+		t.Errorf("Cache key = %q, want versioned widget namespace and SHA-256 digest", key)
 	}
 
 	params := map[string]string{"location": "NYC"}
 	key2 := m.buildCacheKey(WidgetWeather, params)
-	if key2 != "7:weather1:8:location3:NYC" {
-		t.Errorf("Cache key = %q, want %q", key2, "7:weather1:8:location3:NYC")
+	if !strings.HasPrefix(key2, "v1:widget:weather:") || len(key2) != len("v1:widget:weather:")+64 {
+		t.Errorf("Cache key = %q, want versioned widget namespace and SHA-256 digest", key2)
+	}
+	if strings.Contains(key2, "NYC") || strings.Contains(key2, "location") {
+		t.Errorf("Cache key leaks parameter data: %q", key2)
 	}
 }
 

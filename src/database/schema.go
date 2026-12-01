@@ -29,17 +29,8 @@ func InitSchema(ctx context.Context, dm *DatabaseManager) error {
 	return nil
 }
 
-// serverTablePrefix returns the table prefix for server tables.
-// Per AI.md PART 10: remote/libsql uses "srv_" prefix, local sqlite uses no prefix.
-func serverTablePrefix(db *DB) string {
-	if db.driver == "libsql" {
-		return "srv_"
-	}
-	return ""
-}
-
-func migrateRateLimitSchema(ctx context.Context, db *DB, prefix string) error {
-	table := prefix + "rate_limits"
+func migrateRateLimitSchema(ctx context.Context, db *DB) error {
+	table := ServerTableName(db, "rate_limits")
 	reader := db.Read(ctx)
 	if reader == nil {
 		return fmt.Errorf("rate-limit schema reader is unavailable")
@@ -79,25 +70,50 @@ func migrateRateLimitSchema(ctx context.Context, db *DB, prefix string) error {
 		}
 		statement := "ALTER TABLE " + table + " ADD COLUMN " + column.name + " " + column.definition
 		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, statement); err != nil {
+			if isColumnExistsError(err) {
+				continue
+			}
 			return fmt.Errorf("add %s.%s: %w", table, column.name, err)
 		}
 	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration,
-		"CREATE INDEX IF NOT EXISTS "+prefix+"idx_rate_limits_window ON "+table+"(window_start)"); err != nil {
-		return fmt.Errorf("index %s.window_start: %w", table, err)
-	}
 	return nil
+}
+
+func applyServerTableNames(statement string, db *DB) string {
+	const marker = "{prefix}"
+	var result strings.Builder
+	for {
+		markerIndex := strings.Index(statement, marker)
+		if markerIndex < 0 {
+			result.WriteString(statement)
+			return result.String()
+		}
+		result.WriteString(statement[:markerIndex])
+		remainder := statement[markerIndex+len(marker):]
+		nameEnd := 0
+		for nameEnd < len(remainder) {
+			character := remainder[nameEnd]
+			if character != '_' && (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') {
+				break
+			}
+			nameEnd++
+		}
+		if nameEnd == 0 {
+			result.WriteString(marker)
+			statement = remainder
+			continue
+		}
+		result.WriteString(ServerTableName(db, remainder[:nameEnd]))
+		statement = remainder[nameEnd:]
+	}
 }
 
 // initServerSchema creates all tables for server.db.
 // Per AI.md PART 10: Server tables use srv_ prefix when using libSQL/Turso remote database.
 func initServerSchema(ctx context.Context, db *DB) error {
-	prefix := serverTablePrefix(db)
+	var indexes []string
 
-	// applyPrefix replaces {prefix} placeholders with the actual prefix
-	applyPrefix := func(sql string) string {
-		return strings.ReplaceAll(sql, "{prefix}", prefix)
-	}
+	applyPrefix := func(statement string) string { return applyServerTableNames(statement, db) }
 
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS {prefix}owners (
@@ -229,16 +245,18 @@ func initServerSchema(ctx context.Context, db *DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS {prefix}idx_engine_stats_date ON {prefix}engine_stats(date)`,
 		`CREATE INDEX IF NOT EXISTS {prefix}idx_engine_stats_engine ON {prefix}engine_stats(engine)`,
-		// Blocked IPs
-		`CREATE TABLE IF NOT EXISTS {prefix}blocked_ips (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			ip_address TEXT UNIQUE NOT NULL,
-			reason TEXT,
-			blocked_by TEXT,
+		// Temporary IP blocks persist across restarts; permanent blocks remain config-only.
+		`CREATE TABLE IF NOT EXISTS {prefix}ip_blocks (
+			ip TEXT PRIMARY KEY,
+			cidr TEXT,
+			type TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			blocked_at DATETIME NOT NULL,
 			expires_at DATETIME,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			offense_count INTEGER NOT NULL DEFAULT 0,
+			auto_blocked INTEGER NOT NULL DEFAULT 0
 		)`,
-		`CREATE INDEX IF NOT EXISTS {prefix}idx_blocked_ips_ip ON {prefix}blocked_ips(ip_address)`,
+		`CREATE INDEX IF NOT EXISTS {prefix}idx_ip_blocks_expires ON {prefix}ip_blocks(expires_at)`,
 		// Custom bangs
 		`CREATE TABLE IF NOT EXISTS {prefix}custom_bangs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -363,23 +381,32 @@ func initServerSchema(ctx context.Context, db *DB) error {
 	}
 	for _, stmt := range statements {
 		sql := applyPrefix(stmt)
+		upperSQL := strings.ToUpper(strings.TrimSpace(sql))
+		if strings.HasPrefix(upperSQL, "CREATE INDEX") || strings.HasPrefix(upperSQL, "CREATE UNIQUE INDEX") {
+			indexes = append(indexes, sql)
+			continue
+		}
 		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, sql); err != nil {
 			return fmt.Errorf("schema statement failed: %w\nSQL: %s", err, sql)
 		}
 	}
-	if err := migrateRateLimitSchema(ctx, db, prefix); err != nil {
+	if err := migrateLegacyBlockedIPs(ctx, db); err != nil {
+		return fmt.Errorf("migrate legacy IP blocks: %w", err)
+	}
+	if err := migrateRateLimitSchema(ctx, db); err != nil {
 		return fmt.Errorf("migrate rate-limit schema: %w", err)
 	}
-	if err := migrateAppSecrets(ctx, db, prefix+"app_secrets"); err != nil {
+	indexes = append(indexes, "CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_rate_limits_window")+" ON "+ServerTableName(db, "rate_limits")+"(window_start)")
+	if err := migrateAppSecrets(ctx, db, ServerTableName(db, "app_secrets")); err != nil {
 		return fmt.Errorf("migrate app secrets: %w", err)
 	}
-	if err := renameColumnIfNeeded(ctx, db, prefix+"scheduler_tasks", "task_id", "id"); err != nil {
+	if err := renameColumnIfNeeded(ctx, db, ServerTableName(db, "scheduler_tasks"), "task_id", "id"); err != nil {
 		return fmt.Errorf("rename scheduler task identifier: %w", err)
 	}
-	if err := renameColumnIfNeeded(ctx, db, prefix+"scheduler_tasks", "task_name", "name"); err != nil {
+	if err := renameColumnIfNeeded(ctx, db, ServerTableName(db, "scheduler_tasks"), "task_name", "name"); err != nil {
 		return fmt.Errorf("rename scheduler task name: %w", err)
 	}
-	historyTable := prefix + "scheduler_history"
+	historyTable := ServerTableName(db, "scheduler_history")
 	if err := renameColumnIfNeeded(ctx, db, historyTable, "ran_at", "started_at"); err != nil {
 		return fmt.Errorf("rename scheduler history start time: %w", err)
 	}
@@ -407,28 +434,22 @@ func initServerSchema(ctx context.Context, db *DB) error {
 	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `UPDATE `+historyTable+` SET duration_ms = CAST(ROUND((julianday(finished_at) - julianday(started_at)) * 86400000) AS INTEGER) WHERE duration_ms IS NULL AND finished_at IS NOT NULL AND started_at IS NOT NULL`); err != nil {
 		return fmt.Errorf("backfill scheduler history durations: %w", err)
 	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE INDEX IF NOT EXISTS `+prefix+`idx_scheduler_history_task ON `+historyTable+`(task_id)`); err != nil {
-		return fmt.Errorf("create scheduler history task index: %w", err)
-	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE INDEX IF NOT EXISTS `+prefix+`idx_scheduler_history_started ON `+historyTable+`(started_at)`); err != nil {
-		return fmt.Errorf("create scheduler history start index: %w", err)
-	}
-	if err := ensureColumn(ctx, db, prefix+"search_alerts", "owner_id", "TEXT REFERENCES "+prefix+"owners(id)"); err != nil {
+	indexes = append(indexes,
+		"CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_scheduler_history_task")+" ON "+historyTable+"(task_id)",
+		"CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_scheduler_history_started")+" ON "+historyTable+"(started_at)",
+	)
+	if err := ensureColumn(ctx, db, ServerTableName(db, "search_alerts"), "owner_id", "TEXT REFERENCES "+ServerTableName(db, "owners")+"(id)"); err != nil {
 		return fmt.Errorf("add search alert owner column: %w", err)
 	}
-	if err := ensureSecurityReportColumns(ctx, db, prefix); err != nil {
+	if err := ensureSecurityReportColumns(ctx, db); err != nil {
 		return err
 	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE INDEX IF NOT EXISTS `+prefix+`idx_security_reports_status ON `+prefix+`security_reports(status, created_at)`); err != nil {
-		return fmt.Errorf("create security report status index: %w", err)
-	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE INDEX IF NOT EXISTS `+prefix+`idx_security_reports_token ON `+prefix+`security_reports(token_hash)`); err != nil {
-		return fmt.Errorf("create security report token index: %w", err)
-	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE INDEX IF NOT EXISTS `+prefix+`idx_search_alerts_owner ON `+prefix+`search_alerts(owner_id)`); err != nil {
-		return fmt.Errorf("create search alert owner index: %w", err)
-	}
-	apiTokens := prefix + "api_tokens"
+	indexes = append(indexes,
+		"CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_security_reports_status")+" ON "+ServerTableName(db, "security_reports")+"(status, created_at)",
+		"CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_security_reports_token")+" ON "+ServerTableName(db, "security_reports")+"(token_hash)",
+		"CREATE INDEX IF NOT EXISTS "+ServerTableName(db, "idx_search_alerts_owner")+" ON "+ServerTableName(db, "search_alerts")+"(owner_id)",
+	)
+	apiTokens := ServerTableName(db, "api_tokens")
 	if err := migrateOwnerTokenIdentifiers(ctx, db, apiTokens); err != nil {
 		return fmt.Errorf("migrate owner token identifiers: %w", err)
 	}
@@ -436,8 +457,9 @@ func initServerSchema(ctx context.Context, db *DB) error {
 		name string
 		ddl  string
 	}{
-		{"owner_id", "TEXT REFERENCES " + prefix + "owners(id)"},
+		{"owner_id", "TEXT REFERENCES " + ServerTableName(db, "owners") + "(id)"},
 		{"kind", "TEXT NOT NULL DEFAULT 'primary' CHECK (kind IN ('primary', 'linked'))"},
+		{"name", "TEXT NOT NULL DEFAULT ''"},
 		{"scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"},
 		{"token_last4", "TEXT NOT NULL DEFAULT ''"},
 		{"token_enc", "TEXT NOT NULL DEFAULT ''"},
@@ -461,15 +483,45 @@ func initServerSchema(ctx context.Context, db *DB) error {
 			return fmt.Errorf("preserve legacy inactive owner token state: %w", err)
 		}
 	}
-	for _, stmt := range []string{
-		`CREATE INDEX IF NOT EXISTS ` + prefix + `idx_api_tokens_owner ON ` + apiTokens + `(owner_id)`,
-		`CREATE INDEX IF NOT EXISTS ` + prefix + `idx_api_tokens_active ON ` + apiTokens + `(revoked_at) WHERE revoked_at IS NULL`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS ` + prefix + `idx_api_tokens_primary_owner ON ` + apiTokens + `(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL AND owner_id IS NOT NULL`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS ` + prefix + `idx_api_tokens_linked_name ON ` + apiTokens + `(owner_id, name) WHERE kind = 'linked' AND revoked_at IS NULL`,
-	} {
+	indexes = append(indexes,
+		`CREATE INDEX IF NOT EXISTS `+ServerTableName(db, "idx_api_tokens_owner")+` ON `+apiTokens+`(owner_id)`,
+		`CREATE INDEX IF NOT EXISTS `+ServerTableName(db, "idx_api_tokens_active")+` ON `+apiTokens+`(revoked_at) WHERE revoked_at IS NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS `+ServerTableName(db, "idx_api_tokens_primary_owner")+` ON `+apiTokens+`(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL AND owner_id IS NOT NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS `+ServerTableName(db, "idx_api_tokens_linked_name")+` ON `+apiTokens+`(owner_id, name) WHERE kind = 'linked' AND revoked_at IS NULL`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS `+ServerTableName(db, "api_tokens_public_id")+` ON `+apiTokens+`(id)`,
+	)
+	for _, stmt := range indexes {
 		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, stmt); err != nil {
-			return fmt.Errorf("owner token index failed: %w\nSQL: %s", err, stmt)
+			return fmt.Errorf("schema index failed: %w\nSQL: %s", err, stmt)
 		}
+	}
+	return nil
+}
+
+func migrateLegacyBlockedIPs(ctx context.Context, db *DB) error {
+	legacyTable := ServerTableName(db, "blocked_ips")
+	columns, err := tableColumns(ctx, db, legacyTable)
+	if err != nil {
+		return fmt.Errorf("inspect %s: %w", legacyTable, err)
+	}
+	if columns["ip_address"] == "" || columns["expires_at"] == "" {
+		return nil
+	}
+	reason := "''"
+	if columns["reason"] != "" {
+		reason = "COALESCE(reason, '')"
+	}
+	blockedAt := "CURRENT_TIMESTAMP"
+	if columns["created_at"] != "" {
+		blockedAt = "COALESCE(created_at, CURRENT_TIMESTAMP)"
+	}
+	query := `INSERT INTO ` + ServerTableName(db, "ip_blocks") + `
+		(ip, type, reason, blocked_at, expires_at, offense_count, auto_blocked)
+		SELECT ip_address, 'temporary', ` + reason + `, ` + blockedAt + `, expires_at, 0, 1
+		FROM ` + legacyTable + ` WHERE expires_at IS NOT NULL AND expires_at > CURRENT_TIMESTAMP
+		ON CONFLICT(ip) DO NOTHING`
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, query); err != nil {
+		return fmt.Errorf("copy active temporary rows from %s: %w", legacyTable, err)
 	}
 	return nil
 }
@@ -562,7 +614,9 @@ func migrateOwnerTokenIdentifiers(ctx context.Context, db *DB, table string) err
 		}
 		if _, hasPublicID := columns["id"]; !hasPublicID {
 			if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `ALTER TABLE `+table+` ADD COLUMN id TEXT`); err != nil {
-				return fmt.Errorf("add public UUID token ID: %w", err)
+				if !isColumnExistsError(err) {
+					return fmt.Errorf("add public UUID token ID: %w", err)
+				}
 			}
 			columns["id"] = "TEXT"
 		}
@@ -601,9 +655,6 @@ func migrateOwnerTokenIdentifiers(ctx context.Context, db *DB, table string) err
 			return fmt.Errorf("backfill UUIDv7 token identifier: %w", err)
 		}
 	}
-	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `CREATE UNIQUE INDEX IF NOT EXISTS `+table+`_public_id ON `+table+`(id)`); err != nil {
-		return fmt.Errorf("index public UUID token identifiers: %w", err)
-	}
 	return nil
 }
 
@@ -631,8 +682,8 @@ func tableColumns(ctx context.Context, db *DB, table string) (map[string]string,
 	return columns, nil
 }
 
-func ensureSecurityReportColumns(ctx context.Context, db *DB, prefix string) error {
-	table := prefix + "security_reports"
+func ensureSecurityReportColumns(ctx context.Context, db *DB) error {
+	table := ServerTableName(db, "security_reports")
 	if err := migrateSecurityReportIDWindow(ctx, db, table); err != nil {
 		return fmt.Errorf("migrate security report id_window: %w", err)
 	}
@@ -727,7 +778,9 @@ func migrateSecurityReportIDWindow(ctx context.Context, db *DB, table string) er
 	return db.WriteWithTimeout(ctx, TimeoutMigration, func(tx Tx) error {
 		if !hasIDWindow {
 			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN id_window BIGINT"); err != nil {
-				return fmt.Errorf("add nullable id_window column: %w", err)
+				if !isColumnExistsError(err) {
+					return fmt.Errorf("add nullable id_window column: %w", err)
+				}
 			}
 		}
 		query := "SELECT tracking_id, created_at FROM " + table
@@ -843,6 +896,9 @@ func ensureColumn(ctx context.Context, db *DB, table, column, definition string)
 	}
 	statement := "ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition
 	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, statement); err != nil {
+		if isColumnExistsError(err) {
+			return nil
+		}
 		return fmt.Errorf("table %s statement %q failed: %w", table, statement, err)
 	}
 	return nil
@@ -859,7 +915,10 @@ func initUsersSchema(ctx context.Context, db *DB) error {
 // ServerTableName returns the prefixed table name for server database queries.
 // Use this helper when building queries to ensure correct prefix is applied.
 func ServerTableName(db *DB, table string) string {
-	return serverTablePrefix(db) + table
+	if db != nil && db.driver == "libsql" {
+		return "srv_" + table
+	}
+	return table
 }
 
 // RequestStatsTable returns the prefix-aware server request statistics table.

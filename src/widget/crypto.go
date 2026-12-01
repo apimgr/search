@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // CryptoFetcher fetches cryptocurrency prices from CoinGecko API
@@ -65,9 +67,9 @@ type CoinGeckoResponse map[string]struct {
 // NewCryptoFetcher creates a new crypto fetcher
 func NewCryptoFetcher(cfg *config.CryptoWidgetConfig) *CryptoFetcher {
 	return &CryptoFetcher{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
-		},
+		}),
 		config: cfg,
 	}
 }
@@ -133,7 +135,7 @@ func (f *CryptoFetcher) Fetch(ctx context.Context, params map[string]string) (*W
 	apiURL := fmt.Sprintf("https://api.coingecko.com/api/v3/simple/price?ids=%s&vs_currencies=%s&include_24hr_change=true&include_market_cap=true&include_24hr_vol=true",
 		coinIDs, currency)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return &WidgetData{
 			Type:      WidgetCrypto,
@@ -231,7 +233,7 @@ func (f *CryptoFetcher) Fetch(ctx context.Context, params map[string]string) (*W
 func (f *CryptoFetcher) fetchPriceChart(ctx context.Context, coinID, currency string) []float64 {
 	query := url.Values{"vs_currency": {currency}, "days": {"1"}}
 	endpoint := "https://api.coingecko.com/api/v3/coins/" + url.PathEscape(coinID) + "/market_chart?" + query.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil
 	}

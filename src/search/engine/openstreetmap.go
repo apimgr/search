@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 	"golang.org/x/time/rate"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // nominatimLimiter enforces Nominatim's usage policy of at most 1 request
@@ -45,10 +47,10 @@ func NewOpenStreetMap() *OpenStreetMap {
 
 	return &OpenStreetMap{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -120,7 +122,7 @@ func (e *OpenStreetMap) Search(ctx context.Context, query *model.Query) ([]model
 
 	reqURL := fmt.Sprintf("%s?%s", baseURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}

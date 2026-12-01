@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"golang.org/x/net/html"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // WikipediaFetcher fetches Wikipedia summaries
@@ -62,10 +64,10 @@ type RelatedArticle struct {
 // NewWikipediaFetcher creates a new Wikipedia fetcher
 func NewWikipediaFetcher() *WikipediaFetcher {
 	return &WikipediaFetcher{
-		httpClient: &http.Client{
+		httpClient: commonhttputil.RetryingClient(&http.Client{
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		}),
 	}
 }
 
@@ -156,7 +158,7 @@ func (f *WikipediaFetcher) fetchArticleDetails(ctx context.Context, title, lang 
 		"format": {"json"}, "formatversion": {"2"}, "disableeditsection": {"1"},
 	}
 	endpoint := fmt.Sprintf("https://%s.wikipedia.org/w/api.php?%s", lang, params.Encode())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -433,7 +435,7 @@ func (f *WikipediaFetcher) fetchArticleSummary(ctx context.Context, title, lang 
 		url.PathEscape(lang),
 		url.PathEscape(encodedTitle))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +510,7 @@ func (f *WikipediaFetcher) searchAndFetch(ctx context.Context, query, lang strin
 		url.QueryEscape(query),
 	)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -556,7 +558,7 @@ func (f *WikipediaFetcher) fetchRelatedArticles(ctx context.Context, title, lang
 		url.QueryEscape(encodedTitle),
 	)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

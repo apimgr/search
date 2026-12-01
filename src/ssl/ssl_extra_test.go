@@ -74,6 +74,7 @@ func newFakeACMEServer(t *testing.T) (client *lego.Client, stop func()) {
 
 // TestGetFQDNWithDomainEnvVar tests that the DOMAIN env var is respected.
 func TestGetFQDNWithDomainEnvVar(t *testing.T) {
+	t.Setenv("MODE", "production")
 	original := os.Getenv("DOMAIN")
 	defer os.Setenv("DOMAIN", original)
 
@@ -81,6 +82,37 @@ func TestGetFQDNWithDomainEnvVar(t *testing.T) {
 	fqdn := GetFQDN("testproject")
 	if fqdn != "myservice.example.org" {
 		t.Errorf("GetFQDN() = %q, want myservice.example.org when DOMAIN is set", fqdn)
+	}
+}
+
+func TestValidResolvedHostnameRejectsMalformedAndModeInvalidValues(t *testing.T) {
+	tests := []struct {
+		name        string
+		host        string
+		development bool
+		want        string
+	}{
+		{name: "normalize production name", host: "Search.Example.org.", want: "search.example.org"},
+		{name: "malformed label", host: "bad..example.org"},
+		{name: "bad label character", host: "bad_name.example.org"},
+		{name: "production development suffix", host: "search.local"},
+		{name: "development suffix allowed in development", host: "search.local", development: true, want: "search.local"},
+		{name: "localhost is never a public hostname", host: "localhost", development: true},
+		{name: "IP is resolved only through global interface fallback", host: "192.0.2.20", development: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := validResolvedHostname(test.host, test.development, "search")
+			if test.want == "" {
+				if ok {
+					t.Fatalf("validResolvedHostname(%q) = %q, want rejection", test.host, got)
+				}
+				return
+			}
+			if !ok || got != test.want {
+				t.Fatalf("validResolvedHostname(%q) = (%q, %v), want (%q, true)", test.host, got, ok, test.want)
+			}
+		})
 	}
 }
 
@@ -99,6 +131,7 @@ func TestGetFQDNDomainCommaSeparated(t *testing.T) {
 
 // TestGetFQDNNonLoopbackHostname exercises the $HOSTNAME non-loopback branch.
 func TestGetFQDNNonLoopbackHostname(t *testing.T) {
+	t.Setenv("MODE", "development")
 	originalDomain := os.Getenv("DOMAIN")
 	originalHostname := os.Getenv("HOSTNAME")
 	defer func() {

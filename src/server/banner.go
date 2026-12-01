@@ -1,36 +1,51 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/apimgr/search/src/common/display"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/ssl"
+	"github.com/apimgr/search/src/mode"
 	"golang.org/x/term"
 )
 
+var bannerOutputMu sync.Mutex
+var bannerOutput io.Writer
+
+func currentBannerOutput() io.Writer {
+	if bannerOutput != nil {
+		return bannerOutput
+	}
+	return os.Stdout
+}
+
 func bannerPrintf(format string, args ...any) {
-	if _, err := fmt.Fprintf(os.Stdout, format, args...); err != nil {
+	if _, err := fmt.Fprintf(currentBannerOutput(), format, args...); err != nil {
 		slog.Debug("failed to write startup banner", "error", err)
 	}
 }
 
 func bannerPrintln(args ...any) {
-	if _, err := fmt.Fprintln(os.Stdout, args...); err != nil {
+	if _, err := fmt.Fprintln(currentBannerOutput(), args...); err != nil {
 		slog.Debug("failed to write startup banner", "error", err)
 	}
 }
 
 func bannerPrint(args ...any) {
-	if _, err := fmt.Fprint(os.Stdout, args...); err != nil {
+	if _, err := fmt.Fprint(currentBannerOutput(), args...); err != nil {
 		slog.Debug("failed to write startup banner", "error", err)
 	}
 }
@@ -98,6 +113,19 @@ func bannerModeText(info *BannerInfo) string {
 // terminal-only banner output, not application logging; log/slog must not be used here
 // as it would prepend timestamps and log levels to visual border characters.
 func PrintBanner(info *BannerInfo) {
+	if err := writeBanner(os.Stdout, info); err != nil {
+		slog.Debug("failed to write startup banner", "error", err)
+	}
+}
+
+func writeBanner(destination io.Writer, info *BannerInfo) error {
+	bannerOutputMu.Lock()
+	defer bannerOutputMu.Unlock()
+	previousOutput := bannerOutput
+	var output bytes.Buffer
+	bannerOutput = &output
+	defer func() { bannerOutput = previousOutput }()
+
 	width := getTerminalWidth()
 
 	// Plain mode: no emojis (NO_COLOR, TERM=dumb)
@@ -118,6 +146,8 @@ func PrintBanner(info *BannerInfo) {
 	if info != nil && info.SetupToken != "" {
 		bannerPrintf("%s\n", bannerTextf(info, "admin_token_once", "token", info.SetupToken))
 	}
+	_, err := destination.Write(output.Bytes())
+	return err
 }
 
 // getTerminalWidth returns the raw terminal width (unclamped).
@@ -433,7 +463,7 @@ func printListenLine(info *BannerInfo, innerWidth int) {
 		proto = "https"
 	}
 	listenIcon := display.Emoji("📡", "[LISTEN]")
-		listenLine := fmt.Sprintf("%s %s", listenIcon, color("\033[36m", bannerTextf(info, "listening_on", "url", fmt.Sprintf("%s://%s", proto, info.ListenAddr))))
+	listenLine := fmt.Sprintf("%s %s", listenIcon, color("\033[36m", bannerTextf(info, "listening_on", "url", fmt.Sprintf("%s://%s", proto, info.ListenAddr))))
 	printLine(listenLine, innerWidth)
 }
 
@@ -478,7 +508,7 @@ func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 		Language:        cfg.Server.I18n.DefaultLanguage,
 		Version:         config.Version,
 		Mode:            cfg.Server.Mode,
-		Debug:           cfg.IsDebugEnabled(),
+		Debug:           mode.IsDebugEnabled(),
 		StartupDatetime: bannerStartupDatetime(nil),
 	}
 	if smtp := cfg.Server.Notifications.Email.SMTP; strings.TrimSpace(smtp.Host) != "" {
@@ -488,6 +518,7 @@ func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 	// Determine ports and addresses
 	port := cfg.Server.GetHTTPPort()
 	httpsPort := cfg.Server.HTTPSPort
+	httputil.ConfigureStartupURLResolverForPorts(cfg, port, httpsPort)
 
 	// Resolve a public host independently of the bind address and server.fqdn.
 	host := getDisplayHost(cfg)
@@ -495,18 +526,18 @@ func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 	// Single port mode
 	if httpsPort == 0 {
 		if cfg.Server.SSL.Enabled || port == 443 {
-			info.HTTPSAddr = ssl.GetDisplayURL(config.ProjectName, port, true)
+			info.HTTPSAddr = startupListenerDisplayURL(true)
 			info.HTTPSPort = port
 			info.IsHTTPS = true
 		} else {
-			info.HTTPAddr = ssl.GetDisplayURL(config.ProjectName, port, false)
+			info.HTTPAddr = startupListenerDisplayURL(false)
 			info.HTTPPort = port
 		}
 		info.ListenAddr = resolvedListenAddress(host, port)
 	} else {
 		// Dual port mode
-		info.HTTPAddr = ssl.GetDisplayURL(config.ProjectName, port, false)
-		info.HTTPSAddr = ssl.GetDisplayURL(config.ProjectName, httpsPort, true)
+		info.HTTPAddr = startupListenerDisplayURL(false)
+		info.HTTPSAddr = startupListenerDisplayURL(true)
 		info.HTTPPort = port
 		info.HTTPSPort = httpsPort
 		info.IsHTTPS = true
@@ -522,16 +553,28 @@ func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 	return info
 }
 
+func startupListenerDisplayURL(https bool) string {
+	value, ok := httputil.BuildStartupURLForListener("", https)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSuffix(value, "/")
+}
+
 // getDisplayHost returns the best hostname for display
 func getDisplayHost(cfg *config.ServerConfig) string {
 	if cfg == nil {
 		return ""
 	}
-	hostname := ssl.GetFQDN(config.ProjectName)
-	if strings.EqualFold(hostname, "localhost") || net.ParseIP(hostname) != nil && net.ParseIP(hostname).IsLoopback() {
+	resolvedURL, ok := httputil.BuildStartupURL("")
+	if !ok {
 		return ""
 	}
-	return hostname
+	parsed, err := url.Parse(resolvedURL)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
 }
 
 func resolvedListenAddress(host string, port int) string {

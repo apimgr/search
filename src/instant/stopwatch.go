@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	commonformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 )
 
@@ -187,7 +188,7 @@ func (h *StopwatchHandler) handleTimer(query, durationStr, lang string) (*Answer
 		}, nil
 	}
 
-	return h.createTimerAnswer(query, duration, i18n.T(lang, "instant.timer_title"), i18n.T(lang, "instant.timer_set_message", h.formatDuration(duration)))
+	return h.createTimerAnswer(query, duration, i18n.T(lang, "instant.timer_title"), i18n.T(lang, "instant.timer_set_message", h.formatDurationInLanguage(duration, lang)))
 }
 
 func (h *StopwatchHandler) createTimerAnswer(query string, duration time.Duration, title, message string) (*Answer, error) {
@@ -298,36 +299,13 @@ func (h *StopwatchHandler) parseDuration(s string) (time.Duration, error) {
 }
 
 func (h *StopwatchHandler) formatDuration(d time.Duration) string {
-	h2 := int(d.Hours())
-	m := int(d.Minutes()) % 60
-	s := int(d.Seconds()) % 60
+	return h.formatDurationInLanguage(d, "en")
+}
 
-	var parts []string
-	if h2 > 0 {
-		if h2 == 1 {
-			parts = append(parts, "1 hour")
-		} else {
-			parts = append(parts, fmt.Sprintf("%d hours", h2))
-		}
+func (h *StopwatchHandler) formatDurationInLanguage(d time.Duration, lang string) string {
+	manager, err := i18n.CachedDefaultManager()
+	if err != nil || manager == nil {
+		return commonformat.Duration(d, lang, nil)
 	}
-	if m > 0 {
-		if m == 1 {
-			parts = append(parts, "1 minute")
-		} else {
-			parts = append(parts, fmt.Sprintf("%d minutes", m))
-		}
-	}
-	if s > 0 {
-		if s == 1 {
-			parts = append(parts, "1 second")
-		} else {
-			parts = append(parts, fmt.Sprintf("%d seconds", s))
-		}
-	}
-
-	if len(parts) == 0 {
-		return "0 seconds"
-	}
-
-	return strings.Join(parts, " ")
+	return commonformat.Duration(d, lang, manager.PluralTranslator(lang))
 }

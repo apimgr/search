@@ -92,7 +92,7 @@
             {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
             {{if .Author}}<div class="result-detail"><dt class="result-detail-label">{{t "search.author_label"}}</dt><dd class="result-detail-value">{{.Author}}</dd></div>{{end}}
             {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
-            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
             {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
             {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
             {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
@@ -160,7 +160,7 @@
             {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{t "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
             {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
             {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
-            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
             {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
             {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
             <div class="result-detail result-detail-url"><dt class="result-detail-label">{{t "search.destination_url"}}</dt><dd class="result-detail-value"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a></dd></div>
@@ -200,7 +200,7 @@
             {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{t "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
             {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
             {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
-            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
             {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
             {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
             {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}

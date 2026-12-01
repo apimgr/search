@@ -821,7 +821,7 @@ func TestSearchResultCategoryRendering(t *testing.T) {
 			if !strings.Contains(body, want) || !strings.Contains(body, "Fixture result") {
 				t.Fatalf("search category %s omitted its result layout %q: %s", category, want, body)
 			}
-			for _, detail := range []string{"class=\"result-details\"", "Fixture author", "example.test", "https://example.test/result?full=destination", "1.5 KB"} {
+			for _, detail := range []string{"class=\"result-details\"", "Fixture author", "example.test", "https://example.test/result?full=destination", "1.5 kilobytes"} {
 				if !strings.Contains(body, detail) {
 					t.Errorf("search category %s omitted result detail %q", category, detail)
 				}
@@ -887,6 +887,9 @@ func TestDirectAnswerPageSanitizesMarkupAndKeepsSafeControls(t *testing.T) {
 	response := httptest.NewRecorder()
 	s.renderDirectAnswer(response, request, answer)
 	body := response.Body.String()
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("direct answer Cache-Control = %q, want no-store", got)
+	}
 	for _, forbidden := range []string{"<script>alert(1)", "<script>alert(2)", "onerror=", "data:image/svg+xml", "fixture-secret", "data-js-admin-action"} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("direct page retained unsafe answer markup %q", forbidden)
@@ -1724,6 +1727,9 @@ func assertHealthPageStructure(t *testing.T, html string) {
 	}
 	if !strings.Contains(html, `class="feature-list"`) {
 		t.Error("health page is missing the required feature list")
+	}
+	if !strings.Contains(html, "Cache fallback") {
+		t.Error("health page is missing the cache fallback feature state")
 	}
 	if !strings.Contains(html, `class="table-wrapper"`) || !strings.Contains(html, `class="data-table"`) {
 		t.Error("health checks must use the shared wrapped data table")

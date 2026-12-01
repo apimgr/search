@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,18 +79,6 @@ func init() {
 	}
 }
 
-// debugOverride is set by the --debug CLI flag before config is loaded.
-// It is applied to ServerConfig.debugEnabled in InitializeServerConfig().
-var debugOverride bool
-var debugOverrideSet bool
-
-// SetDebugOverride records the --debug CLI flag state before config is loaded.
-// Call this from applyCliOverrides() when --debug is present.
-func SetDebugOverride(enabled bool) {
-	debugOverride = enabled
-	debugOverrideSet = true
-}
-
 // ServerConfig represents the complete application configuration
 type ServerConfig struct {
 	mu sync.RWMutex
@@ -105,9 +95,6 @@ type ServerConfig struct {
 	i2pEnabledExplicit      bool
 	i2pEnabledOverride      *bool
 	logsLevelExplicit       bool
-	// debugEnabled is set by the --debug CLI flag; takes precedence over DEBUG env var
-	debugEnabled     bool
-	debugOverrideSet bool
 	// reloadHooks are called after every successful Reload(); guarded by reloadHooksMu
 	reloadHooks   []func(*ServerConfig)
 	reloadHooksMu sync.Mutex
@@ -119,6 +106,7 @@ type ServerConfig struct {
 	restartSettings []string
 
 	Server  ServerSettings          `yaml:"server"`
+	Output  OutputConfig            `yaml:"output,omitempty"`
 	Search  SearchConfig            `yaml:"search"`
 	Engines map[string]EngineConfig `yaml:"engines"`
 	Data    DataConfig              `yaml:"data"`
@@ -135,6 +123,20 @@ type ServerConfig struct {
 	BuildDate    string           `yaml:"-"`
 	OfficialSite string           `yaml:"-"`
 	Process      ProcessOptions   `yaml:"-"`
+}
+
+// OutputConfig controls terminal color and emoji output for the server and client binaries.
+type OutputConfig struct {
+	Color string `yaml:"color,omitempty"`
+	Emoji any    `yaml:"emoji,omitempty"`
+}
+
+func (c OutputConfig) EmojiOverride() *bool {
+	value, ok := c.Emoji.(bool)
+	if !ok {
+		return nil
+	}
+	return &value
 }
 
 // DataConfig controls external security databases per AI.md PART 18.
@@ -166,10 +168,24 @@ type WebConfig struct {
 		FrameSrcExtra string `yaml:"frame_src_extra"`
 	} `yaml:"csp"`
 	Robots        WebRobotsConfig     `yaml:"robots"`
+	LLMS          LLMSConfig          `yaml:"llms"`
 	Reports       WebReportsConfig    `yaml:"reports"`
 	Security      WebSecurityConfig   `yaml:"security"`
 	Announcements AnnouncementsConfig `yaml:"announcements"`
 	CORS          string              `yaml:"cors"`
+}
+
+// LLMSConfig controls generated llms.txt sections and endpoint schemas.
+type LLMSConfig struct {
+	IncludeEndpoints bool                 `yaml:"include_endpoints"`
+	IncludeSchemas   bool                 `yaml:"include_schemas"`
+	CustomSections   []LLMSCustomSection `yaml:"custom_sections"`
+}
+
+// LLMSCustomSection adds validated Markdown to generated llms.txt output.
+type LLMSCustomSection struct {
+	Title   string `yaml:"title"`
+	Content string `yaml:"content"`
 }
 
 // WebReportsConfig controls the public browser-report rate limit.
@@ -228,6 +244,32 @@ func (c *ServerConfig) OnReload(hook func(*ServerConfig)) {
 	c.reloadHooksMu.Lock()
 	defer c.reloadHooksMu.Unlock()
 	c.reloadHooks = append(c.reloadHooks, hook)
+}
+
+// URLResolverSettings returns the configuration inputs used to build absolute
+// URLs as one consistent snapshot.
+func (c *ServerConfig) URLResolverSettings() (baseURL, mode string, httpPort, httpsPort int, tlsEnabled bool) {
+	if c == nil {
+		return "", "", 0, 0, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	baseURL = c.Server.BaseURL
+	mode = c.Server.Mode
+	httpPort = c.Server.Port
+	httpsPort = c.Server.HTTPSPort
+	tlsEnabled = c.Server.SSL.Enabled
+	return
+}
+
+// URLDetectionSettings returns domain-learning settings from one config snapshot.
+func (c *ServerConfig) URLDetectionSettings() URLDetectionConfig {
+	if c == nil {
+		return URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Server.URLDetection
 }
 
 // IsFirstRun returns true if this is the first run (config was just created)
@@ -306,15 +348,6 @@ func requiresRestart(setting string) bool {
 	return false
 }
 
-// SetDebug explicitly enables or disables debug mode on this ServerConfig instance.
-// Called when the --debug CLI flag is present; takes precedence over the DEBUG env var.
-func (c *ServerConfig) SetDebug(enabled bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.debugEnabled = enabled
-	c.debugOverrideSet = true
-}
-
 // SetPath sets the config file path for reload
 func (c *ServerConfig) SetPath(path string) {
 	c.mu.Lock()
@@ -380,6 +413,7 @@ func (c *ServerConfig) Reload() error {
 		oldTor := c.Server.Tor
 
 		c.Server = newCfg.Server
+		c.Output = newCfg.Output
 		c.Search = newCfg.Search
 		c.Engines = newCfg.Engines
 		c.Data = newCfg.Data
@@ -459,10 +493,17 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 		return fmt.Errorf("failed to watch config directory %s: %w", configDir, err)
 	}
 	dropInDir := filepath.Join(configDir, "yaml.d")
+	assetsDir := filepath.Join(configDir, "assets")
 	if info, statErr := os.Stat(dropInDir); statErr == nil && info.IsDir() {
 		if err := watcher.Add(dropInDir); err != nil {
 			closeutil.Close(watcher)
 			return fmt.Errorf("failed to watch drop-in directory %s: %w", dropInDir, err)
+		}
+	}
+	if info, statErr := os.Stat(assetsDir); statErr == nil && info.IsDir() {
+		if err := watcher.Add(assetsDir); err != nil {
+			closeutil.Close(watcher)
+			return fmt.Errorf("failed to watch branding assets directory %s: %w", assetsDir, err)
 		}
 	}
 	htmlDir := filepath.Join(configDir, "html")
@@ -492,10 +533,16 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 				}
 				cleanName := filepath.Clean(event.Name)
 				inDropIns := filepath.Dir(cleanName) == dropInDir
+				inAssets := filepath.Dir(cleanName) == assetsDir
 				inOperatorHTML := filepath.Dir(cleanName) == htmlDir
 				if cleanName == dropInDir && event.Has(fsnotify.Create) {
 					if err := watcher.Add(dropInDir); err != nil {
 						slog.Error("config watcher could not watch yaml.d", "err", err, "path", dropInDir)
+					}
+				}
+				if cleanName == assetsDir && event.Has(fsnotify.Create) {
+					if err := watcher.Add(assetsDir); err != nil {
+						slog.Error("config watcher could not watch branding assets directory", "err", err, "path", assetsDir)
 					}
 				}
 				if cleanName == htmlDir && event.Has(fsnotify.Create) {
@@ -503,7 +550,7 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 						slog.Error("config watcher could not watch operator content directory", "err", err, "path", htmlDir)
 					}
 				}
-				if (cleanName == path || cleanName == secretsPath || inDropIns || cleanName == dropInDir || inOperatorHTML || cleanName == htmlDir) && (event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+				if (cleanName == path || cleanName == secretsPath || inDropIns || cleanName == dropInDir || inAssets || cleanName == assetsDir || inOperatorHTML || cleanName == htmlDir) && (event.Has(fsnotify.Write) || event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
 					if debounce != nil {
 						debounce.Stop()
 					}
@@ -529,11 +576,13 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 }
 
 // TrustedProxiesConfig holds the trusted proxy configuration.
-// Private ranges are always trusted; additional lists extra public IPs/CIDRs.
+// Built-in and listen-address subnets are trusted; additional lists add proxies.
 type TrustedProxiesConfig struct {
-	// Additional IPs/CIDRs to trust beyond always-trusted private ranges.
+	// Additional IPs, CIDRs, or DNS names to trust beyond built-in ranges.
 	// Format: IPv4/CIDR, IPv6/CIDR, or plain IP (auto-expands to /32 or /128).
-	Additional []string `yaml:"additional"`
+	Additional     []string `yaml:"additional"`
+	// ClientIPHeader is auto or one supported proxy header name.
+	ClientIPHeader string   `yaml:"client_ip_header"`
 }
 
 // AllowlistEntry is a single entry in the IP allowlist.
@@ -564,6 +613,7 @@ type ServerSettings struct {
 	BaseURL string `yaml:"baseurl"`
 	// Fully qualified domain name — auto-detected from host if empty
 	FQDN string `yaml:"fqdn"`
+	URLDetection URLDetectionConfig `yaml:"url_detection"`
 	// API version prefix used in /api/{api_version}/ routes
 	APIVersion string `yaml:"api_version"`
 	// PID file setting; true uses the platform path and false disables it.
@@ -683,6 +733,15 @@ type ServerSettings struct {
 	// Gated by the debug flag (--debug CLI > DEBUG env > MODE=debug default),
 	// NOT by development mode.
 	Debug DebugConfig `yaml:"debug"`
+}
+
+// URLDetectionConfig controls rolling reverse-proxy host observations.
+type URLDetectionConfig struct {
+	Learning     bool   `yaml:"learning"`
+	MinSamples   int    `yaml:"min_samples"`
+	SampleWindow string `yaml:"sample_window"`
+	LogChanges   bool   `yaml:"log_changes"`
+	LiveReload   bool   `yaml:"live_reload"`
 }
 
 // CORSConfig defines allowed browser origins and credential behavior.
@@ -1698,7 +1757,6 @@ type TaskConfig struct {
 	Enabled     bool   `yaml:"enabled"`
 	RetryOnFail bool   `yaml:"retry_on_fail"`
 	RetryDelay  string `yaml:"retry_delay"`
-	Retention   int    `yaml:"retention,omitempty"`
 }
 
 // CacheConfig represents cache configuration per AI.md PART 18
@@ -2178,12 +2236,50 @@ type CompressionConfig struct {
 type LimitsConfig struct {
 	// Maximum request body size (e.g., "10MB")
 	MaxBodySize string `yaml:"max_body_size"`
+	// Optional executing-handler cap; nil uses the CPU-scaled default.
+	MaxActiveRequests any `yaml:"max_active_requests,omitempty"`
 	// HTTP read timeout (e.g., "30s")
 	ReadTimeout string `yaml:"read_timeout"`
 	// HTTP write timeout (e.g., "30s")
 	WriteTimeout string `yaml:"write_timeout"`
 	// HTTP idle connection timeout (e.g., "120s")
 	IdleTimeout string `yaml:"idle_timeout"`
+}
+
+// GetMaxActiveRequests returns the configured cap or the CPU-scaled default.
+func (l *LimitsConfig) GetMaxActiveRequests() int {
+	if l != nil {
+		if value, ok := activeRequestLimitValue(l.MaxActiveRequests); ok && value >= 1 && value <= 65536 {
+			return value
+		}
+	}
+	return defaultActiveRequestLimit(runtime.NumCPU())
+}
+
+func defaultActiveRequestLimit(logicalCPUs int) int {
+	if logicalCPUs < 1 {
+		logicalCPUs = 1
+	}
+	return max(32, min(4096, logicalCPUs*64))
+}
+
+func activeRequestLimitValue(value any) (int, bool) {
+	switch number := value.(type) {
+	case int:
+		return number, true
+	case int64:
+		if number < -65536 || number > 65536 {
+			return 0, false
+		}
+		return int(number), true
+	case uint64:
+		if number > 65536 {
+			return 0, false
+		}
+		return int(number), true
+	default:
+		return 0, false
+	}
 }
 
 // GetMaxBodySizeBytes parses MaxBodySize and returns bytes
@@ -2431,6 +2527,7 @@ func DefaultServerConfig() *ServerConfig {
 				FrameSrcExtra string `yaml:"frame_src_extra"`
 			}{FrameSrcExtra: ""},
 			Robots:  WebRobotsConfig{Allow: []string{"/", "/api"}, Deny: []string{}},
+			LLMS:    LLMSConfig{IncludeEndpoints: true, CustomSections: []LLMSCustomSection{}},
 			Reports: WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10},
 			Security: WebSecurityConfig{
 				ReportURL:     "https://github.com/apimgr/search/security/advisories/new",
@@ -2456,6 +2553,10 @@ func DefaultServerConfig() *ServerConfig {
 			BaseURL: "",
 			// Empty = auto-detected from hostname at runtime
 			FQDN: "",
+			URLDetection: URLDetectionConfig{
+				Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true,
+			},
+			TrustedProxies: TrustedProxiesConfig{ClientIPHeader: "auto"},
 			CORS: CORSConfig{AllowedOrigins: []string{"*"}, AllowCredentials: true, MaxAge: 86400},
 			// API version prefix used in /api/{api_version}/ routes
 			APIVersion: "v1",
@@ -3200,19 +3301,23 @@ func configDropInPaths(path string) ([]string, error) {
 	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")
 	if info, statErr := os.Stat(dropInDir); statErr == nil {
 		if !info.IsDir() {
-			return nil, fmt.Errorf("drop-in path %s is not a directory", dropInDir)
+			slog.Warn("ignoring config drop-ins; yaml.d path is not a directory", "path", dropInDir)
+			return nil, nil
 		}
 		if info.Mode().Perm() != 0o700 {
 			if err := os.Chmod(dropInDir, 0o700); err != nil {
-				return nil, fmt.Errorf("secure drop-in directory %s: %w", dropInDir, err)
+				slog.Warn("ignoring config drop-ins; yaml.d directory permissions could not be secured", "path", dropInDir, "err", err)
+				return nil, nil
 			}
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return nil, fmt.Errorf("stat drop-in directory %s: %w", dropInDir, statErr)
+		slog.Warn("ignoring config drop-ins; yaml.d directory could not be inspected", "path", dropInDir, "err", statErr)
+		return nil, nil
 	}
 	entries, err := os.ReadDir(dropInDir)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read drop-in directory %s: %w", dropInDir, err)
+		slog.Warn("ignoring config drop-ins; yaml.d directory could not be read", "path", dropInDir, "err", err)
+		return nil, nil
 	}
 	var paths []string
 	for _, entry := range entries {
@@ -3225,27 +3330,32 @@ func configDropInPaths(path string) ([]string, error) {
 		filePath := filepath.Join(dropInDir, name)
 		info, err := os.Lstat(filePath)
 		if err != nil {
-			return nil, fmt.Errorf("stat drop-in %s: %w", filePath, err)
+			slog.Warn("ignoring config drop-in; file could not be inspected", "path", filePath, "err", err)
+			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, err := filepath.EvalSymlinks(filePath)
 			if err != nil {
-				return nil, fmt.Errorf("resolve drop-in %s: %w", filePath, err)
+				slog.Warn("ignoring config drop-in; symlink could not be resolved", "path", filePath, "err", err)
+				continue
 			}
 			rel, err := filepath.Rel(dropInDir, target)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return nil, fmt.Errorf("drop-in %s symlink target must stay inside yaml.d", filePath)
+				slog.Warn("ignoring config drop-in; symlink target is outside yaml.d", "path", filePath)
+				continue
 			}
 			info, err = os.Stat(filePath)
 			if err != nil {
-				return nil, fmt.Errorf("stat drop-in target %s: %w", filePath, err)
+				slog.Warn("ignoring config drop-in; symlink target could not be inspected", "path", filePath, "err", err)
+				continue
 			}
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
 		if err := enforceOwnerOnlyFile(filePath); err != nil {
-			return nil, fmt.Errorf("secure drop-in %s: %w", filePath, err)
+			slog.Warn("ignoring config drop-in; file permissions could not be secured", "path", filePath, "err", err)
+			continue
 		}
 		paths = append(paths, filePath)
 	}
@@ -3333,6 +3443,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	sanitizeInvalidConfigTypes(root, reflect.TypeOf(ServerConfig{}), "", winners)
 	retentionWarnings := normalizeBackupRetentionNode(root)
 	encoded, err := yaml.Marshal(root)
 	if err != nil {
@@ -3551,6 +3662,88 @@ func normalizeConfigBooleanNodes(node *yaml.Node, defaults reflect.Value, path s
 		}
 	}
 	return nil
+}
+
+func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path string, winners map[string]string) bool {
+	for expected.Kind() == reflect.Pointer {
+		expected = expected.Elem()
+	}
+	if expected.Kind() == reflect.Interface {
+		return true
+	}
+	if node.Kind == yaml.DocumentNode {
+		return len(node.Content) > 0 && sanitizeInvalidConfigTypes(node.Content[0], expected, path, winners)
+	}
+	switch expected.Kind() {
+	case reflect.Struct:
+		if node.Kind != yaml.MappingNode {
+			return false
+		}
+		fields := configYAMLFields(expected)
+		for index := 0; index+1 < len(node.Content); {
+			key, value := node.Content[index], node.Content[index+1]
+			fieldType, known := fields[key.Value]
+			if !known {
+				index += 2
+				continue
+			}
+			fieldPath := joinConfigField(path, key.Value)
+			if !sanitizeInvalidConfigTypes(value, fieldType, fieldPath, winners) {
+				file := winners[fieldPath]
+				if file == "" {
+					file = "configuration"
+				}
+				warnInvalidConfigValue(file, value.Line, fieldPath, "invalid value type; using default")
+				node.Content = append(node.Content[:index], node.Content[index+2:]...)
+				continue
+			}
+			index += 2
+		}
+		return true
+	case reflect.Map:
+		if node.Kind != yaml.MappingNode {
+			return false
+		}
+		for index := 0; index+1 < len(node.Content); {
+			key, value := node.Content[index], node.Content[index+1]
+			fieldPath := joinConfigField(path, key.Value)
+			if !sanitizeInvalidConfigTypes(value, expected.Elem(), fieldPath, winners) {
+				file := winners[fieldPath]
+				if file == "" {
+					file = "configuration"
+				}
+				warnInvalidConfigValue(file, value.Line, fieldPath, "invalid value type; using default")
+				node.Content = append(node.Content[:index], node.Content[index+2:]...)
+				continue
+			}
+			index += 2
+		}
+		return true
+	case reflect.Slice, reflect.Array:
+		if expected.Kind() == reflect.Slice && expected.Elem().Kind() == reflect.Uint8 && node.Kind == yaml.ScalarNode && node.Tag == "!!binary" {
+			return true
+		}
+		if node.Kind != yaml.SequenceNode {
+			return false
+		}
+		for index, child := range node.Content {
+			if !sanitizeInvalidConfigTypes(child, expected.Elem(), fmt.Sprintf("%s[%d]", path, index), winners) {
+				return false
+			}
+		}
+		return true
+	case reflect.String:
+		return node.Kind == yaml.ScalarNode && (node.Tag == "!!str" || node.Tag == "!!timestamp" || node.Tag == "!!binary")
+	case reflect.Bool:
+		return node.Kind == yaml.ScalarNode && node.Tag == "!!bool"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return node.Kind == yaml.ScalarNode && node.Tag == "!!int"
+	case reflect.Float32, reflect.Float64:
+		return node.Kind == yaml.ScalarNode && (node.Tag == "!!int" || node.Tag == "!!float")
+	default:
+		return true
+	}
 }
 
 // pruneUnknownConfigFields removes unknown keys from a validation-only YAML
@@ -4516,22 +4709,13 @@ func migrateYamlToYml(yamlPath, ymlPath string) error {
 	return nil
 }
 
-// ApplyEnv applies init-only environment variable overrides to config.
-// Per AI.md PART 5: Init-only variables are used ONCE during first run, then ignored.
+// ApplyEnv applies first-run environment values that seed persisted config.
 // This function is called only when created==true (first run).
 func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Per AI.md PART 5: Init-Only Variables (First Run Only)
-	// CONFIG_DIR, DATA_DIR, LOG_DIR — handled by directory functions
-	// DATABASE_DIR, BACKUP_DIR — directory overrides
-	if env.DatabaseDir != "" {
-		SetDatabaseDirOverride(env.DatabaseDir)
-	}
-	if env.BackupDir != "" {
-		SetBackupDirOverride(env.BackupDir)
-	}
+	// Per AI.md PART 5: connection and branding values seed files on first run.
 	if env.DatabaseDriver != "" {
 		c.Server.Database.Driver = strings.TrimSpace(env.DatabaseDriver)
 	}
@@ -4550,22 +4734,6 @@ func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 		if cacheType := cacheTypeForURL(env.CacheURL); cacheType != "" {
 			c.Server.Cache.Type = cacheType
 		}
-	}
-
-	// PORT — server port
-	if env.Port != "" {
-		port, httpsPort, err := ParsePortValue(env.Port)
-		if err != nil {
-			slog.Warn("invalid PORT environment override; keeping configured port", "error", err)
-		} else {
-			c.Server.Port = port
-			c.Server.HTTPSPort = httpsPort
-		}
-	}
-
-	// LISTEN — listen address
-	if env.Listen != "" {
-		c.Server.Address = env.Listen
 	}
 
 	// APPLICATION_NAME — application title
@@ -4635,6 +4803,9 @@ func (c *ServerConfig) ApplyRuntimeEnv(env *EnvConfig) {
 			c.Server.Port = port
 			c.Server.HTTPSPort = httpsPort
 		}
+	}
+	if env.Listen != "" {
+		c.Server.Address = env.Listen
 	}
 
 	// DOMAIN — FQDN override (highest priority for hostname resolution)
@@ -4750,16 +4921,29 @@ func GenerateBase64Secret() string {
 	return generateBase64Secret()
 }
 
-// GetRandomPort returns a random port in the 64xxx range (64000-64999)
-// Per spec, port 0 means random port in 64xxx range to avoid conflicts
+// GetRandomPort returns an unused random port in the 64xxx range
+// (64000-64999), checking availability on the wildcard listener address.
 func GetRandomPort() int {
+	start := randomPortCandidate() - 64000
+	for offset := 0; offset < 1000; offset++ {
+		port := 64000 + (start+offset)%1000
+		listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		if err := listener.Close(); err != nil {
+			continue
+		}
+		return port
+	}
+	return randomPortCandidate()
+}
+
+func randomPortCandidate() int {
 	var b [2]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// Port choice is not security-sensitive; fall back to a nanosecond-derived
-		// offset rather than ignoring the error and always returning 64000.
 		return 64000 + int(time.Now().UnixNano()%1000)
 	}
-	// Generate random number 0-999 and add to 64000
 	return 64000 + int(binary.LittleEndian.Uint16(b[:]))%1000
 }
 
@@ -5089,8 +5273,8 @@ func InitializeServerConfig() (*ServerConfig, error) {
 		}
 	}
 
-	// Per AI.md PART 5: Init-only env vars (PORT, APPLICATION_NAME, CONFIG_DIR, etc.)
-	// are applied only on first run, then persisted in server.yml.
+	// Per AI.md PART 5: first-run seed variables are applied once; runtime and
+	// directory variables have already been applied independently on every start.
 	if created {
 		cfg.serverTokenRegenerated = true
 		for _, secretPath := range []string{
@@ -5129,12 +5313,6 @@ func InitializeServerConfig() (*ServerConfig, error) {
 	}
 
 	normalizeHTTPSMode(cfg)
-
-	// Apply an explicitly supplied --debug CLI flag, including --debug=false.
-	if debugOverrideSet {
-		cfg.debugEnabled = debugOverride
-		cfg.debugOverrideSet = true
-	}
 
 	return cfg, nil
 }
@@ -5195,28 +5373,15 @@ func (c *ServerConfig) IsAppModeProduction() bool {
 	return !c.IsAppModeDevelopment()
 }
 
-// IsDebug returns true if debug mode is enabled.
-// Per AI.md PART 6: Priority is --debug CLI flag > non-empty DEBUG env var
-// (truthy OR falsy) > MODE=debug default > off. An empty DEBUG is unset.
-func (c *ServerConfig) IsDebugEnabled() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.debugOverrideSet {
-		return c.debugEnabled
-	}
-	// A non-empty explicit DEBUG=false turns debug off even under MODE=debug.
-	// An empty value is equivalent to unset, so MODE=debug supplies its default.
-	if v, set := os.LookupEnv("DEBUG"); set && strings.TrimSpace(v) != "" {
-		return ParseBoolOrDefault("DEBUG", v, false)
-	}
-	return strings.EqualFold(strings.TrimSpace(c.Server.Mode), "debug")
-}
-
 // Sanitized returns a copy of the config with all sensitive values redacted.
 // Used by the debug /config endpoint.
 func (c *ServerConfig) Sanitized() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	debugEnabled := strings.EqualFold(strings.TrimSpace(c.Server.Mode), "debug")
+	if value, set := os.LookupEnv("DEBUG"); set && strings.TrimSpace(value) != "" {
+		debugEnabled = ParseBoolOrDefault("DEBUG", value, false)
+	}
 	return map[string]any{
 		"mode":                c.Server.Mode,
 		"port":                c.Server.Port,
@@ -5229,7 +5394,7 @@ func (c *ServerConfig) Sanitized() map[string]any {
 		"ssl": map[string]any{
 			"enabled": c.Server.SSL.Enabled,
 		},
-		"debug": c.debugEnabled || ParseBoolOrDefault("DEBUG", os.Getenv("DEBUG"), false),
+		"debug": debugEnabled,
 	}
 }
 
@@ -5291,6 +5456,28 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 	defer c.mu.Unlock()
 
 	var warnings []ValidationWarning
+	if c.Server.URLDetection.MinSamples < 1 {
+		warnings = append(warnings, ValidationWarning{Field: "server.url_detection.min_samples", Message: "Invalid minimum samples; using default 3", Default: 3})
+		c.Server.URLDetection.MinSamples = 3
+	}
+	if window, err := time.ParseDuration(c.Server.URLDetection.SampleWindow); err != nil || window <= 0 {
+		warnings = append(warnings, ValidationWarning{Field: "server.url_detection.sample_window", Message: "Invalid sample window; using default 5m", Default: "5m"})
+		c.Server.URLDetection.SampleWindow = "5m"
+	}
+	if c.Output.Color != "" && c.Output.Color != "auto" && c.Output.Color != "yes" && c.Output.Color != "no" {
+		warnings = append(warnings, ValidationWarning{
+			Field: "output.color", Message: "Invalid output color; using auto", Default: "auto",
+		})
+		c.Output.Color = ""
+	}
+	if c.Output.Emoji != nil {
+		if _, ok := c.Output.Emoji.(bool); !ok {
+			warnings = append(warnings, ValidationWarning{
+				Field: "output.emoji", Message: "Expected a boolean; ignoring invalid value", Default: nil,
+			})
+			c.Output.Emoji = nil
+		}
+	}
 	retention := &c.Server.Backup.Retention
 	if retention.MaxBackups < 1 {
 		warnings = append(warnings, ValidationWarning{Field: "server.backup.retention.max_backups", Message: "Invalid max_backups, using default 1", Default: 1})
@@ -5335,6 +5522,21 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 		c.Server.PIDFile = "true"
 	} else {
 		c.Server.PIDFile = pidFileValue
+	}
+	clientIPHeader := strings.ToLower(strings.TrimSpace(c.Server.TrustedProxies.ClientIPHeader))
+	if clientIPHeader == "" {
+		clientIPHeader = "auto"
+	}
+	switch clientIPHeader {
+	case "auto", "x-forwarded-for", "forwarded", "cf-connecting-ip", "true-client-ip", "x-real-ip", "x-client-ip":
+		c.Server.TrustedProxies.ClientIPHeader = clientIPHeader
+	default:
+		warnings = append(warnings, ValidationWarning{
+			Field:   "server.trusted_proxies.client_ip_header",
+			Message: "Invalid client IP header, using default",
+			Default: "auto",
+		})
+		c.Server.TrustedProxies.ClientIPHeader = "auto"
 	}
 
 	// SMTP TLS modes are part of the config contract; invalid values must not
@@ -5661,6 +5863,20 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 		if err != nil || duration <= 0 {
 			warnings = append(warnings, ValidationWarning{Field: item.field, Message: "Invalid timeout, using default", Default: item.fallback})
 			*item.value = item.fallback
+		}
+	}
+	if configured := c.Server.Limits.MaxActiveRequests; configured != nil {
+		value, valid := activeRequestLimitValue(configured)
+		if !valid || value < 1 || value > 65536 {
+			fallback := defaultActiveRequestLimit(runtime.NumCPU())
+			warnings = append(warnings, ValidationWarning{
+				Field:   "server.limits.max_active_requests",
+				Message: "Invalid active request limit, using CPU-scaled default",
+				Default: fallback,
+			})
+			c.Server.Limits.MaxActiveRequests = nil
+		} else {
+			c.Server.Limits.MaxActiveRequests = value
 		}
 	}
 

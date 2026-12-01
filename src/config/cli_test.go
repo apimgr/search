@@ -33,6 +33,9 @@ func TestLoadLeavesFileBackedConfigurationForAppStartup(t *testing.T) {
 
 func TestLoadLocalizesAndWrapsArgumentParseErrors(t *testing.T) {
 	t.Setenv("LANG", "en_US.UTF-8")
+	previousArgs := os.Args
+	os.Args = []string{"search"}
+	t.Cleanup(func() { os.Args = previousArgs })
 	_, err := Load([]string{"--unknown-option"})
 	if err == nil {
 		t.Fatal("Load() accepted an unknown command-line option")
@@ -43,5 +46,8 @@ func TestLoadLocalizesAndWrapsArgumentParseErrors(t *testing.T) {
 	var flagErr *processLoadError
 	if !errors.As(err, &flagErr) || flagErr.Unwrap() == nil {
 		t.Fatalf("Load() error = %T, want processArgsError wrapping parser cause", err)
+	}
+	if flagErr.UsageHint() == "" || !strings.Contains(flagErr.UsageHint(), "search --help") {
+		t.Fatalf("Load() usage hint = %q, want actual binary help hint", flagErr.UsageHint())
 	}
 }

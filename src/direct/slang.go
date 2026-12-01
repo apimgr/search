@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SlangHandler handles slang:{term} queries
@@ -24,7 +26,7 @@ type SlangHandler struct {
 // NewSlangHandler creates a new slang handler
 func NewSlangHandler() *SlangHandler {
 	return &SlangHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -58,7 +60,7 @@ func (h *SlangHandler) HandleDirectQuery(ctx context.Context, term string) (*Ans
 		apiURL = "https://api.urbandictionary.com/v0/random"
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

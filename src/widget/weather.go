@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/config"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // US state abbreviations to full names
@@ -137,9 +139,9 @@ type OpenMeteoResponse struct {
 // NewWeatherFetcher creates a new weather fetcher
 func NewWeatherFetcher(cfg *config.WeatherWidgetConfig) *WeatherFetcher {
 	return &WeatherFetcher{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
-		},
+		}),
 		config: cfg,
 	}
 }
@@ -268,7 +270,7 @@ func (f *WeatherFetcher) reverseGeocode(ctx context.Context, lat, lon float64) (
 	apiURL := fmt.Sprintf("https://nominatim.openstreetmap.org/reverse?lat=%f&lon=%f&format=json&zoom=10",
 		lat, lon)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return "Current location", err
 	}
@@ -353,7 +355,7 @@ func (f *WeatherFetcher) geocodeCity(ctx context.Context, city string) (float64,
 	apiURL := fmt.Sprintf("https://geocoding-api.open-meteo.com/v1/search?name=%s&count=10&language=en&format=json",
 		url.QueryEscape(cityName))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return 0, 0, "", err
 	}
@@ -422,7 +424,7 @@ func (f *WeatherFetcher) fetchWeather(ctx context.Context, lat, lon float64, uni
 	apiURL := fmt.Sprintf("https://api.open-meteo.com/v1/forecast?latitude=%f&longitude=%f&current_weather=true&hourly=relativehumidity_2m,apparent_temperature&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=%s&windspeed_unit=%s&timezone=auto&forecast_days=5",
 		lat, lon, tempUnit, windUnit)
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

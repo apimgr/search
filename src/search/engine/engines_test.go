@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/common/retryhttp"
 	"github.com/apimgr/search/src/model"
 )
 
@@ -3992,20 +3993,23 @@ func TestAllEnginesImplementInterfaceFull(t *testing.T) {
 func TestBingTransportConfig(t *testing.T) {
 	engine := NewBing()
 
-	transport, ok := engine.client.Transport.(*http.Transport)
+	transport, ok := engine.client.Transport.(retryhttp.RetryTransport)
 	if !ok {
-		t.Error("Expected *http.Transport")
+		t.Fatalf("transport = %T, want retryhttp.RetryTransport", engine.client.Transport)
+	}
+	base, ok := transport.Base.(*http.Transport)
+	if !ok || base != SharedTransport {
+		t.Fatalf("retry base transport = %T (%p), want shared transport %p", transport.Base, transport.Base, SharedTransport)
+	}
+	if base.MaxIdleConns != 100 {
+		t.Errorf("MaxIdleConns = %d, want 100", base.MaxIdleConns)
+	}
+	if base.MaxIdleConnsPerHost != 10 {
+		t.Errorf("MaxIdleConnsPerHost = %d, want 10", base.MaxIdleConnsPerHost)
+	}
+	if base.IdleConnTimeout != 90*time.Second {
+		t.Errorf("IdleConnTimeout = %v, want 90s", base.IdleConnTimeout)
 		return
-	}
-
-	if transport.MaxIdleConns != 100 {
-		t.Errorf("MaxIdleConns = %d, want 100", transport.MaxIdleConns)
-	}
-	if transport.MaxIdleConnsPerHost != 10 {
-		t.Errorf("MaxIdleConnsPerHost = %d, want 10", transport.MaxIdleConnsPerHost)
-	}
-	if transport.IdleConnTimeout != 90*time.Second {
-		t.Errorf("IdleConnTimeout = %v, want 90s", transport.IdleConnTimeout)
 	}
 }
 

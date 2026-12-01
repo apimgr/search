@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // UserAgentHandler handles useragent:{string} queries
@@ -380,7 +382,7 @@ type LicenseHandler struct {
 // NewLicenseHandler creates a new license handler
 func NewLicenseHandler() *LicenseHandler {
 	return &LicenseHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -585,7 +587,7 @@ type CountryHandler struct {
 // NewCountryHandler creates a new country handler
 func NewCountryHandler() *CountryHandler {
 	return &CountryHandler{
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second}),
 	}
 }
 
@@ -609,7 +611,7 @@ func (h *CountryHandler) HandleDirectQuery(ctx context.Context, term string) (*A
 		return nil, fmt.Errorf("country code or name required")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", countryDataset, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", countryDataset, nil)
 	if err != nil {
 		return nil, err
 	}

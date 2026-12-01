@@ -17,6 +17,7 @@ import (
 
 	"github.com/apimgr/search/src/alert"
 	"github.com/apimgr/search/src/common/display"
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
@@ -46,6 +47,7 @@ func sharedServer() *Server {
 
 // TestBuildBannerInfo covers BuildBannerInfo for HTTP, HTTPS, dual-port, and Tor paths.
 func TestBuildBannerInfo(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.com")
 	tests := []struct {
 		name      string
 		port      int
@@ -122,10 +124,9 @@ func TestGetTerminalWidth(t *testing.T) {
 }
 
 // TestColorNoColor confirms color() returns plain text when color output is disabled.
-// color() delegates to display.IsColorOutputEnabled() which reads a package-level flag;
-// resetting it via InitOutput("never") simulates NO_COLOR.
+// color() delegates to display.IsColorOutputEnabled(), which reads the shared output state.
 func TestColorNoColor(t *testing.T) {
-	display.InitOutput("never")
+	display.InitOutput("no")
 	t.Cleanup(func() { display.InitOutput("auto") })
 	got := color("\033[32m", "hello")
 	if strings.Contains(got, "\033") {
@@ -138,7 +139,7 @@ func TestColorNoColor(t *testing.T) {
 
 // TestColorEnabled confirms color() includes the text when colors are forced on.
 func TestColorEnabled(t *testing.T) {
-	display.InitOutput("always")
+	display.InitOutput("yes")
 	t.Cleanup(func() { display.InitOutput("auto") })
 	got := color("\033[32m", "hello")
 	if !strings.Contains(got, "hello") {
@@ -163,6 +164,17 @@ func TestWritePIDFile_RemovePIDFile(t *testing.T) {
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		t.Error("PID file is empty")
+	}
+	info, err := os.Stat(pidPath)
+	if err != nil {
+		t.Fatalf("stat PID file: %v", err)
+	}
+	wantPermissions := os.FileMode(0o600)
+	if config.StartedElevated() {
+		wantPermissions = 0o644
+	}
+	if got := info.Mode().Perm(); got != wantPermissions {
+		t.Errorf("PID file permissions = %04o, want %04o", got, wantPermissions)
 	}
 
 	if err := RemovePIDFile(pidPath); err != nil {
@@ -333,6 +345,7 @@ func TestHandleRobotsTxt(t *testing.T) {
 
 // TestHandleSecurityTxtEnhanced validates RFC 9116 required fields.
 func TestHandleSecurityTxtEnhanced(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	tests := []struct {
 		name         string
 		contact      string
@@ -344,7 +357,7 @@ func TestHandleSecurityTxtEnhanced(t *testing.T) {
 		{"plain email", "sec@example.com", "", "", "Contact: mailto:sec@example.com"},
 		{"https contact", "https://example.com/security", "", "", "Contact: https://example.com/security"},
 		{"fallback to contact email", "", "admin@example.com", "", "Contact: mailto:admin@example.com"},
-		{"no contact fallback hostname", "", "", "", "Contact: mailto:security@"},
+		{"no contact fallback hostname", "", "", "", "Contact: mailto:security@example.com"},
 		{"custom expires", "", "", "2030-01-01T00:00:00Z", "Expires: 2030-01-01T00:00:00Z"},
 	}
 	for _, tt := range tests {
@@ -901,52 +914,45 @@ func TestGetMemoryUsagePercent(t *testing.T) {
 
 // ---------- embed.go helpers ----------
 
-// TestFormatVideoDuration covers zero, seconds, minutes, and hours.
-func TestFormatVideoDuration(t *testing.T) {
+// TestFormatLocalizedVideoDuration covers the shared human-readable format.
+func TestFormatLocalizedVideoDuration(t *testing.T) {
 	tests := []struct {
 		seconds int
 		want    string
 	}{
-		{0, ""},
-		{-1, ""},
-		{65, "1:05"},
-		{3600, "1:00:00"},
-		{3661, "1:01:01"},
-		{59, "0:59"},
+		{0, "0 seconds"},
+		{65, "1 minute 5 seconds"},
+		{3600, "1 hour"},
+		{3661, "1 hour 1 minute"},
+		{59, "59 seconds"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
-			got := formatVideoDuration(tt.seconds)
+			got := formatLocalizedSeconds(float64(tt.seconds), "en", nil)
 			if got != tt.want {
-				t.Errorf("formatVideoDuration(%d) = %q, want %q", tt.seconds, got, tt.want)
+				t.Errorf("formatLocalizedSeconds(%d) = %q, want %q", tt.seconds, got, tt.want)
 			}
 		})
 	}
 }
 
-// TestFormatViewCount covers zero, K, M, and B suffixes.
-func TestFormatViewCount(t *testing.T) {
+// TestFormatLocalizedViewCount covers locale grouping.
+func TestFormatLocalizedViewCount(t *testing.T) {
 	tests := []struct {
 		count int64
 		want  string
 	}{
-		{0, ""},
-		{-1, ""},
 		{999, "999"},
-		{1000, "1K"},
-		{10000, "10K"},
-		{1000000, "1M"},
-		{10000000, "10M"},
-		{1000000000, "1B"},
-		{10000000000, "10B"},
-		{1500, "1.5K"},
-		{1500000, "1.5M"},
+		{1000, "1,000"},
+		{10000, "10,000"},
+		{1000000, "1,000,000"},
+		{10000000000, "10,000,000,000"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
-			got := formatViewCount(tt.count)
+			got := formatLocalizedCount(tt.count, "en")
 			if got != tt.want {
-				t.Errorf("formatViewCount(%d) = %q, want %q", tt.count, got, tt.want)
+				t.Errorf("formatLocalizedCount(%d) = %q, want %q", tt.count, got, tt.want)
 			}
 		})
 	}
@@ -1008,6 +1014,8 @@ func TestSanitizeInput(t *testing.T) {
 
 // TestGetBaseURL covers BaseURL config, TLS detection, and proxy headers.
 func TestGetBaseURL(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	config.SetBaseURLOverride("")
 	tests := []struct {
 		name       string
 		configURL  string
@@ -1015,7 +1023,7 @@ func TestGetBaseURL(t *testing.T) {
 		host       string
 		wantScheme string
 	}{
-		{"config base URL", "https://custom.example.com", nil, "localhost", "https://custom.example.com"},
+		{"config base URL path", "/search", nil, "example.com", "http://example.com/search"},
 		{"http default", "", nil, "example.com:8080", "http://"},
 		{"X-Forwarded-Proto https", "", map[string]string{"X-Forwarded-Proto": "https"}, "example.com", "https://"},
 		{"X-Forwarded-Protocol https", "", map[string]string{"X-Forwarded-Protocol": "https"}, "example.com", "https://"},
@@ -1051,12 +1059,12 @@ func TestGetBaseURL(t *testing.T) {
 func TestGetBaseURL_TrailingSlashStripped(t *testing.T) {
 	s := newTestServer(t)
 	origURL := s.config.Server.BaseURL
-	s.config.Server.BaseURL = "https://example.com/"
+	s.config.Server.BaseURL = "/search/"
 	t.Cleanup(func() { s.config.Server.BaseURL = origURL })
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	got := s.getBaseURL(req)
-	if strings.HasSuffix(got, "/") {
+	if strings.HasSuffix(got, "/") || got != "http://example.com/search" {
 		t.Errorf("getBaseURL() should strip trailing slash, got %q", got)
 	}
 }
@@ -1099,12 +1107,14 @@ func TestDetectResponseFormat(t *testing.T) {
 func TestRespondHealthText_RequiredFields(t *testing.T) {
 	s := newTestServer(t)
 	health := &HealthResponse{
-		Status:    "healthy",
-		Version:   "1.0.0",
-		Mode:      "production",
-		Uptime:    "1h",
-		GoVersion: "go1.22",
-		Build:     BuildInfo{Commit: "abc123"},
+		Status:     "healthy",
+		Version:    "1.0.0",
+		Mode:       "production",
+		DBType:     "sqlite",
+		DBLocality: "local",
+		Uptime:     "1h",
+		GoVersion:  "go1.22",
+		Build:      BuildInfo{Commit: "abc123"},
 		Checks: ChecksInfo{
 			Database:  "ok",
 			Cache:     "ok",
@@ -1120,7 +1130,7 @@ func TestRespondHealthText_RequiredFields(t *testing.T) {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"Status:    Healthy", "Version:   1.0.0", "Mode:      production", "Database:   ok"} {
+	for _, want := range []string{"Status:    Healthy", "Version:   1.0.0", "Mode:      production", "Database: SQLite (local)", "Database:   ok"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("text health response missing %q; got:\n%s", want, body)
 		}
@@ -1534,7 +1544,9 @@ func TestSSLManagerLogSSLStatus(t *testing.T) {
 
 // TestGetDisplayHost returns a non-empty string.
 func TestGetDisplayHost(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.com")
 	cfg := config.DefaultServerConfig()
+	httputil.ConfigureStartupURLResolver(cfg)
 	host := getDisplayHost(cfg)
 	if host == "" {
 		t.Error("getDisplayHost() returned empty string")
@@ -2985,7 +2997,8 @@ func TestMiddlewareCompress_GzipResponse(t *testing.T) {
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, strings.Repeat("hello world ", 50))
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, strings.Repeat("hello world ", 100))
 	}))
 
 	req := httptest.NewRequest(http.MethodGet, "/text", nil)
@@ -3827,6 +3840,7 @@ func TestCreatePIDFile_UsingDataDirEnv(t *testing.T) {
 // DEBUG=true is set in the environment.
 func TestRegisterDebugRoutes_DebugEnabled(t *testing.T) {
 	t.Setenv("DEBUG", "true")
+	setDebugEnabledForTest(t, true)
 	cfg := config.DefaultServerConfig()
 	cfg.Server.Token = "debug-test-token"
 	s := &Server{config: cfg}
@@ -3993,6 +4007,7 @@ func TestNewFuncMap_Truncate(t *testing.T) {
 // by registering routes with DEBUG=true and sending requests to each endpoint.
 func TestHandleDebugHandlers_WithDebugEnabled(t *testing.T) {
 	t.Setenv("DEBUG", "true")
+	setDebugEnabledForTest(t, true)
 	cfg := config.DefaultServerConfig()
 	s := &Server{config: cfg}
 	r := chi.NewRouter()

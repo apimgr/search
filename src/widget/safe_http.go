@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 var widgetPublicLookup = net.DefaultResolver.LookupIPAddr
@@ -20,7 +21,7 @@ func newWidgetPublicHTTPClient(timeout time.Duration) *http.Client {
 	transport.Proxy = nil
 	transport.DialContext = dialWidgetPublicHost
 	transport.MaxResponseHeaderBytes = 1 << 20
-	return &http.Client{
+	return commonhttputil.RetryingClient(&http.Client{
 		Timeout:   timeout,
 		Transport: transport,
 		CheckRedirect: func(request *http.Request, via []*http.Request) error {
@@ -29,7 +30,7 @@ func newWidgetPublicHTTPClient(timeout time.Duration) *http.Client {
 			}
 			return validateWidgetPublicURL(request.Context(), request.URL)
 		},
-	}
+	})
 }
 
 func validateWidgetPublicURL(ctx context.Context, target *url.URL) error {

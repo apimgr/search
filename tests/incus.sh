@@ -57,13 +57,14 @@ CONTAINERS=()
 TMP_BASE="${TMPDIR:-$HOME/.local/tmp}"
 PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-$TMP_BASE/$PROJECT_ORG/$INTERNAL_NAME}"
 RUNS_DIR="$PROJECT_TMP_DIR/runs"
-mkdir -p "$RUNS_DIR" "$PROJECT_TMP_DIR/go/bin" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
+mkdir -p "$RUNS_DIR" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
 chmod 700 "$RUNS_DIR"
 INCUS_TMP=$(mktemp -d "$RUNS_DIR/$INTERNAL_NAME-XXXXXX")
-BIN_DIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
+BIN_DIR="$INCUS_TMP/bin"
+mkdir -p "$BIN_DIR"
 GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
 GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
-export TMP_BASE PROJECT_TMP_DIR BINDIR="$BIN_DIR" GO_CACHE GO_BUILD
+export TMP_BASE PROJECT_TMP_DIR GO_CACHE GO_BUILD
 INCUS_NETWORK="${PROJECT_NAME}-test-${CONTAINER_PREFIX##*-}"
 NETWORK_CREATED=0
 
@@ -100,48 +101,40 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Build — use Makefile if present (standard for all bootstrapped projects)
-# Output always lands in $BIN_DIR
-if [ -f "Makefile" ]; then
-  echo "Building with make build..."
-  make build BINDIR="$BIN_DIR"
-else
-  # No Makefile yet — fallback to direct docker run
-  echo "Building in Docker (no Makefile)..."
-  mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
-  case "$BIN_DIR" in
-    /*) BIN_PATH="$BIN_DIR" ;;
-    *) BIN_PATH="$PWD/$BIN_DIR" ;;
-  esac
-  docker run --rm \
-    --name "${PROJECT_NAME}-$(random_suffix)" \
-    -v "$PWD:/app" \
-    -v "$BIN_PATH:/out" \
-    -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
-    -v "$GO_BUILD:/usr/local/share/go/cache" \
-    -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-    casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}" ./src
-  if [ -d "src/client" ]; then
-    docker run --rm \
-      --name "${PROJECT_NAME}-$(random_suffix)" \
-      -v "$PWD:/app" \
-      -v "$BIN_PATH:/out" \
-      -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
-      -v "$GO_BUILD:/usr/local/share/go/cache" \
-      -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-      casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}-cli" ./src/client
-  fi
-fi
-
-mkdir -p "$GO_CACHE" "$GO_BUILD"
+echo "Building host-platform debug binaries in the toolchain container into $BIN_DIR..."
+BUILD_VERSION=$(if [ -r release.txt ]; then tr -d '[:space:]' <release.txt; fi)
+BUILD_VERSION=${BUILD_VERSION:-$(git rev-parse --short=7 HEAD 2>/dev/null || printf devel)}
+BUILD_COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null || printf N/A)
+BUILD_EPOCH=$(date -u +%s)
+BUILD_SITE=$(if [ -r site.txt ]; then tr -d '\r\n' <site.txt; fi)
+# shellcheck disable=SC2016
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-build-$(random_suffix)" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
+  -v "$PWD:/app" -v "$BIN_DIR:/out" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+  -e PROJECT_NAME="$PROJECT_NAME" -e BUILD_VERSION="$BUILD_VERSION" \
+  -e BUILD_COMMIT="$BUILD_COMMIT" -e BUILD_EPOCH="$BUILD_EPOCH" -e BUILD_SITE="$BUILD_SITE" \
+  casjaysdev/go:latest sh -ec '
+    go mod download
+    LDFLAGS="-X main.Version=$BUILD_VERSION -X main.CommitID=$BUILD_COMMIT -X main.BuildEpoch=$BUILD_EPOCH -X main.OfficialSite=$BUILD_SITE"
+    go build -buildvcs=false -gcflags "all=-N -l" -ldflags "$LDFLAGS" -o "/out/$PROJECT_NAME" ./src
+    if [ -d src/client ]; then
+      go build -buildvcs=false -gcflags "all=-N -l" -ldflags "$LDFLAGS" -o "/out/$PROJECT_NAME-cli" ./src/client
+    fi
+  '
 
 case "$BIN_DIR" in
   /*) TEST_BIN_PATH="$BIN_DIR" ;;
   *) TEST_BIN_PATH="$PWD/$BIN_DIR" ;;
 esac
 echo "Building the Tor owner SIGKILL integration test into $BIN_DIR..."
-timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   --name "${PROJECT_NAME}-tor-test-$(random_suffix)" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" \
   -v "$TEST_BIN_PATH:/out" \
   -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \

@@ -14,6 +14,7 @@ import (
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/owner"
 )
 
@@ -61,7 +62,7 @@ var errAlertStorageUnavailable = errors.New("alert storage is unavailable")
 func (h *Handler) writeAlertJSONDecodeError(w http.ResponseWriter, r *http.Request, err error) {
 	var maxBytesError *http.MaxBytesError
 	if errors.As(err, &maxBytesError) {
-		h.writeError(w, r, "REQUEST_TOO_LARGE", "Request body exceeds the configured limit", http.StatusRequestEntityTooLarge)
+		h.writeError(w, r, model.ErrCodeContentTooLarge, "Request body exceeds the maximum allowed size", http.StatusRequestEntityTooLarge)
 		return
 	}
 	h.writeError(w, r, "BAD_REQUEST", "Invalid JSON body", http.StatusBadRequest)
@@ -361,6 +362,19 @@ func (h *Handler) writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, code, message string, status int) {
+	attributes := []any{
+		"error_code", code,
+		"request_id", w.Header().Get("X-Request-ID"),
+		"http_status", status,
+		"path", h.errorLogPath(r),
+		"method", r.Method,
+		"ip", httputil.GetClientIP(r),
+	}
+	if status >= http.StatusInternalServerError {
+		slog.Error("alert API request failed", attributes...)
+	} else if status >= http.StatusBadRequest {
+		slog.Warn("alert API request failed", attributes...)
+	}
 	h.writeJSON(w, status, APIResponse{
 		OK:      false,
 		Error:   code,
@@ -392,6 +406,9 @@ func baseURLFromRequest(h *Handler, r *http.Request) string {
 	}
 	scheme := httputil.GetProtoFromRequest(r)
 	host := httputil.GetHostFromRequest(r)
+	if host == "" {
+		return ""
+	}
 	return scheme + "://" + host
 }
 

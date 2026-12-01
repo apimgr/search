@@ -48,26 +48,26 @@ func setEnv(t *testing.T, key, value string) {
 func TestInitOutputAlways(t *testing.T) {
 	resetState(t)
 
-	InitOutput("always")
+	InitOutput("yes")
 
 	if !IsColorOutputEnabled() {
-		t.Error("IsColorOutputEnabled() = false after InitOutput(always), want true")
+		t.Error("IsColorOutputEnabled() = false after InitOutput(yes), want true")
 	}
 	if !IsEmojiOutputEnabled() {
-		t.Error("IsEmojiOutputEnabled() = false after InitOutput(always), want true")
+		t.Error("IsEmojiOutputEnabled() = false after InitOutput(yes), want true")
 	}
 }
 
 func TestInitOutputNever(t *testing.T) {
 	resetState(t)
 
-	InitOutput("never")
+	InitOutput("no")
 
 	if IsColorOutputEnabled() {
-		t.Error("IsColorOutputEnabled() = true after InitOutput(never), want false")
+		t.Error("IsColorOutputEnabled() = true after InitOutput(no), want false")
 	}
 	if IsEmojiOutputEnabled() {
-		t.Error("IsEmojiOutputEnabled() = true after InitOutput(never), want false")
+		t.Error("IsEmojiOutputEnabled() = true after InitOutput(no), want false")
 	}
 }
 
@@ -152,6 +152,46 @@ func TestInitOutputForcedColorStillRequiresTerminal(t *testing.T) {
 	isTerminalFunc = previousTerminal
 }
 
+func TestApplyOutputConfigPriorityAndConstraints(t *testing.T) {
+	tests := []struct {
+		name             string
+		terminal         bool
+		term             string
+		noColor          string
+		flag             string
+		environmentColor string
+		configColor      string
+		emoji            *bool
+		wantColor        bool
+		wantEmoji        bool
+	}{
+		{name: "config overrides no color", terminal: true, term: "xterm", noColor: "1", configColor: "yes", wantColor: true},
+		{name: "environment overrides config", terminal: true, term: "xterm", environmentColor: "no", configColor: "yes", wantEmoji: true},
+		{name: "emoji overrides no color", terminal: true, term: "xterm", noColor: "1", emoji: boolPointer(true), wantEmoji: true},
+		{name: "dumb blocks config", terminal: true, term: "dumb", configColor: "yes", emoji: boolPointer(true)},
+		{name: "cli yes forces color on dumb", terminal: true, term: "dumb", flag: "yes", wantColor: true},
+		{name: "pipe ignores config and cli", term: "xterm", flag: "yes", configColor: "yes", emoji: boolPointer(true)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resetState(t)
+			t.Setenv("TERM", test.term)
+			t.Setenv("NO_COLOR", test.noColor)
+			isTerminalFunc = func(int) bool { return test.terminal }
+			InitOutput(test.flag)
+			ApplyOutputConfig(test.environmentColor, test.configColor, test.emoji)
+			if got := IsColorOutputEnabled(); got != test.wantColor {
+				t.Errorf("color enabled = %v, want %v", got, test.wantColor)
+			}
+			if got := IsEmojiOutputEnabled(); got != test.wantEmoji {
+				t.Errorf("emoji enabled = %v, want %v", got, test.wantEmoji)
+			}
+		})
+	}
+}
+
+func boolPointer(value bool) *bool { return &value }
+
 func TestEmojiRequiresBothOutputStreamsToBeTerminals(t *testing.T) {
 	resetState(t)
 	setEnv(t, "TERM", "xterm-256color")
@@ -172,14 +212,14 @@ func TestEmojiRequiresBothOutputStreamsToBeTerminals(t *testing.T) {
 func TestColorEnabledWithForce(t *testing.T) {
 	resetState(t)
 
-	InitOutput("always")
+	InitOutput("yes")
 	if !IsColorOutputEnabled() {
-		t.Error("IsColorOutputEnabled() = false after always, want true")
+		t.Error("IsColorOutputEnabled() = false after yes, want true")
 	}
 
-	InitOutput("never")
+	InitOutput("no")
 	if IsColorOutputEnabled() {
-		t.Error("IsColorOutputEnabled() = true after never, want false")
+		t.Error("IsColorOutputEnabled() = true after no, want false")
 	}
 
 	// auto with a real terminal environment
@@ -194,13 +234,13 @@ func TestColorEnabledWithForce(t *testing.T) {
 func TestEmojiFunction(t *testing.T) {
 	resetState(t)
 
-	InitOutput("always")
+	InitOutput("yes")
 	got := Emoji("🔍", "search")
 	if got != "🔍" {
 		t.Errorf("Emoji() = %q with emojis enabled, want 🔍", got)
 	}
 
-	InitOutput("never")
+	InitOutput("no")
 	got = Emoji("🔍", "search")
 	if got != "search" {
 		t.Errorf("Emoji() = %q with emojis disabled, want search", got)
@@ -212,7 +252,7 @@ func TestColorEnabledReflectsForceFlag(t *testing.T) {
 
 	// colorForce=always overrides env
 	setEnv(t, "NO_COLOR", "1")
-	InitOutput("always")
+	InitOutput("yes")
 	if !IsColorOutputEnabled() {
 		t.Error("IsColorOutputEnabled() = false: always flag should override NO_COLOR")
 	}
@@ -220,7 +260,7 @@ func TestColorEnabledReflectsForceFlag(t *testing.T) {
 	// colorForce=never overrides a good terminal
 	setEnv(t, "TERM", "xterm-256color")
 	setEnv(t, "NO_COLOR", "")
-	InitOutput("never")
+	InitOutput("no")
 	if IsColorOutputEnabled() {
 		t.Error("IsColorOutputEnabled() = true: never flag should override good TERM")
 	}

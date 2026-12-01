@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // errYouTubeSchemaDrift indicates that YouTube's ytInitialData JSON envelope
@@ -47,10 +49,10 @@ func NewYouTubeEngine() *YouTube {
 
 	return &YouTube{
 		BaseEngine: search.NewBaseEngine(config),
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
 			Transport: SharedTransport,
-		},
+		}),
 	}
 }
 
@@ -67,7 +69,7 @@ func (e *YouTube) Search(ctx context.Context, query *model.Query) ([]model.Searc
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -120,15 +122,15 @@ func (e *YouTube) parseResults(html string, query *model.Query) ([]model.SearchR
 		case err == nil && len(results) > 0:
 			return results, nil
 		case errors.Is(err, errYouTubeSchemaDrift):
-			log.Printf("youtube: schema drift detected in ytInitialData renderer path for query %q; falling back to HTML link scraping", query.Text)
+			log.Print("youtube: schema drift detected in ytInitialData renderer path; falling back to HTML link scraping")
 		case err != nil:
-			log.Printf("youtube: failed to decode ytInitialData JSON for query %q: %v; falling back to HTML link scraping", query.Text, err)
+			log.Printf("youtube: failed to decode ytInitialData JSON: %v; falling back to HTML link scraping", err)
 		}
 	default:
 		// Neither pattern matched at all, meaning YouTube stopped embedding
 		// ytInitialData under either of the known markers - a stronger signal
 		// of schema/template drift than a failed nested-field navigation.
-		log.Printf("youtube: ytInitialData marker not found in response for query %q; falling back to HTML link scraping", query.Text)
+		log.Print("youtube: ytInitialData marker not found in response; falling back to HTML link scraping")
 	}
 
 	// Fallback to HTML parsing

@@ -6,6 +6,7 @@
 - Leak internal errors, credentials, tokens, or sensitive request data.
 - Use bcrypt for configuration/backup passwords or store those passwords in plaintext.
 - Make Tor/I2P required for normal server startup.
+- Hold shared state locks across network requests, retries, or backoff waits.
 
 ## CRITICAL - ALWAYS DO
 - Validate all input server-side, use typed errors, and apply the prescribed cache behavior.
@@ -16,6 +17,7 @@
 ## Key rules
 - Follow PART 9 error handling and cache TTL/invalidation requirements.
 - Keep database access behind the specified data layer and secure secret rotation.
+- Treat operator backup passwords as encryption key material and redact them; hash API tokens with SHA-256.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

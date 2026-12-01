@@ -25,7 +25,7 @@ const (
 // bearer-token authentication per AI.md PART 20 "Authentication":
 //   - auth.allow_unauthenticated (default false) skips the check entirely; it is
 //     a firewalled-internal-network escape hatch only
-//   - an empty token disables that service -> 403 with an empty body
+//   - an empty token is an invalid startup state and fails closed with 403
 //   - the token travels in the Authorization header only; query-string tokens
 //     are FORBIDDEN because they leak into access logs and proxies
 //   - comparison is constant-time and never logs or echoes the token

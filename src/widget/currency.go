@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxCurrencyResponseBytes = 1 << 20
@@ -42,12 +44,12 @@ type CurrencyData struct {
 // NewCurrencyFetcher creates a currency fetcher that needs no API credentials.
 func NewCurrencyFetcher() *CurrencyFetcher {
 	return &CurrencyFetcher{
-		httpClient: &http.Client{
+		httpClient: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 10 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 	}
 }
 
@@ -136,7 +138,7 @@ func (f *CurrencyFetcher) fetchCurrencyJSON(ctx context.Context, target string, 
 	if f == nil || f.httpClient == nil {
 		return fmt.Errorf("currency HTTP client is unavailable")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return err
 	}

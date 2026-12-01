@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	"github.com/apimgr/search/src/common/retryhttp"
 )
 
 // CVEEntry represents a single CVE record
@@ -61,9 +63,9 @@ func NewCVEManager(dataDir string, sources []CVESource) *CVEManager {
 		securityDir: filepath.Join(dataDir, "security"),
 		sources:     sources,
 		entries:     make(map[string]CVEEntry),
-		client: &http.Client{
+		client: retryhttp.RetryingClient(&http.Client{
 			Timeout: 5 * time.Minute,
-		},
+		}),
 	}
 }
 
@@ -202,7 +204,7 @@ func (m *CVEManager) downloadSource(ctx context.Context, source CVESource, cveDi
 	if !regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(source.Name) || strings.TrimSpace(source.URL) == "" {
 		return 0, fmt.Errorf("invalid CVE source configuration")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, source.URL, nil)
 	if err != nil {
 		return 0, fmt.Errorf("create request: %w", err)
 	}

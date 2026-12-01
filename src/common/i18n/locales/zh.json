@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "检查：{key}"},
-    "stat": {"unknown": "统计：{key}"},
+    "check": {
+      "unknown": "检查：{key}"
+    },
+    "stat": {
+      "unknown": "统计：{key}"
+    },
     "status": "状态",
     "healthy": "健康",
     "degraded": "降级",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Tor 隐藏服务",
     "active": "活动",
     "starting": "启动中",
+    "cache_fallback": "缓存回退",
     "geoip": "GeoIP",
     "multi_user": "多用户",
     "organizations": "组织",
@@ -2329,6 +2334,20 @@
     "offline_title": "离线"
   },
   "email": {
+    "preview_samples": {
+      "event": "请求数超出限制",
+      "details": "10 秒内 100 个请求",
+      "action_required": "查看活动",
+      "error": "示例错误",
+      "alert_type": "系统警告",
+      "message": "检测到 CPU 使用率过高",
+      "release_notes": "错误修复和性能改进。",
+      "cause": "数据库连接已恢复",
+      "reason": "数据库维护",
+      "breach_description": "检测到异常的 API 访问模式",
+      "heading": "示例通知",
+      "intro": "有一条示例通知可用。"
+    },
     "common": {
       "label_from": "发件人:",
       "label_time": "时间:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "安装系统服务？需要提升权限。[Y/n]: ",
+    "runas_account_prompt": "runas 使用的 Windows 帐户：",
     "confirm_uninstall": "将删除所有数据、配置和系统用户。是否继续？ [y/N] ",
     "uninstalled_remove_binary": "服务已卸载。请手动删除二进制文件：rm %s",
     "uninstall_cancelled": "卸载已取消。"
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "描述偏好设置工具",
+      "homepage_data_e256d0201d3a": "主页数据",
+      "per_service_bearer_token_3505a5adaf93": "每个服务的 Bearer 令牌",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "有效的所有者或关联 Bearer 令牌",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "若已有有效所有者令牌，则返回冲突响应",
       "about_page_content_3fdc20be69ad": "关于页面内容",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "关于页面的结构化数据内容",
@@ -3632,10 +3656,11 @@
       "i2p_label": "I2P 站点："
     },
     "main": {
+      "privileged_port_prompt": "端口 {port} 需要提升权限。是否以提升权限重新启动？[Y/n]: ",
       "service_heading": "服务操作：{action}",
       "service_action_required": "错误：必须指定服务操作",
       "maintenance_action_required": "错误：必须指定维护操作",
-      "valid_service_actions": "有效操作：--install、--uninstall、start、stop、status、restart、reload、--disable",
+      "valid_service_actions": "有效操作：--install、--uninstall、start、stop、restart、reload、--disable",
       "failed_load_config": "加载配置失败：{error}",
       "installing_service": "正在安装 {os} 系统服务...",
       "privilege_escalation_failed": "提升权限失败：{error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "正在停止服务...",
       "failed_stop_service": "停止服务失败：{error}",
       "service_stopped": "服务已成功停止",
-      "failed_service_status": "获取服务状态失败：{error}",
-      "service_status": "服务状态：{status}",
       "restarting_service": "正在重启服务...",
       "failed_restart_service": "重启服务失败：{error}",
       "service_restarted": "服务已成功重启",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "禁用服务失败：{error}",
       "service_disabled": "服务已成功禁用",
       "unknown_service_action": "未知服务操作：{action}",
-      "service_help": "服务管理命令：\n  --install     安装、启用并启动系统服务\n  --uninstall   停止并删除服务和应用数据\n  start         启动服务\n  stop          停止服务\n  status        显示服务状态\n  restart       重启服务\n  reload        重新加载服务配置\n  --disable     停止服务并禁用自动启动\n\n使用 --install 可重新启用已禁用的服务。",
+      "service_help": "服务管理命令：\n  --install     安装、启用并启动系统服务\n  --uninstall   停止并删除服务和应用数据\n  start         启动服务\n  stop          停止服务\n  restart       重启服务\n  reload        重新加载服务配置\n  --disable     停止服务并禁用自动启动\n\n使用 --install 可重新启用已禁用的服务。",
       "argument_parse_failed": "命令行参数无效：{error}",
       "path_override_failed": "命令行路径覆盖无效：{error}",
       "unknown_subcommand": "错误：未知子命令 {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "创建系统服务帐户失败"
     },
     "help": {
-      "full": "{binary} - 尊重隐私的元搜索引擎\n\n用途：\n  {binary} [选项] 使用可选标志启动服务器\n  {binary} [命令] 执行命令\n\n运行时标志：\n  --mode <mode> 设置应用模式（生产|开发|调试）\n  --data <dir> 设置数据目录\n  --config <dir> 设置配置目录\n  --cache <dir> 设置缓存目录\n  --log <dir> 设置日志目录\n  --backup <dir> 设置备份目录\n  --pid <file> 设置 PID 文件路径\n  --address <addr> 设置监听地址\n  --port <port[,https]> 设置监听端口\n  --i2p 启用 I2P eepsite（在应用程序容器中默认启用）\n  --baseurl <path> 设置反向代理的 URL 路径前缀（默认：/）\n  --color <mode> 设置颜色输出模式（自动|是|否）\n  --lang <code> 设置输出语言（默认：自动，来自 LANG env）\n  --daemon 守护进程（从终端分离，仅限 Unix）\n  --debug 启用调试模式（详细日志记录、调试端点）\n\n信息：\n  --help, -h 显示此帮助消息\n  --version, -v 显示版本信息\n  --status 显示服务器状态和运行状况\n\n外壳集成：\n  --shell 完成 [SHELL] 打印 shell 完成脚本\n  --shell init [SHELL] 打印 eval 的 shell init 命令\n  --shell --help 显示 shell 帮助\n\n服务管理：\n  --service <action> 服务管理（需要权限）：\n    --install 安装、启用和启动系统服务\n    --uninstall 停止、禁用和删除系统服务\n    启动 启动服务\n    stop 停止服务\n    状态 检查服务状态\n    restart 重启服务\n    重新加载 重新加载配置（SIGHUP）\n    --disable 停止并禁用服务自动启动\n    --help 显示服务命令和当前状态\n\n保养：--maintenance <action> 维护命令：\n    backup [文件] 创建备份存档\n    备份测试 [文件] 验证备份而不恢复它\n                           配置secrets.yml中的server.backup.encryption_password进行加密\n    恢复 <file> 从备份恢复\n                           如果已加密，则在提示时输入密码\n    更新 --update 的别名 是\n    模式 切换维护模式\n    setup 将配置重置为默认值\n    pgp <action> PGP 密钥对管理（生成/导出/导入）\n    秘密轮换 <name> 轮换安装或加密秘密\n    代币列表|撤销<prefix> 管理API代币\n    数据导出 --owner <prefix> [--output FILE]\n                             导出一个所有者的数据（FILE 可能是 - 用于标准输出）\n    数据删除 --owner <prefix> [--yes]\n                             删除一位所有者及其资源\n    合规报告 打印合规摘要\n    电子邮件测试 [--to ADDRESS] [--dry-run]\n                           发送或预览电子邮件模板\n    调度程序列表|显示|运行|启用|禁用|历史记录\n                           检查和控制计划任务\n    --help 显示维护命令\n\n更新：\n  --update [子命令] 更新管理：\n    check 检查可用更新\n    是 下载并安装更新（默认）\n    分支 <name> 设置更新分支（stable|beta|devel；别名：daily、rolling、dev、development）\n\nTor 隐藏服务：\n  --maintenance Tor <subcommand> Tor 隐藏服务管理（与正在运行的\n                           服务器通过其环回控制端点）：\n    status 查看 Tor 隐藏服务状态\n    验证 验证 Tor 配置\n    restart 重新启动 Tor 进程\n    regenerate 重新生成.onion地址\n    个性启动 <prefix> 启动个性地址搜索\n    虚荣申请 应用找到的虚荣地址import-keys <path> 导入现有的 Tor 密钥文件\n\n环境变量：\n  DOMAIN 公共主机名覆盖\n  MODE 应用模式（生产|开发|调试）\n  DATABASE_DRIVER 数据库驱动程序\n  DATABASE_URL 数据库连接字符串\n  SMTP_HOST、SMTP_PORT SMTP 服务器连接\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP认证\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 发送方身份和传输\n  I2P_ENABLED 启用或禁用 I2P 深度站点\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           配置、数据和日志目录\n  DATABASE_DIR、BACKUP_DIR 数据库和备份目录\n  PORT、LISTEN 首次运行服务器端口和监听地址\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           首轮标题和说明\n  DEBUG 启用调试功能\n  NO_COLOR、TERM 标准终端行为\n\n示例：\n  {binary} 使用默认值启动服务器\n  {binary} --port 8080 在端口 8080 上启动\n  {binary} --mode 开发 在开发模式下启动\n  {binary} --config /etc/search --data /var/lib/search 自定义目录\n  {binary} --service --install 作为系统服务安装\n  {binary} --service 重新加载 重新加载配置\n  {binary} --update 检查 检查更新\n\n欲了解更多信息：https://github.com/apimgr/search"
+      "full": "{binary} - 尊重隐私的元搜索引擎\n\n用途：\n  {binary} [选项] 使用可选标志启动服务器\n  {binary} [命令] 执行命令\n\n运行时标志：\n  --mode <mode> 设置应用模式（生产|开发|调试）\n  --data <dir> 设置数据目录\n  --config <dir> 设置配置目录\n  --cache <dir> 设置缓存目录\n  --log <dir> 设置日志目录\n  --backup <dir> 设置备份目录\n  --pid <file> 设置 PID 文件路径\n  --address <addr> 设置监听地址\n  --port <port[,https]> 设置监听端口\n  --i2p 启用 I2P eepsite（在应用程序容器中默认启用）\n  --baseurl <path> 设置反向代理的 URL 路径前缀（默认：/）\n  --color <mode> 设置颜色输出模式（自动|是|否）\n  --lang <code> 设置输出语言（默认：自动，来自 LANG env）\n  --daemon 守护进程（从终端分离，仅限 Unix）\n  --debug 启用调试模式（详细日志记录、调试端点）\n\n信息：\n  --help, -h 显示此帮助消息\n  --version, -v 显示版本信息\n  --status 显示服务器状态和运行状况\n\n外壳集成：\n  --shell 完成 [SHELL] 打印 shell 完成脚本\n  --shell init [SHELL] 打印 eval 的 shell init 命令\n  --shell --help 显示 shell 帮助\n\n服务管理：\n  --service <action> 服务管理（需要权限）：\n    --install 安装、启用和启动系统服务\n    --uninstall 停止、禁用和删除系统服务\n    启动 启动服务\n    stop 停止服务\n    restart 重启服务\n    重新加载 重新加载配置（SIGHUP）\n    --disable 停止并禁用服务自动启动\n    --help 显示服务命令和当前状态\n\n保养：--maintenance <action> 维护命令：\n    backup [文件] 创建备份存档\n    备份测试 [文件] 验证备份而不恢复它\n                           配置secrets.yml中的server.backup.encryption_password进行加密\n    恢复 <file> 从备份恢复\n                           如果已加密，则在提示时输入密码\n    更新 --update 的别名 是\n    模式 切换维护模式\n    setup 将配置重置为默认值\n    pgp <action> PGP 密钥对管理（生成/导出/导入）\n    秘密轮换 <name> 轮换安装或加密秘密\n    代币列表|撤销<prefix> 管理API代币\n    数据导出 --owner <prefix> [--output FILE]\n                             导出一个所有者的数据（FILE 可能是 - 用于标准输出）\n    数据删除 --owner <prefix> [--yes]\n                             删除一位所有者及其资源\n    合规报告 打印合规摘要\n    电子邮件测试 [--to ADDRESS] [--dry-run]\n                           发送或预览电子邮件模板\n    调度程序列表|显示|运行|启用|禁用|历史记录\n                           检查和控制计划任务\n    --help 显示维护命令\n\n更新：\n  --update [子命令] 更新管理：\n    check 检查可用更新\n    是 下载并安装更新（默认）\n    分支 <name> 设置更新分支（stable|beta|devel；别名：daily、rolling、dev、development）\n\nTor 隐藏服务：\n  --maintenance Tor <subcommand> Tor 隐藏服务管理（与正在运行的\n                           服务器通过其环回控制端点）：\n    status 查看 Tor 隐藏服务状态\n    验证 验证 Tor 配置\n    restart 重新启动 Tor 进程\n    regenerate 重新生成.onion地址\n    个性启动 <prefix> 启动个性地址搜索\n    虚荣申请 应用找到的虚荣地址import-keys <path> 导入现有的 Tor 密钥文件\n\n环境变量：\n  DOMAIN 公共主机名覆盖\n  MODE 应用模式（生产|开发|调试）\n  DATABASE_DRIVER 数据库驱动程序\n  DATABASE_URL 数据库连接字符串\n  SMTP_HOST、SMTP_PORT SMTP 服务器连接\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP认证\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 发送方身份和传输\n  I2P_ENABLED 启用或禁用 I2P 深度站点\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           配置、数据和日志目录\n  DATABASE_DIR、BACKUP_DIR 数据库和备份目录\n  PORT、LISTEN 服务器端口和监听地址，每次启动时检查\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           首轮标题和说明\n  DEBUG 启用调试功能\n  NO_COLOR、TERM 标准终端行为\n\n示例：\n  {binary} 使用默认值启动服务器\n  {binary} --port 8080 在端口 8080 上启动\n  {binary} --mode 开发 在开发模式下启动\n  {binary} --config /etc/search --data /var/lib/search 自定义目录\n  {binary} --service --install 作为系统服务安装\n  {binary} --service 重新加载 重新加载配置\n  {binary} --update 检查 检查更新\n\n欲了解更多信息：https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,63 @@
       "requests_s": "请求/秒",
       "running": "运行中"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "other": "秒"
+      },
+      "minutes": {
+        "other": "分钟"
+      },
+      "hours": {
+        "other": "小时"
+      },
+      "days": {
+        "other": "天"
+      }
+    },
+    "size": {
+      "bytes": {
+        "other": "字节"
+      },
+      "kilobytes": {
+        "other": "千字节"
+      },
+      "megabytes": {
+        "other": "兆字节"
+      },
+      "gigabytes": {
+        "other": "吉字节"
+      },
+      "terabytes": {
+        "other": "太字节"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "搜索引擎抓取规则",
+      "api_heading": "API",
+      "base_url": "基础 URL",
+      "authentication": "身份验证",
+      "rest_open": "REST 端点允许匿名请求。",
+      "token_ownership": "令牌会将创建的资源关联到其所有者。",
+      "mcp_bearer": "MCP 需要 Bearer 令牌。",
+      "rate_limit_read": "读取限制",
+      "rate_limit_write": "写入限制",
+      "rate_per_minute": "每分钟 {count} 个请求",
+      "rate_per_window": "每 {seconds} 秒 {count} 个请求",
+      "mcp": "MCP",
+      "endpoints": "端点",
+      "capabilities": "功能",
+      "capability_metasearch": "跨多个引擎的隐私保护元搜索",
+      "capability_instant": "即时答案（计算、单位换算、定义）",
+      "capability_direct": "直接答案（wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "不跟踪、无广告，也无需用户帐户",
+      "contact": "联系",
+      "api_issues": "API 问题",
+      "security": "安全",
+      "owner_token_required": "需要所有者令牌",
+      "schemas": "架构"
   }
 }

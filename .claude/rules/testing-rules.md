@@ -16,6 +16,8 @@
 ## Key rules
 - CI spells out commands; local `make test` follows PART 25.
 - Test actual behavior and report command results truthfully.
+- Browser E2E covers each IDEA feature across SSR, no-JavaScript, and full-JavaScript tiers; it is run on demand, outside the commit gate.
+- Keep any manual load/soak/capacity acceptance run separate from routine `make test`.
 
 - This file is a concise navigation summary; read the complete current applicable AI.md PARTs and follow their cross-references before making changes.
 

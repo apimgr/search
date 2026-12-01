@@ -1766,11 +1766,11 @@ func TestFormatDuration(t *testing.T) {
 		want string
 	}{
 		{"30_seconds", 30 * time.Second, "30 seconds"},
-		{"90_seconds", 90 * time.Second, "1 minutes"},
+		{"90_seconds", 90 * time.Second, "1 minute 30 seconds"},
 		{"3_hours", 3 * time.Hour, "3 hours"},
 		{"2_days", 48 * time.Hour, "2 days"},
-		{"40_days", 40 * 24 * time.Hour, "1 months"},
-		{"2_years", 2 * 365 * 24 * time.Hour, "2 years"},
+		{"40_days", 40 * 24 * time.Hour, "40 days"},
+		{"2_years", 2 * 365 * 24 * time.Hour, "730 days"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -13,6 +13,121 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestMigrateLegacySchedulerSchedulesAndTaskKeys(t *testing.T) {
+	dir := t.TempDir()
+	serverPath := filepath.Join(dir, "server.yml")
+	contents := "server:\n  schedule:\n    database_check: '@every 3m'\n    unknown_task: '@daily'\n    disk_check:\n      - malformed\n  scheduler:\n    tasks:\n      backup_daily:\n        schedule: '@daily'\n        timeout: 2h\n        retention: 99\n"
+	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := migrateConfigAreas(serverPath)
+	if err != nil || !changed {
+		t.Fatalf("migrateConfigAreas() = %t, %v; want changed migration", changed, err)
+	}
+
+	backup, err := os.ReadFile(serverPath + ".bak")
+	if err != nil {
+		t.Fatalf("read migration backup: %v", err)
+	}
+	if !strings.Contains(string(backup), "unknown_task") || !strings.Contains(string(backup), "malformed") {
+		t.Fatalf("migration backup did not preserve unknown/malformed legacy schedules: %s", backup)
+	}
+
+	areaPath := filepath.Join(dir, "yaml.d", "maintenance.yml")
+	area, err := yamlNodeFromConfig(areaPath)
+	if err != nil {
+		t.Fatalf("read migrated maintenance area: %v", err)
+	}
+	if got := configScalarValue(area, "server.scheduler.tasks.database_check.schedule"); got != "@every 3m" {
+		t.Fatalf("migrated scalar schedule = %q, want %q", got, "@every 3m")
+	}
+	if got := configScalarValue(area, "server.scheduler.tasks.backup_daily.timeout"); got != "2h" {
+		t.Fatalf("migrated timeout = %q, want 2h", got)
+	}
+	if configPathValue(area, "server.scheduler.tasks.backup_daily.retention") != nil {
+		t.Fatal("legacy per-task retention was retained; retention belongs under server.backup.retention")
+	}
+	if configPathValue(area, "server.scheduler.tasks.unknown_task") != nil {
+		t.Fatal("unknown scheduler task was migrated")
+	}
+}
+
+func TestMigrateLegacyKeyDoesNotOverrideHigherPrecedenceCanonicalValue(t *testing.T) {
+	dir := t.TempDir()
+	dropInDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serverPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(serverPath, []byte("server:\n  port: 64580\n  title: Migrated title\n  logging:\n    level: warn\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	canonicalPath := filepath.Join(dropInDir, "30-logs.yml")
+	if err := os.WriteFile(canonicalPath, []byte("server:\n  logs:\n    level: error\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateConfigAreas(serverPath); err != nil {
+		t.Fatalf("migrateConfigAreas() error = %v", err)
+	}
+	server, err := yamlNodeFromConfig(serverPath)
+	if err != nil {
+		t.Fatalf("read server.yml: %v", err)
+	}
+	if got := configPathValue(server, "server.logging.level"); got != nil {
+		t.Fatalf("legacy source value remains after canonical value won: %#v", got)
+	}
+	canonical, err := yamlNodeFromConfig(canonicalPath)
+	if err != nil {
+		t.Fatalf("read canonical drop-in: %v", err)
+	}
+	if got := configScalarValue(canonical, "server.logs.level"); got != "error" {
+		t.Fatalf("higher-precedence canonical value = %q, want %q", got, "error")
+	}
+	branding, err := yamlNodeFromConfig(filepath.Join(dropInDir, "branding.yml"))
+	if err != nil {
+		t.Fatalf("read migrated branding drop-in: %v", err)
+	}
+	if got := configScalarValue(branding, "server.branding.title"); got != "Migrated title" {
+		t.Fatalf("independent legacy key = %q, want migrated title", got)
+	}
+	if _, err := os.Stat(filepath.Join(dropInDir, "logging.yml")); !os.IsNotExist(err) {
+		t.Fatalf("legacy value was materialized in logging.yml: err = %v", err)
+	}
+}
+
+func TestMigrateLegacyHTTPSPortDropsLegacyValueWhenDropInSetsCanonicalPort(t *testing.T) {
+	dir := t.TempDir()
+	dropInDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serverPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(serverPath, []byte("server:\n  port: 64580\n  https_port: 8443\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	canonicalPath := filepath.Join(dropInDir, "30-network.yml")
+	if err := os.WriteFile(canonicalPath, []byte("server:\n  port: 8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrateConfigAreas(serverPath); err != nil {
+		t.Fatalf("migrateConfigAreas() error = %v", err)
+	}
+	server, err := yamlNodeFromConfig(serverPath)
+	if err != nil {
+		t.Fatalf("read server.yml: %v", err)
+	}
+	if got := configPathValue(server, "server.https_port"); got != nil {
+		t.Fatalf("legacy https_port remains despite canonical port: %#v", got)
+	}
+	canonical, err := yamlNodeFromConfig(canonicalPath)
+	if err != nil {
+		t.Fatalf("read canonical drop-in: %v", err)
+	}
+	if got := configPathValue(canonical, "server.port"); got == nil || got.Value != "8080" {
+		t.Fatalf("canonical port = %#v, want 8080", got)
+	}
+}
+
 func TestMigrateConfigAreasMovesLegacyAndSecrets(t *testing.T) {
 	dir := t.TempDir()
 	dropInDir := filepath.Join(dir, "yaml.d")
@@ -249,6 +364,29 @@ func TestMigrateRemovedGeoIPSettingsAndPreserveComplianceUnknownKeyInServerYML(t
 	}
 	if !strings.Contains(string(privacy), "enabled: true") || !strings.Contains(string(privacy), "gdpr: false") {
 		t.Fatalf("unmapped compliance key or standard was changed: %s", privacy)
+	}
+}
+
+func TestMigrateRemovedWebLLMSEnabledSetting(t *testing.T) {
+	dir := t.TempDir()
+	serverPath := filepath.Join(dir, "server.yml")
+	contents := "server:\n  port: 64580\nweb:\n  llms:\n    enabled: true\n"
+	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := migrateConfigAreas(serverPath)
+	if err != nil || !changed {
+		t.Fatalf("migrateConfigAreas() = %t, %v, want removed legacy setting", changed, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "yaml.d", "web.yml")); !os.IsNotExist(err) {
+		t.Fatalf("removed web.llms.enabled setting was written to web.yml: err = %v", err)
+	}
+	server, err := yamlNodeFromConfig(serverPath)
+	if err != nil {
+		t.Fatalf("read migrated server.yml: %v", err)
+	}
+	if configPathValue(server, "web.llms.enabled") != nil {
+		t.Fatal("removed web.llms.enabled setting remained in server.yml")
 	}
 }
 

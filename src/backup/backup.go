@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	commonformat "github.com/apimgr/search/src/common/format"
+	"github.com/apimgr/search/src/common/i18n"
 	"gopkg.in/yaml.v3"
 
 	"github.com/apimgr/search/src/config"
@@ -2442,16 +2444,11 @@ type BackupInfo struct {
 
 // FormatSize returns a human-readable size
 func (bi BackupInfo) FormatSize() string {
-	const unit = 1024
-	if bi.Size < unit {
-		return fmt.Sprintf("%d B", bi.Size)
+	manager, _ := i18n.CachedDefaultManager()
+	if manager == nil || bi.Size < 0 {
+		return commonformat.Size(0, "en", nil)
 	}
-	div, exp := int64(unit), 0
-	for n := bi.Size / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(bi.Size)/float64(div), "KMGTPE"[exp])
+	return commonformat.Size(uint64(bi.Size), manager.DefaultLanguage(), manager.PluralTranslator(manager.DefaultLanguage()))
 }
 
 // ScheduledBackup performs a scheduled backup with cleanup of old backups.

@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // TranslateFetcher fetches translations
@@ -167,12 +169,12 @@ func normalizeLanguage(lang string) string {
 // NewTranslateFetcher creates a new translate fetcher
 func NewTranslateFetcher() *TranslateFetcher {
 	return &TranslateFetcher{
-		httpClient: &http.Client{
+		httpClient: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 	}
 }
 
@@ -277,7 +279,7 @@ func (f *TranslateFetcher) fetchFromLingva(ctx context.Context, text, sourceLang
 		url.PathEscape(targetLang),
 		url.PathEscape(text))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +339,7 @@ func (f *TranslateFetcher) fetchFromLibreTranslate(ctx context.Context, text, so
 	payload.Set("source", sourceLang)
 	payload.Set("target", targetLang)
 
-	req, err := http.NewRequestWithContext(ctx, "POST", apiURL,
+	req, err := requestid.NewRequestWithContext(ctx, "POST", apiURL,
 		strings.NewReader(payload.Encode()))
 	if err != nil {
 		return nil, err
@@ -399,7 +401,7 @@ func (f *TranslateFetcher) fetchFromMyMemory(ctx context.Context, text, sourceLa
 	apiURL := fmt.Sprintf("https://api.mymemory.translated.net/get?q=%s&langpair=%s",
 		url.QueryEscape(text), url.QueryEscape(langPair))
 
-	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, err
 	}

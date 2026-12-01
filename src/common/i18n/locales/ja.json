@@ -1007,8 +1007,12 @@
     }
   },
   "health": {
-    "check": {"unknown": "チェック: {key}"},
-    "stat": {"unknown": "統計: {key}"},
+    "check": {
+      "unknown": "チェック: {key}"
+    },
+    "stat": {
+      "unknown": "統計: {key}"
+    },
     "status": "ステータス",
     "healthy": "正常",
     "degraded": "低下",
@@ -1039,6 +1043,7 @@
     "tor_hidden_service": "Tor 隠しサービス",
     "active": "有効",
     "starting": "起動中",
+    "cache_fallback": "キャッシュのフォールバック",
     "geoip": "GeoIP",
     "multi_user": "マルチユーザー",
     "organizations": "組織",
@@ -2329,6 +2334,20 @@
     "offline_title": "オフライン"
   },
   "email": {
+    "preview_samples": {
+      "event": "リクエスト制限を超過しました",
+      "details": "10 秒間に 100 件のリクエスト",
+      "action_required": "アクティビティを確認",
+      "error": "サンプルエラー",
+      "alert_type": "システム警告",
+      "message": "CPU 使用率が高いことを検出しました",
+      "release_notes": "バグ修正とパフォーマンスの改善。",
+      "cause": "データベース接続が復旧しました",
+      "reason": "データベースのメンテナンス",
+      "breach_description": "通常と異なる API アクセスパターンを検出しました",
+      "heading": "サンプル通知",
+      "intro": "サンプル通知を利用できます。"
+    },
     "common": {
       "label_from": "送信元:",
       "label_time": "日時:"
@@ -2456,6 +2475,7 @@
   },
   "service": {
     "escalation_prompt": "システムサービスをインストールしますか？管理者権限が必要です。[Y/n]: ",
+    "runas_account_prompt": "runas に使う Windows アカウント: ",
     "confirm_uninstall": "すべてのデータ、設定、システムユーザーを削除します。続行しますか？ [y/N] ",
     "uninstalled_remove_binary": "サービスをアンインストールしました。バイナリは手動で削除してください: rm %s",
     "uninstall_cancelled": "アンインストールをキャンセルしました。"
@@ -2518,6 +2538,10 @@
   },
   "swagger": {
     "text": {
+      "describe_preferences_tools_c46a835debbd": "設定ツールを説明",
+      "homepage_data_e256d0201d3a": "ホームページのデータ",
+      "per_service_bearer_token_3505a5adaf93": "サービスごとの Bearer トークン",
+      "valid_owner_or_linked_bearer_token_39ff6895041f": "有効な所有者またはリンク済み Bearer トークン",
       "a_valid_existing_owner_token_receives_a_conflict_5da37b43329d": "有効な所有者トークンがすでにある場合は競合応答を返します",
       "about_page_content_3fdc20be69ad": "概要ページの内容",
       "about_page_content_as_structured_data_2d3ceb4e67cf": "概要ページの構造化データ",
@@ -3632,10 +3656,11 @@
       "i2p_label": "I2P Eepsite:"
     },
     "main": {
+      "privileged_port_prompt": "ポート {port} には昇格された権限が必要です。昇格して再起動しますか？ [Y/n]: ",
       "service_heading": "サービス操作: {action}",
       "service_action_required": "エラー: サービス操作を指定してください",
       "maintenance_action_required": "エラー: メンテナンス操作を指定してください",
-      "valid_service_actions": "有効な操作: --install, --uninstall, start, stop, status, restart, reload, --disable",
+      "valid_service_actions": "有効な操作: --install, --uninstall, start, stop, restart, reload, --disable",
       "failed_load_config": "設定を読み込めません: {error}",
       "installing_service": "{os} システムサービスをインストールしています...",
       "privilege_escalation_failed": "権限昇格に失敗しました: {error}",
@@ -3659,8 +3684,6 @@
       "stopping_service": "サービスを停止しています...",
       "failed_stop_service": "サービスを停止できません: {error}",
       "service_stopped": "サービスを停止しました",
-      "failed_service_status": "サービス状態を取得できません: {error}",
-      "service_status": "サービス状態: {status}",
       "restarting_service": "サービスを再起動しています...",
       "failed_restart_service": "サービスを再起動できません: {error}",
       "service_restarted": "サービスを再起動しました",
@@ -3671,7 +3694,7 @@
       "failed_disable_service": "サービスを無効にできません: {error}",
       "service_disabled": "サービスを無効にしました",
       "unknown_service_action": "不明なサービス操作: {action}",
-      "service_help": "サービス管理コマンド:\n  --install     システムサービスをインストール、有効化、起動\n  --uninstall   サービスとアプリケーションデータを停止して削除\n  start         サービスを起動\n  stop          サービスを停止\n  status        サービス状態を表示\n  restart       サービスを再起動\n  reload        サービス設定を再読み込み\n  --disable     サービスを停止して自動起動を無効化\n\n無効化されたサービスを再度有効にするには --install を使用してください。",
+      "service_help": "サービス管理コマンド:\n  --install     システムサービスをインストール、有効化、起動\n  --uninstall   サービスとアプリケーションデータを停止して削除\n  start         サービスを起動\n  stop          サービスを停止\n  restart       サービスを再起動\n  reload        サービス設定を再読み込み\n  --disable     サービスを停止して自動起動を無効化\n\n無効化されたサービスを再度有効にするには --install を使用してください。",
       "argument_parse_failed": "コマンドライン引数が無効です: {error}",
       "path_override_failed": "コマンドラインのパス指定が無効です: {error}",
       "unknown_subcommand": "エラー: 不明なサブコマンド {command}",
@@ -3707,7 +3730,7 @@
       "failed_create_system_user": "システムサービスアカウントの作成に失敗しました"
     },
     "help": {
-      "full": "{binary} - プライバシーを尊重したメタ検索エンジン\n\n使用法:\n  {binary} [オプション] オプションのフラグを使用してサーバーを起動します\n  {binary} [コマンド] コマンドを実行します\n\n実行時フラグ:\n  --mode <mode> アプリケーション モードの設定 (本番|開発|デバッグ)\n  --data <dir> データディレクトリの設定\n  --config <dir> 設定ディレクトリを設定します\n  --cache <dir> キャッシュ ディレクトリの設定\n  --log <dir> ログディレクトリの設定\n  --backup <dir> バックアップディレクトリの設定\n  --pid <file> PID ファイル パスを設定します\n  --address <addr> リッスンアドレスの設定\n  --port <port[,https]> リッスン ポートを設定します\n  --i2p I2P Eepsite を有効化します (アプリケーション コンテナーのデフォルト)\n  --baseurl <path> リバース プロキシの URL パス プレフィックスを設定します (デフォルト: /)\n  --color <mode> カラー出力モードの設定 (auto|yes|no)\n  --lang <code> 出力の言語を設定します (デフォルト: auto、LANG env から)\n  --daemon デーモン化 (端末から切り離す、Unix のみ)\n  --debug デバッグ モードを有効にする (詳細ログ、デバッグ エンドポイント)\n\n情報:\n  --help, -h このヘルプ メッセージを表示します\n  --version, -v バージョン情報を表示\n  --status サーバーのステータスと正常性を表示します\n\nシェルの統合:\n  --shell 補完 [SHELL] 印刷シェル補完スクリプト\n  --shell init [SHELL] 評価用の出力シェル初期化コマンド\n  --shell --help シェルのヘルプを表示\n\nサービス管理:\n  --service <action> サービス管理 (権限が必要):\n    --install システム サービスのインストール、有効化、および開始\n    --uninstall システム サービスの停止、無効化、および削除\n    start サービスを開始します\n    stop サービスを停止します\n    status サービスのステータスを確認する\n    再起動 サービスを再起動します\n    reload 構成のリロード (SIGHUP)\n    --disable サービスの自動起動を停止して無効にする\n    --help サービス コマンドと現在のステータスを表示します\n\nメンテナンス:--maintenance <action> メンテナンス コマンド:\n    バックアップ [ファイル] バックアップ アーカイブを作成する\n    バックアップ テスト [ファイル] バックアップを復元せずに検証します。\n                           暗号化用に secrets.yml の server.backup.encryption_password を構成します\n    復元 <file> バックアップから復元\n                           暗号化されている場合は、プロンプトが表示されたらパスワードを入力します\n    --update のエイリアスを更新します はい\n    モード メンテナンスモードの切り替え\n    setup 設定をデフォルトにリセットする\n    pgp <action> PGP キーペア管理 (生成/エクスポート/インポート)\n    シークレットの回転 <name> インストールまたは暗号化のシークレットをローテーションします\n    トークン リスト|<prefix> の取り消し API トークンの管理\n    データ エクスポート --owner <prefix> [--output FILE]\n                             1 人の所有者のデータをエクスポートします (FILE は標準出力の場合があります)\n    データ削除 --owner <prefix> [--yes]\n                             1 人の所有者とそのリソースを削除する\n    コンプライアンスレポート コンプライアンスの概要を印刷する\n    メール テスト [--to ADDRESS] [--dry-run]\n                           電子メールテンプレートの送信またはプレビュー\n    スケジューラ リスト|表示|実行|有効|無効|履歴\n                           スケジュールされたタスクを検査および制御する\n    --help メンテナンス コマンドの表示\n\n更新情報:\n  --update [サブコマンド] アップデート管理:\n    check 利用可能なアップデートを確認する\n    はい アップデートをダウンロードしてインストールします (デフォルト)\n    ブランチ <name> 更新ブランチを設定します (stable|beta|devel; エイリアス: daily、rolling、dev、development)\n\nTor 隠しサービス:\n  --maintenance Tor <subcommand> Tor 隠蔽サービス管理 (実行中のサービスと通信)\n                           ループバック制御エンドポイント上のサーバー):\n    ステータス Tor の非表示サービスのステータスを表示する\n    validate Tor 構成を検証する\n    再起動 Tor プロセスを再起動します\n    regenerate .onion アドレスを再生成します\n    バニティスタート <prefix> バニティアドレス検索の開始\n    vanity apply 見つかったバニティ アドレスを適用しますimport-keys <path> 既存の Tor キー ファイルをインポートします\n\n環境変数:\n  DOMAIN パブリック ホスト名の上書き\n  MODE アプリケーション モード (本番|開発|デバッグ)\n  DATABASE_DRIVER データベースドライバー\n  DATABASE_URL データベース接続文字列\n  SMTP_HOST、SMTP_PORT SMTP サーバー接続\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP 認証\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 送信者の ID とトランスポート\n  I2P_ENABLED I2P eepsite を有効または無効にします\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           構成、データ、およびログのディレクトリ\n  DATABASE_DIR、BACKUP_DIR データベースとバックアップ ディレクトリ\n  PORT、LISTEN 最初に実行されるサーバー ポートとリッスン アドレス\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           初回版のタイトルと説明\n  DEBUG デバッグ機能を有効にする\n  NO_COLOR、TERM 標準端末動作\n\n例:\n  {binary} デフォルトでサーバーを起動します\n  {binary} --port 8080 ポート 8080 で開始します\n  {binary} --mode 開発 開発モードで開始\n  {binary} --config /etc/search --data /var/lib/search カスタム ディレクトリ\n  {binary} --service --install システムサービスとしてインストール\n  {binary} --service リロード 設定をリロード\n  {binary} --update チェック アップデートをチェック\n\n詳細については: https://github.com/apimgr/search"
+      "full": "{binary} - プライバシーを尊重したメタ検索エンジン\n\n使用法:\n  {binary} [オプション] オプションのフラグを使用してサーバーを起動します\n  {binary} [コマンド] コマンドを実行します\n\n実行時フラグ:\n  --mode <mode> アプリケーション モードの設定 (本番|開発|デバッグ)\n  --data <dir> データディレクトリの設定\n  --config <dir> 設定ディレクトリを設定します\n  --cache <dir> キャッシュ ディレクトリの設定\n  --log <dir> ログディレクトリの設定\n  --backup <dir> バックアップディレクトリの設定\n  --pid <file> PID ファイル パスを設定します\n  --address <addr> リッスンアドレスの設定\n  --port <port[,https]> リッスン ポートを設定します\n  --i2p I2P Eepsite を有効化します (アプリケーション コンテナーのデフォルト)\n  --baseurl <path> リバース プロキシの URL パス プレフィックスを設定します (デフォルト: /)\n  --color <mode> カラー出力モードの設定 (auto|yes|no)\n  --lang <code> 出力の言語を設定します (デフォルト: auto、LANG env から)\n  --daemon デーモン化 (端末から切り離す、Unix のみ)\n  --debug デバッグ モードを有効にする (詳細ログ、デバッグ エンドポイント)\n\n情報:\n  --help, -h このヘルプ メッセージを表示します\n  --version, -v バージョン情報を表示\n  --status サーバーのステータスと正常性を表示します\n\nシェルの統合:\n  --shell 補完 [SHELL] 印刷シェル補完スクリプト\n  --shell init [SHELL] 評価用の出力シェル初期化コマンド\n  --shell --help シェルのヘルプを表示\n\nサービス管理:\n  --service <action> サービス管理 (権限が必要):\n    --install システム サービスのインストール、有効化、および開始\n    --uninstall システム サービスの停止、無効化、および削除\n    start サービスを開始します\n    stop サービスを停止します\n    再起動 サービスを再起動します\n    reload 構成のリロード (SIGHUP)\n    --disable サービスの自動起動を停止して無効にする\n    --help サービス コマンドと現在のステータスを表示します\n\nメンテナンス:--maintenance <action> メンテナンス コマンド:\n    バックアップ [ファイル] バックアップ アーカイブを作成する\n    バックアップ テスト [ファイル] バックアップを復元せずに検証します。\n                           暗号化用に secrets.yml の server.backup.encryption_password を構成します\n    復元 <file> バックアップから復元\n                           暗号化されている場合は、プロンプトが表示されたらパスワードを入力します\n    --update のエイリアスを更新します はい\n    モード メンテナンスモードの切り替え\n    setup 設定をデフォルトにリセットする\n    pgp <action> PGP キーペア管理 (生成/エクスポート/インポート)\n    シークレットの回転 <name> インストールまたは暗号化のシークレットをローテーションします\n    トークン リスト|<prefix> の取り消し API トークンの管理\n    データ エクスポート --owner <prefix> [--output FILE]\n                             1 人の所有者のデータをエクスポートします (FILE は標準出力の場合があります)\n    データ削除 --owner <prefix> [--yes]\n                             1 人の所有者とそのリソースを削除する\n    コンプライアンスレポート コンプライアンスの概要を印刷する\n    メール テスト [--to ADDRESS] [--dry-run]\n                           電子メールテンプレートの送信またはプレビュー\n    スケジューラ リスト|表示|実行|有効|無効|履歴\n                           スケジュールされたタスクを検査および制御する\n    --help メンテナンス コマンドの表示\n\n更新情報:\n  --update [サブコマンド] アップデート管理:\n    check 利用可能なアップデートを確認する\n    はい アップデートをダウンロードしてインストールします (デフォルト)\n    ブランチ <name> 更新ブランチを設定します (stable|beta|devel; エイリアス: daily、rolling、dev、development)\n\nTor 隠しサービス:\n  --maintenance Tor <subcommand> Tor 隠蔽サービス管理 (実行中のサービスと通信)\n                           ループバック制御エンドポイント上のサーバー):\n    ステータス Tor の非表示サービスのステータスを表示する\n    validate Tor 構成を検証する\n    再起動 Tor プロセスを再起動します\n    regenerate .onion アドレスを再生成します\n    バニティスタート <prefix> バニティアドレス検索の開始\n    vanity apply 見つかったバニティ アドレスを適用しますimport-keys <path> 既存の Tor キー ファイルをインポートします\n\n環境変数:\n  DOMAIN パブリック ホスト名の上書き\n  MODE アプリケーション モード (本番|開発|デバッグ)\n  DATABASE_DRIVER データベースドライバー\n  DATABASE_URL データベース接続文字列\n  SMTP_HOST、SMTP_PORT SMTP サーバー接続\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP 認証\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 送信者の ID とトランスポート\n  I2P_ENABLED I2P eepsite を有効または無効にします\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           構成、データ、およびログのディレクトリ\n  DATABASE_DIR、BACKUP_DIR データベースとバックアップ ディレクトリ\n  PORT、LISTEN サーバー ポートとリッスン アドレス (毎回の起動時に確認)\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           初回版のタイトルと説明\n  DEBUG デバッグ機能を有効にする\n  NO_COLOR、TERM 標準端末動作\n\n例:\n  {binary} デフォルトでサーバーを起動します\n  {binary} --port 8080 ポート 8080 で開始します\n  {binary} --mode 開発 開発モードで開始\n  {binary} --config /etc/search --data /var/lib/search カスタム ディレクトリ\n  {binary} --service --install システムサービスとしてインストール\n  {binary} --service リロード 設定をリロード\n  {binary} --update チェック アップデートをチェック\n\n詳細については: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4163,5 +4186,63 @@
       "requests_s": "リクエスト/秒",
       "running": "実行中"
     }
+  },
+  "plurals": {
+    "duration": {
+      "seconds": {
+        "other": "秒"
+      },
+      "minutes": {
+        "other": "分"
+      },
+      "hours": {
+        "other": "時間"
+      },
+      "days": {
+        "other": "日"
+      }
+    },
+    "size": {
+      "bytes": {
+        "other": "バイト"
+      },
+      "kilobytes": {
+        "other": "キロバイト"
+      },
+      "megabytes": {
+        "other": "メガバイト"
+      },
+      "gigabytes": {
+        "other": "ギガバイト"
+      },
+      "terabytes": {
+        "other": "テラバイト"
+      }
+    }
+  },
+  "wellknown": {
+      "robots_comment": "検索エンジンのクロール規則",
+      "api_heading": "API",
+      "base_url": "ベース URL",
+      "authentication": "認証",
+      "rest_open": "REST エンドポイントは匿名リクエストを受け付けます。",
+      "token_ownership": "トークンは作成したリソースを所有者に関連付けます。",
+      "mcp_bearer": "MCP には Bearer トークンが必要です。",
+      "rate_limit_read": "読み取り制限",
+      "rate_limit_write": "書き込み制限",
+      "rate_per_minute": "1 分あたり {count} 件のリクエスト",
+      "rate_per_window": "{seconds} 秒あたり {count} 件のリクエスト",
+      "mcp": "MCP",
+      "endpoints": "エンドポイント",
+      "capabilities": "機能",
+      "capability_metasearch": "複数エンジンを使ったプライバシー重視のメタ検索",
+      "capability_instant": "即時回答（計算、単位変換、定義）",
+      "capability_direct": "直接回答（wiki:, dns:, http:, tldr:, port:)",
+      "capability_privacy": "追跡や広告はなく、ユーザーアカウントも不要",
+      "contact": "連絡先",
+      "api_issues": "API に関する問題",
+      "security": "セキュリティ",
+      "owner_token_required": "所有者トークンが必要",
+      "schemas": "スキーマ"
   }
 }

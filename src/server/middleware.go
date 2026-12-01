@@ -34,6 +34,7 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/common/requestid"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/email"
@@ -75,6 +76,8 @@ func requestLogPath(r *http.Request) string {
 // Middleware wraps an http.Handler to add common functionality
 type Middleware struct {
 	config           *config.ServerConfig
+	activeRequests   *activeRequestLimiter
+	maxBodySize      atomic.Int64
 	renderer         *TemplateRenderer
 	logManager       *logging.Manager
 	blocklistManager *security.BlocklistManager
@@ -88,7 +91,60 @@ type Middleware struct {
 
 // NewMiddleware creates a new middleware instance
 func NewMiddleware(cfg *config.ServerConfig, logMgr *logging.Manager) *Middleware {
-	return &Middleware{config: cfg, logManager: logMgr, learnedCORS: make(map[string]struct{})}
+	limit := config.DefaultServerConfig().Server.Limits.GetMaxActiveRequests()
+	if cfg != nil {
+		limit = cfg.Server.Limits.GetMaxActiveRequests()
+	}
+	middleware := &Middleware{config: cfg, activeRequests: newActiveRequestLimiter(limit), logManager: logMgr, learnedCORS: make(map[string]struct{})}
+	bodyLimit := int64(10 * 1024 * 1024)
+	if cfg != nil {
+		bodyLimit = cfg.Server.Limits.GetMaxBodySizeBytes()
+	}
+	middleware.SetMaxBodySize(bodyLimit)
+	return middleware
+}
+
+func (m *Middleware) SetMaxBodySize(limit int64) {
+	if m == nil {
+		return
+	}
+	if limit <= 0 {
+		limit = 10 * 1024 * 1024
+	}
+	m.maxBodySize.Store(limit)
+}
+
+func (m *Middleware) MaxBodySizeBytes() int64 {
+	if m == nil {
+		return 10 * 1024 * 1024
+	}
+	limit := m.maxBodySize.Load()
+	if limit <= 0 {
+		return 10 * 1024 * 1024
+	}
+	return limit
+}
+
+// SetMaxActiveRequests updates admission control without disturbing in-flight
+// requests; a lower limit takes effect immediately for new requests.
+func (m *Middleware) SetMaxActiveRequests(limit int) {
+	if m != nil && m.activeRequests != nil {
+		m.activeRequests.SetLimit(limit)
+	}
+}
+
+// MaxActiveRequests rejects work at the configured cap without a waiting queue.
+func (m *Middleware) MaxActiveRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m.activeRequests == nil || !m.activeRequests.TryAcquire() {
+			w.Header().Set("Retry-After", "1")
+			w.Header().Set("Cache-Control", "no-store")
+			localizedHTTPError(w, r, http.StatusServiceUnavailable, "errors.rate_limit")
+			return
+		}
+		defer m.activeRequests.Release()
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (m *Middleware) SetBlocklistManager(manager *security.BlocklistManager) {
@@ -119,13 +175,9 @@ func (m *Middleware) SetTorAddressResolver(resolve func() string) {
 
 // MaxBodySize limits request bodies using the configured server limit.
 func (m *Middleware) MaxBodySize(next http.Handler) http.Handler {
-	maxBytes := m.config.Server.Limits.GetMaxBodySizeBytes()
-	if maxBytes <= 0 {
-		maxBytes = 10 * 1024 * 1024
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, m.MaxBodySizeBytes())
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -230,7 +282,13 @@ func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 			}
 			csp = appendCSPDirectiveSources(csp, "frame-src", m.config.Web.CSP.FrameSrcExtra)
 			if origins, disabled, _ := m.resolvedCORSOrigins(); !disabled {
-				csp = appendCSPDirectiveSources(csp, "connect-src", strings.Join(origins, " "))
+				connectSources := make([]string, 0, len(origins))
+				for _, origin := range origins {
+					if origin != "*" {
+						connectSources = append(connectSources, origin)
+					}
+				}
+				csp = appendCSPDirectiveSources(csp, "connect-src", strings.Join(connectSources, " "))
 			}
 			w.Header().Set(cspHeader, csp)
 		}
@@ -335,6 +393,9 @@ func appendCSPDirectiveSources(policy, directive, extra string) string {
 // - [""]       → CORS middleware not applied (same-origin only)
 func (m *Middleware) CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// URL resolution observes only trusted reverse-proxy hosts and updates
+		// the rolling learned-domain state before the CORS allow-list is built.
+		httputil.GetURLVars(r)
 		if host := trustedForwardedHost(r, m.config.Server.TrustedProxies.Additional); host != "" {
 			m.corsMu.Lock()
 			if m.learnedCORS == nil {
@@ -418,14 +479,14 @@ func (m *Middleware) corsResolutionTier(origin string, legacyPolicy, disabled bo
 		}
 	}
 	domainValue := os.Getenv("DOMAIN")
-	if domainValue == "" && m.config.Server.FQDN != "" {
-		domainValue = m.config.Server.FQDN
-	}
 	domainOrigins := make([]string, 0)
 	for _, domain := range strings.Split(domainValue, ",") {
 		if domain = strings.TrimSpace(domain); domain != "" {
 			domainOrigins = append(domainOrigins, "https://"+domain)
 		}
+	}
+	if wildcard := httputil.GetWildcardDomain(); wildcard != "" {
+		domainOrigins = append(domainOrigins, "https://"+wildcard)
 	}
 	if corsOriginAllowed(origin, domainOrigins) {
 		return "domain_env"
@@ -472,7 +533,17 @@ func corsOriginAllowed(origin string, allowed []string) bool {
 			return true
 		}
 		allowedURL, parseErr := url.Parse(candidate)
-		if parseErr == nil && strings.EqualFold(parsed.Scheme, allowedURL.Scheme) && strings.EqualFold(parsed.Host, allowedURL.Host) {
+		if parseErr != nil || !strings.EqualFold(parsed.Scheme, allowedURL.Scheme) {
+			continue
+		}
+		allowedHost := strings.ToLower(allowedURL.Hostname())
+		requestHost := strings.ToLower(parsed.Hostname())
+		if strings.HasPrefix(allowedHost, "*.") {
+			base := strings.TrimPrefix(allowedHost, "*.")
+			if requestHost != base && strings.HasSuffix(requestHost, "."+base) {
+				return true
+			}
+		} else if strings.EqualFold(parsed.Host, allowedURL.Host) {
 			return true
 		}
 	}
@@ -519,6 +590,9 @@ func (m *Middleware) resolvedCORSOrigins() (origins []string, legacyPolicy bool,
 	if len(configured) == 1 && strings.TrimSpace(configured[0]) == "" {
 		return nil, false, true
 	}
+	if len(configured) == 0 && strings.TrimSpace(m.config.Web.CORS) == "" {
+		return []string{"*"}, false, false
+	}
 	origins = append(origins, configured...)
 	legacyPolicy = len(origins) == 0
 	if legacyPolicy {
@@ -529,13 +603,13 @@ func (m *Middleware) resolvedCORSOrigins() (origins []string, legacyPolicy bool,
 		}
 	}
 	domainEntries := strings.Split(os.Getenv("DOMAIN"), ",")
-	if os.Getenv("DOMAIN") == "" && m.config.Server.FQDN != "" {
-		domainEntries = strings.Split(m.config.Server.FQDN, ",")
-	}
 	for _, domain := range domainEntries {
 		if domain = strings.TrimSpace(domain); domain != "" {
 			origins = append(origins, "https://"+domain)
 		}
+	}
+	if wildcard := httputil.GetWildcardDomain(); wildcard != "" {
+		origins = append(origins, "https://"+wildcard)
 	}
 	m.corsMu.RLock()
 	for origin := range m.learnedCORS {
@@ -878,44 +952,13 @@ func (m *Middleware) circuitIdentity(r *http.Request) string {
 	return "tor"
 }
 
-// getClientIP extracts the real client IP from request.
-// Per AI.md PART 12: X-Forwarded-* headers only honored from trusted proxies.
-// Header priority (from trusted proxy only): CF-Connecting-IP → True-Client-IP → X-Real-IP → X-Forwarded-For → X-Client-IP → RemoteAddr
+// getClientIP resolves the canonical client IP through the shared proxy resolver.
 func getClientIP(r *http.Request, additionalTrustedProxies []string) string {
-	remoteIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		remoteIP = r.RemoteAddr
-	}
-	if isTrustedProxy(remoteIP, additionalTrustedProxies) {
-		// Cloudflare passes the real client IP in CF-Connecting-IP
-		if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
-			return strings.TrimSpace(ip)
-		}
-		// Cloudflare/Akamai True-Client-IP
-		if ip := r.Header.Get("True-Client-IP"); ip != "" {
-			return strings.TrimSpace(ip)
-		}
-		// X-Real-IP (nginx standard — single IP, more authoritative than X-Forwarded-For chain)
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			return strings.TrimSpace(xri)
-		}
-		// X-Forwarded-For — use leftmost (client) IP
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			ips := strings.Split(xff, ",")
-			if len(ips) > 0 {
-				return strings.TrimSpace(ips[0])
-			}
-		}
-		// X-Client-IP (HAProxy and others — alternative header)
-		if ip := r.Header.Get("X-Client-IP"); ip != "" {
-			return strings.TrimSpace(ip)
-		}
-	}
-	return remoteIP
+	return httputil.GetClientIPWithAdditional(r, additionalTrustedProxies)
 }
 
 // isTrustedProxy checks if the given IP string is a trusted proxy.
-// Always trusts: loopback, RFC1918, link-local. Also checks the additional list.
+// Trust includes built-in ranges, the configured listener subnet, and additions.
 func isTrustedProxy(ipStr string, additional []string) bool {
 	return httputil.IsTrustedProxyWithAdditional(ipStr, additional)
 }
@@ -1107,14 +1150,11 @@ func (c *CSRFMiddleware) IssueToken(w http.ResponseWriter, r *http.Request) stri
 	return token
 }
 
-// hasBearerCredential reports whether the request carries a bearer-style
-// credential the browser cannot auto-attach (Authorization: Bearer or
-// X-API-Token). Such requests bypass CSRF per AI.md PART 16.
+// hasBearerCredential reports whether the request carries the Bearer
+// credential that browsers cannot auto-attach. Such requests bypass CSRF per
+// AI.md PART 16.
 func hasBearerCredential(r *http.Request) bool {
-	if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "bearer ") {
-		return true
-	}
-	return r.Header.Get("X-API-Token") != ""
+	return strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "bearer ")
 }
 
 // shouldValidate reports whether the CSRF token must be validated for this
@@ -1267,7 +1307,7 @@ func (c *CSRFMiddleware) Protect(next http.Handler) http.Handler {
 			if c.logManager != nil {
 				ip := getClientIP(r, c.config.Server.TrustedProxies.Additional)
 				details := reason
-				if reason == "origin_mismatch" && c.config.IsDebugEnabled() {
+				if reason == "origin_mismatch" && mode.IsDebugEnabled() {
 					details = fmt.Sprintf("%s expected=%s got=%s referer=%s fetch_site=%s", reason,
 						safeDebugOrigin(httputil.BuildURL(r, "/")),
 						safeDebugOriginHeader(r.Header.Get("Origin")),
@@ -1668,7 +1708,7 @@ func (m *Middleware) Recovery(next http.Handler) http.Handler {
 				}
 
 				// Include stack trace and user-agent in development/debug mode only
-				if m.config.Server.Mode == "development" || m.config.IsDebugEnabled() {
+				if m.config.Server.Mode == "development" || mode.IsDebugEnabled() {
 					attrs = append(attrs, slog.String("user_agent", r.UserAgent()))
 					attrs = append(attrs, slog.String("stack", string(debug.Stack())))
 				}
@@ -1713,23 +1753,29 @@ func writeRecoveryHTMLStatus(w http.ResponseWriter, r *http.Request, status int)
 // RequestID middleware adds a unique request ID (UUID v4 per AI.md)
 func (m *Middleware) RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var requestID string
-
-		// Check for incoming X-Request-ID header first (per AI.md)
-		if incoming := r.Header.Get("X-Request-ID"); incoming != "" {
-			// Validate that it's a valid UUID v4
-			if _, err := uuid.Parse(incoming); err == nil {
-				requestID = incoming
+		incoming := r.Header.Get("X-Request-ID")
+		if incoming == "" {
+			incoming = r.Header.Get("X-Correlation-ID")
+		}
+		if incoming == "" {
+			incoming = r.Header.Get("X-Trace-ID")
+		}
+		requestID := ""
+		if incoming != "" {
+			parsed, err := uuid.Parse(incoming)
+			if err == nil && parsed.Version() == 4 {
+				requestID = parsed.String()
+			} else {
+				slog.Warn("invalid request ID; generated a new request ID")
 			}
 		}
-
-		// Generate new UUID v4 if not provided or invalid
 		if requestID == "" {
-			requestID = uuid.New().String()
+			requestID = uuid.NewString()
 		}
 
 		// Add to request context for logging
 		r.Header.Set("X-Request-ID", requestID)
+		r = r.WithContext(requestid.WithID(r.Context(), requestID))
 
 		// Add to response headers
 		w.Header().Set("X-Request-ID", requestID)
@@ -1738,67 +1784,215 @@ func (m *Middleware) RequestID(next http.Handler) http.Handler {
 	})
 }
 
-// gzipResponseWriter wraps http.ResponseWriter to provide gzip compression
+// gzipResponseWriter delays the decision until it knows the response MIME type
+// and whether the body exceeds the configured minimum size.
 type gzipResponseWriter struct {
-	io.Writer
-	http.ResponseWriter
-	wroteHeader bool
+	underlying  http.ResponseWriter
+	request     *http.Request
+	level       int
+	minSize     int
+	types       map[string]struct{}
+	buffer      bytes.Buffer
+	compressor  *gzip.Writer
+	status      int
+	passthrough bool
 }
 
-func (w *gzipResponseWriter) Write(b []byte) (int, error) {
-	if !w.wroteHeader {
-		// Set Content-Encoding header before writing
-		w.ResponseWriter.Header().Set("Content-Encoding", "gzip")
-		// Length changes with compression
-		w.ResponseWriter.Header().Del("Content-Length")
-		w.wroteHeader = true
+func (w *gzipResponseWriter) Header() http.Header { return w.underlying.Header() }
+
+func (w *gzipResponseWriter) Unwrap() http.ResponseWriter { return w.underlying }
+
+func (w *gzipResponseWriter) WriteHeader(status int) {
+	if w.status != 0 || w.passthrough {
+		return
 	}
-	return w.Writer.Write(b)
+	w.status = status
 }
 
-func (w *gzipResponseWriter) WriteHeader(code int) {
-	w.ResponseWriter.Header().Del("Content-Length")
-	w.wroteHeader = true
-	w.ResponseWriter.WriteHeader(code)
+func (w *gzipResponseWriter) Write(body []byte) (int, error) {
+	if w.compressor != nil {
+		return w.compressor.Write(body)
+	}
+	if w.passthrough {
+		return w.underlying.Write(body)
+	}
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if _, err := w.buffer.Write(body); err != nil {
+		return 0, err
+	}
+	if w.buffer.Len() > w.minSize {
+		if w.shouldCompress() {
+			if err := w.startCompression(); err != nil {
+				slog.Debug("failed to start compressed response", "error", err)
+				if flushErr := w.flushUncompressed(); flushErr != nil {
+					return 0, flushErr
+				}
+			}
+		} else if err := w.flushUncompressed(); err != nil {
+			return 0, err
+		}
+	}
+	return len(body), nil
 }
 
-// Compress middleware adds gzip compression for text-based responses
+func (w *gzipResponseWriter) shouldCompress() bool {
+	status := w.status
+	if status < http.StatusOK || status == http.StatusNoContent || status == http.StatusNotModified || status == http.StatusPartialContent {
+		return false
+	}
+	if w.underlying.Header().Get("Content-Encoding") != "" || w.underlying.Header().Get("Content-Range") != "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(w.underlying.Header().Get("Content-Type"))
+	if err != nil && w.buffer.Len() > 0 {
+		mediaType = strings.Split(http.DetectContentType(w.buffer.Bytes()), ";")[0]
+	}
+	if _, ok := w.types[strings.ToLower(mediaType)]; !ok {
+		return false
+	}
+	return acceptsGzip(w.request.Header.Get("Accept-Encoding"))
+}
+
+func (w *gzipResponseWriter) startCompression() error {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	gzipWriter, err := gzip.NewWriterLevel(w.underlying, w.level)
+	if err != nil {
+		return fmt.Errorf("create gzip response writer: %w", err)
+	}
+	header := w.underlying.Header()
+	header.Set("Content-Encoding", "gzip")
+	header.Del("Content-Length")
+	addVaryHeader(header, "Accept-Encoding")
+	w.compressor = gzipWriter
+	w.underlying.WriteHeader(w.status)
+	if _, err := w.compressor.Write(w.buffer.Bytes()); err != nil {
+		return fmt.Errorf("write compressed response: %w", err)
+	}
+	w.buffer.Reset()
+	w.passthrough = true
+	return nil
+}
+
+func (w *gzipResponseWriter) flushUncompressed() error {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	w.underlying.WriteHeader(w.status)
+	if _, err := w.underlying.Write(w.buffer.Bytes()); err != nil {
+		return fmt.Errorf("write response: %w", err)
+	}
+	w.buffer.Reset()
+	w.passthrough = true
+	return nil
+}
+
+func (w *gzipResponseWriter) Flush() {
+	if !w.passthrough {
+		if w.buffer.Len() > w.minSize && w.shouldCompress() {
+			if err := w.startCompression(); err != nil {
+				slog.Debug("failed to start compressed response stream", "error", err)
+				if flushErr := w.flushUncompressed(); flushErr != nil {
+					slog.Debug("failed to flush uncompressed response stream", "error", flushErr)
+					return
+				}
+			}
+		} else if err := w.flushUncompressed(); err != nil {
+			slog.Debug("failed to flush response stream", "error", err)
+			return
+		}
+	}
+	if w.compressor != nil {
+		if err := w.compressor.Flush(); err != nil {
+			slog.Debug("failed to flush compressed response stream", "error", err)
+		}
+	}
+	if flusher, ok := w.underlying.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *gzipResponseWriter) close() error {
+	if w.compressor != nil {
+		closeutil.Close(w.compressor)
+		return nil
+	}
+	if !w.passthrough {
+		return w.flushUncompressed()
+	}
+	return nil
+}
+
+func acceptsGzip(value string) bool {
+	wildcardAllowed := false
+	for _, item := range strings.Split(value, ",") {
+		parts := strings.Split(strings.TrimSpace(item), ";")
+		encoding := strings.TrimSpace(parts[0])
+		quality := 1.0
+		for _, parameter := range parts[1:] {
+			name, rawValue, found := strings.Cut(strings.TrimSpace(parameter), "=")
+			if found && strings.EqualFold(name, "q") {
+				parsed, err := strconv.ParseFloat(rawValue, 64)
+				if err != nil || parsed < 0 || parsed > 1 {
+					quality = 0
+				} else {
+					quality = parsed
+				}
+			}
+		}
+		if strings.EqualFold(encoding, "gzip") {
+			return quality > 0
+		}
+		if encoding == "*" {
+			wildcardAllowed = quality > 0
+		}
+	}
+	return wildcardAllowed
+}
+
+func addVaryHeader(header http.Header, value string) {
+	for _, item := range header.Values("Vary") {
+		for _, existing := range strings.Split(item, ",") {
+			if strings.EqualFold(strings.TrimSpace(existing), value) {
+				return
+			}
+		}
+	}
+	header.Add("Vary", value)
+}
+
+// Compress applies the configured gzip level, MIME allow-list, and minimum
+// body size when the client accepts gzip.
 func (m *Middleware) Compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Check if client accepts gzip
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if m.config == nil || !m.config.Server.Compression.Enabled || !m.config.Server.Compression.Gzip || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return
 		}
-
-		// Skip compression for small responses or specific paths
-		path := r.URL.Path
-		if strings.HasPrefix(path, "/static/") && (strings.HasSuffix(path, ".png") ||
-			strings.HasSuffix(path, ".jpg") ||
-			strings.HasSuffix(path, ".gif") ||
-			strings.HasSuffix(path, ".ico") ||
-			strings.HasSuffix(path, ".woff") ||
-			strings.HasSuffix(path, ".woff2")) {
-			// Don't compress already-compressed formats
-			next.ServeHTTP(w, r)
-			return
+		settings := m.config.Server.Compression
+		level := settings.Level
+		if level < gzip.HuffmanOnly || level > gzip.BestCompression {
+			level = gzip.DefaultCompression
 		}
-
-		// Create gzip writer
-		gz, err := gzip.NewWriterLevel(w, gzip.DefaultCompression)
-		if err != nil {
-			next.ServeHTTP(w, r)
-			return
+		minimum := settings.MinSize
+		if minimum < 0 {
+			minimum = 0
 		}
-		defer closeutil.Close(gz)
-
-		// Wrap response writer
-		gzw := &gzipResponseWriter{Writer: gz, ResponseWriter: w}
-
-		// Add Vary header for caching
-		w.Header().Set("Vary", "Accept-Encoding")
-
-		next.ServeHTTP(gzw, r)
+		allowedTypes := make(map[string]struct{}, len(settings.MimeTypes))
+		for _, value := range settings.MimeTypes {
+			mediaType, _, err := mime.ParseMediaType(value)
+			if err == nil {
+				allowedTypes[strings.ToLower(mediaType)] = struct{}{}
+			}
+		}
+		writer := &gzipResponseWriter{underlying: w, request: r, level: level, minSize: minimum, types: allowedTypes}
+		next.ServeHTTP(writer, r)
+		if err := writer.close(); err != nil {
+			slog.Debug("failed to finish compressed response", "error", err)
+		}
 	})
 }
 

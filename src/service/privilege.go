@@ -262,7 +262,13 @@ func IsRunningAsRoot() bool {
 // Returns nil if already elevated. The current process should exit after calling
 // this function, as the elevated child process takes over.
 func ReExecWithPrivileges() error {
-	if os.Geteuid() == 0 {
+	return ReExecWithPrivilegesArgs(os.Args[1:])
+}
+
+// ReExecWithPrivilegesArgs re-executes the current binary with explicit args
+// under elevated privileges. It preserves caller-selected runtime flags.
+func ReExecWithPrivilegesArgs(args []string) error {
+	if isElevated() {
 		return nil
 	}
 
@@ -270,7 +276,7 @@ func ReExecWithPrivileges() error {
 		return fmt.Errorf("no detected privilege escalation method is available")
 	}
 
-	return reExecCurrentProcessWithPrivileges()
+	return reExecCurrentProcessWithPrivilegesArgs(args)
 }
 
 // handleEscalation manages privilege escalation for service installation operations.
@@ -296,7 +302,14 @@ func handleEscalation() error {
 		slog.Info("Installing as user service (operator declined system install)")
 		return nil
 	}
-	return execElevated()
+	return escalationResult(execElevated())
+}
+
+func escalationResult(err error) error {
+	if err != nil {
+		return err
+	}
+	return ErrEscalationHandled
 }
 
 // HandleEscalation is the exported entry point for privilege escalation during service installation.

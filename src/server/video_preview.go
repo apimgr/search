@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"fmt"
 	"io"
 	"mime"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/go-chi/chi/v5"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxVideoPreviewRange = 8 << 20
@@ -23,12 +25,12 @@ func (s *Server) handlePeerTubePreview(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	client := &http.Client{
+	client := commonhttputil.RetryingClient(&http.Client{
 		Timeout: 20 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}
+	})
 	servePeerTubePreview(w, r, strings.TrimSpace(chi.URLParam(r, "*")), client)
 }
 
@@ -52,7 +54,7 @@ func servePeerTubePreview(w http.ResponseWriter, r *http.Request, filename strin
 		localizedTextHTTPError(w, r, http.StatusRequestedRangeNotSatisfiable, "errors.bad_request")
 		return
 	}
-	upstream, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://peertube.tv/static/web-videos/"+filename, nil)
+	upstream, err := requestid.NewRequestWithContext(r.Context(), http.MethodGet, "https://peertube.tv/static/web-videos/"+filename, nil)
 	if err != nil {
 		localizedTextHTTPError(w, r, http.StatusBadGateway, "errors.server_error")
 		return

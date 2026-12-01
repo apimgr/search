@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -124,6 +125,100 @@ func TestContactCaptchaChallengesAreHashedOneUseAndInRange(t *testing.T) {
 		if s.VerifyContactChallenge(request, id, answer) {
 			t.Fatal("server accepted a challenge twice")
 		}
+	}
+}
+
+func TestPreviewContactChallengeDoesNotPersist(t *testing.T) {
+	s := &Server{config: config.DefaultServerConfig(), dbManager: newTestServer(t).dbManager}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/contact", nil)
+	table := database.ServerTableName(s.dbManager.ServerDB(), "captcha_challenges")
+	var before int
+	if err := s.dbManager.ServerDB().QueryRow(context.Background(), "SELECT COUNT(*) FROM "+table).Scan(&before); err != nil {
+		t.Fatalf("count initial CAPTCHA challenges: %v", err)
+	}
+	id, question := s.PreviewContactChallenge(request)
+	if id == "" || question == "" {
+		t.Fatal("PreviewContactChallenge() returned an empty challenge")
+	}
+	var after int
+	if err := s.dbManager.ServerDB().QueryRow(context.Background(), "SELECT COUNT(*) FROM "+table).Scan(&after); err != nil {
+		t.Fatalf("count CAPTCHA challenges after preview: %v", err)
+	}
+	if after != before {
+		t.Fatalf("preview changed CAPTCHA row count from %d to %d", before, after)
+	}
+}
+
+func TestAPIContactHEADDoesNotPersistCaptchaChallenge(t *testing.T) {
+	s := newTestServer(t)
+	previous := s.config.Server.Pages.Contact
+	s.config.Server.Pages.Contact.Enabled = true
+	t.Cleanup(func() { s.config.Server.Pages.Contact = previous })
+	handler := s.Handler()
+	table := database.ServerTableName(s.dbManager.ServerDB(), "captcha_challenges")
+	count := func() int {
+		t.Helper()
+		var value int
+		if err := s.dbManager.ServerDB().QueryRow(context.Background(), "SELECT COUNT(*) FROM "+table).Scan(&value); err != nil {
+			t.Fatalf("count CAPTCHA challenges: %v", err)
+		}
+		return value
+	}
+
+	get := httptest.NewRecorder()
+	handler.ServeHTTP(get, contentNegotiationRequest(http.MethodGet, "/api/v1/server/contact", nil))
+	if get.Code != http.StatusOK {
+		t.Fatalf("GET contact status = %d, want %d; body=%s", get.Code, http.StatusOK, get.Body.String())
+	}
+	countAfterGet := count()
+
+	head := httptest.NewRecorder()
+	handler.ServeHTTP(head, contentNegotiationRequest(http.MethodHead, "/api/v1/server/contact", nil))
+	if head.Code != get.Code {
+		t.Errorf("HEAD contact status = %d, GET = %d", head.Code, get.Code)
+	}
+	if head.Body.Len() != 0 {
+		t.Errorf("HEAD contact returned %d body bytes", head.Body.Len())
+	}
+	if afterHead := count(); afterHead != countAfterGet {
+		t.Errorf("HEAD contact changed CAPTCHA challenge count from %d to %d", countAfterGet, afterHead)
+	}
+}
+
+func TestOwnerAuthenticatedAPIHEADDoesNotTouchTokenActivity(t *testing.T) {
+	s := newTestServer(t)
+	handler := s.Handler()
+	identity, token, err := s.ownerManager.Issue(context.Background())
+	if err != nil {
+		t.Fatalf("issue owner token: %v", err)
+	}
+	db := s.dbManager.ServerDB()
+	tokensTable := database.ServerTableName(db, "api_tokens")
+	ownersTable := database.ServerTableName(db, "owners")
+	readActivity := func() (lastUsed, lastSeen sql.NullInt64) {
+		t.Helper()
+		if err := db.QueryRow(context.Background(), "SELECT last_used_at FROM "+tokensTable+" WHERE id = ?", identity.TokenID).Scan(&lastUsed); err != nil {
+			t.Fatalf("read token last_used_at: %v", err)
+		}
+		if err := db.QueryRow(context.Background(), "SELECT last_seen_at FROM "+ownersTable+" WHERE id = ?", identity.OwnerID).Scan(&lastSeen); err != nil {
+			t.Fatalf("read owner last_seen_at: %v", err)
+		}
+		return lastUsed, lastSeen
+	}
+	beforeUsed, beforeSeen := readActivity()
+	request := contentNegotiationRequest(http.MethodHead, "/api/v1/server/preferences/tokens", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("HEAD owner token list status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if response.Body.Len() != 0 {
+		t.Errorf("HEAD owner token list returned %d body bytes", response.Body.Len())
+	}
+	afterUsed, afterSeen := readActivity()
+	if afterUsed != beforeUsed || afterSeen != beforeSeen {
+		t.Errorf("HEAD changed owner activity: token last-used %v -> %v, owner last-seen %v -> %v", beforeUsed, afterUsed, beforeSeen, afterSeen)
 	}
 }
 

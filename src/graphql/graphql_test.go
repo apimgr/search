@@ -176,8 +176,8 @@ func TestHandlerPOST(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Errorf("Status = %d, want %d", rec.Code, http.StatusOK)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
-		t.Errorf("Cache-Control = %q, want private, no-store", got)
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=60" {
+		t.Errorf("Cache-Control = %q, want public, max-age=60", got)
 	}
 
 	contentType := rec.Header().Get("Content-Type")
@@ -228,6 +228,9 @@ func TestQueryHandlerPOSTFormEncodedReadOnlyQueryRendersPage(t *testing.T) {
 	handler(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("form query status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=60" {
+		t.Errorf("form query Cache-Control = %q, want public, max-age=60", got)
 	}
 	for _, value := range []string{`<form action="/api/v1/server/graphql">`, `&#34;data&#34;`, `&#34;status&#34;`, `&#34;version&#34;`} {
 		if !strings.Contains(rec.Body.String(), value) {
@@ -412,6 +415,13 @@ func TestGraphQLQueryComplexityLimits(t *testing.T) {
 		if recorder.Code != http.StatusRequestEntityTooLarge {
 			t.Fatalf("status = %d, want %d", recorder.Code, http.StatusRequestEntityTooLarge)
 		}
+		var response map[string]any
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if response["error"] != "CONTENT_TOO_LARGE" {
+			t.Fatalf("error = %v, want CONTENT_TOO_LARGE", response["error"])
+		}
 	})
 }
 
@@ -427,17 +437,17 @@ func TestBuildBaseURL(t *testing.T) {
 	}{
 		{
 			name:      "default HTTP",
-			host:      "localhost:8080",
+			host:      "example.com:8080",
 			headers:   nil,
 			wantProto: "http",
-			wantHost:  "localhost:8080",
+			wantHost:  "example.com:8080",
 		},
 		{
 			name:      "forwarded HTTPS",
-			host:      "localhost:8080",
+			host:      "example.com:8080",
 			headers:   map[string]string{"X-Forwarded-Proto": "https"},
 			wantProto: "https",
-			wantHost:  "localhost:8080",
+			wantHost:  "example.com:8080",
 		},
 		{
 			name:      "forwarded host",
@@ -448,7 +458,7 @@ func TestBuildBaseURL(t *testing.T) {
 		},
 		{
 			name: "forwarded both",
-			host: "localhost:8080",
+			host: "example.com:8080",
 			headers: map[string]string{
 				"X-Forwarded-Proto": "https",
 				"X-Forwarded-Host":  "example.com",
@@ -730,7 +740,7 @@ func TestGraphQLQueryWithVariablesAndOperationName(t *testing.T) {
 
 func TestBuildBaseURLWithTLS(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Host = "localhost:8443"
+	req.Host = "example.com:8443"
 	// Simulate TLS connection
 	req.TLS = &tls.ConnectionState{}
 
@@ -739,8 +749,8 @@ func TestBuildBaseURLWithTLS(t *testing.T) {
 	if !strings.HasPrefix(url, "https://") {
 		t.Errorf("buildBaseURL() with TLS = %q, want https:// prefix", url)
 	}
-	if !strings.Contains(url, "localhost:8443") {
-		t.Errorf("buildBaseURL() = %q, want host localhost:8443", url)
+	if !strings.Contains(url, "example.com:8443") {
+		t.Errorf("buildBaseURL() = %q, want host example.com:8443", url)
 	}
 }
 
@@ -749,7 +759,7 @@ func TestBuildBaseURLWithTLSAndForwardedProto(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	// Loopback is always a trusted proxy — X-Forwarded-Proto is honored.
 	req.RemoteAddr = "127.0.0.1:1234"
-	req.Host = "localhost:8443"
+	req.Host = "example.com:8443"
 	req.TLS = &tls.ConnectionState{}
 	// Override to http
 	req.Header.Set("X-Forwarded-Proto", "http")
@@ -893,8 +903,8 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 				status pendingRestart restartReason
 				version goVersion
 				build { commit date }
-				uptime mode timestamp
-				features { geoip tor { enabled running status hostname } i2p { enabled running status hostname provider } }
+				uptime mode dbType dbLocality timestamp
+				features { geoip cache { fallback } tor { enabled running state status hostname } i2p { enabled running state status hostname provider } }
 				checks { database cache disk scheduler tor i2p }
 				stats { requestsTotal requests24h activeConns }
 			}
@@ -933,6 +943,9 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 	if health["mode"] != "production" {
 		t.Errorf("health.mode = %v, want production", health["mode"])
 	}
+	if health["dbType"] != "unknown" || health["dbLocality"] != "unknown" {
+		t.Errorf("health database identity = (%v, %v), want (unknown, unknown)", health["dbType"], health["dbLocality"])
+	}
 	if health["uptime"] == "" {
 		t.Error("health.uptime is empty")
 	}
@@ -942,6 +955,23 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 	for _, field := range []string{"project", "build", "features", "checks", "stats"} {
 		if _, ok := health[field].(map[string]interface{}); !ok {
 			t.Errorf("health.%s = %T, want nested object; response=%v", field, health[field], response)
+		}
+	}
+	features := health["features"].(map[string]interface{})
+	cacheFeature, ok := features["cache"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("health.features.cache = %T, want object; response=%v", features["cache"], response)
+	}
+	if _, ok := cacheFeature["fallback"].(bool); !ok {
+		t.Fatalf("health.features.cache.fallback = %T, want boolean; response=%v", cacheFeature["fallback"], response)
+	}
+	for _, feature := range []string{"tor", "i2p"} {
+		featureInfo, ok := features[feature].(map[string]interface{})
+		if !ok {
+			t.Fatalf("health.features.%s = %T, want object; response=%v", feature, features[feature], response)
+		}
+		if _, ok := featureInfo["state"].(string); !ok {
+			t.Fatalf("health.features.%s.state = %T, want string; response=%v", feature, featureInfo["state"], response)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // TrackingFetcher fetches package tracking info
@@ -339,9 +341,9 @@ func NewTrackingFetcherWithConfig(cfg *TrackingConfig) *TrackingFetcher {
 	}
 
 	return &TrackingFetcher{
-		httpClient: &http.Client{
+		httpClient: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
-		},
+		}),
 		apiKey:      apiKey,
 		rateLimiter: rateLimiter,
 	}
@@ -444,7 +446,7 @@ func (f *TrackingFetcher) fetchLiveTracking(ctx context.Context, trackingNumber,
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(bodyBytes)))
+	req, err := requestid.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(bodyBytes)))
 	if err != nil {
 		return nil, err
 	}

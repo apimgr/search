@@ -1,6 +1,7 @@
 package instant
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/version"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeHeaders is the answer type for HTTP headers analysis
@@ -25,13 +27,13 @@ type HeadersHandler struct {
 // NewHeadersHandler creates a new headers handler
 func NewHeadersHandler() *HeadersHandler {
 	return &HeadersHandler{
-		client: &http.Client{
+		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				// Don't follow redirects - we want to see the headers of the requested URL
 				return http.ErrUseLastResponse
 			},
-		},
+		}),
 		patterns: []*regexp.Regexp{
 			regexp.MustCompile(`(?i)^headers[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^http\s+headers[:\s]+(.+)$`),
@@ -79,7 +81,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 	}
 
 	// Make HEAD request
-	req, err := http.NewRequestWithContext(ctx, "HEAD", urlStr, nil)
+	req, err := requestid.NewRequestWithContext(ctx, "HEAD", urlStr, nil)
 	if err != nil {
 		return &Answer{
 			Type:    AnswerTypeHeaders,

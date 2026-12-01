@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/cache"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const (
@@ -44,7 +47,7 @@ type ASNHandler struct {
 
 // NewASNHandler creates an ASN lookup client with a bounded request timeout.
 func NewASNHandler() *ASNHandler {
-	return &ASNHandler{client: &http.Client{Timeout: 10 * time.Second}}
+	return &ASNHandler{client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second})}
 }
 
 func (h *ASNHandler) Type() AnswerType { return AnswerTypeASN }
@@ -124,14 +127,14 @@ func (h *ASNHandler) fetchRIPEStat(ctx context.Context, endpoint, resource strin
 }
 
 func (h *ASNHandler) fetchRIPEStatData(ctx context.Context, endpoint, resource string) ([]byte, error) {
-	cacheKey := endpoint + ":" + resource
+	cacheKey := cache.Key("provider:ripestat", endpoint, resource)
 	now := time.Now()
 	if cached, ok := getRIPEStatCache(cacheKey, now); ok {
 		return cached, nil
 	}
 	query := url.Values{"resource": {resource}}
 	requestURL := "https://stat.ripe.net/data/" + endpoint + "/data.json?" + query.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	request, err := requestid.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, err
 	}

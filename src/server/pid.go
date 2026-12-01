@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/apimgr/search/src/config"
 )
 
 // CheckPIDFile checks if PID file exists and if the process is still running.
@@ -63,9 +65,15 @@ func WritePIDFile(pidPath string) error {
 		return fmt.Errorf("already running (pid %d)", existingPID)
 	}
 
+	// Root-started deployments retain the system-readable PID mode after the
+	// startup privilege drop; user-started deployments keep it owner-only.
+	permissions := os.FileMode(0o600)
+	if config.StartedElevated() {
+		permissions = 0o644
+	}
 	// Write our PID to the file
 	pid := os.Getpid()
-	return os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), 0644)
+	return os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), permissions)
 }
 
 // RemovePIDFile removes the PID file on shutdown.
