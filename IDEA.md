@@ -93,7 +93,7 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | Spam alert subscriptions / abuse for email amplification | Mass alert creation, bogus addresses | Rate limit alert creation. Per-email cap. |
 | Phish via alert manage links | Signed-token forgery, link confusion | Alert manage tokens are cryptographically signed and unguessable; emails sent from the configured sender address. |
 | SSRF via webhook destinations | User-supplied webhook URL | Validate URL scheme; block private/loopback ranges; signed payload so target can verify origin; outbound timeout. |
-| Inject malicious content into result snippets | Hostile engine response | Result content cannot execute markup or scripts; result links are never opened automatically; tracking parameters are stripped. |
+| Inject malicious content into result snippets | Hostile engine response | Result content cannot execute markup or scripts; relative, malformed, and non-HTTP(S) destination URLs are omitted; result links are never opened automatically; tracking parameters are stripped. |
 | Steal operator bearer token | Disk read on the server host, MitM on plain-HTTP traffic | Operator credential access is restricted; the token is never logged, can be rotated, and requires TLS for remote use. |
 | Deny availability | DDoS, engine bans | Rate limits, engine rotation, cached fallback. Admin-tunable. |
 | Exfiltrate alert subscriber list | Server DB read by attacker with host access | Operator actions are auditable, and access to subscriber data is restricted. |
@@ -2110,6 +2110,7 @@ used by these features.
 - Search queries never associated with user identifiers
 - Referrer headers stripped before following result links
 - Tracking parameters removed from result URLs
+- Results without an absolute HTTP or HTTPS destination URL are omitted
 - Search alerts are opt-in and store only the minimum data required for scheduling, deduplication, and delivery
 
 #### Search Alerts
