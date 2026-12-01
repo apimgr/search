@@ -143,13 +143,12 @@ Miniflux, etc.) and support the Atom 1.0 and RSS 2.0 formats.
 
 ## Prometheus Metrics
 
-Search exposes Prometheus, Grafana dashboard, and Loki log services under
+Search exposes Prometheus and Grafana dashboard services under
 `/server/metrics`, `/api/v1/server/metrics`, `/api/metrics`, and (by default)
 `/metrics`. Metrics are enabled by default, but each service requires its own
 bearer token. Configure `server.metrics.auth.tokens.prometheus` for Prometheus,
-`server.metrics.auth.tokens.grafana` for the dashboard, and
-`server.metrics.auth.tokens.loki` for recent logs. Keep all metrics endpoints
-internal and do not expose them through a public reverse proxy.
+`server.metrics.auth.tokens.grafana` for the dashboard. Keep all metrics
+endpoints internal and do not expose them through a public reverse proxy.
 The Grafana dashboard's titles, descriptions, and query legends use the
 request's selected language (`?lang=`, the `lang` cookie, then
 `Accept-Language`).

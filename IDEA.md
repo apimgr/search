@@ -1916,6 +1916,8 @@ Google-like simplicity with SearXNG-style preferences:
 └─────────────────────────────────────────────────────────┘
 ```
 
+Each result includes its title, destination, description, source and publication date when available. A native “Show more” disclosure exposes the full destination URL and available author, domain, category, language, cross-source count, media attributes and view count. It works without JavaScript.
+
 #### Image Results Layout
 
 ```
@@ -1993,7 +1995,7 @@ used by these features.
 |-----------|-------------------|----------|--------|
 | Search form and suggestions | `.search-form`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
 | Search categories and controls | `.search-categories`, `.search-engines`, `.category-tabs`, `.filter-btn`, `.category-tab`, `.category-link`, `.cat-icon`, `.tab-icon`, `.tab-text`, `.header-search`, `.header-search-input`, `.header-search-btn`, `.subheader`, `.subheader-form`, `.subheader-input`, `.subheader-btn`, `.subheader-adv-btn`, `.advanced-search-trigger`, `.advanced-search-modal`, `.advanced-search-header`, `.advanced-search-title`, `.advanced-search-content`, `.advanced-search-group`, `.advanced-search-group--half`, `.advanced-search-label`, `.advanced-search-control`, `.advanced-search-row`, `.advanced-search-preview`, `.advanced-search-preview-label`, `.advanced-search-preview-value`, `.advanced-search-footer`, `.advanced-search-fallback`, `.advanced-search-fallback-title`, `.advanced-search-fallback-label`, `.advanced-search-fallback-control`, `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link`, `.results-density-compact`, `.results-density-spacious` | Current category | `[aria-current="page"]`, `[aria-selected="true"]`, expanded, collapsed, `.filter-btn[aria-pressed="true"]` |
-| Search results and pagination | `.results-list`, `.result`, `.result-item`, `.result-body`, `.result-title`, `.result-url`, `.result-url-text`, `.result-description`, `.result-date`, `.result-meta`, `.result-engine`, `.result-favicon`, `.result-favicon-image`, `.result-favicon-placeholder`, `.result-link`, `.search-info`, `.search-info-sep`, `.pagination`, `.end-of-results`, `.loading-more`, `.infinite-scroll-trigger`, `.create-alert-link` | Result density | Loading, empty, end-of-results, `.is-keyboard-selected` |
+| Search results and pagination | `.results-list`, `.result`, `.result-item`, `.result-body`, `.result-title`, `.result-url`, `.result-url-text`, `.result-description`, `.result-date`, `.result-meta`, `.result-engine`, `.result-favicon`, `.result-favicon-image`, `.result-favicon-placeholder`, `.result-link`, `.result-details`, `.result-details-summary`, `.result-details-more`, `.result-details-less`, `.result-details-list`, `.result-detail`, `.result-detail-url`, `.result-detail-label`, `.result-detail-value`, `.search-info`, `.search-info-sep`, `.pagination`, `.end-of-results`, `.loading-more`, `.infinite-scroll-trigger`, `.create-alert-link` | Result density | Loading, empty, end-of-results, `.is-keyboard-selected`, `.result-details[open]` |
 | Shared section-card heading | `.section-card-title` | None | None |
 | Related answers and knowledge results | `.instant-answer-box`, `.instant-answer-header`, `.instant-answer-title`, `.instant-answer-content`, `.instant-answer-source`, `.instant-answer-emphasis`, `.instant-answer-emphasis-muted`, `.people-also-ask`, `.paa-title`, `.paa-item`, `.paa-question`, `.paa-answer`, `.paa-link`, `.paa-arrow`, `.related-searches`, `.related-list`, `.related-item`, `.related-title`, `.related-icon`, `.wiki-result`, `.wiki-title`, `.wiki-content`, `.wiki-extract`, `.wiki-section`, `.wiki-link`, `.wiki-thumb`, `.wiki-infobox`, `.wiki-field-name`, `.wiki-field-value`, `.wiki-toc`, `.wiki-toc-title`, `.wiki-toc-list`, `.wiki-section-summary`, `.wiki-section-content`, `.wiki-language`, `.wiki-language-label`, `.wiki-language-select`, `.wiki-placeholder` | None | Expanded, collapsed, unavailable |
 | Image results and preview | `.image-results`, `.image-result`, `.image-result-link`, `.image-result-image`, `.image-result-info`, `.image-source`, `.image-title`, `.image-thumb-wrap`, `.image-placeholder`, `.image-preview-dialog`, `.image-preview-header`, `.image-preview-title`, `.image-preview-figure`, `.image-preview-image`, `.image-preview-caption`, `.image-preview-actions`, `.image-preview-link` | None | Open, closed, loading, unavailable |
@@ -2027,15 +2029,29 @@ used by these features.
 
 #### Search Result
 - title: string - Result title
-- url: string - Result URL
-- snippet: string - Text excerpt/description
-- thumbnail: string - Image/video thumbnail URL
-- source: string - Source engine name
-- engine_rank: int - Position in source engine
+- url: string - Absolute HTTP(S) destination URL
+- content: string - Text excerpt/description
+- engine: string - Source engine name
 - score: float - Aggregated relevance score
+- position: int - Result position
+- relevance: float - Engine-provided relevance, when available
+- popularity: float - Engagement/popularity score, when available
 - category: string - Result category
-- published: date - Publication date (if available)
-- cached_url: string - Link to cached version
+- published_at: date - Publication date, when available
+- domain: string - Destination domain, when available
+- thumbnail: string - Image/video thumbnail URL, when available
+- author: string - Author or channel, when available
+- language: string - Detected content language, when available
+- duplicate_count: int - Number of engines returning the result
+- image_width, image_height: int - Image dimensions, when available
+- image_format: string - Image format, when available
+- duration: int - Video duration in seconds, when available
+- view_count: int64 - Video view count, when available
+- embed_url: string - Privacy-enhanced video embed URL, when available
+- preview_url: string - Same-origin video preview URL, when available
+- file_size: int64 - File size in bytes, when available
+- file_type: string - File extension, when available
+- metadata: object - Additional provider metadata when available
 
 #### Image Result (extends Search Result)
 - width: int - Image width

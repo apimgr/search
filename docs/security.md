@@ -66,9 +66,9 @@ reduce timing-based enumeration.
 
 The authenticated `/debug/vars` response is restricted to documented runtime
 variable names before serialization; it does not expose arbitrary expvar names
-or process arguments. Prometheus, Loki, and Grafana endpoints keep their
-required wire formats while applying the same string sanitization before the
-response is written.
+or process arguments. Prometheus and Grafana metrics keep their required wire
+formats while applying the same string sanitization before the response is
+written.
 
 Direct and instant answer HTML uses a separate allowlist that retains safe
 same-origin forms, buttons, and the generated SVG primitives used by widgets.

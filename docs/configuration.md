@@ -506,17 +506,13 @@ server:
       tokens:
         prometheus: ""
         grafana: ""
-        loki: ""
     include_system: true
     include_runtime: true
-    loki:
-      max_entries: 1000
-      max_age: 1h
 ```
 
-Metrics are enabled by default, but each service is disabled until its own
-bearer token is configured. Set a strong token for each service you use and
-send it only in `Authorization: Bearer ...`; query-string tokens are rejected.
+Metrics are enabled by default. Prometheus and Grafana each use a generated
+bearer token from `secrets.yml`; send it only in `Authorization: Bearer ...`.
+Query-string tokens are rejected.
 The root `/metrics` aliases are enabled by default. Set
 `server.metrics.root.enabled: false` to disable them. The
 `allow_unauthenticated` option is only for a firewalled internal network.
@@ -1045,14 +1041,11 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.maintenance_mode` | `false` |
 | `server.metrics.auth.allow_unauthenticated` | `false` |
 | `server.metrics.auth.tokens.grafana` | `<redacted>` |
-| `server.metrics.auth.tokens.loki` | `<redacted>` |
 | `server.metrics.auth.tokens.prometheus` | `<redacted>` |
 | `server.metrics.enabled` | `true` |
 | `server.metrics.endpoint` | `/server/metrics` |
 | `server.metrics.include_runtime` | `true` |
 | `server.metrics.include_system` | `true` |
-| `server.metrics.loki.max_age` | `1h` |
-| `server.metrics.loki.max_entries` | `1000` |
 | `server.metrics.root.enabled` | `true` |
 | `server.mode` | `production` |
 | `server.notifications.email.events.backup_complete` | `false` |
