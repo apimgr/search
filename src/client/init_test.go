@@ -1,11 +1,15 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
+	cmd "github.com/apimgr/search/src/client/command"
 	"github.com/apimgr/search/src/client/clicfg"
+	"github.com/apimgr/search/src/client/surface"
 )
 
 // Tests for InitCLI
@@ -26,6 +30,20 @@ func TestInitCLI(t *testing.T) {
 	err := InitCLI()
 	if err != nil {
 		t.Fatalf("InitCLI() error = %v", err)
+	}
+}
+
+func TestLocalizedInitFailureHidesPathAndPreservesExitClass(t *testing.T) {
+	cause := &os.PathError{Op: "mkdir", Path: "/home/private/.config/search", Err: os.ErrPermission}
+	err := localizedInitFailure{message: surface.Text("client.init.directories_failed"), cause: cause}
+	if strings.Contains(err.Error(), cause.Path) || strings.Contains(err.Error(), cause.Err.Error()) {
+		t.Fatalf("localized init error exposed filesystem details: %v", err)
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("localized init error lost cause: %v", err)
+	}
+	if got := cmd.ExitCodeForError(err); got != 77 {
+		t.Fatalf("init error exit code = %d, want permission code 77", got)
 	}
 }
 
@@ -224,9 +242,9 @@ func TestInitCLIWithConfigStore(t *testing.T) {
 	defer os.Unsetenv("HOME")
 
 	// Set some config values
-	clicfg.Set("logging.level", "debug")
-	clicfg.Set("cache.enabled", true)
-	clicfg.Set("cache.ttl", 600)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
+	clicfg.SetCLIConfigValue("cache.enabled", true)
+	clicfg.SetCLIConfigValue("cache.ttl", 600)
 
 	err := InitCLI()
 	if err != nil {
@@ -246,7 +264,7 @@ func TestInitCLIWithDisabledCache(t *testing.T) {
 	os.Setenv("HOME", tempDir)
 	defer os.Unsetenv("HOME")
 
-	clicfg.Set("cache.enabled", false)
+	clicfg.SetCLIConfigValue("cache.enabled", false)
 
 	err := InitCLI()
 	if err != nil {

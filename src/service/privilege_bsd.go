@@ -4,9 +4,14 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
+	"strings"
+
+	"github.com/apimgr/search/src/config"
 )
 
 // GetServiceUser returns the service user name for BSD (matches the service name).
@@ -43,15 +48,15 @@ func CreateSystemUser(name string) (*SystemUser, error) {
 // createFreeBSDSystemUser creates a FreeBSD/BSD system user via pw(8).
 func createFreeBSDSystemUser(name string) (*SystemUser, error) {
 	if u, err := user.Lookup(name); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		return &SystemUser{
-			Name:  name,
-			UID:   uid,
-			GID:   gid,
-			Home:  u.HomeDir,
-			Shell: "/usr/sbin/nologin",
-		}, nil
+		uid, uidErr := strconv.Atoi(u.Uid)
+		gid, gidErr := strconv.Atoi(u.Gid)
+		shell, shellErr := bsdAccountShell(name)
+		if uidErr != nil || gidErr != nil || shellErr != nil {
+			return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify its UID, primary GID, or shell", name)
+		}
+		return validateBSDExistingServiceAccount(name, uid, gid, u.HomeDir, shell)
+	} else if _, unknown := err.(user.UnknownUserError); !unknown {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify account identity: %w", name, err)
 	}
 
 	id, err := FindAvailableSystemID()
@@ -60,10 +65,11 @@ func createFreeBSDSystemUser(name string) (*SystemUser, error) {
 	}
 
 	// Create user with pw command using org-scoped home path per AI.md PART 23
+	homeDir := filepath.Join("/var/lib", config.InternalOrg, name)
 	cmd := exec.Command("pw", "useradd", name,
 		"-u", strconv.Itoa(id),
 		"-g", strconv.Itoa(id),
-		"-d", "/var/lib/apimgr/"+name,
+		"-d", homeDir,
 		"-s", "/usr/sbin/nologin",
 		"-c", name+" service account")
 	if err := cmd.Run(); err != nil {
@@ -74,10 +80,36 @@ func createFreeBSDSystemUser(name string) (*SystemUser, error) {
 		Name:    name,
 		UID:     id,
 		GID:     id,
-		Home:    "/var/lib/apimgr/" + name,
+		Home:    homeDir,
 		Shell:   "/usr/sbin/nologin",
 		Created: true,
 	}, nil
+}
+
+func bsdAccountShell(name string) (string, error) {
+	data, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(line, ":")
+		if len(fields) == 7 && fields[0] == name {
+			return fields[6], nil
+		}
+	}
+	return "", fmt.Errorf("account %q is not present in /etc/passwd", name)
+}
+
+func validateBSDExistingServiceAccount(name string, uid, gid int, home, shell string) (*SystemUser, error) {
+	switch filepath.Clean(shell) {
+	case "/sbin/nologin", "/usr/sbin/nologin", "/bin/false", "/usr/bin/false":
+	default:
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	if uid < 1 || uid > 999 || gid < 1 || gid > 999 {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	return &SystemUser{Name: name, UID: uid, GID: gid, Home: home, Shell: shell}, nil
 }
 
 // DeleteSystemUser removes the BSD system user and group created by the

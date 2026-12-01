@@ -16,7 +16,7 @@ import (
 // newTestTorService builds a TorService whose config and data directories live in
 // the test's temp dir, so vanity candidates and imported keys never touch the
 // real {config_dir}/tor or {data_dir}/tor.
-func newTestTorService(t *testing.T, cfg *config.Config) *TorService {
+func newTestTorService(t *testing.T, cfg *config.ServerConfig) *TorService {
 	t.Helper()
 	ts := NewTorService(cfg)
 	base := t.TempDir()
@@ -26,7 +26,7 @@ func newTestTorService(t *testing.T, cfg *config.Config) *TorService {
 }
 
 func TestNewTorService(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	if ts == nil {
@@ -43,8 +43,25 @@ func TestNewTorService(t *testing.T) {
 	}
 }
 
+func TestNewTorServiceEnablesInstalledBinaryBeforeAsyncStartup(t *testing.T) {
+	torBinary := filepath.Join(t.TempDir(), "tor")
+	if err := os.WriteFile(torBinary, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("write Tor executable: %v", err)
+	}
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Tor.Binary = torBinary
+
+	ts := newTestTorService(t, cfg)
+	if !cfg.Server.Tor.Enabled {
+		t.Fatal("Tor should be enabled synchronously when its configured binary exists")
+	}
+	if !ts.IsTorServiceAvailable() {
+		t.Fatal("configured Tor binary should be available")
+	}
+}
+
 func TestTorServiceIsRunningInitial(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	if ts.IsRunning() {
@@ -53,7 +70,7 @@ func TestTorServiceIsRunningInitial(t *testing.T) {
 }
 
 func TestTorServiceGetOnionAddressInitial(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	addr := ts.GetOnionAddress()
@@ -63,7 +80,7 @@ func TestTorServiceGetOnionAddressInitial(t *testing.T) {
 }
 
 func TestTorServiceGetTorStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	status := ts.GetTorStatus()
@@ -92,7 +109,7 @@ func TestTorServiceGetTorStatus(t *testing.T) {
 }
 
 func TestTorServiceShutdown(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Shutdown should not panic when not running
@@ -105,7 +122,7 @@ func TestTorServiceShutdown(t *testing.T) {
 }
 
 func TestTorServiceStopNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Stop when not running should succeed
@@ -118,7 +135,7 @@ func TestTorServiceStopNotRunning(t *testing.T) {
 // SetEnabled was removed per AI.md PART 32 (no enable/disable toggle).
 // Tor is auto-enabled when binary is found. Test Stop instead.
 func TestTorServiceStopWhenNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Stop is a no-op when not running
@@ -188,7 +205,7 @@ func TestVanityProgressStruct(t *testing.T) {
 }
 
 func TestTorServiceGetVanityProgress(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	progress := ts.GetVanityProgress()
@@ -203,7 +220,7 @@ func TestTorServiceGetVanityProgress(t *testing.T) {
 }
 
 func TestTorServiceGenerateVanityPrefixTooLong(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Prefix longer than 6 characters should fail
@@ -214,7 +231,7 @@ func TestTorServiceGenerateVanityPrefixTooLong(t *testing.T) {
 }
 
 func TestTorServiceGenerateVanityInvalidChars(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Invalid characters should fail
@@ -240,7 +257,7 @@ func TestTorServiceGenerateVanityInvalidChars(t *testing.T) {
 }
 
 func TestTorServiceGenerateVanityValidChars(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Valid base32 characters
@@ -263,7 +280,7 @@ func TestTorServiceGenerateVanityValidChars(t *testing.T) {
 }
 
 func TestGetTorConfigDoesNotEmitLegacyInvalidOption(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	torrc := ts.getTorConfig()
@@ -271,12 +288,12 @@ func TestGetTorConfigDoesNotEmitLegacyInvalidOption(t *testing.T) {
 		t.Fatal("getTorConfig() should not include MaxStreamsPerCircuit")
 	}
 	if runtime.GOOS != "windows" && strings.Contains(torrc, "ControlSocket ") {
-		t.Fatal("getTorConfig() should not include ControlSocket on Unix when using bine control-port discovery")
+		t.Fatal("getTorConfig() should not include ControlSocket with runtime control-port discovery")
 	}
 }
 
 func TestTorServiceCancelVanity(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Start vanity generation
@@ -293,7 +310,7 @@ func TestTorServiceCancelVanity(t *testing.T) {
 }
 
 func TestTorServiceCancelVanityNotStarted(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// CancelVanity when nothing is running should not panic
@@ -301,7 +318,7 @@ func TestTorServiceCancelVanityNotStarted(t *testing.T) {
 }
 
 func TestTorServiceApplyVanityAddressNotGenerated(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Should fail if no vanity address generated
@@ -312,7 +329,7 @@ func TestTorServiceApplyVanityAddressNotGenerated(t *testing.T) {
 }
 
 func TestTorServiceRegenerateAddressNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Should fail if Tor is not running
@@ -323,7 +340,7 @@ func TestTorServiceRegenerateAddressNotRunning(t *testing.T) {
 }
 
 func TestTorServiceExportKeysNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Should fail if Tor is not running
@@ -334,7 +351,7 @@ func TestTorServiceExportKeysNotRunning(t *testing.T) {
 }
 
 func TestTorServiceImportKeysEmpty(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Should fail with empty key
@@ -402,7 +419,7 @@ func TestLookPathWrapper(t *testing.T) {
 // Integration test stubs - these would require actual Tor to be installed
 
 func TestTorServiceStartNoTorBinary(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = "/nonexistent/tor"
 	cfg.Server.Tor.Enabled = true
 
@@ -427,7 +444,7 @@ func TestTorServiceStartNoTorBinary(t *testing.T) {
 }
 
 func TestTorServiceRestartNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = "/nonexistent/tor"
 
 	// Block PATH lookup and commonLocations stat so findTorBinary truly finds nothing
@@ -451,7 +468,7 @@ func TestTorServiceRestartNotRunning(t *testing.T) {
 
 // Test TorService struct fields
 func TestTorServiceStructFields(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Verify all fields are initialized correctly
@@ -520,7 +537,7 @@ func TestFindTorBinaryScenarios(t *testing.T) {
 
 // Test vanityGenerator global state
 func TestVanityGeneratorGlobal(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Initial state
@@ -544,7 +561,7 @@ func TestVanityGeneratorGlobal(t *testing.T) {
 
 // Test GenerateVanity with valid short prefixes
 func TestTorServiceGenerateVanityShortPrefixes(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	tests := []string{"a", "ab", "abc", "abcd", "abcde", "abcdef"}
@@ -564,7 +581,7 @@ func TestTorServiceGenerateVanityShortPrefixes(t *testing.T) {
 // time" rule from AI.md PART 31: starting a second search while one is running
 // fails instead of silently replacing it.
 func TestTorServiceGenerateVanityRejectsConcurrent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// A 6-character prefix keeps the first search running long enough to test
@@ -620,7 +637,7 @@ func TestTorServiceTryGenerateVanityAddressMultiple(t *testing.T) {
 
 // Test GetTorStatus fields
 func TestTorServiceGetTorStatusFields(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	status := ts.GetTorStatus()
@@ -636,7 +653,7 @@ func TestTorServiceGetTorStatusFields(t *testing.T) {
 
 // SetEnabled was removed per AI.md PART 32 (no enable/disable toggle).
 func TestTorServiceStopIsNoOpWhenNotRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	err := ts.StopTorService()
@@ -651,7 +668,7 @@ func TestTorServiceStopIsNoOpWhenNotRunning(t *testing.T) {
 
 // Test Stop is idempotent
 func TestTorServiceStopIdempotent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Stop multiple times should not panic
@@ -665,7 +682,7 @@ func TestTorServiceStopIdempotent(t *testing.T) {
 
 // Test Shutdown is idempotent
 func TestTorServiceShutdownIdempotent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Shutdown multiple times should not panic
@@ -676,7 +693,7 @@ func TestTorServiceShutdownIdempotent(t *testing.T) {
 
 // Test concurrent access to TorService
 func TestTorServiceConcurrentAccess(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	done := make(chan bool)
@@ -707,7 +724,7 @@ func TestTorServiceConcurrentAccess(t *testing.T) {
 
 // Test ImportKeys with valid key data
 func TestTorServiceImportKeysValidData(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = "/nonexistent/tor"
 
 	// Block PATH lookup and commonLocations stat so findTorBinary truly finds nothing
@@ -746,7 +763,7 @@ func TestLookPathFunction(t *testing.T) {
 
 // Test Start when already running returns early
 func TestTorServiceStartAlreadyRunning(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Manually set running to true
@@ -768,7 +785,7 @@ func TestTorServiceStartAlreadyRunning(t *testing.T) {
 
 // Test GetOnionAddress when running
 func TestTorServiceGetOnionAddressWhenSet(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Manually set onion address
@@ -783,7 +800,7 @@ func TestTorServiceGetOnionAddressWhenSet(t *testing.T) {
 }
 
 func TestTorServiceGetOnionAddressDuringStartupDoesNotWaitForBootstrapLock(t *testing.T) {
-	ts := newTestTorService(t, config.DefaultConfig())
+	ts := newTestTorService(t, config.DefaultServerConfig())
 	ts.starting.Store(true)
 	if err := os.MkdirAll(filepath.Join(ts.dataDir, "site"), 0o700); err != nil {
 		t.Fatal(err)
@@ -809,7 +826,7 @@ func TestTorServiceGetOnionAddressDuringStartupDoesNotWaitForBootstrapLock(t *te
 
 // Test vanity generation prefix validation
 func TestTorServiceGenerateVanityValidation(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	tests := []struct {
@@ -861,7 +878,7 @@ func TestTorServiceGenerateVanityValidation(t *testing.T) {
 
 // Test ApplyVanityAddress when found
 func TestTorServiceApplyVanityAddressWhenFound(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Manually set found state
@@ -886,7 +903,7 @@ func TestTorServiceApplyVanityAddressWhenFound(t *testing.T) {
 
 // Test ExportKeys when running but no keys
 func TestTorServiceExportKeysNoKeys(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Manually set running
@@ -926,7 +943,7 @@ func TestCommonTorLocations(t *testing.T) {
 
 // Test GetVanityProgress returns copy
 func TestTorServiceGetVanityProgressReturnsCopy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	progress1 := ts.GetVanityProgress()
@@ -943,7 +960,7 @@ func TestTorServiceGetVanityProgressReturnsCopy(t *testing.T) {
 
 // Test Restart calls Stop then Start
 func TestTorServiceRestartSequence(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = "/nonexistent/tor"
 
 	// Block PATH lookup and commonLocations stat so findTorBinary truly finds nothing
@@ -962,8 +979,12 @@ func TestTorServiceRestartSequence(t *testing.T) {
 
 // Test TorService with different config settings
 func TestTorServiceWithConfig(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.Tor.Enabled = true
+	cfg := config.DefaultServerConfig()
+	torBinary := filepath.Join(t.TempDir(), "tor")
+	if err := os.WriteFile(torBinary, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatalf("write Tor executable: %v", err)
+	}
+	cfg.Server.Tor.Binary = torBinary
 	cfg.Server.Tor.VirtualPort = 8080
 	cfg.Server.Port = 3000
 
@@ -986,7 +1007,7 @@ func TestTorServiceWithConfig(t *testing.T) {
 // expected directory tree and sets 0700 permissions on each directory.
 func TestEnsureTorDirsCreatesDirectories(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("ensureTorDirs chown is skipped on Windows — permissions test is Unix-only")
+		t.Skip("ensureTorDirs permissions test is Unix-only")
 	}
 
 	tempDir, err := os.MkdirTemp("", "tor-dirs-test-")
@@ -995,7 +1016,7 @@ func TestEnsureTorDirsCreatesDirectories(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Override unexported fields directly (same package)
@@ -1028,6 +1049,29 @@ func TestEnsureTorDirsCreatesDirectories(t *testing.T) {
 	}
 }
 
+func TestEnforceTorPrivateRepairsExistingModesAndChecksFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceTorPrivate(dir, 0o700); err != nil {
+		t.Fatalf("enforce private directory: %v", err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("directory mode = %v, error = %v; want 0700", info, err)
+	}
+	file := filepath.Join(dir, "secret")
+	if err := os.WriteFile(file, []byte("key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceTorPrivate(file, 0o600); err != nil {
+		t.Fatalf("enforce private file: %v", err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode = %v, error = %v; want 0600", info, err)
+	}
+}
+
 // TestEnsureTorDirsIdempotent verifies that calling ensureTorDirs twice on
 // existing directories does not error.
 func TestEnsureTorDirsIdempotent(t *testing.T) {
@@ -1037,7 +1081,7 @@ func TestEnsureTorDirsIdempotent(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 	ts.dataDir = filepath.Join(tempDir, "data", "tor")
 	ts.configDir = filepath.Join(tempDir, "config", "tor")
@@ -1054,8 +1098,7 @@ func TestEnsureTorDirsIdempotent(t *testing.T) {
 // GetHTTPClient tests — covers direct and Tor-routed path
 // =====================================================================
 
-// TestGetHTTPClientNilDialer covers both cases where the client should be a direct
-// 30-second timeout client: useTor=false and useTor=true with nil dialer.
+// TestGetHTTPClientNilDialer checks direct behavior and fail-closed Tor behavior.
 func TestGetHTTPClientNilDialer(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1068,7 +1111,7 @@ func TestGetHTTPClientNilDialer(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
+			cfg := config.DefaultServerConfig()
 			ts := newTestTorService(t, cfg)
 			// dialer is nil by default
 
@@ -1080,13 +1123,16 @@ func TestGetHTTPClientNilDialer(t *testing.T) {
 				t.Errorf("GetHTTPClient(%v).Timeout = %v, want %v",
 					tt.useTor, client.Timeout, tt.wantTimeout)
 			}
+			if tt.useTor && client.Transport == nil {
+				t.Error("GetHTTPClient(true) with no Tor dialer must not use the default direct transport")
+			}
 		})
 	}
 }
 
 // TestGetHTTPClientReturnType verifies GetHTTPClient always returns a *http.Client.
 func TestGetHTTPClientReturnType(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	client := ts.GetHTTPClient(false)
@@ -1102,7 +1148,7 @@ func TestGetHTTPClientReturnType(t *testing.T) {
 // TestOutboundEnabledNilDialer verifies that OutboundEnabled returns false when
 // no Tor session has been established (dialer is nil).
 func TestOutboundEnabledNilDialer(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	if ts.OutboundEnabled() {
@@ -1117,7 +1163,7 @@ func TestOutboundEnabledNilDialer(t *testing.T) {
 // TestMonitorTorCancellationExits verifies that monitorTor returns promptly when
 // the TorService context is cancelled. This exercises the ctx.Done() branch.
 func TestMonitorTorCancellationExits(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	done := make(chan struct{})
@@ -1142,10 +1188,9 @@ func TestMonitorTorCancellationExits(t *testing.T) {
 // =====================================================================
 
 // TestTorServiceStopWhenRunningNoTorInstance verifies that StopTorService clears
-// all state correctly when t.running=true but t.tor is nil (e.g. after a partial
-// start where the bine handshake failed but the flag was already set externally).
+// all state correctly when t.running=true but no control connection is open.
 func TestTorServiceStopWhenRunningNoTorInstance(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Simulate a running state with no actual Tor instance
@@ -1177,10 +1222,10 @@ func TestTorServiceStopWhenRunningNoTorInstance(t *testing.T) {
 // =====================================================================
 
 // TestTorServiceImportKeysRunningNoTorInstance verifies that ImportKeys correctly
-// handles the case where t.running=true but t.tor is nil (the t.tor != nil branch
-// is skipped), then clears the running flag and retries StartTorService.
+// handles the case where t.running=true but no control connection is open, then
+// clears the running flag and retries StartTorService.
 func TestTorServiceImportKeysRunningNoTorInstance(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = "/nonexistent/tor"
 
 	// Block PATH lookup and commonLocations stat so findTorBinary truly finds nothing
@@ -1212,7 +1257,7 @@ func TestTorServiceImportKeysRunningNoTorInstance(t *testing.T) {
 
 // TestGetTorConfigUseNetwork verifies that UseNetwork=true produces "SocksPort 127.0.0.1:auto".
 func TestGetTorConfigUseNetwork(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.UseNetwork = true
 	ts := newTestTorService(t, cfg)
 
@@ -1222,22 +1267,9 @@ func TestGetTorConfigUseNetwork(t *testing.T) {
 	}
 }
 
-// TestGetTorConfigAllowUserPreference verifies that AllowUserPreference=true
-// also produces "SocksPort 127.0.0.1:auto" (same SOCKS branch as UseNetwork).
-func TestGetTorConfigAllowUserPreference(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.Tor.AllowUserPreference = true
-	ts := newTestTorService(t, cfg)
-
-	content := ts.getTorConfig()
-	if !strings.Contains(content, "SocksPort 127.0.0.1:auto") {
-		t.Errorf("getTorConfig() missing 'SocksPort auto' when AllowUserPreference=true")
-	}
-}
-
 // TestGetTorConfigSafeLoggingFalse verifies that SafeLogging=false produces "SafeLogging 0".
 func TestGetTorConfigSafeLoggingFalse(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.SafeLogging = false
 	ts := newTestTorService(t, cfg)
 
@@ -1249,7 +1281,7 @@ func TestGetTorConfigSafeLoggingFalse(t *testing.T) {
 
 // TestGetTorConfigMaxMonthlyBandwidth verifies AccountingMax is emitted when set.
 func TestGetTorConfigMaxMonthlyBandwidth(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.MaxMonthlyBandwidth = "10 GB"
 	ts := newTestTorService(t, cfg)
 
@@ -1262,16 +1294,16 @@ func TestGetTorConfigMaxMonthlyBandwidth(t *testing.T) {
 	}
 }
 
-// TestGetTorConfigCloseCircuitOnStreamLimit verifies that CloseCircuitOnStreamLimit=true
-// omits the CircuitStreamTimeout line (returns empty string from the anonymous func).
+// TestGetTorConfigCloseCircuitOnStreamLimit verifies Tor receives its boolean
+// stream-limit directive in the expected form.
 func TestGetTorConfigCloseCircuitOnStreamLimit(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.CloseCircuitOnStreamLimit = true
 	ts := newTestTorService(t, cfg)
 
 	content := ts.getTorConfig()
-	if strings.Contains(content, "CircuitStreamTimeout") {
-		t.Errorf("getTorConfig() should omit CircuitStreamTimeout when CloseCircuitOnStreamLimit=true; got:\n%s", content)
+	if !strings.Contains(content, "HiddenServiceMaxStreamsCloseCircuit 1") {
+		t.Errorf("getTorConfig() should enable HiddenServiceMaxStreamsCloseCircuit; got:\n%s", content)
 	}
 }
 
@@ -1281,8 +1313,8 @@ func TestGetTorConfigCloseCircuitOnStreamLimit(t *testing.T) {
 
 // TestTorServiceStartFakeBinary verifies that StartTorService advances past the
 // "binary not found" check when a valid executable path is provided, writes the
-// torrc, and returns an error at the tor.Start() step (the fake binary exits
-// immediately without opening a control port, so bine fails).
+// torrc, and returns an error after the fake binary exits without publishing
+// the runtime control-port file.
 func TestTorServiceStartFakeBinary(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -1292,11 +1324,10 @@ func TestTorServiceStartFakeBinary(t *testing.T) {
 		t.Fatalf("failed to write fake tor binary: %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Binary = fakeTor
 	ts := newTestTorService(t, cfg)
-	// Use a 5-second context so the bootstrap goroutine (EnableNetwork) does not
-	// block the test for 3 minutes if bine manages to "start" the dead process.
+	// Bound startup in case the fake process does not exit as expected.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ts.ctx = ctx
@@ -1305,12 +1336,14 @@ func TestTorServiceStartFakeBinary(t *testing.T) {
 	ts.configDir = filepath.Join(tmpDir, "config")
 
 	err := ts.StartTorService()
-	// The fake binary exits immediately, so bine cannot establish a control
-	// connection — StartTorService must return a non-nil error.
+	// The fake binary exits immediately, so control-port discovery must fail.
 	if err == nil {
 		t.Error("StartTorService() with fake binary should return error, got nil")
 		// Clean up if it somehow "succeeded"
 		_ = ts.StopTorService()
+	}
+	if ts.backend != nil || ts.backendPort != 0 {
+		t.Errorf("failed startup retained Tor backend %v on port %d", ts.backend, ts.backendPort)
 	}
 }
 
@@ -1318,7 +1351,7 @@ func TestTorServiceStartFakeBinary(t *testing.T) {
 // when running=false and tor=nil (the continue path), then cancels the context and
 // checks that the goroutine returns within a reasonable deadline.
 func TestMonitorTorWithIntervalFastTick(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1354,7 +1387,7 @@ func TestMonitorTorWithIntervalFastTick(t *testing.T) {
 // iterations (~3% hit rate per attempt). A 10-second deadline prevents the test
 // from hanging indefinitely if the RNG is pathological.
 func TestRunVanityWorkerFindsMatch(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1435,11 +1468,8 @@ func TestFindTorBinaryFallbackToLocations(t *testing.T) {
 	}
 }
 
-// TestStartTorServiceWithRealBinary exercises the StartTorService bootstrap code
-// path when a real Tor binary is present. The service context is cancelled after
-// 20 s — well before the 30 s slow-timer — so the fast-path select branch fires
-// (case err = <-bootstrapDone:). BootstrapTimeout is left at 0 so the stmt
-// `bootstrapTimeout = 3 * time.Minute` is also covered.
+// TestStartTorServiceWithRealBinary exercises direct process startup and control
+// event bootstrap when a real Tor binary is present.
 func TestStartTorServiceWithRealBinary(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("linux only")
@@ -1448,13 +1478,11 @@ func TestStartTorServiceWithRealBinary(t *testing.T) {
 		t.Skip("/usr/bin/tor not installed — skipping real-bootstrap coverage test")
 	}
 
-	cfg := config.DefaultConfig()
-	// BootstrapTimeout = 0 (the zero-value default) so the
-	// `bootstrapTimeout = 3 * time.Minute` assignment is taken.
+	cfg := config.DefaultServerConfig()
+	// BootstrapTimeout = 0 uses the documented default timeout.
 	ts := newTestTorService(t, cfg)
 
-	// Cancel the TorService context after 20s — before the 30s slow-timer —
-	// so EnableNetwork returns early and the fast-path select branch is covered.
+	// Cancel the TorService context after 20 seconds to bound network bootstrap.
 	cancelTimer := time.AfterFunc(20*time.Second, ts.cancel)
 	defer cancelTimer.Stop()
 
@@ -1479,7 +1507,7 @@ func TestStartTorServiceWithRealBinary(t *testing.T) {
 func TestEnsureTorDirsFailure(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ts := newTestTorService(t, cfg)
 
 	// Place a regular file at the dataDir path so MkdirAll fails with ENOTDIR.

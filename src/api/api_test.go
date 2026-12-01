@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,8 +25,8 @@ import (
 	"github.com/apimgr/search/src/health"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/owner"
-	"github.com/apimgr/search/src/scheduler"
 	"github.com/apimgr/search/src/search"
+	"github.com/apimgr/search/src/search/bang"
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/apimgr/search/src/swagger"
 	"github.com/go-chi/chi/v5"
@@ -35,6 +34,72 @@ import (
 )
 
 type testContactCaptcha struct{}
+
+type authMetricCapture struct {
+	attempts [][2]string
+}
+
+func (capture *authMetricCapture) RecordAuthAttempt(method, status string) {
+	capture.attempts = append(capture.attempts, [2]string{method, status})
+}
+
+func TestOperatorAuthRecordsBoundedMetricLabels(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Token = "operator-token"
+	handler := NewHandler(cfg, nil, nil)
+	capture := &authMetricCapture{}
+	handler.SetAuthMetrics(capture)
+
+	valid := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
+	valid.Header.Set("Authorization", "Bearer operator-token")
+	if err := handler.operatorAuthError(valid); err != nil {
+		t.Fatalf("valid operator token: %v", err)
+	}
+	invalid := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
+	invalid.Header.Set("Authorization", "Bearer private-token-value")
+	if err := handler.operatorAuthError(invalid); err == nil {
+		t.Fatal("invalid operator token was accepted")
+	}
+	if len(capture.attempts) != 2 {
+		t.Fatalf("recorded auth attempts = %v, want two", capture.attempts)
+	}
+	want := [][2]string{{"operator_token", "success"}, {"operator_token", "failure"}}
+	for i := range want {
+		if capture.attempts[i] != want[i] {
+			t.Errorf("auth attempt %d = %v, want %v", i, capture.attempts[i], want[i])
+		}
+	}
+}
+
+func TestOwnerTokenAuthRecordsBoundedMetricLabels(t *testing.T) {
+	handler, _, db := newAlertAPIHandler(t)
+	defer db.Close()
+	identity, token, err := handler.ownerManager.Issue(context.Background())
+	if err != nil {
+		t.Fatalf("issue owner token: %v", err)
+	}
+	capture := &authMetricCapture{}
+	handler.SetAuthMetrics(capture)
+	valid := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	valid.Header.Set("Authorization", "Bearer "+token)
+	if got, ok := handler.ownerIdentity(httptest.NewRecorder(), valid); !ok || got.OwnerID != identity.OwnerID {
+		t.Fatalf("valid owner token identity = %#v, accepted=%t", got, ok)
+	}
+	invalid := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	invalid.Header.Set("Authorization", "Bearer private-token-value")
+	if _, ok := handler.ownerIdentity(httptest.NewRecorder(), invalid); ok {
+		t.Fatal("invalid owner token was accepted")
+	}
+	want := [][2]string{{"owner_token", "success"}, {"owner_token", "failure"}}
+	if len(capture.attempts) != len(want) {
+		t.Fatalf("recorded owner auth attempts = %v, want %v", capture.attempts, want)
+	}
+	for i := range want {
+		if capture.attempts[i] != want[i] {
+			t.Errorf("owner auth attempt %d = %v, want %v", i, capture.attempts[i], want[i])
+		}
+	}
+}
 
 func (testContactCaptcha) NewContactChallenge(*http.Request) (string, string) {
 	return "test-id", "1 + 1"
@@ -70,10 +135,10 @@ func (e *captureAPISearchEngine) IsEnabled() bool                      { return 
 func (e *captureAPISearchEngine) GetPriority() int                     { return 1 }
 func (e *captureAPISearchEngine) SupportsCategory(model.Category) bool { return true }
 func (e *captureAPISearchEngine) GetConfig() *model.EngineConfig       { return nil }
-func (e *captureAPISearchEngine) Search(_ context.Context, query *model.Query) ([]model.Result, error) {
+func (e *captureAPISearchEngine) Search(_ context.Context, query *model.Query) ([]model.SearchResult, error) {
 	copy := *query
 	e.query = &copy
-	return []model.Result{{Title: "Captured", URL: "https://example.test/result", Engine: "capture", Category: query.Category}}, nil
+	return []model.SearchResult{{Title: "Captured", URL: "https://example.test/result", Engine: "capture", Category: query.Category}}, nil
 }
 
 func (s *testContactSubmitter) SubmitContact(_ context.Context, message ContactMessage) error {
@@ -91,8 +156,8 @@ func (*testContactSubmitter) ValidateContactReviewToken(_ url.Values, token stri
 }
 
 func newTestHandler() *Handler {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title:       "Test Search",
 			Description: "Test Description",
 			Mode:        "development",
@@ -103,14 +168,14 @@ func newTestHandler() *Handler {
 	return NewHandler(cfg, registry, aggregator)
 }
 
-func apiTestQueryRow(dm *database.DatabaseManager, query string, args ...any) *sql.Row {
+func apiTestQueryRow(dm *database.DatabaseManager, query string, args ...any) *database.TimedRow {
 	ctx := context.Background()
 	return dm.ServerDB().Read(ctx).QueryRowContext(ctx, query, args...)
 }
 
 func apiTestExec(dm *database.DatabaseManager, query string, args ...any) error {
 	ctx := context.Background()
-	return dm.ServerDB().Write(ctx, func(tx *sql.Tx) error {
+	return dm.ServerDB().Write(ctx, func(tx database.Tx) error {
 		_, err := tx.ExecContext(ctx, query, args...)
 		return err
 	})
@@ -143,12 +208,12 @@ func TestOperatorRouteDistinguishesOwnerTokensFromInvalidCredentials(t *testing.
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/server/status", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
 			if tc.token != "" {
 				req.Header.Set("Authorization", "Bearer "+tc.token)
 			}
 			response := httptest.NewRecorder()
-			handler.requireOperator(handler.handleServerStatus)(response, req)
+			handler.requireOperator(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })(response, req)
 			if response.Code != tc.statusCode {
 				t.Fatalf("status = %d, want %d; body=%s", response.Code, tc.statusCode, response.Body.String())
 			}
@@ -193,15 +258,59 @@ func TestOwnerLinkedCreateReturnsLinkedTokenField(t *testing.T) {
 	if result.Data["status"] != "active" || result.Data["token_masked"] == "" || result.Data["name"] != "automation" || result.Data["kind"] != "linked" {
 		t.Fatalf("created token object is incomplete: %#v", result.Data)
 	}
+	if result.Data["scope"] != owner.ScopeReadWrite {
+		t.Fatalf("created token scope = %#v, want default %q", result.Data["scope"], owner.ScopeReadWrite)
+	}
 	if _, exists := result.Data["token_enc"]; exists {
 		t.Fatal("response exposed encrypted token data")
+	}
+}
+
+func TestOwnerTokenScopePersistsAndProtectsManagementRoutes(t *testing.T) {
+	handler, _, db := newAlertAPIHandler(t)
+	defer db.Close()
+	identity, primaryToken, err := handler.ownerManager.Issue(context.Background())
+	if err != nil {
+		t.Fatalf("issue primary owner token: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens", strings.NewReader(`{"name":"read-only","scope":"read"}`))
+	request.Header.Set("Authorization", "Bearer "+primaryToken)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ownerLinkedCreate(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create read-only token status = %d, want %d: %s", response.Code, http.StatusCreated, response.Body.String())
+	}
+	var envelope struct {
+		Data map[string]interface{} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode linked token response: %v", err)
+	}
+	if envelope.Data["scope"] != owner.ScopeRead {
+		t.Fatalf("created token scope = %#v, want %q", envelope.Data["scope"], owner.ScopeRead)
+	}
+	readToken, ok := envelope.Data["linked_token"].(string)
+	if !ok || readToken == "" {
+		t.Fatalf("linked token = %#v, want non-empty string", envelope.Data["linked_token"])
+	}
+	resolved, err := handler.ownerManager.Resolve(context.Background(), readToken)
+	if err != nil || resolved.OwnerID != identity.OwnerID || resolved.Scope != owner.ScopeRead {
+		t.Fatalf("resolved token identity = %#v, error=%v; want owner scope %q", resolved, err, owner.ScopeRead)
+	}
+
+	listRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
+	listRequest.Header.Set("Authorization", "Bearer "+readToken)
+	listResponse := httptest.NewRecorder()
+	handler.ownerTokensList(listResponse, listRequest)
+	if listResponse.Code != http.StatusForbidden || listResponse.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` {
+		t.Fatalf("read-only token management status/header = %d/%q, want 403/insufficient_scope", listResponse.Code, listResponse.Header().Get("WWW-Authenticate"))
 	}
 }
 
 func TestOwnerPrimaryIssueAPIRejectsExistingValidCredential(t *testing.T) {
 	handler, _, db := newAlertAPIHandler(t)
 	defer db.Close()
-	handler.config.Server.RateLimit.Enabled = false
 	handler.config.Server.RateLimit.Strict.Requests = 2
 	router := chi.NewRouter()
 	handler.RegisterRoutes(router)
@@ -291,17 +400,8 @@ func TestOwnerPrimaryRevokeRequiresConfirmationAndDeletesOwnerData(t *testing.T)
 		t.Fatalf("wrong confirmation deleted owner: count=%d error=%v", ownersBefore, err)
 	}
 	response := post(primaryToken[len(primaryToken)-4:])
-	if response.Code != http.StatusOK {
-		t.Fatalf("revoke status = %d, want %d; body=%s", response.Code, http.StatusOK, response.Body.String())
-	}
-	var result struct {
-		Data map[string]float64 `json:"data"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
-		t.Fatalf("decode revoke response: %v", err)
-	}
-	if result.Data["tokens"] != 2 || result.Data["resources"] != 2 {
-		t.Fatalf("revoke counts = %#v, want two tokens and two resource rows", result.Data)
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Fatalf("revoke status/body = %d/%q, want 204 with empty body", response.Code, response.Body.String())
 	}
 	var owners, tokens, alerts, results int
 	for query, target := range map[string]*int{
@@ -423,8 +523,8 @@ func TestOwnerTokenAPIResponsesUseMaskedTokenObjects(t *testing.T) {
 	if data := decodeData(t, withID(http.MethodPatch, `{"name":"renamed"}`, handler.ownerLinkedUpdate)); data["name"] != "renamed" || data["token_masked"] == "" {
 		t.Errorf("update response = %#v", data)
 	}
-	if data := decodeData(t, withID(http.MethodDelete, "", handler.ownerLinkedRevoke)); data["id"] != id || data["status"] != "revoked" {
-		t.Errorf("revoke response = %#v", data)
+	if response := withID(http.MethodDelete, "", handler.ownerLinkedRevoke); response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Errorf("revoke status/body = %d/%q, want 204 with empty body", response.Code, response.Body.String())
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/tokens", nil)
 	req.Header.Set("Authorization", "Bearer "+primaryToken)
@@ -536,7 +636,7 @@ func TestOwnerLinkedUpdateKeepsOmittedFields(t *testing.T) {
 }
 
 func cliBinaryTestRequest(filename string) *http.Request {
-	request := httptest.NewRequest(http.MethodGet, "/cli/binaries/"+filename, nil)
+	request := httptest.NewRequest(http.MethodGet, APIPrefix+"/cli/binaries/"+filename, nil)
 	routeContext := chi.NewRouteContext()
 	routeContext.URLParams.Add("filename", filename)
 	return request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
@@ -564,34 +664,12 @@ func TestHealthzEndpoint(t *testing.T) {
 	}
 }
 
-func TestInfoEndpoint(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/info", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleInfo(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status %d, got %d", http.StatusOK, w.Code)
-	}
-
-	var response APIResponse
-	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	if !response.OK {
-		t.Error("Expected success to be true")
-	}
-}
-
 func TestAPIRequestForGraphQLUsesRegisteredRESTRoutes(t *testing.T) {
 	handler := newTestHandler()
 	router := chi.NewRouter()
 	handler.RegisterRoutes(router)
 	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/server/graphql", nil)
-	result, err := handler.APIRequestForGraphQL(request.Context(), request, http.MethodGet, "/api/v1/info", nil)
+	result, err := handler.APIRequestForGraphQL(request.Context(), request, http.MethodGet, APIPrefix+"/categories", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -603,13 +681,54 @@ func TestAPIRequestForGraphQLUsesRegisteredRESTRoutes(t *testing.T) {
 		t.Fatalf("REST bridge returned unexpected payload: %#v", result["body"])
 	}
 	for _, test := range []struct{ method, path string }{
-		{http.MethodGet, "https://example.com/api/v1/info"},
+		{http.MethodGet, "https://example.com/api/v1/categories"},
 		{http.MethodPost, "/api/v1/server/graphql"},
 		{http.MethodPost, "/api/v1/server/mcp"},
-		{http.MethodOptions, "/api/v1/info"},
+		{http.MethodOptions, "/api/v1/categories"},
 	} {
 		if _, err := handler.APIRequestForGraphQL(request.Context(), request, test.method, test.path, nil); err == nil {
 			t.Errorf("expected REST bridge to reject %s %s", test.method, test.path)
+		}
+	}
+}
+
+func TestPreferencesToolsAPIReportsSharedCatalogAndLocalStorage(t *testing.T) {
+	manager := bang.NewManager()
+	wantBangs := len(manager.GetAll())
+	wantCategories := append([]string(nil), manager.GetCategories()...)
+	handler := NewHandler(config.DefaultServerConfig(), nil, nil)
+	handler.SetBangManager(manager)
+	router := chi.NewRouter()
+	handler.RegisterRoutes(router)
+	request := httptest.NewRequest(http.MethodGet, APIPrefix+"/server/preferences/tools", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("preferences tools status = %d, want 200: %s", recorder.Code, recorder.Body.String())
+	}
+	var response struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Bangs      []map[string]interface{} `json:"bangs"`
+			Categories []string                 `json:"categories"`
+			LocalTools map[string]string        `json:"local_tools"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode preferences tools response: %v", err)
+	}
+	if !response.OK {
+		t.Fatal("preferences tools response is not successful")
+	}
+	if len(response.Data.Bangs) != wantBangs {
+		t.Fatalf("preferences tools bang count = %d, want %d", len(response.Data.Bangs), wantBangs)
+	}
+	if !reflect.DeepEqual(response.Data.Categories, wantCategories) {
+		t.Fatalf("preferences tools categories = %#v, want %#v", response.Data.Categories, wantCategories)
+	}
+	for _, key := range []string{"custom_bangs", "filters", "opensearch"} {
+		if response.Data.LocalTools[key] != "browser-local" {
+			t.Errorf("local_tools[%q] = %q, want browser-local", key, response.Data.LocalTools[key])
 		}
 	}
 }
@@ -618,10 +737,10 @@ func TestOpenAPIDocumentsRegisteredAPIPaths(t *testing.T) {
 	handler := newTestHandler()
 	router := chi.NewRouter()
 	handler.RegisterRoutes(router)
-	spec := swagger.GenerateSpec(handler.config, "https://search.example.test")
-	for _, route := range router.Routes() {
-		path := openAPITestPath(route.Pattern)
-		if !strings.HasPrefix(path, "/api/") {
+	spec := swagger.GenerateSpec(handler.config, "https://search.example.test", handler.RegisteredRoutes())
+	for _, route := range handler.RegisteredRoutes() {
+		path := openAPITestPath(route.Path)
+		if !route.Listed || route.Internal || route.Auth == "operator" || route.Auth == "service" || !strings.HasPrefix(path, "/api/") {
 			continue
 		}
 		item, exists := spec.Paths[path]
@@ -629,17 +748,8 @@ func TestOpenAPIDocumentsRegisteredAPIPaths(t *testing.T) {
 			t.Errorf("registered REST path %q is missing from OpenAPI", path)
 			continue
 		}
-		for method := range route.Handlers {
-			if !openAPIMethod(item, method) {
-				t.Errorf("OpenAPI omits registered %s %s", method, path)
-			}
-		}
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-			if openAPIMethod(item, method) {
-				if _, registered := route.Handlers[method]; !registered {
-					t.Errorf("OpenAPI documents unregistered %s %s", method, path)
-				}
-			}
+		if !openAPIMethod(item, route.Method) {
+			t.Errorf("OpenAPI omits registered %s %s", route.Method, path)
 		}
 	}
 	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/server/graphql", nil)
@@ -702,11 +812,11 @@ func openAPITestPath(pattern string) string {
 	switch pattern {
 	case APIPrefix + "/alerts/*":
 		return APIPrefix + "/alerts/{token}"
-	case APIPrefix + "/direct/*":
+	case APIPrefix + "/direct/{type}/{term}":
 		return APIPrefix + "/direct/{type}/{term}"
-	case APIPrefix + "/engines/*":
+	case APIPrefix + "/engines/{engine_id}":
 		return APIPrefix + "/engines/{engine_id}"
-	case APIPrefix + "/widgets/*":
+	case APIPrefix + "/widgets/{widget_id}":
 		return APIPrefix + "/widgets/{widget_id}"
 	default:
 		return pattern
@@ -1012,7 +1122,7 @@ func TestAPIErrorResponse(t *testing.T) {
 
 func TestAutodiscoverEndpoint(t *testing.T) {
 	handler := newTestHandler()
-	handler.config.Update(func(server *config.ServerConfig) {
+	handler.config.UpdateServerSettings(func(server *config.ServerSettings) {
 		server.Tor.Expose = true
 		server.I2P.Expose = true
 	})
@@ -1247,7 +1357,7 @@ func TestSearchEndpointPassesFiltersToEngine(t *testing.T) {
 	handler := newTestHandler()
 	handler.aggregator = search.NewAggregatorSimple([]search.Engine{engine}, time.Second)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=privacy&category=news&page=2&limit=30&lang=fr&region=ca&safe_search=2&time_range=custom&time_from=2025-01-01&time_to=2025-01-31&engines=capture", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/search?q=+privacy+&category=+news+&page=+2+&limit=+30+&lang=+fr+&region=+ca+&safe_search=+2+&time_range=+custom+&time_from=+2025-01-01+&time_to=+2025-01-31+&engines=+capture+", nil)
 	w := httptest.NewRecorder()
 	handler.handleSearch(w, req)
 	if w.Code != http.StatusOK {
@@ -1673,20 +1783,6 @@ func TestRespondWithFormatAcceptHeader(t *testing.T) {
 	}
 }
 
-func TestRespondWithFormatQueryParam(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz?format=text", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleHealthz(w, req)
-
-	contentType := w.Header().Get("Content-Type")
-	if contentType != "text/plain; charset=utf-8" {
-		t.Errorf("Content-Type = %q, want text/plain", contentType)
-	}
-}
-
 // Tests for helper functions
 
 func TestStripTxtExtension(t *testing.T) {
@@ -1695,7 +1791,6 @@ func TestStripTxtExtension(t *testing.T) {
 		expected string
 	}{
 		{"/api/v1/server/healthz.txt", "/api/v1/server/healthz"},
-		{"/api/v1/info.txt", "/api/v1/info"},
 		{"/api/v1/server/healthz", "/api/v1/server/healthz"},
 		{"/path/to/file", "/path/to/file"},
 		{"file.txt", "file"},
@@ -1707,22 +1802,6 @@ func TestStripTxtExtension(t *testing.T) {
 		if result != tt.expected {
 			t.Errorf("stripTxtExtension(%q) = %q, want %q", tt.input, result, tt.expected)
 		}
-	}
-}
-
-func TestCheckDiskHealth(t *testing.T) {
-	handler := newTestHandler()
-
-	// checkDiskHealth stats config.GetDataDir(), which resolves from CLI
-	// overrides/env — not from the handler's config. Point it at a temp dir
-	// so the test passes regardless of the host environment.
-	tmpDir := t.TempDir()
-	config.SetDataDirOverride(tmpDir)
-	defer config.SetDataDirOverride("")
-
-	result := handler.checkDiskHealth()
-	if result != "ok" {
-		t.Errorf("checkDiskHealth() = %q, want 'ok'", result)
 	}
 }
 
@@ -1755,7 +1834,14 @@ func (p fakeHealthProvider) HealthSnapshot() HealthSnapshot { return p.snapshot 
 func TestHealthProviderOverridesChecksAndStatus(t *testing.T) {
 	handler := newTestHandler()
 	handler.SetHealthProvider(fakeHealthProvider{snapshot: HealthSnapshot{
-		Status: "unhealthy",
+		Status: "maintenance", Project: ProjectInfo{Name: "snapshot-name"}, Version: "snapshot-version",
+		GoVersion: "snapshot-go", Build: BuildInfo{Commit: "snapshot-commit", Date: "2026-11-27T12:00:00Z"},
+		Uptime: "snapshot-uptime", Mode: "snapshot-mode", Timestamp: "2026-11-27T12:00:00Z",
+		Features: FeaturesInfo{GeoIP: "active"}, RequestsTotal: 42, Requests24h: 17,
+		Maintenance: &MaintenanceInfo{
+			Reason: "schema_migration", Message: "Database schema migration failed", Since: "2026-11-27T12:00:00Z",
+			SelfHealing: SelfHealingInfo{Enabled: true, Attempts: 2},
+		},
 		Checks: ChecksInfo{Database: "error", Cache: "ok", Disk: "ok", Scheduler: "ok"},
 	}})
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
@@ -1769,8 +1855,14 @@ func TestHealthProviderOverridesChecksAndStatus(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode health response: %v", err)
 	}
-	if body.Status != "unhealthy" || body.Checks.Database != "error" {
+	if body.Status != "maintenance" || body.Checks.Database != "error" {
 		t.Fatalf("health response did not use provider snapshot: %+v", body)
+	}
+	if body.Project.Name != "snapshot-name" || body.Version != "snapshot-version" || body.GoVersion != "snapshot-go" || body.Build.Commit != "snapshot-commit" || body.Uptime != "snapshot-uptime" || body.Mode != "snapshot-mode" || body.Timestamp != "2026-11-27T12:00:00Z" || body.Features.GeoIP != "active" || body.Stats.RequestsTotal != 42 || body.Stats.Requests24h != 17 {
+		t.Fatalf("health response did not preserve complete provider snapshot: %+v", body)
+	}
+	if body.Maintenance == nil || body.Maintenance.Reason != "schema_migration" || body.Maintenance.SelfHealing.Attempts != 2 {
+		t.Fatalf("health response dropped maintenance details: %+v", body.Maintenance)
 	}
 }
 
@@ -1848,15 +1940,15 @@ func TestAvailableBangsFollowLocalEngineConfiguration(t *testing.T) {
 		return false
 	}
 	if !hasBang("gh") {
-		t.Fatal("enabled GitHub engine's bang is not available")
+		t.Fatal("available GitHub engine's bang is not available")
 	}
-	github, err := handler.registry.Get("github")
+	github, err := handler.registry.GetSearchEngine("github")
 	if err != nil {
 		t.Fatal(err)
 	}
 	github.GetConfig().Enabled = false
 	if hasBang("gh") {
-		t.Fatal("GitHub bang remained available after its local engine was disabled")
+		t.Fatal("GitHub bang remained available after its local engine became unavailable")
 	}
 	if !hasBang("sp") {
 		t.Fatal("external Startpage shortcut was affected by local engine configuration")
@@ -1884,7 +1976,7 @@ func TestAvailableBangsFollowLocalEngineConfiguration(t *testing.T) {
 func TestBangsEndpointWithCategory(t *testing.T) {
 	handler := newTestHandler()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/bangs?category=code", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/bangs?category=+code+", nil)
 	w := httptest.NewRecorder()
 
 	handler.handleBangs(w, req)
@@ -1910,6 +2002,9 @@ func TestBangsEndpointWithCategory(t *testing.T) {
 	bangs, ok := data["bangs"].([]interface{})
 	if !ok {
 		t.Fatal("Expected bangs to be an array")
+	}
+	if len(bangs) == 0 {
+		t.Fatal("Expected trimmed category filter to return code bangs")
 	}
 
 	// All bangs should be from code category
@@ -1925,7 +2020,7 @@ func TestBangsEndpointWithSearch(t *testing.T) {
 	handler := newTestHandler()
 	handler.registry = engine.DefaultRegistry()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/bangs?search=google", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/bangs?search=+google+", nil)
 	w := httptest.NewRecorder()
 
 	handler.handleBangs(w, req)
@@ -1951,6 +2046,9 @@ func TestBangsEndpointWithSearch(t *testing.T) {
 	bangs, ok := data["bangs"].([]interface{})
 	if !ok {
 		t.Fatal("Expected bangs to be an array")
+	}
+	if len(bangs) == 0 {
+		t.Fatal("Expected trimmed search filter to return Google bangs")
 	}
 
 	// Should find at least Google bang
@@ -2004,7 +2102,7 @@ func TestHealthResponseSerialization(t *testing.T) {
 	}
 }
 
-func TestHealthResponseNilI2PProviderIsNone(t *testing.T) {
+func TestHealthResponseBuiltInFeaturesAreAlwaysReported(t *testing.T) {
 	handler := newTestHandler()
 	health := handler.buildHealthResponse()
 	if got := health.Features.Tor.State; got != "disabled" {
@@ -2012,6 +2110,16 @@ func TestHealthResponseNilI2PProviderIsNone(t *testing.T) {
 	}
 	if got := health.Features.I2P.Provider; got != "none" {
 		t.Fatalf("nil I2P manager provider = %q, want none", got)
+	}
+	if health.Features.GeoIP != "active" {
+		t.Fatalf("built-in GeoIP feature = %q, want active", health.Features.GeoIP)
+	}
+	data, err := json.Marshal(health)
+	if err != nil {
+		t.Fatalf("marshal health response: %v", err)
+	}
+	if !strings.Contains(string(data), `"geoip":"active"`) {
+		t.Fatalf("health response geoip field is not the literal active string: %s", data)
 	}
 }
 
@@ -2675,8 +2783,8 @@ func TestExtractDomainEdgeCases(t *testing.T) {
 // Tests for NewHandler
 
 func TestNewHandlerInitialization(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Server",
 		},
 	}
@@ -2762,8 +2870,8 @@ func TestServeOpenAPISpec(t *testing.T) {
 
 	// Check Cache-Control header
 	cache := w.Header().Get("Cache-Control")
-	if cache != "public, max-age=3600" {
-		t.Errorf("Expected Cache-Control 'public, max-age=3600', got %q", cache)
+	if cache != "public, max-age=60" {
+		t.Errorf("Expected Cache-Control 'public, max-age=60', got %q", cache)
 	}
 }
 
@@ -2815,41 +2923,23 @@ func TestServeSwaggerUISpecURL(t *testing.T) {
 	}
 }
 
-func TestRegisterOpenAPIRoutes(t *testing.T) {
+func TestOpenAPIRoutesAreCanonicalRouteDefinitions(t *testing.T) {
 	handler := newTestHandler()
-	mux := chi.NewRouter()
-
-	handler.RegisterOpenAPIRoutes(mux)
-
-	// Test that routes are registered by making requests
-	tests := []struct {
-		path   string
-		status int
-	}{
-		{"/server/docs/swagger", http.StatusNotFound},
-		{APIPrefix + "/server/swagger", http.StatusOK},
-		{"/api/swagger", http.StatusOK},
-		{"/openapi", http.StatusNotFound},
-		{"/openapi.json", http.StatusNotFound},
+	seen := make(map[string]bool)
+	for _, route := range handler.routeDefinitions() {
+		seen[route.Method+" "+route.Path] = true
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
-			req.Host = "localhost"
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, req)
-
-			if w.Code != tt.status {
-				t.Errorf("Expected status %d for %s, got %d", tt.status, tt.path, w.Code)
-			}
-		})
+	for _, key := range []string{"GET " + APIPrefix + "/server/swagger", "GET /api/swagger"} {
+		if !seen[key] {
+			t.Errorf("canonical API routes are missing %s", key)
+		}
+	}
+	for _, key := range []string{"GET /openapi", "GET /openapi.json"} {
+		if seen[key] {
+			t.Errorf("removed OpenAPI alias remains declared: %s", key)
+		}
 	}
 }
-
-// ============================================================================
-// Additional api.go tests for edge cases
-// ============================================================================
 
 func TestSearchEndpointPOST(t *testing.T) {
 	handler := newTestHandler()
@@ -2902,19 +2992,22 @@ func TestSearchEndpointAllCategories(t *testing.T) {
 
 func TestSearchEndpointLimitBounds(t *testing.T) {
 	handler := newTestHandler()
+	handler.aggregator = search.NewAggregatorSimple([]search.Engine{&captureAPISearchEngine{}}, time.Second)
 
 	tests := []struct {
 		limit    string
 		expected int
+		wantOK   bool
 	}{
-		// Should default to 20
-		{"0", 20},
-		// Should default to 20
-		{"-1", 20},
-		// Should cap to 20 (>100 triggers default)
-		{"200", 20},
+		// A zero limit is omitted and uses the PART 14 default.
+		{"0", 250, true},
+		{"-1", 0, false},
+		// Values above the maximum fail request validation.
+		{"300", 0, false},
+		{"200", 200, true},
+		{"250", 250, true},
 		// Valid limit
-		{"50", 50},
+		{"50", 50, true},
 	}
 
 	for _, tt := range tests {
@@ -2928,6 +3021,9 @@ func TestSearchEndpointLimitBounds(t *testing.T) {
 				t.Fatalf("Failed to decode response: %v", err)
 			}
 
+			if response.OK != tt.wantOK {
+				t.Fatalf("response OK = %v, want %v", response.OK, tt.wantOK)
+			}
 			if response.OK {
 				data, ok := response.Data.(map[string]interface{})
 				if ok && data["limit"] != nil {
@@ -2993,8 +3089,8 @@ func TestSearchEndpointQueryTrimming(t *testing.T) {
 }
 
 func TestHealthzMaintenanceMode(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title:           "Test Search",
 			Description:     "Test Description",
 			Mode:            "production",
@@ -3025,8 +3121,8 @@ func TestHealthzMaintenanceMode(t *testing.T) {
 }
 
 func TestHealthzTextFormatError(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title:           "Test Search",
 			MaintenanceMode: true,
 		},
@@ -3046,31 +3142,16 @@ func TestHealthzTextFormatError(t *testing.T) {
 	}
 }
 
-func TestRespondWithFormatTxtParam(t *testing.T) {
+func TestRespondWithFormatQueryParameterDoesNotOverrideDefault(t *testing.T) {
 	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz?format=txt", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz?format=text", nil)
 	w := httptest.NewRecorder()
 
 	handler.handleHealthz(w, req)
 
 	contentType := w.Header().Get("Content-Type")
-	if contentType != "text/plain; charset=utf-8" {
-		t.Errorf("Content-Type = %q, want text/plain", contentType)
-	}
-}
-
-func TestRespondWithFormatPlainParam(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz?format=plain", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleHealthz(w, req)
-
-	contentType := w.Header().Get("Content-Type")
-	if contentType != "text/plain; charset=utf-8" {
-		t.Errorf("Content-Type = %q, want text/plain", contentType)
+	if contentType != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want the JSON default", contentType)
 	}
 }
 
@@ -3087,42 +3168,6 @@ func TestRespondWithFormatJSONOverride(t *testing.T) {
 	contentType := w.Header().Get("Content-Type")
 	if !strings.Contains(contentType, "application/json") {
 		t.Errorf("Content-Type = %q, want application/json when both are accepted", contentType)
-	}
-}
-
-func TestInfoEndpointDetails(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/info", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleInfo(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status %d, got %d", http.StatusOK, w.Code)
-	}
-
-	var response APIResponse
-	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
-		t.Fatalf("Failed to decode response: %v", err)
-	}
-
-	data, ok := response.Data.(map[string]interface{})
-	if !ok {
-		t.Fatal("Expected data to be a map")
-	}
-
-	// Check system info is present
-	system, ok := data["system"].(map[string]interface{})
-	if !ok {
-		t.Fatal("Expected system info")
-	}
-
-	if system["go_version"] == nil {
-		t.Error("Expected go_version in system info")
-	}
-	if system["num_cpu"] == nil {
-		t.Error("Expected num_cpu in system info")
 	}
 }
 
@@ -3189,7 +3234,6 @@ func TestRegisterRoutes(t *testing.T) {
 		{"/api/v1/server/healthz", http.MethodGet},
 		{"/api/v1/server/healthz.txt", http.MethodGet},
 		{"/api/v1/server/auth/check", http.MethodGet},
-		{"/api/v1/info", http.MethodGet},
 		{"/api/v1/categories", http.MethodGet},
 		{"/api/v1/engines", http.MethodGet},
 		{"/api/v1/bangs", http.MethodGet},
@@ -3197,8 +3241,6 @@ func TestRegisterRoutes(t *testing.T) {
 		{"/api/v1/widgets", http.MethodGet},
 		{"/api/v1/instant", http.MethodGet},
 		{"/api/v1/search/related", http.MethodGet},
-		{APIPrefix + "/server/geoip/ips.txt", http.MethodGet},
-		{APIPrefix + "/server/geoip/ips/203.0.113.1.txt", http.MethodGet},
 	}
 
 	for _, route := range routes {
@@ -3257,8 +3299,8 @@ func TestHandleAutocompletePublicMethod(t *testing.T) {
 }
 
 func TestGetRequestsTotalMetricsEnabled(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 			Metrics: config.MetricsConfig{
 				Enabled: true,
@@ -3282,8 +3324,8 @@ func TestGetRequestsTotalMetricsEnabled(t *testing.T) {
 }
 
 func TestWidgetDataEmptyType(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 		},
 	}
@@ -3398,8 +3440,8 @@ type thumbnailResultEngine struct {
 
 func (e *thumbnailResultEngine) Name() string        { return e.cfg.Name }
 func (e *thumbnailResultEngine) DisplayName() string { return e.cfg.DisplayName }
-func (e *thumbnailResultEngine) Search(_ context.Context, _ *model.Query) ([]model.Result, error) {
-	return []model.Result{{Title: "Image", URL: "https://example.test/page", Engine: e.cfg.Name, Category: model.CategoryImages, Thumbnail: "https://images.example.test/thumb.jpg", ImageURL: "https://images.example.test/full.jpg", ImageWidth: 800, ImageHeight: 600, ImageFormat: "jpg", FileSize: 4096}}, nil
+func (e *thumbnailResultEngine) Search(_ context.Context, _ *model.Query) ([]model.SearchResult, error) {
+	return []model.SearchResult{{Title: "Image", URL: "https://example.test/page", Engine: e.cfg.Name, Category: model.CategoryImages, Thumbnail: "https://images.example.test/thumb.jpg", ImageURL: "https://images.example.test/full.jpg", ImageWidth: 800, ImageHeight: 600, ImageFormat: "jpg", FileSize: 4096}}, nil
 }
 func (e *thumbnailResultEngine) IsEnabled() bool  { return e.cfg.Enabled }
 func (e *thumbnailResultEngine) GetPriority() int { return e.cfg.Priority }
@@ -3409,7 +3451,7 @@ func (e *thumbnailResultEngine) SupportsCategory(c model.Category) bool {
 func (e *thumbnailResultEngine) GetConfig() *model.EngineConfig { return e.cfg }
 
 func TestSearchEndpointRewritesThumbnailWhenConfigured(t *testing.T) {
-	cfg := &config.Config{Server: config.ServerConfig{Mode: "development"}}
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Mode: "development"}}
 	resultEngine := &thumbnailResultEngine{cfg: model.NewEngineConfig("images")}
 	resultEngine.cfg.Enabled = true
 	resultEngine.cfg.Categories = []string{string(model.CategoryImages)}
@@ -3435,8 +3477,8 @@ func TestSearchEndpointRewritesThumbnailWhenConfigured(t *testing.T) {
 
 func (e *emptyResultEngine) Name() string        { return e.cfg.Name }
 func (e *emptyResultEngine) DisplayName() string { return e.cfg.DisplayName }
-func (e *emptyResultEngine) Search(ctx context.Context, q *model.Query) ([]model.Result, error) {
-	return []model.Result{}, nil
+func (e *emptyResultEngine) Search(ctx context.Context, q *model.Query) ([]model.SearchResult, error) {
+	return []model.SearchResult{}, nil
 }
 func (e *emptyResultEngine) IsEnabled() bool                        { return e.cfg.Enabled }
 func (e *emptyResultEngine) GetPriority() int                       { return e.cfg.Priority }
@@ -3444,8 +3486,8 @@ func (e *emptyResultEngine) SupportsCategory(c model.Category) bool { return e.c
 func (e *emptyResultEngine) GetConfig() *model.EngineConfig         { return e.cfg }
 
 func newHandlerWithEmptyResults() *Handler {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title:       "Test Search",
 			Description: "Test Description",
 			Mode:        "development",
@@ -3523,6 +3565,9 @@ func TestHandleServerAbout(t *testing.T) {
 	if data["format"] != "markdown" || !strings.Contains(data["content"].(string), "## Features") {
 		t.Errorf("expected built-in Markdown content, got format=%v content=%v", data["format"], data["content"])
 	}
+	if !strings.Contains(data["content"].(string), `[IP Geolocation by DB-IP](https://db-ip.com/)`) {
+		t.Errorf("built-in About content omitted required DB-IP attribution: %v", data["content"])
+	}
 }
 
 func TestHandleServerAboutUsesLocalizedBrandingSource(t *testing.T) {
@@ -3561,8 +3606,8 @@ func TestHandleServerAboutMethodNotAllowed(t *testing.T) {
 }
 
 func TestHandleServerAboutFallbackTitle(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "FallbackTitle",
 		},
 	}
@@ -3700,6 +3745,21 @@ func TestHandleServerHelp(t *testing.T) {
 	if data["title"] != "Help & Documentation" {
 		t.Errorf("title = %v, want 'Help & Documentation'", data["title"])
 	}
+	if data["format"] != "markdown" {
+		t.Errorf("format = %v, want markdown", data["format"])
+	}
+	if content, ok := data["content"].(string); !ok || strings.TrimSpace(content) == "" {
+		t.Errorf("content = %v, want built-in Markdown", data["content"])
+	}
+	if _, ok := data["pages"].([]interface{}); !ok {
+		t.Errorf("pages = %T, want registry page list", data["pages"])
+	}
+	if _, ok := data["sections"]; ok {
+		t.Error("legacy sections field must not be present")
+	}
+	if _, ok := data["description"]; ok {
+		t.Error("legacy description field must not be present")
+	}
 }
 
 func TestHandleServerHelpUsesAcceptLanguage(t *testing.T) {
@@ -3713,10 +3773,9 @@ func TestHandleServerHelpUsesAcceptLanguage(t *testing.T) {
 	}
 	var payload struct {
 		Data struct {
-			Title    string `json:"title"`
-			Sections []struct {
-				Title string `json:"title"`
-			} `json:"sections"`
+			Title   string `json:"title"`
+			Content string `json:"content"`
+			Format  string `json:"format"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
@@ -3725,8 +3784,52 @@ func TestHandleServerHelpUsesAcceptLanguage(t *testing.T) {
 	if payload.Data.Title != "Ayuda y documentación" {
 		t.Errorf("title = %q, want Spanish help title", payload.Data.Title)
 	}
-	if len(payload.Data.Sections) == 0 || payload.Data.Sections[0].Title != "Primeros pasos" {
-		t.Errorf("first help section = %#v, want Spanish getting-started title", payload.Data.Sections)
+	if payload.Data.Format != "markdown" || !strings.Contains(payload.Data.Content, "## Primeros pasos") {
+		t.Errorf("localized fallback format/content = %q / %q, want markdown with Spanish help heading", payload.Data.Format, payload.Data.Content)
+	}
+}
+
+func TestHandleServerHelpResolvesLocalizedContent(t *testing.T) {
+	handler := newTestHandler()
+	handler.config.Server.Pages.Help.Content = map[string]any{
+		"fr":      "# Aide en français",
+		"default": "# Default help",
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/help", nil)
+	request.Header.Set("Accept-Language", "fr-CA,fr;q=0.9")
+	response := httptest.NewRecorder()
+	handler.handleServerHelp(response, request)
+	var payload struct {
+		Data struct {
+			Content string `json:"content"`
+			Format  string `json:"format"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.Data.Content != "# Aide en français" || payload.Data.Format != "markdown" {
+		t.Fatalf("help data = %#v, want localized Markdown", payload.Data)
+	}
+}
+
+func TestHandleServerHelpUsesDefaultMapEntry(t *testing.T) {
+	handler := newTestHandler()
+	handler.config.Server.Pages.Help.Content = map[string]any{"default": "# Default help"}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/help", nil)
+	request.Header.Set("Accept-Language", "fr")
+	response := httptest.NewRecorder()
+	handler.handleServerHelp(response, request)
+	var payload struct {
+		Data struct {
+			Content string `json:"content"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if payload.Data.Content != "# Default help" {
+		t.Fatalf("content = %q, want default language-map entry", payload.Data.Content)
 	}
 }
 
@@ -3845,6 +3948,9 @@ func TestHandleServerContactGETJSON(t *testing.T) {
 	if !resp.OK {
 		t.Error("OK = false, want true")
 	}
+	if got := w.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("Cache-Control = %q, want private, no-store for request-specific form tokens", got)
+	}
 }
 
 func TestHandleServerContactGETHTMLAcceptStillReturnsAPIData(t *testing.T) {
@@ -3894,8 +4000,8 @@ func TestHandleServerContactPOSTDisabled(t *testing.T) {
 }
 
 func TestHandleServerContactPOSTEnabled(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 			Contact: config.ContactConfig{
 				General: config.ContactRoleConfig{Email: "contact@example.com"},
@@ -3914,6 +4020,22 @@ func TestHandleServerContactPOSTEnabled(t *testing.T) {
 	bodyFields := map[string]interface{}{
 		"name": "Alice", "email": "alice@example.com", "type": "privacy", "request_kind": "other", "subject": "Bug Report", "message": "Found a bug",
 		"form_token": handler.contactFormToken(nil), "captcha_id": "test-id", "captcha_answer": "2",
+	}
+	invalidBooleanFields := make(map[string]interface{}, len(bodyFields)+1)
+	for key, value := range bodyFields {
+		invalidBooleanFields[key] = value
+	}
+	invalidBooleanFields["confirmed"] = "perhaps"
+	invalidBooleanBody, err := json.Marshal(invalidBooleanFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidBooleanRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/contact", strings.NewReader(string(invalidBooleanBody)))
+	invalidBooleanRequest.Header.Set("Content-Type", "application/json")
+	invalidBooleanResponse := httptest.NewRecorder()
+	handler.handleServerContact(invalidBooleanResponse, invalidBooleanRequest)
+	if invalidBooleanResponse.Code != http.StatusBadRequest {
+		t.Fatalf("invalid boolean status = %d, want %d", invalidBooleanResponse.Code, http.StatusBadRequest)
 	}
 	bodyBytes, err := json.Marshal(bodyFields)
 	if err != nil {
@@ -3945,9 +4067,37 @@ func TestHandleServerContactPOSTEnabled(t *testing.T) {
 		t.Fatalf("review response data = %#v", resp.Data)
 	}
 	reviewToken, _ := reviewData["review_token"].(string)
+	invalidConfirmFields := make(map[string]interface{}, len(bodyFields))
+	for key, value := range bodyFields {
+		invalidConfirmFields[key] = value
+	}
+	invalidConfirmFields["step"] = "confirm"
+	invalidConfirmFields["review_token"] = "invalid-review-token"
+	invalidConfirmFields["confirmed"] = "true"
+	invalidConfirmBody, err := json.Marshal(invalidConfirmFields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidConfirmRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/contact", strings.NewReader(string(invalidConfirmBody)))
+	invalidConfirmRequest.Header.Set("Content-Type", "application/json")
+	invalidConfirmResponse := httptest.NewRecorder()
+	handler.handleServerContact(invalidConfirmResponse, invalidConfirmRequest)
+	if invalidConfirmResponse.Code != http.StatusBadRequest {
+		t.Fatalf("invalid confirm status = %d, want %d", invalidConfirmResponse.Code, http.StatusBadRequest)
+	}
+	var invalidConfirm APIResponse
+	if err := json.NewDecoder(invalidConfirmResponse.Body).Decode(&invalidConfirm); err != nil {
+		t.Fatalf("decode invalid confirm response: %v", err)
+	}
+	if invalidConfirm.OK || invalidConfirm.Data != nil || invalidConfirm.Error != "VALIDATION_FAILED" {
+		t.Fatalf("invalid confirm response = %#v, want canonical validation error without data", invalidConfirm)
+	}
+	if _, ok := invalidConfirm.Details["review_token"]; !ok {
+		t.Errorf("invalid confirm details = %#v, missing review_token", invalidConfirm.Details)
+	}
 	bodyFields["step"] = "confirm"
 	bodyFields["review_token"] = reviewToken
-	bodyFields["confirmed"] = true
+	bodyFields["confirmed"] = "true"
 	confirmBody, err := json.Marshal(bodyFields)
 	if err != nil {
 		t.Fatal(err)
@@ -3965,8 +4115,8 @@ func TestHandleServerContactPOSTEnabled(t *testing.T) {
 }
 
 func TestHandleServerContactPOSTMissingFields(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 			Contact: config.ContactConfig{
 				General: config.ContactRoleConfig{Email: "contact@example.com"},
@@ -4005,8 +4155,8 @@ func TestHandleServerContactPOSTMissingFields(t *testing.T) {
 }
 
 func TestHandleServerContactPOSTInvalidJSON(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 			Contact: config.ContactConfig{
 				General: config.ContactRoleConfig{Email: "contact@example.com"},
@@ -4133,116 +4283,6 @@ func TestHandlePreferencesMethodNotAllowed(t *testing.T) {
 }
 
 // ============================================================================
-// Tests for handleFavicon
-// ============================================================================
-
-func TestHandleFaviconNoURL(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/favicon", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleFavicon(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", http.StatusOK, w.Code)
-	}
-
-	ct := w.Header().Get("Content-Type")
-	if ct != "image/png" {
-		t.Errorf("Content-Type = %q, want 'image/png' (fallback PNG)", ct)
-	}
-}
-
-func TestHandleFaviconEmptyURL(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/favicon?url=", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleFavicon(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", http.StatusOK, w.Code)
-	}
-
-	ct := w.Header().Get("Content-Type")
-	if ct != "image/png" {
-		t.Errorf("Content-Type = %q, want 'image/png' (fallback)", ct)
-	}
-}
-
-func TestHandleFaviconRemoteError(t *testing.T) {
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/favicon?url=https://nonexistent.invalid/page", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleFavicon(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d (fallback on error)", http.StatusOK, w.Code)
-	}
-
-	ct := w.Header().Get("Content-Type")
-	if ct != "image/png" {
-		t.Errorf("Content-Type = %q, want 'image/png' (fallback on fetch error)", ct)
-	}
-}
-
-func TestHandleFaviconFromTLSTestServer(t *testing.T) {
-	faviconContent := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("x", 50))
-	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/x-icon")
-		w.WriteHeader(http.StatusOK)
-		w.Write(faviconContent)
-	}))
-	defer ts.Close()
-
-	handler := newTestHandler()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/favicon?url="+ts.URL+"/page", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleFavicon(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", http.StatusOK, w.Code)
-	}
-
-	ct := w.Header().Get("Content-Type")
-	if ct != "image/png" && ct != "image/x-icon" {
-		t.Errorf("Content-Type = %q, want image/png (fallback) or image/x-icon (direct)", ct)
-	}
-}
-
-// TestServeFaviconFallback directly tests the fallback PNG helper
-func TestServeFaviconFallback(t *testing.T) {
-	handler := newTestHandler()
-	w := httptest.NewRecorder()
-
-	handler.serveFaviconFallback(w)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", http.StatusOK, w.Code)
-	}
-
-	ct := w.Header().Get("Content-Type")
-	if ct != "image/png" {
-		t.Errorf("Content-Type = %q, want 'image/png'", ct)
-	}
-
-	if w.Body.Len() == 0 {
-		t.Error("expected non-empty body for fallback PNG")
-	}
-
-	cc := w.Header().Get("Cache-Control")
-	if cc != "public, max-age=3600" {
-		t.Errorf("Cache-Control = %q, want 'public, max-age=3600'", cc)
-	}
-}
-
-// ============================================================================
 // Tests for handleDirectAnswer
 // ============================================================================
 
@@ -4354,53 +4394,12 @@ func TestHandleDirectAnswerTableDriven(t *testing.T) {
 }
 
 // ============================================================================
-// Tests for http_errors.go: localizedHTTPError
-// ============================================================================
-
-func TestLocalizedHTTPError(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	w := httptest.NewRecorder()
-
-	localizedHTTPError(w, req, http.StatusBadRequest, "errors.bad_request")
-
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
-	}
-
-	if w.Body.Len() == 0 {
-		t.Error("expected non-empty body from localizedHTTPError")
-	}
-}
-
-func TestLocalizedHTTPErrorWithArgs(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	w := httptest.NewRecorder()
-
-	localizedHTTPError(w, req, http.StatusNotFound, "errors.not_found", "test-resource")
-
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
-	}
-}
-
-func TestLocalizedHTTPErrorInternalServer(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	w := httptest.NewRecorder()
-
-	localizedHTTPError(w, req, http.StatusInternalServerError, "errors.internal")
-
-	if w.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusInternalServerError)
-	}
-}
-
-// ============================================================================
 // Tests for baseURLFromRequest and additional alerts.go coverage
 // ============================================================================
 
 func TestBaseURLFromRequestWithConfigBaseURL(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			BaseURL: "https://search.example.com/",
 		},
 	}
@@ -4475,85 +4474,12 @@ func TestClientIPForAPIBareAddr(t *testing.T) {
 	}
 }
 
-// ============================================================================
-// Tests for decodeAlertPauseState
-// ============================================================================
-
-func TestDecodeAlertPauseStateTrueExplicit(t *testing.T) {
-	body := strings.NewReader(`{"paused":true}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
-	req.Header.Set("Content-Type", "application/json")
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
+func TestAlertUpdateHasSettings(t *testing.T) {
+	if alertUpdateHasSettings(alertUpdateRequest{Paused: new(string)}) {
+		t.Fatal("pause-only update must not be treated as a settings update")
 	}
-	if !paused {
-		t.Error("paused = false, want true")
-	}
-}
-
-func TestDecodeAlertPauseStateFalseExplicit(t *testing.T) {
-	body := strings.NewReader(`{"paused":false}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
-	req.Header.Set("Content-Type", "application/json")
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
-	if paused {
-		t.Error("paused = true, want false")
-	}
-}
-
-func TestDecodeAlertPauseStateEmptyBody(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/", nil)
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
-	if !paused {
-		t.Error("paused = false, want true (default)")
-	}
-}
-
-func TestDecodeAlertPauseStateQueryParam(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/?paused=false", nil)
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
-	if paused {
-		t.Error("paused = true, want false (from query param)")
-	}
-}
-
-func TestDecodeAlertPauseStateQueryParamTrue(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/?paused=true", nil)
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
-	if !paused {
-		t.Error("paused = false, want true (from query param)")
-	}
-}
-
-func TestDecodeAlertPauseStateEmptyBodyNoPauseField(t *testing.T) {
-	body := strings.NewReader(`{}`)
-	req := httptest.NewRequest(http.MethodPost, "/", body)
-	req.Header.Set("Content-Type", "application/json")
-
-	paused, err := decodeAlertPauseState(req)
-	if err != nil {
-		t.Fatalf("error = %v, want nil", err)
-	}
-	if !paused {
-		t.Error("paused = false, want true (default when field absent)")
+	if !alertUpdateHasSettings(alertUpdateRequest{Paused: new(string), Query: "cats"}) {
+		t.Fatal("pause plus query update must be treated as a settings update")
 	}
 }
 
@@ -4661,7 +4587,7 @@ func TestHandleAlertsValidCreate(t *testing.T) {
 		"language": "en",
 		"frequency": "daily",
 		"email": "user@example.com",
-		"deliver_rss": true
+		"deliver_rss": "true"
 	}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -4704,7 +4630,7 @@ func TestHandleAlertsValidCreate(t *testing.T) {
 }
 
 // ============================================================================
-// Tests for handleAlertByToken (alert GET/PATCH/DELETE/pause/rss)
+// Tests for handleAlertByToken (alert GET/PATCH/DELETE/RSS)
 // ============================================================================
 
 func TestHandleAlertByTokenNoManager(t *testing.T) {
@@ -4772,7 +4698,7 @@ func TestHandleAlertByTokenGetSuccess(t *testing.T) {
 		"language": "en",
 		"frequency": "daily",
 		"email": "godev@example.com",
-		"deliver_rss": true
+		"deliver_rss": "true"
 	}`
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", strings.NewReader(body))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -4824,7 +4750,7 @@ func TestHandleAlertByTokenDeleteSuccess(t *testing.T) {
 		"language": "en",
 		"frequency": "weekly",
 		"email": "delete@example.com",
-		"deliver_rss": true
+		"deliver_rss": "true"
 	}`
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", strings.NewReader(body))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -4845,16 +4771,8 @@ func TestHandleAlertByTokenDeleteSuccess(t *testing.T) {
 
 	handler.handleAlertByToken(delW, delReq)
 
-	if delW.Code != http.StatusOK {
-		t.Fatalf("DELETE: status = %d; body = %s", delW.Code, delW.Body.String())
-	}
-
-	var delResp APIResponse
-	if err := json.NewDecoder(delW.Body).Decode(&delResp); err != nil {
-		t.Fatalf("decode DELETE: %v", err)
-	}
-	if !delResp.OK {
-		t.Error("OK = false on DELETE, want true")
+	if delW.Code != http.StatusNoContent || delW.Body.Len() != 0 {
+		t.Fatalf("DELETE status/body = %d/%q, want 204 with empty body", delW.Code, delW.Body.String())
 	}
 
 	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/alerts/"+manageToken, nil)
@@ -4876,7 +4794,7 @@ func TestHandleAlertByTokenPatchSuccess(t *testing.T) {
 		"language": "en",
 		"frequency": "daily",
 		"email": "patch@example.com",
-		"deliver_rss": true
+		"deliver_rss": "true"
 	}`
 	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/alerts", strings.NewReader(body))
 	createReq.Header.Set("Content-Type", "application/json")
@@ -4897,7 +4815,7 @@ func TestHandleAlertByTokenPatchSuccess(t *testing.T) {
 		"category": "news",
 		"language": "en",
 		"frequency": "weekly",
-		"deliver_rss": true
+		"deliver_rss": "true"
 	}`
 	patchReq := httptest.NewRequest(http.MethodPatch, "/api/v1/alerts/"+manageToken, strings.NewReader(patchBody))
 	patchReq.Header.Set("Content-Type", "application/json")
@@ -4934,18 +4852,16 @@ func TestHandleAlertByTokenPatchInvalidJSON(t *testing.T) {
 	}
 }
 
-func TestHandleAlertByTokenPauseNoBody(t *testing.T) {
+func TestHandleAlertByTokenPauseNotFound(t *testing.T) {
 	handler, _, db := newAlertAPIHandler(t)
 	defer db.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/alerts/nonexistent/pause", nil)
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/alerts/nonexistent", strings.NewReader(`{"paused":"true"}`))
+	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
 	handler.handleAlertByToken(w, req)
 
-	// Missing body defaults to paused=true, so SetPaused runs against an
-	// unknown token and correctly reports 404 (alert.ErrNotFound), matching
-	// the sibling /rss unknown-token test below.
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d (unknown token)", w.Code, http.StatusNotFound)
 	}
@@ -5105,8 +5021,8 @@ func TestAPIBasePath(t *testing.T) {
 // ============================================================================
 
 func TestHandleEnginesWithRegisteredEngine(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 		},
 	}
@@ -5153,8 +5069,8 @@ func TestHandleEnginesWithRegisteredEngine(t *testing.T) {
 }
 
 func TestHandleEngineByIDFound(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Title: "Test Search",
 		},
 	}
@@ -5188,33 +5104,90 @@ func TestHandleEngineByIDFound(t *testing.T) {
 }
 
 // ============================================================================
-// Tests for handleInfo with nil registry (edge case)
+// Test for errorResponse with 5xx detail logging path
 // ============================================================================
 
-func TestHandleInfoNilRegistry(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
-			Title: "NilRegistryTest",
-		},
+func TestJSONResponseEncodingFailureUsesCanonicalFallback(t *testing.T) {
+	handler := &Handler{}
+	response := httptest.NewRecorder()
+	handler.jsonResponse(response, http.StatusOK, map[string]interface{}{"unsupported": make(chan int)})
+
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusInternalServerError)
 	}
-
-	registry := engine.NewRegistry()
-	aggregator := search.NewAggregatorSimple(nil, 30*time.Second)
-	handler := NewHandler(cfg, registry, aggregator)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/info", nil)
-	w := httptest.NewRecorder()
-
-	handler.handleInfo(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	var payload APIResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode fallback: %v", err)
+	}
+	if payload.OK || payload.Error != "SERVER_ERROR" || payload.Message == "" {
+		t.Fatalf("fallback response = %#v, want canonical SERVER_ERROR", payload)
 	}
 }
 
-// ============================================================================
-// Test for errorResponse with 5xx detail logging path
-// ============================================================================
+func TestAPIJSONResponseAppliesPublicOutputSanitization(t *testing.T) {
+	handler := &Handler{}
+	response := httptest.NewRecorder()
+	handler.jsonResponse(response, http.StatusOK, map[string]any{
+		"ok":   true,
+		"data": map[string]string{"target_url": "https://search.example/path?access_token=raw-secret&keep=1", "message": "host 192.168.1.5 at /home/operator/file"},
+	})
+	body := response.Body.String()
+	for _, forbidden := range []string{"raw-secret", "192.168.1.5", "/home/operator/file"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("API response contains unsanitized value %q: %s", forbidden, body)
+		}
+	}
+	if !strings.Contains(body, "keep=1") {
+		t.Errorf("API response removed non-sensitive URL query: %s", body)
+	}
+}
+
+func TestJSONResponseCacheControlDefaultsAndPrivateOverride(t *testing.T) {
+	handler := &Handler{}
+	t.Run("public success", func(t *testing.T) {
+		response := httptest.NewRecorder()
+		handler.jsonResponse(response, http.StatusOK, map[string]bool{"ok": true})
+		if got := response.Header().Get("Cache-Control"); got != "public, max-age=60" {
+			t.Fatalf("Cache-Control = %q, want public, max-age=60", got)
+		}
+	})
+	t.Run("error", func(t *testing.T) {
+		response := httptest.NewRecorder()
+		handler.jsonResponse(response, http.StatusBadRequest, map[string]bool{"ok": false})
+		if got := response.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", got)
+		}
+	})
+	t.Run("private route override", func(t *testing.T) {
+		response := httptest.NewRecorder()
+		response.Header().Set("Cache-Control", "private, no-store")
+		handler.jsonResponse(response, http.StatusOK, map[string]bool{"ok": true})
+		if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Fatalf("Cache-Control = %q, want private, no-store", got)
+		}
+	})
+}
+
+func TestPreferenceAndOwnerResponsesAreNotCacheable(t *testing.T) {
+	handler := &Handler{}
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{name: "preferences", handler: handler.handlePreferences},
+		{name: "owner tokens", handler: handler.ownerTokensList},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			response := httptest.NewRecorder()
+			test.handler(response, request)
+			if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Fatalf("Cache-Control = %q, want private, no-store", got)
+			}
+		})
+	}
+}
 
 func TestErrorResponseWith5xxDetail(t *testing.T) {
 	handler := newTestHandler()
@@ -5306,32 +5279,13 @@ func TestWriteErrorTranslatesByErrorCode(t *testing.T) {
 	}
 }
 
-func TestSchedulerOperatorEndpoints(t *testing.T) {
+func TestSchedulerIsNotExposedOverREST(t *testing.T) {
 	handler := newTestHandler()
-	handler.config.Server.Token = "scheduler-test-token"
-	db, err := database.NewDatabaseManager(&database.Config{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 2, MaxIdle: 2})
-	if err != nil {
-		t.Fatalf("open database manager: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close database manager: %v", err)
-		}
-	})
-	sched := scheduler.NewSchedulerWithDB(db.ServerDB(), "test")
-	if err := sched.Register(&scheduler.Task{
-		ID: "test_task", Name: "Test task", Description: "test", Schedule: "@hourly",
-		Skippable: true, Run: func(context.Context) error { return nil },
-	}); err != nil {
-		t.Fatal(err)
-	}
-	handler.SetScheduler(sched)
 	router := chi.NewRouter()
 	handler.RegisterRoutes(router)
 
 	request := func(method, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
-		req.Header.Set("Authorization", "Bearer scheduler-test-token")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, req)
 		return response
@@ -5341,20 +5295,11 @@ func TestSchedulerOperatorEndpoints(t *testing.T) {
 		{http.MethodGet, APIPrefix + "/server/scheduler/tasks"},
 		{http.MethodGet, APIPrefix + "/server/scheduler/tasks/test_task"},
 		{http.MethodGet, APIPrefix + "/server/scheduler/tasks/test_task/history"},
+		{http.MethodPost, APIPrefix + "/server/scheduler/tasks/test_task/run"},
 	} {
 		response := request(endpoint.method, endpoint.path)
-		if response.Code != http.StatusOK {
-			t.Errorf("%s %s status = %d, body = %s", endpoint.method, endpoint.path, response.Code, response.Body.String())
-		}
-	}
-
-	if response := request(http.MethodPost, APIPrefix+"/server/scheduler/tasks/test_task/run"); response.Code != http.StatusOK {
-		t.Errorf("scheduler run status = %d, body = %s", response.Code, response.Body.String())
-	}
-	for _, action := range []string{"enable", "disable"} {
-		response := request(http.MethodPost, APIPrefix+"/server/scheduler/tasks/test_task/"+action)
 		if response.Code != http.StatusNotFound {
-			t.Errorf("scheduler %s mutation status = %d, want 404", action, response.Code)
+			t.Errorf("%s %s status = %d, want 404", endpoint.method, endpoint.path, response.Code)
 		}
 	}
 }

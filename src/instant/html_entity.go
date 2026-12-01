@@ -81,7 +81,7 @@ func (h *HTMLEntityHandler) HandleInstantQuery(ctx context.Context, query string
 
 	var content strings.Builder
 	content.WriteString("<div class=\"html-entity-result\">\n")
-	fmt.Fprintf(&content, "<strong>Input:</strong> <code>%s</code><br><br>", html.EscapeString(text))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Input:</strong> <code>%s</code><br><br>", html.EscapeString(text))
 
 	// Auto-detect: if text contains &...; patterns or numeric entities, decode; otherwise encode
 	hasEntities := strings.Contains(text, "&") && (strings.Contains(text, ";") || regexp.MustCompile(`&#\d+`).MatchString(text))
@@ -92,12 +92,12 @@ func (h *HTMLEntityHandler) HandleInstantQuery(ctx context.Context, query string
 
 	if isDecode {
 		decoded := h.decodeHTMLEntities(text)
-		fmt.Fprintf(&content, "<strong>Decoded:</strong> <code>%s</code><br><br>", html.EscapeString(decoded))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Decoded:</strong> <code>%s</code><br><br>", html.EscapeString(decoded))
 
 		// Show individual entity breakdown
 		entities := h.extractEntities(text)
 		if len(entities) > 0 {
-			content.WriteString("<strong>Entities found:</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">Entities found:</strong><br>")
 			content.WriteString("<table class=\"entity-table\" style=\"border-collapse: collapse;\">")
 			content.WriteString("<tr><th style=\"padding: 5px; border: 1px solid #ddd;\">Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Character</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Code Point</th></tr>")
 			for _, ent := range entities {
@@ -126,11 +126,11 @@ func (h *HTMLEntityHandler) HandleInstantQuery(ctx context.Context, query string
 	encoded := html.EscapeString(text)
 	fullEncoded := h.encodeAllChars(text)
 
-	fmt.Fprintf(&content, "<strong>Basic Encoded:</strong> <code>%s</code><br><br>", html.EscapeString(encoded))
-	fmt.Fprintf(&content, "<strong>Full Encoded (numeric):</strong> <code>%s</code><br><br>", html.EscapeString(fullEncoded))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Basic Encoded:</strong> <code>%s</code><br><br>", html.EscapeString(encoded))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Full Encoded (numeric):</strong> <code>%s</code><br><br>", html.EscapeString(fullEncoded))
 
 	// Show character breakdown
-	content.WriteString("<strong>Character breakdown:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Character breakdown:</strong><br>")
 	content.WriteString("<table class=\"entity-table\" style=\"border-collapse: collapse;\">")
 	content.WriteString("<tr><th style=\"padding: 5px; border: 1px solid #ddd;\">Char</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Named Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Numeric Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Hex Entity</th></tr>")
 

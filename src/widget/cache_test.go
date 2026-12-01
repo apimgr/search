@@ -24,9 +24,9 @@ func TestCacheSetGet(t *testing.T) {
 		UpdatedAt: time.Now(),
 	}
 
-	c.Set("weather:NYC", data, 5*time.Minute)
+	c.StoreWidgetData("weather:NYC", data, 5*time.Minute)
 
-	result, ok := c.Get("weather:NYC")
+	result, ok := c.GetCachedWidgetData("weather:NYC")
 	if !ok {
 		t.Error("Get() returned false for existing key")
 	}
@@ -38,7 +38,7 @@ func TestCacheSetGet(t *testing.T) {
 func TestCacheGetNotFound(t *testing.T) {
 	c := NewCache()
 
-	result, ok := c.Get("nonexistent")
+	result, ok := c.GetCachedWidgetData("nonexistent")
 	if ok {
 		t.Error("Get() should return false for nonexistent key")
 	}
@@ -56,12 +56,12 @@ func TestCacheGetExpired(t *testing.T) {
 	}
 
 	// Set with very short TTL
-	c.Set("weather:NYC", data, 1*time.Millisecond)
+	c.StoreWidgetData("weather:NYC", data, 1*time.Millisecond)
 
 	// Wait for expiration
 	time.Sleep(5 * time.Millisecond)
 
-	result, ok := c.Get("weather:NYC")
+	result, ok := c.GetCachedWidgetData("weather:NYC")
 	if ok {
 		t.Error("Get() should return false for expired key")
 	}
@@ -74,18 +74,18 @@ func TestCacheDelete(t *testing.T) {
 	c := NewCache()
 
 	data := &WidgetData{Type: WidgetWeather}
-	c.Set("weather:NYC", data, 5*time.Minute)
+	c.StoreWidgetData("weather:NYC", data, 5*time.Minute)
 
 	// Verify it exists
-	_, ok := c.Get("weather:NYC")
+	_, ok := c.GetCachedWidgetData("weather:NYC")
 	if !ok {
 		t.Fatal("Key should exist before delete")
 	}
 
-	c.Delete("weather:NYC")
+	c.DeleteCachedWidgetData("weather:NYC")
 
 	// Verify it's gone
-	_, ok = c.Get("weather:NYC")
+	_, ok = c.GetCachedWidgetData("weather:NYC")
 	if ok {
 		t.Error("Key should not exist after delete")
 	}
@@ -95,16 +95,16 @@ func TestCacheDeleteNonExistent(t *testing.T) {
 	c := NewCache()
 
 	// Should not panic
-	c.Delete("nonexistent")
+	c.DeleteCachedWidgetData("nonexistent")
 }
 
 func TestCacheClear(t *testing.T) {
 	c := NewCache()
 
 	// Add multiple items
-	c.Set("key1", &WidgetData{Type: WidgetWeather}, 5*time.Minute)
-	c.Set("key2", &WidgetData{Type: WidgetNews}, 5*time.Minute)
-	c.Set("key3", &WidgetData{Type: WidgetStocks}, 5*time.Minute)
+	c.StoreWidgetData("key1", &WidgetData{Type: WidgetWeather}, 5*time.Minute)
+	c.StoreWidgetData("key2", &WidgetData{Type: WidgetNews}, 5*time.Minute)
+	c.StoreWidgetData("key3", &WidgetData{Type: WidgetStocks}, 5*time.Minute)
 
 	if c.Size() != 3 {
 		t.Errorf("Size() = %d, want 3", c.Size())
@@ -124,12 +124,12 @@ func TestCacheSize(t *testing.T) {
 		t.Errorf("Initial Size() = %d, want 0", c.Size())
 	}
 
-	c.Set("key1", &WidgetData{}, 5*time.Minute)
+	c.StoreWidgetData("key1", &WidgetData{}, 5*time.Minute)
 	if c.Size() != 1 {
 		t.Errorf("Size() = %d, want 1", c.Size())
 	}
 
-	c.Set("key2", &WidgetData{}, 5*time.Minute)
+	c.StoreWidgetData("key2", &WidgetData{}, 5*time.Minute)
 	if c.Size() != 2 {
 		t.Errorf("Size() = %d, want 2", c.Size())
 	}
@@ -143,8 +143,8 @@ func TestCacheKeys(t *testing.T) {
 		t.Errorf("Initial Keys() length = %d, want 0", len(keys))
 	}
 
-	c.Set("key1", &WidgetData{}, 5*time.Minute)
-	c.Set("key2", &WidgetData{}, 5*time.Minute)
+	c.StoreWidgetData("key1", &WidgetData{}, 5*time.Minute)
+	c.StoreWidgetData("key2", &WidgetData{}, 5*time.Minute)
 
 	keys = c.Keys()
 	if len(keys) != 2 {
@@ -165,8 +165,8 @@ func TestCacheRemoveExpired(t *testing.T) {
 	c := NewCache()
 
 	// Add expired and non-expired items
-	c.Set("expired", &WidgetData{}, 1*time.Millisecond)
-	c.Set("valid", &WidgetData{}, 5*time.Minute)
+	c.StoreWidgetData("expired", &WidgetData{}, 1*time.Millisecond)
+	c.StoreWidgetData("valid", &WidgetData{}, 5*time.Minute)
 
 	// Wait for expiration
 	time.Sleep(5 * time.Millisecond)
@@ -175,7 +175,7 @@ func TestCacheRemoveExpired(t *testing.T) {
 	c.removeExpired()
 
 	// Valid item should still exist
-	_, ok := c.Get("valid")
+	_, ok := c.GetCachedWidgetData("valid")
 	if !ok {
 		t.Error("Valid item should still exist")
 	}
@@ -209,10 +209,10 @@ func TestCacheOverwrite(t *testing.T) {
 	data1 := &WidgetData{Type: WidgetWeather, Data: "first"}
 	data2 := &WidgetData{Type: WidgetWeather, Data: "second"}
 
-	c.Set("key", data1, 5*time.Minute)
-	c.Set("key", data2, 5*time.Minute)
+	c.StoreWidgetData("key", data1, 5*time.Minute)
+	c.StoreWidgetData("key", data2, 5*time.Minute)
 
-	result, ok := c.Get("key")
+	result, ok := c.GetCachedWidgetData("key")
 	if !ok {
 		t.Fatal("Key should exist")
 	}
@@ -230,7 +230,7 @@ func TestCacheConcurrency(t *testing.T) {
 	// Writer goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			c.Set("key", &WidgetData{}, 5*time.Minute)
+			c.StoreWidgetData("key", &WidgetData{}, 5*time.Minute)
 		}
 		done <- true
 	}()
@@ -238,7 +238,7 @@ func TestCacheConcurrency(t *testing.T) {
 	// Reader goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			c.Get("key")
+			c.GetCachedWidgetData("key")
 		}
 		done <- true
 	}()

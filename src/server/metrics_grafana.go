@@ -1,8 +1,10 @@
 package server
 
 import (
-	"encoding/json"
 	"net/http"
+
+	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
 )
 
 // grafanaTarget is one Prometheus query inside a dashboard panel.
@@ -36,19 +38,19 @@ type grafanaPanel struct {
 
 // grafanaQuery pairs a PromQL expression with its legend label.
 type grafanaQuery struct {
-	expr   string
-	legend string
+	expr      string
+	legendKey string
 }
 
 // grafanaPanelSpec describes a panel before grid placement and ID assignment.
 type grafanaPanelSpec struct {
-	title       string
-	description string
-	panelType   string
-	unit        string
-	min         *float64
-	max         *float64
-	queries     []grafanaQuery
+	titleKey       string
+	descriptionKey string
+	panelType      string
+	unit           string
+	min            *float64
+	max            *float64
+	queries        []grafanaQuery
 }
 
 // datasourceRef is the template-variable reference every panel and target uses,
@@ -63,28 +65,27 @@ func (s *Server) metricsGrafanaHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
+		manager := s.getI18nManager()
+		lang := manager.DetectLanguage(r)
 
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(buildGrafanaDashboard()); err != nil && s.logManager != nil {
-			s.logManager.Server().Error("Failed to encode Grafana dashboard", map[string]interface{}{
-				"error": err.Error(),
-			})
-		}
+		respondJSON(w, http.StatusOK, output.AllowFields(buildGrafanaDashboard(manager, lang),
+			"annotations", "editable", "fiscalYearStartMonth", "graphTooltip", "links", "panels", "refresh",
+			"schemaVersion", "tags", "templating", "time", "timepicker", "timezone", "title", "uid", "version", "weekStart",
+		))
 	})
 }
 
 // buildGrafanaDashboard assembles the dashboard JSON document.
-func buildGrafanaDashboard() map[string]any {
+func buildGrafanaDashboard(manager *i18n.Manager, lang string) map[string]any {
 	return map[string]any{
 		"annotations":          map[string]any{"list": []any{}},
 		"editable":             true,
 		"fiscalYearStartMonth": 0,
 		"graphTooltip":         1,
 		"links":                []any{},
-		"panels":               buildGrafanaPanels(),
+		"panels":               buildGrafanaPanels(manager, lang),
 		"refresh":              "30s",
-		"schemaVersion":        39,
+		"schemaVersion":        42,
 		"tags":                 []string{"search", "prometheus"},
 		"templating": map[string]any{
 			"list": []any{
@@ -92,7 +93,7 @@ func buildGrafanaDashboard() map[string]any {
 					"current":     map[string]any{},
 					"hide":        0,
 					"includeAll":  false,
-					"label":       "Datasource",
+					"label":       manager.T(lang, "grafana_dashboard.datasource"),
 					"multi":       false,
 					"name":        "datasource",
 					"options":     []any{},
@@ -108,7 +109,7 @@ func buildGrafanaDashboard() map[string]any {
 		"time":       map[string]any{"from": "now-6h", "to": "now"},
 		"timepicker": map[string]any{},
 		"timezone":   "browser",
-		"title":      "search Metrics",
+		"title":      manager.T(lang, "grafana_dashboard.title"),
 		"uid":        "search-metrics",
 		"version":    1,
 		"weekStart":  "",
@@ -116,7 +117,7 @@ func buildGrafanaDashboard() map[string]any {
 }
 
 // buildGrafanaPanels lays the panel specs out on a two-column grid.
-func buildGrafanaPanels() []grafanaPanel {
+func buildGrafanaPanels(manager *i18n.Manager, lang string) []grafanaPanel {
 	specs := grafanaPanelSpecs()
 	panels := make([]grafanaPanel, 0, len(specs))
 
@@ -126,7 +127,7 @@ func buildGrafanaPanels() []grafanaPanel {
 			targets = append(targets, grafanaTarget{
 				Datasource:   datasourceRef,
 				Expr:         q.expr,
-				LegendFormat: q.legend,
+				LegendFormat: manager.T(lang, q.legendKey),
 				RefID:        string(rune('A' + j)),
 			})
 		}
@@ -165,13 +166,13 @@ func buildGrafanaPanels() []grafanaPanel {
 
 		panels = append(panels, grafanaPanel{
 			Datasource:  datasourceRef,
-			Description: spec.description,
+			Description: manager.T(lang, spec.descriptionKey),
 			FieldConfig: map[string]any{"defaults": defaults, "overrides": []any{}},
 			GridPos:     grafanaGridPos{H: 8, W: 12, X: (i % 2) * 12, Y: (i / 2) * 8},
 			ID:          i + 1,
 			Options:     options,
 			Targets:     targets,
-			Title:       spec.title,
+			Title:       manager.T(lang, spec.titleKey),
 			Type:        spec.panelType,
 		})
 	}
@@ -191,293 +192,293 @@ func grafanaPanelSpecs() []grafanaPanelSpec {
 	return []grafanaPanelSpec{
 		// Application
 		{
-			title:       "Build Info",
-			description: "search_app_info - version, commit, build date and Go version",
+			titleKey: "grafana_dashboard.panel_title.build_info",
+			descriptionKey: "grafana_dashboard.panel_description.search_app_info_version_commit_build_date_and_go_version",
 			panelType:   "table",
-			queries:     []grafanaQuery{{expr: "search_app_info", legend: "{{version}} {{commit}}"}},
+			queries:     []grafanaQuery{{expr: "search_app_info", legendKey: "grafana_dashboard.legend.version_commit"}},
 		},
 		{
-			title:       "Uptime",
-			description: "search_app_uptime_seconds / search_app_start_timestamp",
+			titleKey: "grafana_dashboard.panel_title.uptime",
+			descriptionKey: "grafana_dashboard.panel_description.search_app_uptime_seconds_search_app_start_timestamp",
 			panelType:   "stat",
 			unit:        "s",
 			queries: []grafanaQuery{
-				{expr: "search_app_uptime_seconds", legend: "uptime"},
-				{expr: "search_app_start_timestamp", legend: "started"},
+				{expr: "search_app_uptime_seconds", legendKey: "grafana_dashboard.legend.uptime"},
+				{expr: "search_app_start_timestamp", legendKey: "grafana_dashboard.legend.started"},
 			},
 		},
 
 		// HTTP
 		{
-			title:       "Request Rate",
-			description: "search_http_requests_total",
+			titleKey: "grafana_dashboard.panel_title.request_rate",
+			descriptionKey: "grafana_dashboard.panel_description.search_http_requests_total",
 			panelType:   "timeseries",
 			unit:        "reqps",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_http_requests_total[5m]))", legend: "requests"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_http_requests_total[5m]))", legendKey: "grafana_dashboard.legend.requests"}},
 		},
 		{
-			title:       "Error Rate",
-			description: "5xx share of search_http_requests_total",
+			titleKey: "grafana_dashboard.panel_title.error_rate",
+			descriptionKey: "grafana_dashboard.panel_description.5xx_share_of_search_http_requests_total",
 			panelType:   "timeseries",
 			unit:        "percentunit",
 			queries: []grafanaQuery{
-				{expr: `sum(rate(search_http_requests_total{status=~"5.."}[5m])) / sum(rate(search_http_requests_total[5m]))`, legend: "5xx"},
-				{expr: `sum(rate(search_http_requests_total{status=~"4.."}[5m])) / sum(rate(search_http_requests_total[5m]))`, legend: "4xx"},
+				{expr: `sum(rate(search_http_requests_total{status=~"5.."}[5m])) / sum(rate(search_http_requests_total[5m]))`, legendKey: "grafana_dashboard.legend.5xx"},
+				{expr: `sum(rate(search_http_requests_total{status=~"4.."}[5m])) / sum(rate(search_http_requests_total[5m]))`, legendKey: "grafana_dashboard.legend.4xx"},
 			},
 		},
 		{
-			title:       "Latency (p50, p95, p99)",
-			description: "search_http_request_duration_seconds",
+			titleKey: "grafana_dashboard.panel_title.latency_p50_p95_p99",
+			descriptionKey: "grafana_dashboard.panel_description.search_http_request_duration_seconds",
 			panelType:   "timeseries",
 			unit:        "s",
 			queries: []grafanaQuery{
-				{expr: "histogram_quantile(0.50, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legend: "p50"},
-				{expr: "histogram_quantile(0.95, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legend: "p95"},
-				{expr: "histogram_quantile(0.99, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legend: "p99"},
+				{expr: "histogram_quantile(0.50, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legendKey: "grafana_dashboard.legend.p50"},
+				{expr: "histogram_quantile(0.95, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legendKey: "grafana_dashboard.legend.p95"},
+				{expr: "histogram_quantile(0.99, sum(rate(search_http_request_duration_seconds_bucket[5m])) by (le))", legendKey: "grafana_dashboard.legend.p99"},
 			},
 		},
 		{
-			title:       "Active Requests",
-			description: "search_http_active_requests",
+			titleKey: "grafana_dashboard.panel_title.active_requests",
+			descriptionKey: "grafana_dashboard.panel_description.search_http_active_requests",
 			panelType:   "stat",
 			unit:        "short",
-			queries:     []grafanaQuery{{expr: "search_http_active_requests", legend: "in flight"}},
+			queries:     []grafanaQuery{{expr: "search_http_active_requests", legendKey: "grafana_dashboard.legend.in_flight"}},
 		},
 		{
-			title:       "Request / Response Size (p95)",
-			description: "search_http_request_size_bytes and search_http_response_size_bytes",
+			titleKey: "grafana_dashboard.panel_title.request_response_size_p95",
+			descriptionKey: "grafana_dashboard.panel_description.search_http_request_size_bytes_and_search_http_response_size_bytes",
 			panelType:   "timeseries",
 			unit:        "bytes",
 			queries: []grafanaQuery{
-				{expr: "histogram_quantile(0.95, sum(rate(search_http_request_size_bytes_bucket[5m])) by (le))", legend: "request p95"},
-				{expr: "histogram_quantile(0.95, sum(rate(search_http_response_size_bytes_bucket[5m])) by (le))", legend: "response p95"},
+				{expr: "histogram_quantile(0.95, sum(rate(search_http_request_size_bytes_bucket[5m])) by (le))", legendKey: "grafana_dashboard.legend.request_p95"},
+				{expr: "histogram_quantile(0.95, sum(rate(search_http_response_size_bytes_bucket[5m])) by (le))", legendKey: "grafana_dashboard.legend.response_p95"},
 			},
 		},
 
 		// Database
 		{
-			title:       "Database Connections",
-			description: "search_db_connections_open and search_db_connections_in_use",
+			titleKey: "grafana_dashboard.panel_title.database_connections",
+			descriptionKey: "grafana_dashboard.panel_description.search_db_connections_open_and_search_db_connections_in_use",
 			panelType:   "timeseries",
 			unit:        "short",
 			queries: []grafanaQuery{
-				{expr: "search_db_connections_open", legend: "open"},
-				{expr: "search_db_connections_in_use", legend: "in_use"},
+				{expr: "search_db_connections_open", legendKey: "grafana_dashboard.legend.open"},
+				{expr: "search_db_connections_in_use", legendKey: "grafana_dashboard.legend.in_use"},
 			},
 		},
 		{
-			title:       "Database Query Rate",
-			description: "search_db_queries_total",
+			titleKey: "grafana_dashboard.panel_title.database_query_rate",
+			descriptionKey: "grafana_dashboard.panel_description.search_db_queries_total",
 			panelType:   "timeseries",
 			unit:        "ops",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_db_queries_total[5m])) by (operation)", legend: "{{operation}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_db_queries_total[5m])) by (operation)", legendKey: "grafana_dashboard.legend.operation"}},
 		},
 		{
-			title:       "Database Query Latency (p95)",
-			description: "search_db_query_duration_seconds",
+			titleKey: "grafana_dashboard.panel_title.database_query_latency_p95",
+			descriptionKey: "grafana_dashboard.panel_description.search_db_query_duration_seconds",
 			panelType:   "timeseries",
 			unit:        "s",
-			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_db_query_duration_seconds_bucket[5m])) by (le, operation))", legend: "{{operation}}"}},
+			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_db_query_duration_seconds_bucket[5m])) by (le, operation))", legendKey: "grafana_dashboard.legend.operation"}},
 		},
 		{
-			title:       "Database Errors",
-			description: "search_db_errors_total",
+			titleKey: "grafana_dashboard.panel_title.database_errors",
+			descriptionKey: "grafana_dashboard.panel_description.search_db_errors_total",
 			panelType:   "timeseries",
 			unit:        "ops",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_db_errors_total[5m])) by (error_type)", legend: "{{error_type}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_db_errors_total[5m])) by (error_type)", legendKey: "grafana_dashboard.legend.error_type"}},
 		},
 
 		// Cache
 		{
-			title:       "Cache Hit Rate",
-			description: "search_cache_hits_total vs search_cache_misses_total",
+			titleKey: "grafana_dashboard.panel_title.cache_hit_rate",
+			descriptionKey: "grafana_dashboard.panel_description.search_cache_hits_total_vs_search_cache_misses_total",
 			panelType:   "timeseries",
 			unit:        "percentunit",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_cache_hits_total[5m])) / (sum(rate(search_cache_hits_total[5m])) + sum(rate(search_cache_misses_total[5m])))", legend: "hit rate"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_cache_hits_total[5m])) / (sum(rate(search_cache_hits_total[5m])) + sum(rate(search_cache_misses_total[5m])))", legendKey: "grafana_dashboard.legend.hit_rate"}},
 		},
 		{
-			title:       "Cache Size",
-			description: "search_cache_size and search_cache_bytes",
+			titleKey: "grafana_dashboard.panel_title.cache_size",
+			descriptionKey: "grafana_dashboard.panel_description.search_cache_size_and_search_cache_bytes",
 			panelType:   "timeseries",
 			unit:        "short",
 			queries: []grafanaQuery{
-				{expr: "search_cache_size", legend: "{{cache}} items"},
-				{expr: "search_cache_bytes", legend: "{{cache}} bytes"},
+				{expr: "search_cache_size", legendKey: "grafana_dashboard.legend.cache_items"},
+				{expr: "search_cache_bytes", legendKey: "grafana_dashboard.legend.cache_bytes"},
 			},
 		},
 		{
-			title:       "Cache Evictions",
-			description: "search_cache_evictions_total",
+			titleKey: "grafana_dashboard.panel_title.cache_evictions",
+			descriptionKey: "grafana_dashboard.panel_description.search_cache_evictions_total",
 			panelType:   "timeseries",
 			unit:        "ops",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_cache_evictions_total[5m])) by (cache)", legend: "{{cache}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_cache_evictions_total[5m])) by (cache)", legendKey: "grafana_dashboard.legend.cache"}},
 		},
 
 		// Scheduler
 		{
-			title:       "Scheduler Task Executions",
-			description: "search_scheduler_tasks_total",
+			titleKey: "grafana_dashboard.panel_title.scheduler_task_executions",
+			descriptionKey: "grafana_dashboard.panel_description.search_scheduler_tasks_total",
 			panelType:   "timeseries",
 			unit:        "ops",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_scheduler_tasks_total[1h])) by (task, status)", legend: "{{task}} {{status}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_scheduler_tasks_total[1h])) by (task, status)", legendKey: "grafana_dashboard.legend.task_status"}},
 		},
 		{
-			title:       "Scheduler Task Duration (p95)",
-			description: "search_scheduler_task_duration_seconds",
+			titleKey: "grafana_dashboard.panel_title.scheduler_task_duration_p95",
+			descriptionKey: "grafana_dashboard.panel_description.search_scheduler_task_duration_seconds",
 			panelType:   "timeseries",
 			unit:        "s",
-			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_scheduler_task_duration_seconds_bucket[1h])) by (le, task))", legend: "{{task}}"}},
+			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_scheduler_task_duration_seconds_bucket[1h])) by (le, task))", legendKey: "grafana_dashboard.legend.task"}},
 		},
 		{
-			title:       "Scheduler Tasks Running",
-			description: "search_scheduler_tasks_running",
+			titleKey: "grafana_dashboard.panel_title.scheduler_tasks_running",
+			descriptionKey: "grafana_dashboard.panel_description.search_scheduler_tasks_running",
 			panelType:   "timeseries",
 			unit:        "short",
-			queries:     []grafanaQuery{{expr: "search_scheduler_tasks_running", legend: "{{task}}"}},
+			queries:     []grafanaQuery{{expr: "search_scheduler_tasks_running", legendKey: "grafana_dashboard.legend.task"}},
 		},
 		{
-			title:       "Scheduler Last Run",
-			description: "search_scheduler_last_run_timestamp",
+			titleKey: "grafana_dashboard.panel_title.scheduler_last_run",
+			descriptionKey: "grafana_dashboard.panel_description.search_scheduler_last_run_timestamp",
 			panelType:   "table",
 			unit:        "dateTimeAsIso",
-			queries:     []grafanaQuery{{expr: "search_scheduler_last_run_timestamp * 1000", legend: "{{task}}"}},
+			queries:     []grafanaQuery{{expr: "search_scheduler_last_run_timestamp * 1000", legendKey: "grafana_dashboard.legend.task"}},
 		},
 
 		// Rate limiting
 		{
-			title:       "Rate Limiter",
-			description: "search_ratelimit_requests_total and search_ratelimit_blocked_total",
+			titleKey: "grafana_dashboard.panel_title.rate_limiter",
+			descriptionKey: "grafana_dashboard.panel_description.search_ratelimit_requests_total_and_search_ratelimit_blocked_total",
 			panelType:   "timeseries",
 			unit:        "reqps",
 			queries: []grafanaQuery{
-				{expr: "sum(rate(search_ratelimit_requests_total[5m])) by (limit, status)", legend: "{{limit}} {{status}}"},
-				{expr: "sum(rate(search_ratelimit_blocked_total[5m])) by (limit)", legend: "{{limit}} blocked"},
+				{expr: "sum(rate(search_ratelimit_requests_total[5m])) by (limit, status)", legendKey: "grafana_dashboard.legend.limit_status"},
+				{expr: "sum(rate(search_ratelimit_blocked_total[5m])) by (limit)", legendKey: "grafana_dashboard.legend.limit_blocked"},
 			},
 		},
 
 		// Authentication
 		{
-			title:       "Authentication",
-			description: "search_auth_attempts_total and search_owner_tokens_active",
+			titleKey: "grafana_dashboard.panel_title.authentication",
+			descriptionKey: "grafana_dashboard.panel_description.search_auth_attempts_total_and_search_owner_tokens_active",
 			panelType:   "timeseries",
 			unit:        "short",
 			queries: []grafanaQuery{
-				{expr: "sum(rate(search_auth_attempts_total[5m])) by (method, status)", legend: "{{method}} {{status}}"},
-				{expr: "search_owner_tokens_active", legend: "active owner tokens {{kind}}"},
+				{expr: "sum(rate(search_auth_attempts_total[5m])) by (method, status)", legendKey: "grafana_dashboard.legend.method_status"},
+				{expr: "search_owner_tokens_active", legendKey: "grafana_dashboard.legend.active_owner_tokens_kind"},
 			},
 		},
 
 		// System
 		{
-			title:       "CPU Usage",
-			description: "search_system_cpu_usage_percent",
+			titleKey: "grafana_dashboard.panel_title.cpu_usage",
+			descriptionKey: "grafana_dashboard.panel_description.search_system_cpu_usage_percent",
 			panelType:   "gauge",
 			unit:        "percent",
 			min:         &percentMin,
 			max:         &percentMax,
-			queries:     []grafanaQuery{{expr: "search_system_cpu_usage_percent", legend: "cpu"}},
+			queries:     []grafanaQuery{{expr: "search_system_cpu_usage_percent", legendKey: "grafana_dashboard.legend.cpu"}},
 		},
 		{
-			title:       "Memory Usage",
-			description: "search_system_memory_usage_percent",
+			titleKey: "grafana_dashboard.panel_title.memory_usage",
+			descriptionKey: "grafana_dashboard.panel_description.search_system_memory_usage_percent",
 			panelType:   "gauge",
 			unit:        "percent",
 			min:         &percentMin,
 			max:         &percentMax,
-			queries:     []grafanaQuery{{expr: "search_system_memory_usage_percent", legend: "memory"}},
+			queries:     []grafanaQuery{{expr: "search_system_memory_usage_percent", legendKey: "grafana_dashboard.legend.memory"}},
 		},
 		{
-			title:       "Memory Used / Total",
-			description: "search_system_memory_used_bytes and search_system_memory_total_bytes",
+			titleKey: "grafana_dashboard.panel_title.memory_used_total",
+			descriptionKey: "grafana_dashboard.panel_description.search_system_memory_used_bytes_and_search_system_memory_total_bytes",
 			panelType:   "timeseries",
 			unit:        "bytes",
 			queries: []grafanaQuery{
-				{expr: "search_system_memory_used_bytes", legend: "used"},
-				{expr: "search_system_memory_total_bytes", legend: "total"},
+				{expr: "search_system_memory_used_bytes", legendKey: "grafana_dashboard.legend.used"},
+				{expr: "search_system_memory_total_bytes", legendKey: "grafana_dashboard.legend.total"},
 			},
 		},
 		{
-			title:       "Disk Usage",
-			description: "search_system_disk_usage_percent, search_system_disk_used_bytes, search_system_disk_total_bytes",
+			titleKey: "grafana_dashboard.panel_title.disk_usage",
+			descriptionKey: "grafana_dashboard.panel_description.search_system_disk_usage_percent_search_system_disk_used_bytes_search_system_disk_total_bytes",
 			panelType:   "timeseries",
 			unit:        "bytes",
 			queries: []grafanaQuery{
-				{expr: "search_system_disk_used_bytes", legend: "{{path}} used"},
-				{expr: "search_system_disk_total_bytes", legend: "{{path}} total"},
-				{expr: "search_system_disk_usage_percent", legend: "{{path}} percent"},
+				{expr: "search_system_disk_used_bytes", legendKey: "grafana_dashboard.legend.path_used"},
+				{expr: "search_system_disk_total_bytes", legendKey: "grafana_dashboard.legend.path_total"},
+				{expr: "search_system_disk_usage_percent", legendKey: "grafana_dashboard.legend.path_percent"},
 			},
 		},
 
 		// Go runtime
 		{
-			title:       "Goroutines",
-			description: "search_go_goroutines",
+			titleKey: "grafana_dashboard.panel_title.goroutines",
+			descriptionKey: "grafana_dashboard.panel_description.search_go_goroutines",
 			panelType:   "timeseries",
 			unit:        "short",
-			queries:     []grafanaQuery{{expr: "search_go_goroutines", legend: "goroutines"}},
+			queries:     []grafanaQuery{{expr: "search_go_goroutines", legendKey: "grafana_dashboard.legend.goroutines"}},
 		},
 		{
-			title:       "Go Memory",
-			description: "search_go_mem_alloc_bytes and search_go_mem_sys_bytes",
+			titleKey: "grafana_dashboard.panel_title.go_memory",
+			descriptionKey: "grafana_dashboard.panel_description.search_go_mem_alloc_bytes_and_search_go_mem_sys_bytes",
 			panelType:   "timeseries",
 			unit:        "bytes",
 			queries: []grafanaQuery{
-				{expr: "search_go_mem_alloc_bytes", legend: "alloc"},
-				{expr: "search_go_mem_sys_bytes", legend: "sys"},
+				{expr: "search_go_mem_alloc_bytes", legendKey: "grafana_dashboard.legend.alloc"},
+				{expr: "search_go_mem_sys_bytes", legendKey: "grafana_dashboard.legend.sys"},
 			},
 		},
 		{
-			title:       "Garbage Collection",
-			description: "search_go_gc_runs_total and search_go_gc_pause_total_seconds",
+			titleKey: "grafana_dashboard.panel_title.garbage_collection",
+			descriptionKey: "grafana_dashboard.panel_description.search_go_gc_runs_total_and_search_go_gc_pause_total_seconds",
 			panelType:   "timeseries",
 			unit:        "short",
 			queries: []grafanaQuery{
-				{expr: "rate(search_go_gc_runs_total[5m])", legend: "gc runs/s"},
-				{expr: "rate(search_go_gc_pause_total_seconds[5m])", legend: "pause s/s"},
+				{expr: "rate(search_go_gc_runs_total[5m])", legendKey: "grafana_dashboard.legend.gc_runs_s"},
+				{expr: "rate(search_go_gc_pause_total_seconds[5m])", legendKey: "grafana_dashboard.legend.pause_s_s"},
 			},
 		},
 
 		// Business (search domain)
 		{
-			title:       "Search Rate",
-			description: "search_searches_total",
+			titleKey: "grafana_dashboard.panel_title.search_rate",
+			descriptionKey: "grafana_dashboard.panel_description.search_searches_total",
 			panelType:   "timeseries",
 			unit:        "reqps",
-			queries:     []grafanaQuery{{expr: "rate(search_searches_total[5m])", legend: "searches"}},
+			queries:     []grafanaQuery{{expr: "rate(search_searches_total[5m])", legendKey: "grafana_dashboard.legend.searches"}},
 		},
 		{
-			title:       "Search Duration (p95)",
-			description: "search_search_duration_seconds",
+			titleKey: "grafana_dashboard.panel_title.search_duration_p95",
+			descriptionKey: "grafana_dashboard.panel_description.search_search_duration_seconds",
 			panelType:   "timeseries",
 			unit:        "s",
-			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_search_duration_seconds_bucket[5m])) by (le, category))", legend: "{{category}}"}},
+			queries:     []grafanaQuery{{expr: "histogram_quantile(0.95, sum(rate(search_search_duration_seconds_bucket[5m])) by (le, category))", legendKey: "grafana_dashboard.legend.category"}},
 		},
 		{
-			title:       "Engine Requests",
-			description: "search_engine_requests_total",
+			titleKey: "grafana_dashboard.panel_title.engine_requests",
+			descriptionKey: "grafana_dashboard.panel_description.search_engine_requests_total",
 			panelType:   "timeseries",
 			unit:        "reqps",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_engine_requests_total[5m])) by (engine)", legend: "{{engine}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_engine_requests_total[5m])) by (engine)", legendKey: "grafana_dashboard.legend.engine"}},
 		},
 		{
-			title:       "Engine Errors",
-			description: "search_engine_errors_total",
+			titleKey: "grafana_dashboard.panel_title.engine_errors",
+			descriptionKey: "grafana_dashboard.panel_description.search_engine_errors_total",
 			panelType:   "timeseries",
 			unit:        "reqps",
-			queries:     []grafanaQuery{{expr: "sum(rate(search_engine_errors_total[5m])) by (engine)", legend: "{{engine}}"}},
+			queries:     []grafanaQuery{{expr: "sum(rate(search_engine_errors_total[5m])) by (engine)", legendKey: "grafana_dashboard.legend.engine"}},
 		},
 
 		// Tor
 		{
-			title:       "Tor Hidden Service",
-			description: "search_tor_enabled, search_tor_running, search_tor_circuit_established, search_tor_requests_total",
+			titleKey: "grafana_dashboard.panel_title.tor_hidden_service",
+			descriptionKey: "grafana_dashboard.panel_description.search_tor_enabled_search_tor_running_search_tor_circuit_established_search_tor_requests_total",
 			panelType:   "timeseries",
 			unit:        "short",
 			queries: []grafanaQuery{
-				{expr: "search_tor_enabled", legend: "enabled"},
-				{expr: "search_tor_running", legend: "running"},
-				{expr: "search_tor_circuit_established", legend: "circuit"},
-				{expr: "rate(search_tor_requests_total[5m])", legend: "requests/s"},
+				{expr: "search_tor_enabled", legendKey: "grafana_dashboard.legend.enabled"},
+				{expr: "search_tor_running", legendKey: "grafana_dashboard.legend.running"},
+				{expr: "search_tor_circuit_established", legendKey: "grafana_dashboard.legend.circuit"},
+				{expr: "rate(search_tor_requests_total[5m])", legendKey: "grafana_dashboard.legend.requests_s"},
 			},
 		},
 	}

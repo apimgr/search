@@ -1,7 +1,10 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"strings"
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/httputil"
@@ -11,38 +14,64 @@ import (
 
 func (s *Server) renderGraphQLDocs(w http.ResponseWriter, r *http.Request, query, response string) {
 	data := s.newPageData(w, r, "GraphQL Explorer", "graphql")
+	basePath := strings.TrimRight(httputil.GetBaseURLFromRequest(r), "/")
+	graphqlPath := basePath + api.APIPrefix + "/server/graphql"
 	data.Data = map[string]interface{}{
 		"Query":    query,
 		"Response": response,
 		"Schema":   graphqlpkg.GeneratedSchemaSDL,
-		"Action":   httputil.BuildURL(r, "/server/docs/graphql"),
-		"APIURL":   httputil.BuildURL(r, api.APIPrefix+"/server/graphql"),
-		"APIAlias": httputil.BuildURL(r, "/api/graphql"),
+		"Action":   graphqlPath,
+		"APIURL":   graphqlPath,
+		"APIAlias": basePath + "/api/graphql",
 	}
-	if err := s.renderer.Render(w, "graphql", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "graphql", data); err != nil {
 		s.handleInternalError(w, r, "GraphQL documentation template", err)
 	}
 }
 
 func (s *Server) handleSwaggerThemeCSS(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(swaggerpkg.ThemeCSS(GetTheme(r))))
+	writeGeneratedThemeCSS(w, r, swaggerpkg.ThemeCSS(GetTheme(r)))
 }
 
 func (s *Server) handleGraphQLThemeCSS(w http.ResponseWriter, r *http.Request) {
+	writeGeneratedThemeCSS(w, r, graphqlpkg.ThemeCSS(GetTheme(r)))
+}
+
+func generatedThemeCSSVersion(page, mode string) string {
+	switch page {
+	case "swagger":
+		return swaggerpkg.ThemeCSSVersion(mode)
+	case "graphql":
+		return graphqlpkg.ThemeCSSVersion(mode)
+	default:
+		return ""
+	}
+}
+
+func writeGeneratedThemeCSS(w http.ResponseWriter, r *http.Request, content string) {
+	digest := sha256.Sum256([]byte(content))
+	etag := `"` + hex.EncodeToString(digest[:]) + `"`
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(graphqlpkg.ThemeCSS(GetTheme(r))))
+	w.Header().Set("Cache-Control", "public, no-cache")
+	w.Header().Set("ETag", etag)
+	for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" || candidate == etag || strings.TrimPrefix(candidate, "W/") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	_, _ = w.Write([]byte(content))
 }
 
 func (s *Server) handleSwaggerDocs(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "API Documentation", "swagger")
+	basePath := strings.TrimRight(httputil.GetBaseURLFromRequest(r), "/")
 	data.Data = map[string]interface{}{
-		"SpecURL":  httputil.BuildURL(r, api.APIPrefix+"/server/swagger"),
-		"APIAlias": httputil.BuildURL(r, "/api/swagger"),
+		"SpecURL":  basePath + api.APIPrefix + "/server/swagger",
+		"APIAlias": basePath + "/api/swagger",
 	}
-	if err := s.renderer.Render(w, "swagger", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "swagger", data); err != nil {
 		s.handleInternalError(w, r, "Swagger documentation template", err)
 	}
 }

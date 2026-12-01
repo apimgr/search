@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 
 	"github.com/apimgr/search/src/service"
+	"github.com/apimgr/search/src/api"
+	"github.com/apimgr/search/src/config"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -20,14 +22,12 @@ import (
 // versioned, or reachable through /api/{api_version}/**, and sit at the same
 // internal tier as /server/metrics.
 func (s *Server) registerTorInternalRoutes(r chi.Router) {
-	r.Handle("/server/tor/status", s.loopbackOnly(torMethodOnly(http.MethodGet, s.handleTorInternalStatus)))
-	r.Handle("/server/tor/validate", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalValidate)))
-	r.Handle("/server/tor/restart", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalRestart)))
-	r.Handle("/server/tor/regenerate", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalRegenerate)))
-	r.Handle("/server/tor/vanity/start", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalVanityStart)))
-	r.Handle("/server/tor/vanity/stop", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalVanityStop)))
-	r.Handle("/server/tor/vanity/apply", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalVanityApply)))
-	r.Handle("/server/tor/import-keys", s.loopbackOnly(torMethodOnly(http.MethodPost, s.handleTorInternalImportKeys)))
+	if s.apiHandler == nil {
+		s.apiHandler = &api.Handler{}
+	}
+	for _, route := range s.torRouteDefinitions(serverRouteAdder) {
+		r.Method(route.Method, route.Path, route.Handler)
+	}
 }
 
 func torMethodOnly(method string, next http.HandlerFunc) http.HandlerFunc {
@@ -160,8 +160,7 @@ func (s *Server) handleTorInternalRegenerate(w http.ResponseWriter, r *http.Requ
 	if !decodeTorJSON(w, r, &req) {
 		return
 	}
-	if !req.Confirm {
-		torError(w, http.StatusBadRequest, "VALIDATION_FAILED", errTorConfirmationRequired)
+	if !parseTorConfirmation(w, req.Confirm) {
 		return
 	}
 	previousAddress, _ := s.torService.ControlStatus()["onion_address"].(string)
@@ -174,10 +173,24 @@ func (s *Server) handleTorInternalRegenerate(w http.ResponseWriter, r *http.Requ
 }
 
 type torConfirmRequest struct {
-	Confirm bool `json:"confirm"`
+	Confirm string `json:"confirm"`
 }
 
 var errTorConfirmationRequired = errors.New("confirm must be true")
+var errTorConfirmationInvalid = errors.New("confirm must be a valid boolean")
+
+func parseTorConfirmation(w http.ResponseWriter, value string) bool {
+	confirmed, err := config.ParseBool(value, false)
+	if err != nil {
+		torError(w, http.StatusBadRequest, "VALIDATION_FAILED", errTorConfirmationInvalid)
+		return false
+	}
+	if !confirmed {
+		torError(w, http.StatusBadRequest, "VALIDATION_FAILED", errTorConfirmationRequired)
+		return false
+	}
+	return true
+}
 
 func decodeTorJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -206,7 +219,7 @@ type torVanityStartRequest struct {
 
 type torVanityApplyRequest struct {
 	Address string `json:"address"`
-	Confirm bool   `json:"confirm"`
+	Confirm string `json:"confirm"`
 }
 
 // handleTorInternalVanityStart handles POST /server/tor/vanity/start (loopback-only).
@@ -270,8 +283,7 @@ func (s *Server) handleTorInternalVanityApply(w http.ResponseWriter, r *http.Req
 	if !decodeTorJSON(w, r, &req) {
 		return
 	}
-	if !req.Confirm {
-		torError(w, http.StatusBadRequest, "VALIDATION_FAILED", errTorConfirmationRequired)
+	if !parseTorConfirmation(w, req.Confirm) {
 		return
 	}
 	addr, err := s.torService.ApplyVanityCandidate(req.Address)
@@ -303,13 +315,12 @@ func (s *Server) handleTorInternalImportKeys(w http.ResponseWriter, r *http.Requ
 	}
 	var req struct {
 		Path    string `json:"path"`
-		Confirm bool   `json:"confirm"`
+		Confirm string `json:"confirm"`
 	}
 	if !decodeTorJSON(w, r, &req) {
 		return
 	}
-	if !req.Confirm {
-		torError(w, http.StatusBadRequest, "VALIDATION_FAILED", errTorConfirmationRequired)
+	if !parseTorConfirmation(w, req.Confirm) {
 		return
 	}
 	keyData, err := readTorImportKey(req.Path)

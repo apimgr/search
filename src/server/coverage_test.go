@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,9 +26,8 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// sharedServer is created once per test binary run.
-// NewServer calls NewMetrics which registers Prometheus metrics globally;
-// calling it more than once panics with "duplicate metrics collector" errors.
+// sharedServer is created once per test binary run so the broad coverage suite
+// can reuse one fully initialized server.
 var (
 	sharedServerOnce sync.Once
 	sharedServerInst *Server
@@ -35,7 +35,7 @@ var (
 
 func sharedServer() *Server {
 	sharedServerOnce.Do(func() {
-		cfg := config.DefaultConfig()
+		cfg := config.DefaultServerConfig()
 		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		sharedServerInst = NewServer(cfg)
 	})
@@ -64,7 +64,7 @@ func TestBuildBannerInfo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
+			cfg := config.DefaultServerConfig()
 			cfg.Server.Port = tt.port
 			cfg.Server.HTTPSPort = tt.httpsPort
 			cfg.Server.SSL.Enabled = tt.sslOn
@@ -122,7 +122,7 @@ func TestGetTerminalWidth(t *testing.T) {
 }
 
 // TestColorNoColor confirms color() returns plain text when color output is disabled.
-// color() delegates to display.ColorEnabled() which reads a package-level flag;
+// color() delegates to display.IsColorOutputEnabled() which reads a package-level flag;
 // resetting it via InitOutput("never") simulates NO_COLOR.
 func TestColorNoColor(t *testing.T) {
 	display.InitOutput("never")
@@ -241,11 +241,17 @@ func TestRemovePIDFile_NonExistent(t *testing.T) {
 // ---------- wellknown.go ----------
 
 // newTestServer returns the package-level shared server instance.
-// It reuses the singleton because NewServer registers Prometheus metrics globally
-// and panics if called more than once in the same test binary.
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	return sharedServer()
+}
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if sharedServerInst != nil && sharedServerInst.metrics != nil {
+		sharedServerInst.metrics.StopMetricsCollection()
+	}
+	os.Exit(code)
 }
 
 func newProjectTempDir(t *testing.T) string {
@@ -303,8 +309,8 @@ func TestHandleRobotsTxt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTestServer(t)
-			s.config.Server.Web.Robots.Allow = tt.allowPaths
-			s.config.Server.Web.Robots.Deny = tt.denyPaths
+			s.config.Web.Robots.Allow = tt.allowPaths
+			s.config.Web.Robots.Deny = tt.denyPaths
 
 			req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 			req.Host = "example.com"
@@ -344,12 +350,12 @@ func TestHandleSecurityTxtEnhanced(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newTestServer(t)
-			s.config.Server.Web.Security.Contact = tt.contact
+			s.config.Web.Security.Contact = tt.contact
 			s.config.Server.Contact.Security.Email = tt.contactEmail
 			if tt.name == "no contact fallback hostname" {
 				s.config.Server.Contact.General.Email = ""
 			}
-			s.config.Server.Web.Security.Expires = tt.expires
+			s.config.Web.Security.Expires = tt.expires
 
 			req := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
 			req.Host = "example.com"
@@ -401,7 +407,7 @@ func TestExtractHostFromURL(t *testing.T) {
 
 // TestAllowlistMiddleware verifies that a matching IP sets the allowlisted flag.
 func TestAllowlistMiddleware(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.Allowlist = []config.AllowlistEntry{{CIDR: "10.0.0.1/32", Description: "test"}}
 	mw := NewMiddleware(cfg, nil)
 
@@ -436,7 +442,7 @@ func TestAllowlistMiddleware(t *testing.T) {
 
 // TestBlocklistMiddleware verifies blocked IPs receive 403 and allowlisted bypass.
 func TestBlocklistMiddleware(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.BlockedIPs = []string{"5.5.5.5"}
 	mw := NewMiddleware(cfg, nil)
 
@@ -508,10 +514,11 @@ func TestBlocklistMiddleware(t *testing.T) {
 
 // TestRateLimitMiddleware verifies rate limiting fires and allowlisted IPs bypass.
 func TestRateLimitMiddleware(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 	// NewRateLimiter takes *config.RateLimitConfig
 	limiter := NewRateLimiter(&cfg.Server.RateLimit)
+	defer limiter.Close()
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -541,59 +548,17 @@ func TestRateLimitMiddleware(t *testing.T) {
 	})
 }
 
-// TestEndpointRateLimiter covers Allow, window expiry, and RemainingTime.
-func TestEndpointRateLimiter(t *testing.T) {
-	erl := NewEndpointRateLimiter(3, 10*time.Second)
-
-	t.Run("allows up to limit", func(t *testing.T) {
-		ip := "100.0.0.1"
-		for i := 0; i < 3; i++ {
-			if !erl.Allow(ip) {
-				t.Errorf("Allow() = false on attempt %d, want true", i+1)
-			}
-		}
-	})
-
-	t.Run("blocks after limit exceeded", func(t *testing.T) {
-		ip := "100.0.0.1"
-		if erl.Allow(ip) {
-			t.Error("Allow() = true after limit exceeded, want false")
-		}
-	})
-
-	t.Run("RemainingTime positive for limited IP", func(t *testing.T) {
-		ip := "100.0.0.1"
-		remaining := erl.RemainingTime(ip)
-		if remaining <= 0 {
-			t.Errorf("RemainingTime() = %v, want > 0 while limited", remaining)
-		}
-	})
-
-	t.Run("RemainingTime zero for unknown IP", func(t *testing.T) {
-		remaining := erl.RemainingTime("unknown.ip")
-		if remaining != 0 {
-			t.Errorf("RemainingTime() = %v for unknown IP, want 0", remaining)
-		}
-	})
-
-	t.Run("first-time IP allowed", func(t *testing.T) {
-		if !erl.Allow("200.0.0.1") {
-			t.Error("first-time IP should be allowed")
-		}
-	})
-}
-
 // fakeMaintenanceHandler implements MaintenanceHandler for test isolation.
 type fakeMaintenanceHandler struct {
 	mode    int
 	message string
 }
 
-func (f *fakeMaintenanceHandler) IsInMaintenance() bool {
+func (f *fakeMaintenanceHandler) IsMaintenanceModeActive() bool {
 	return f.mode > 0
 }
 
-func (f *fakeMaintenanceHandler) GetMode() int {
+func (f *fakeMaintenanceHandler) GetMaintenanceMode() int {
 	return f.mode
 }
 
@@ -603,7 +568,7 @@ func (f *fakeMaintenanceHandler) GetMessage() string {
 
 // TestDegradedModeMiddleware verifies DegradedMode adds X-System-Status: degraded in mode 1.
 func TestDegradedModeMiddleware(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -633,25 +598,32 @@ func TestDegradedModeMiddleware(t *testing.T) {
 
 // TestSecGPCMiddleware verifies Sec-GPC: 1 sets the opt-out flag in context.
 func TestSecGPCMiddleware(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	tests := []struct {
 		name      string
 		header    string
+		dnt       string
+		honorDNT  bool
 		wantInCtx bool
 	}{
-		{"with Sec-GPC: 1", "1", true},
-		{"without Sec-GPC", "", false},
-		{"Sec-GPC: 0 is not opt-out", "0", false},
+		{"with Sec-GPC: 1", "1", "", false, true},
+		{"without privacy signal", "", "", false, false},
+		{"Sec-GPC: 0 is not opt-out", "0", "", false, false},
+		{"DNT ignored by default", "", "1", false, false},
+		{"configured DNT opt-out", "", "1", true, true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			cfg.Web.Headers.HonorDNT = tt.honorDNT
 			var gotOptOut bool
+			var gotSignal string
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				v, _ := r.Context().Value(contextKey("gpc_opt_out")).(bool)
 				gotOptOut = v
+				gotSignal, _ = r.Context().Value(contextKey("privacy_signal")).(string)
 				w.WriteHeader(http.StatusOK)
 			})
 			handler := mw.SecGPC(next)
@@ -659,10 +631,22 @@ func TestSecGPCMiddleware(t *testing.T) {
 			if tt.header != "" {
 				req.Header.Set("Sec-GPC", tt.header)
 			}
+			if tt.dnt != "" {
+				req.Header.Set("DNT", tt.dnt)
+			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			if gotOptOut != tt.wantInCtx {
 				t.Errorf("gpc_opt_out = %v, want %v", gotOptOut, tt.wantInCtx)
+			}
+			wantSignal := ""
+			if tt.header == "1" {
+				wantSignal = "gpc"
+			} else if tt.dnt == "1" && tt.honorDNT {
+				wantSignal = "dnt"
+			}
+			if gotSignal != wantSignal {
+				t.Errorf("privacy_signal = %q, want %q", gotSignal, wantSignal)
 			}
 		})
 	}
@@ -679,7 +663,7 @@ func TestURLNormalizeMiddleware_Variants(t *testing.T) {
 		{"root no redirect", "/", http.StatusOK, ""},
 		{"trailing slash redirects", "/about/", http.StatusMovedPermanently, "/about"},
 		{"no trailing slash passes", "/about", http.StatusOK, ""},
-		{"file with trailing slash redirects", "/static/app.js/", http.StatusMovedPermanently, "/static/app.js"},
+		{"file with trailing slash passes through", "/static/app.js/", http.StatusOK, ""},
 	}
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -700,6 +684,20 @@ func TestURLNormalizeMiddleware_Variants(t *testing.T) {
 				t.Errorf("Location = %q, want %q", rec.Header().Get("Location"), tt.wantLoc)
 			}
 		})
+	}
+}
+
+func TestURLNormalizeMiddlewarePreservesMethodForNonReadRedirects(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := URLNormalizeMiddleware(next)
+	request := httptest.NewRequest(http.MethodPost, "/preferences/", strings.NewReader("theme=dark"))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusPermanentRedirect {
+		t.Fatalf("POST trailing slash status = %d, want %d", response.Code, http.StatusPermanentRedirect)
+	}
+	if got := response.Header().Get("Location"); got != "/preferences" {
+		t.Errorf("Location = %q, want /preferences", got)
 	}
 }
 
@@ -1158,7 +1156,7 @@ func TestRespondHealthText_TorFields(t *testing.T) {
 				Status:   "healthy",
 				Hostname: "abc.onion",
 			},
-			GeoIP: true,
+			GeoIP: "active",
 		},
 	}
 	rec := httptest.NewRecorder()
@@ -1167,7 +1165,7 @@ func TestRespondHealthText_TorFields(t *testing.T) {
 	if !strings.Contains(body, "Healthy - abc.onion") {
 		t.Errorf("expected tor fields in text output; got:\n%s", body)
 	}
-	if !strings.Contains(body, "GeoIP:   Enabled") {
+	if !strings.Contains(body, "GeoIP:   Active") {
 		t.Errorf("expected geoip field; got:\n%s", body)
 	}
 }
@@ -1259,7 +1257,7 @@ func TestNormalizeResultsPerPage(t *testing.T) {
 
 // TestNewLogger_FieldAttachment covers default construction and field attachment.
 func TestNewLogger_FieldAttachment(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	l := NewLogger(cfg)
 	if l == nil {
 		t.Fatal("NewLogger returned nil")
@@ -1281,7 +1279,7 @@ func TestNewLogger_FieldAttachment(t *testing.T) {
 
 // TestLoggerClose_NoFile covers Close when no file is open.
 func TestLoggerClose_NoFile(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	l := NewLogger(cfg)
 
 	if err := l.Close(); err != nil {
@@ -1293,7 +1291,7 @@ func TestLoggerClose_NoFile(t *testing.T) {
 func TestLoggerSetupFileLogging(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "sub", "app.log")
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Logs.File = logFile
 
 	l := NewLogger(cfg)
@@ -1309,7 +1307,7 @@ func TestLoggerSetupFileLogging(t *testing.T) {
 
 // TestLoggerLevels exercises all log level methods without panicking.
 func TestLoggerLevels(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	l := NewLogger(cfg)
 
 	defer func() {
@@ -1326,7 +1324,7 @@ func TestLoggerLevels(t *testing.T) {
 
 // TestLoggerWithFields_Multi covers multi-field attachment.
 func TestLoggerWithFields_Multi(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	l := NewLogger(cfg)
 
 	l2 := l.WithFields(map[string]interface{}{"a": 1, "b": "two"})
@@ -1426,7 +1424,7 @@ func TestGetPublicIP(t *testing.T) {
 
 // TestHasValidCertificate returns false when no certificate exists.
 func TestHasValidCertificate(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	m := NewSSLManager(cfg)
 	if m == nil {
 		t.Skip("NewSSLManager returned nil")
@@ -1449,7 +1447,7 @@ func TestHasValidCertificate_CertExistsKeyMissing(t *testing.T) {
 		t.Fatalf("writing cert file: %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.SSL.CertFile = certPath
 	cfg.Server.SSL.KeyFile = keyPath
 	m := NewSSLManager(cfg)
@@ -1473,7 +1471,7 @@ func TestHasValidCertificate_BothExistInvalidContent(t *testing.T) {
 		t.Fatalf("writing key file: %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.SSL.CertFile = certPath
 	cfg.Server.SSL.KeyFile = keyPath
 	m := NewSSLManager(cfg)
@@ -1485,7 +1483,7 @@ func TestHasValidCertificate_BothExistInvalidContent(t *testing.T) {
 
 // TestSSLManagerGetCertificatePaths verifies GetCertificatePaths returns non-empty strings.
 func TestSSLManagerGetCertificatePaths(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	m := NewSSLManager(cfg)
 	if m == nil {
 		t.Skip("NewSSLManager returned nil")
@@ -1515,7 +1513,7 @@ func TestSSLManagerLogSSLStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
+			cfg := config.DefaultServerConfig()
 			cfg.Server.SSL.Enabled = tt.sslOn
 			_ = tt.fqdn
 			m := NewSSLManager(cfg)
@@ -1534,33 +1532,9 @@ func TestSSLManagerLogSSLStatus(t *testing.T) {
 
 // ---------- banner helpers ----------
 
-// TestFormatBannerURL_Variants covers HTTP, HTTPS, default ports, and custom ports.
-func TestFormatBannerURL_Variants(t *testing.T) {
-	tests := []struct {
-		host    string
-		port    int
-		isHTTPS bool
-		want    string
-	}{
-		{"example.com", 80, false, "http://example.com"},
-		{"example.com", 443, true, "https://example.com"},
-		{"example.com", 8080, false, "http://example.com:8080"},
-		{"example.com", 8443, true, "https://example.com:8443"},
-		{"localhost", 443, false, "https://localhost"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.want, func(t *testing.T) {
-			got := formatBannerURL(tt.host, tt.port, tt.isHTTPS)
-			if got != tt.want {
-				t.Errorf("formatBannerURL(%q, %d, %v) = %q, want %q", tt.host, tt.port, tt.isHTTPS, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestGetDisplayHost returns a non-empty string.
 func TestGetDisplayHost(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	host := getDisplayHost(cfg)
 	if host == "" {
 		t.Error("getDisplayHost() returned empty string")
@@ -2098,6 +2072,22 @@ func TestHandleSitemap(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "http://example.com/server/docs/swagger") {
 		t.Error("sitemap is missing the canonical Swagger UI route")
 	}
+	body := rec.Body.String()
+	for _, required := range []string{
+		"<loc>http://example.com/</loc>\n    <changefreq>daily</changefreq>\n    <priority>1.0</priority>",
+		"<loc>http://example.com/server/about</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>",
+		"<loc>http://example.com/server/docs/graphql</loc>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>",
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("sitemap missing required entry metadata %q", required)
+		}
+	}
+	if strings.Contains(body, "<lastmod>") {
+		t.Error("sitemap invented lastmod values for embedded pages")
+	}
+	if strings.Contains(body, "http://example.com/server/security/thanks") {
+		t.Error("sitemap included a non-indexable security thank-you page")
+	}
 	if strings.Contains(rec.Body.String(), "http://example.com/openapi") {
 		t.Error("sitemap includes a removed OpenAPI route")
 	}
@@ -2222,7 +2212,7 @@ func TestNewServer_AccessLogFormats(t *testing.T) {
 
 // TestMaintenanceModeMiddleware_Mode2_Serves503 verifies full maintenance returns 503.
 func TestMaintenanceModeMiddleware_Mode2_Serves503(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 	manager, err := i18n.DefaultManager()
 	if err != nil {
@@ -2246,7 +2236,7 @@ func TestMaintenanceModeMiddleware_Mode2_Serves503(t *testing.T) {
 }
 
 func TestMaintenanceModeUsesLocalizedSharedErrorTemplate(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 	manager, err := i18n.DefaultManager()
 	if err != nil {
@@ -2276,7 +2266,7 @@ func TestMaintenanceModeUsesLocalizedSharedErrorTemplate(t *testing.T) {
 
 // TestMaintenanceModeMiddleware_Mode0_Passes verifies normal mode passes through.
 func TestMaintenanceModeMiddleware_Mode0_Passes(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2486,9 +2476,9 @@ func TestHandleRobotsTxt_ContainsSitemapURL(t *testing.T) {
 // TestHandleRobotsTxt_DenyPaths includes configured Disallow entries.
 func TestHandleRobotsTxt_DenyPaths(t *testing.T) {
 	s := newTestServer(t)
-	origDeny := s.config.Server.Web.Robots.Deny
-	s.config.Server.Web.Robots.Deny = []string{"/private", "/admin"}
-	t.Cleanup(func() { s.config.Server.Web.Robots.Deny = origDeny })
+	origDeny := s.config.Web.Robots.Deny
+	s.config.Web.Robots.Deny = []string{"/private", "/admin"}
+	t.Cleanup(func() { s.config.Web.Robots.Deny = origDeny })
 
 	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 	rec := httptest.NewRecorder()
@@ -2504,12 +2494,12 @@ func TestHandleRobotsTxt_DenyPaths(t *testing.T) {
 // TestHandleSecurityTxtEnhanced_ContactFallback uses security email fallback.
 func TestHandleSecurityTxtEnhanced_ContactFallback(t *testing.T) {
 	s := newTestServer(t)
-	origContact := s.config.Server.Web.Security.Contact
+	origContact := s.config.Web.Security.Contact
 	origEmail := s.config.Server.Contact.Security.Email
-	s.config.Server.Web.Security.Contact = ""
+	s.config.Web.Security.Contact = ""
 	s.config.Server.Contact.Security.Email = ""
 	t.Cleanup(func() {
-		s.config.Server.Web.Security.Contact = origContact
+		s.config.Web.Security.Contact = origContact
 		s.config.Server.Contact.Security.Email = origEmail
 	})
 
@@ -2525,9 +2515,9 @@ func TestHandleSecurityTxtEnhanced_ContactFallback(t *testing.T) {
 // TestHandleSecurityTxtEnhanced_ContactEmail adds mailto: prefix for bare email.
 func TestHandleSecurityTxtEnhanced_ContactEmail(t *testing.T) {
 	s := newTestServer(t)
-	origContact := s.config.Server.Web.Security.Contact
-	s.config.Server.Web.Security.Contact = "security@example.com"
-	t.Cleanup(func() { s.config.Server.Web.Security.Contact = origContact })
+	origContact := s.config.Web.Security.Contact
+	s.config.Web.Security.Contact = "security@example.com"
+	t.Cleanup(func() { s.config.Web.Security.Contact = origContact })
 
 	req := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
 	rec := httptest.NewRecorder()
@@ -2543,9 +2533,9 @@ func TestHandleSecurityTxtEnhanced_ContactEmail(t *testing.T) {
 // TestHandleSecurityTxtEnhanced_ExpiresAutoSet confirms auto-generated Expires field.
 func TestHandleSecurityTxtEnhanced_ExpiresAutoSet(t *testing.T) {
 	s := newTestServer(t)
-	origExpires := s.config.Server.Web.Security.Expires
-	s.config.Server.Web.Security.Expires = ""
-	t.Cleanup(func() { s.config.Server.Web.Security.Expires = origExpires })
+	origExpires := s.config.Web.Security.Expires
+	s.config.Web.Security.Expires = ""
+	t.Cleanup(func() { s.config.Web.Security.Expires = origExpires })
 
 	req := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
 	rec := httptest.NewRecorder()
@@ -2762,7 +2752,7 @@ func TestUpdateConfig(t *testing.T) {
 	origCfg := s.config
 	t.Cleanup(func() { s.config = origCfg })
 
-	newCfg := config.DefaultConfig()
+	newCfg := config.DefaultServerConfig()
 	newCfg.Server.Title = "UpdatedTitle"
 	s.UpdateConfig(newCfg)
 	if s.config.Server.Title != "UpdatedTitle" {
@@ -2798,7 +2788,7 @@ func TestRemovePIDFile_Empty(t *testing.T) {
 
 // TestShutdown_NilComponents confirms Shutdown tolerates nil scheduler/torService.
 func TestShutdown_NilComponents(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	s := &Server{
 		config:     cfg,
 		logManager: sharedServer().logManager,
@@ -2950,7 +2940,7 @@ func TestHandleTaskFailureNotification_NilMailer(t *testing.T) {
 
 // TestMiddlewareLogger covers the Logger middleware write and status capture path.
 func TestMiddlewareLogger(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Logger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2969,7 +2959,7 @@ func TestMiddlewareLogger(t *testing.T) {
 
 // TestMiddlewareLogger_DevelopmentMode exercises the development-mode log path.
 func TestMiddlewareLogger_DevelopmentMode(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Mode = "development"
 	mw := NewMiddleware(cfg, nil)
 
@@ -2991,7 +2981,7 @@ func TestMiddlewareLogger_DevelopmentMode(t *testing.T) {
 
 // TestMiddlewareCompress_GzipResponse confirms gzip is applied when client accepts it.
 func TestMiddlewareCompress_GzipResponse(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3011,7 +3001,7 @@ func TestMiddlewareCompress_GzipResponse(t *testing.T) {
 
 // TestMiddlewareCompress_NoGzip confirms non-gzip clients get uncompressed response.
 func TestMiddlewareCompress_NoGzip(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3029,14 +3019,14 @@ func TestMiddlewareCompress_NoGzip(t *testing.T) {
 
 // TestMiddlewareCompress_ImageSkipped confirms image paths are not compressed.
 func TestMiddlewareCompress_ImageSkipped(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "fake png data")
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/static/img/logo.png", nil)
+	req := httptest.NewRequest(http.MethodGet, "/static/icons/icon-192.png", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -3048,7 +3038,7 @@ func TestMiddlewareCompress_ImageSkipped(t *testing.T) {
 
 // TestMiddlewareCompress_WriteHeader exercises gzipResponseWriter.WriteHeader.
 func TestMiddlewareCompress_WriteHeader(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3070,7 +3060,7 @@ func TestMiddlewareCompress_WriteHeader(t *testing.T) {
 
 // TestMiddlewareGeoBlock_NilLookup passes through when GeoIP is not loaded.
 func TestMiddlewareGeoBlock_NilLookup(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	handler := mw.GeoBlock(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3090,7 +3080,7 @@ func TestMiddlewareGeoBlock_NilLookup(t *testing.T) {
 
 // TestCSRFProtect_DisabledPassesThrough confirms Protect is a no-op when CSRF is disabled.
 func TestCSRFProtect_DisabledPassesThrough(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.CSRF.Enabled = false
 	csrf := NewCSRFMiddleware(cfg)
 
@@ -3111,7 +3101,7 @@ func TestCSRFProtect_DisabledPassesThrough(t *testing.T) {
 
 // TestCSRFProtect_PostMissingCookie returns 403 when CSRF cookie is absent.
 func TestCSRFProtect_PostMissingCookie(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.CSRF.Enabled = true
 	csrf := NewCSRFMiddleware(cfg)
 
@@ -3130,10 +3120,11 @@ func TestCSRFProtect_PostMissingCookie(t *testing.T) {
 
 // TestCSRFProtect_GetGeneratesToken confirms GET requests get a CSRF cookie set.
 func TestCSRFProtect_GetGeneratesToken(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.CSRF.Enabled = true
 	cfg.Server.Security.CSRF.CookieName = "csrf_token"
 	csrf := NewCSRFMiddleware(cfg)
+	setTestCSRFSecret(csrf)
 
 	handler := csrf.Protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -3158,7 +3149,7 @@ func TestCSRFProtect_GetGeneratesToken(t *testing.T) {
 
 // TestCSRFProtect_PostInvalidToken returns 403 when token does not match cookie.
 func TestCSRFProtect_PostInvalidToken(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.CSRF.Enabled = true
 	cfg.Server.Security.CSRF.CookieName = "csrf_token"
 	cfg.Server.Security.CSRF.HeaderName = "X-CSRF-Token"
@@ -3246,6 +3237,16 @@ func TestHandleDirect_EmptyTerm(t *testing.T) {
 	}
 }
 
+func TestHandleDirectRejectsInvalidShortenURLBoolean(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/direct/qr?url=https%3A%2F%2Fexample.com&shorten_url=perhaps", nil)
+	rec := httptest.NewRecorder()
+	s.handleDirect(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid shorten_url status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
 func TestHandleCacheDownloadRejectsInvalidRequests(t *testing.T) {
 	server := newTestServer(t)
 	tests := []struct {
@@ -3274,6 +3275,7 @@ func TestSetupRoutesRegistersCacheDownload(t *testing.T) {
 	server := newTestServer(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/direct/cache-download", nil)
+	request.RemoteAddr = "127.0.0.240:1234"
 	server.setupRoutes().ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("cache download route status = %d, want 400 for missing capture fields", recorder.Code)
@@ -3331,6 +3333,7 @@ func TestSetupRoutesRegistersArchiveTodayDownload(t *testing.T) {
 	server := newTestServer(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/direct/cache-download-archive-today", nil)
+	request.RemoteAddr = "127.0.0.241:1234"
 	server.setupRoutes().ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("Archive.today download route status = %d, want 400 for missing fields", recorder.Code)
@@ -3366,7 +3369,7 @@ func TestRenderSearchResultsInline_UsesRecoveryPage(t *testing.T) {
 	results := model.NewSearchResults("golang", model.CategoryGeneral)
 	results.TotalResults = 1
 	results.SearchTime = 0.1
-	results.Results = []model.Result{
+	results.Results = []model.SearchResult{
 		{Title: "Go", URL: "https://go.dev", Content: "The Go language"},
 	}
 
@@ -3377,8 +3380,8 @@ func TestRenderSearchResultsInline_UsesRecoveryPage(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 	}
-	if !strings.Contains(rec.Body.String(), "Something went wrong") {
-		t.Fatalf("recovery response missing expected message: %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "Internal Server Error") {
+		t.Fatalf("recovery response missing generic status: %s", rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), "golang") {
 		t.Fatalf("recovery response leaked search query: %s", rec.Body.String())
@@ -3408,8 +3411,8 @@ func TestRenderPageTemplateDiscardsPartialOutputOnFailure(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "partial-output") {
 		t.Fatalf("failed template leaked partial output: %s", rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Something went wrong") {
-		t.Fatalf("recovery response missing expected message: %s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "500 Internal Server Error") {
+		t.Fatalf("recovery response missing generic status: %s", rec.Body.String())
 	}
 }
 
@@ -3557,7 +3560,7 @@ func TestDefaultLanguage_NilManager(t *testing.T) {
 
 // TestLoggerRotate_NilFile returns nil when no log file is open.
 func TestLoggerRotate_NilFile(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	logger := NewLogger(cfg)
 	if err := logger.Rotate(); err != nil {
 		t.Errorf("Rotate() with nil file = %v, want nil", err)
@@ -3566,7 +3569,7 @@ func TestLoggerRotate_NilFile(t *testing.T) {
 
 // TestLoggerRotate_WithFile rotates a real log file and verifies new file exists.
 func TestLoggerRotate_WithFile(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "test.log")
 	cfg.Server.Logs.File = logPath
@@ -3592,7 +3595,7 @@ func TestLoggerRotate_WithFile(t *testing.T) {
 
 // TestGeoBlock_NilLookup passes through when geoip is not loaded.
 func TestGeoBlock_NilLookup(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := &Middleware{config: cfg}
 	handlerCalled := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3653,7 +3656,7 @@ func TestApplyTaskConfig_NoScheduler(t *testing.T) {
 
 // TestRecoveryMiddleware_Panic confirms the recovery middleware returns 500 on panic.
 func TestRecoveryMiddleware_Panic(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := &Middleware{config: cfg}
 	panicHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("test panic from test suite")
@@ -3688,13 +3691,13 @@ func TestSetupRoutes_DoesNotPanic(t *testing.T) {
 // noopMaintenanceHandler is a stub that always reports maintenance as off.
 type noopMaintenanceHandler struct{}
 
-func (noopMaintenanceHandler) IsInMaintenance() bool { return false }
-func (noopMaintenanceHandler) GetMode() int          { return 0 }
-func (noopMaintenanceHandler) GetMessage() string    { return "" }
+func (noopMaintenanceHandler) IsMaintenanceModeActive() bool { return false }
+func (noopMaintenanceHandler) GetMaintenanceMode() int       { return 0 }
+func (noopMaintenanceHandler) GetMessage() string            { return "" }
 
 // TestMaintenanceMode_PassThrough passes when maintenance is not active.
 func TestMaintenanceMode_PassThrough(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := &Middleware{config: cfg}
 	handlerCalled := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3824,7 +3827,7 @@ func TestCreatePIDFile_UsingDataDirEnv(t *testing.T) {
 // DEBUG=true is set in the environment.
 func TestRegisterDebugRoutes_DebugEnabled(t *testing.T) {
 	t.Setenv("DEBUG", "true")
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Token = "debug-test-token"
 	s := &Server{config: cfg}
 	r := chi.NewRouter()
@@ -3990,7 +3993,7 @@ func TestNewFuncMap_Truncate(t *testing.T) {
 // by registering routes with DEBUG=true and sending requests to each endpoint.
 func TestHandleDebugHandlers_WithDebugEnabled(t *testing.T) {
 	t.Setenv("DEBUG", "true")
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	s := &Server{config: cfg}
 	r := chi.NewRouter()
 	s.registerDebugRoutes(r)
@@ -4005,6 +4008,7 @@ func TestHandleDebugHandlers_WithDebugEnabled(t *testing.T) {
 		{"/debug/cache", "handleDebugCache (nil cache)"},
 		{"/debug/db", "handleDebugDB (nil db)"},
 		{"/debug/scheduler", "handleDebugScheduler (nil scheduler)"},
+		{"/debug/components", "handleDebugComponents"},
 	}
 	for _, ep := range endpoints {
 		t.Run(ep.desc, func(t *testing.T) {
@@ -4134,7 +4138,7 @@ func TestSetupRoutes_APIv1SearchExists(t *testing.T) {
 
 // TestGeoBlock_AllowlistedContext passes through when request is allowlisted.
 func TestGeoBlock_AllowlistedContext(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := &Middleware{config: cfg}
 	handlerCalled := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4215,6 +4219,18 @@ func TestHandleAlerts_PostEmptyForm(t *testing.T) {
 	// Empty form → Create fails → redirect (303) or service unavailable (503)
 	if rec.Code != http.StatusSeeOther && rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("handleAlerts empty POST: status = %d, want 303 or 503", rec.Code)
+	}
+}
+
+func TestHandleAlertsRejectsInvalidBooleanField(t *testing.T) {
+	s := newTestServer(t)
+	form := url.Values{"query": {"cats"}, "deliver_email": {"perhaps"}}
+	req := httptest.NewRequest(http.MethodPost, "/alerts", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	s.handleAlerts(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid delivery boolean status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
 }
 
@@ -4501,14 +4517,14 @@ func TestNewFuncMap_i18nWithRealFuncs(t *testing.T) {
 
 // TestRateLimit_ExceededReturns429 exhausts the rate limiter for an IP and confirms 429.
 func TestRateLimit_ExceededReturns429(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 	// Create a limiter with rate=1/min, burst=1, so the second immediate request is denied.
 	limiter := NewRateLimiter(&config.RateLimitConfig{
-		Enabled:     true,
 		Read:        config.RateLimitEndpointConfig{Requests: 1, Window: 60},
 		GlobalBurst: 1,
 	})
+	defer limiter.Close()
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -4538,7 +4554,7 @@ func TestRateLimit_ExceededReturns429(t *testing.T) {
 
 // TestRecovery_PanicReturns500 verifies the Recovery middleware catches a panic and returns 500.
 func TestRecovery_PanicReturns500(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	panicking := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4556,7 +4572,7 @@ func TestRecovery_PanicReturns500(t *testing.T) {
 
 // TestRecovery_PanicErrorType verifies Recovery handles error-type panics.
 func TestRecovery_PanicErrorType(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	panicking := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -4574,7 +4590,7 @@ func TestRecovery_PanicErrorType(t *testing.T) {
 
 // TestRecovery_NoPanicPassesThrough verifies Recovery does not interfere with normal requests.
 func TestRecovery_NoPanicPassesThrough(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	mw := NewMiddleware(cfg, nil)
 
 	normal := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

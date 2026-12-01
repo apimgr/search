@@ -90,8 +90,9 @@
   "preferences.open_links.new": "New window",
   "preferences.default_category": "Default category",
   "preferences.engines": "Search Engines",
-  "preferences.engines.enable_all": "Enable All",
-  "preferences.engines.disable_all": "Disable All",
+  "preferences.engines.select_all": "Select All",
+  "preferences.engines.clear_selection": "Clear Selection",
+  "preferences.engine_unavailable": "Unavailable on this server",
   "preferences.saved": "Preferences saved",
   "preferences.reset": "Reset to defaults",
 

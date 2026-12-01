@@ -21,7 +21,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/geoip"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/miekg/dns"
 )
 
@@ -520,7 +520,7 @@ func (h *ResolveHandler) HandleDirectQuery(ctx context.Context, term string) (*A
 		}
 	}
 	if lookup := geoIPLookupFromContext(ctx); lookup != nil {
-		geo := make(map[string]*geoip.Result)
+		geo := make(map[string]*geoip.GeoIPResult)
 		for _, addr := range append(ipv4Addrs, ipv6Addrs...) {
 			result := lookup.Lookup(addr.String())
 			if result.Found {
@@ -585,7 +585,7 @@ func formatResolveData(hostname string, data map[string]interface{}) string {
 		}
 		html.WriteString("</ul>")
 	}
-	if v, ok := data["geoip"].(map[string]*geoip.Result); ok && len(v) > 0 {
+	if v, ok := data["geoip"].(map[string]*geoip.GeoIPResult); ok && len(v) > 0 {
 		html.WriteString("<h3>GeoIP and ASN</h3><ul>")
 		for ip, result := range v {
 			details := result.CountryName

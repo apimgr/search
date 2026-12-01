@@ -52,7 +52,7 @@ func TestBlocklistManager_Update_Success(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	if err := m.Update(context.Background()); err != nil {
+	if err := m.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -87,7 +87,7 @@ func TestBlocklistManager_Update_CIDR(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	if err := m.Update(context.Background()); err != nil {
+	if err := m.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -118,7 +118,7 @@ func TestBlocklistManager_UpdateAndReload_DomainEntries(t *testing.T) {
 	dataDir := newBlocklistTempDir(t)
 	sources := []BlocklistSource{{Name: "domains", URL: server.URL, Type: "domain", Enabled: true}}
 	manager := newTestBlocklistManager(t, dataDir, sources)
-	if err := manager.Update(context.Background()); err != nil {
+	if err := manager.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 	if !manager.IsBlockedDomain("login.phish.example") || !manager.IsBlockedDomain("malware.example") {
@@ -153,7 +153,7 @@ func TestBlocklistManager_Update_SkipsDisabledSources(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	if err := m.Update(context.Background()); err != nil {
+	if err := m.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -187,7 +187,7 @@ func TestBlocklistManager_Update_PartialFailure(t *testing.T) {
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 	m.blockedIPs["1.1.1.1"] = true
 
-	if err := m.Update(context.Background()); err == nil {
+	if err := m.RefreshBlocklists(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want an error for a partial update")
 	}
 
@@ -217,7 +217,7 @@ func TestBlocklistManager_Update_RejectsOversizedFeedWithoutReplacingDiskData(t 
 	manager := newTestBlocklistManager(t, dataDir, []BlocklistSource{{Name: "oversized", URL: server.URL, Type: "ip", Enabled: true}})
 	manager.blockedIPs["1.2.3.4"] = true
 
-	if err := manager.Update(context.Background()); err == nil {
+	if err := manager.RefreshBlocklists(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want oversized-feed error")
 	}
 	if !manager.IsBlocked("1.2.3.4") {
@@ -242,7 +242,7 @@ func TestBlocklistManager_Update_RejectsUnsafeSourceName(t *testing.T) {
 
 	dataDir := newBlocklistTempDir(t)
 	manager := newTestBlocklistManager(t, dataDir, []BlocklistSource{{Name: "../outside", URL: server.URL, Type: "ip", Enabled: true}})
-	if err := manager.Update(context.Background()); err == nil {
+	if err := manager.RefreshBlocklists(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want unsafe source-name error")
 	}
 	if contacted {
@@ -261,7 +261,7 @@ func TestBlocklistManager_Update_RejectsFeedWithoutRules(t *testing.T) {
 
 	manager := newTestBlocklistManager(t, newBlocklistTempDir(t), []BlocklistSource{{Name: "empty", URL: server.URL, Type: "ip", Enabled: true}})
 	manager.blockedIPs["1.2.3.4"] = true
-	if err := manager.Update(context.Background()); err == nil {
+	if err := manager.RefreshBlocklists(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want an unusable-feed error")
 	}
 	if !manager.IsBlocked("1.2.3.4") {
@@ -283,7 +283,7 @@ func TestBlocklistManager_Update_AllFail(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	err := m.Update(context.Background())
+	err := m.RefreshBlocklists(context.Background())
 	if err == nil {
 		t.Error("Update() should return error when all sources fail and nothing was loaded")
 	}
@@ -303,7 +303,7 @@ func TestBlocklistManager_Update_NotFound(t *testing.T) {
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
 	// One source, one failure — Update returns an incomplete-update error when a feed fails.
-	err := m.Update(context.Background())
+	err := m.RefreshBlocklists(context.Background())
 	if err == nil {
 		t.Error("Update() should return error when all sources fail")
 	}
@@ -327,7 +327,7 @@ func TestBlocklistManager_Update_WritesFileToDisk(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, tmpDir, sources)
 
-	if err := m.Update(context.Background()); err != nil {
+	if err := m.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -356,7 +356,7 @@ func TestBlocklistManager_Update_ContextCancelMidLoop(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	err := m.Update(ctx)
+	err := m.RefreshBlocklists(ctx)
 	if err == nil {
 		t.Error("Update() should return error when context canceled mid-loop")
 	}
@@ -536,7 +536,7 @@ func TestBlocklistManager_Update_MergeSources(t *testing.T) {
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
-	if err := m.Update(context.Background()); err != nil {
+	if err := m.RefreshBlocklists(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 

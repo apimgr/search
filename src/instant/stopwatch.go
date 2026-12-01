@@ -146,7 +146,7 @@ func (h *StopwatchHandler) handlePomodoro(query, lang string) (*Answer, error) {
 <button class="timer-reset">Reset</button>
 </div>
 <div class="pomodoro-info">
-<p><strong>Pomodoro Technique:</strong></p>
+<p><strong class="instant-answer-emphasis">Pomodoro Technique:</strong></p>
 <ul>
 <li>Work for 25 minutes</li>
 <li>Take a 5-minute break</li>

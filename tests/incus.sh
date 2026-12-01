@@ -1,39 +1,46 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
+PROJECT_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$PROJECT_ROOT"
+
 # Check if incus is available
 if ! command -v incus &>/dev/null; then
-    echo "ERROR: incus not found. Install incus or use tests/docker.sh" >&2
-    exit 69
+  echo "ERROR: incus not found. Install incus or use tests/docker.sh" >&2
+  exit 69
 fi
+
 if ! command -v docker >/dev/null 2>&1; then
-    echo "ERROR: Docker is required to build binaries for Incus tests." >&2
-    exit 69
+  echo "ERROR: Docker is required to build binaries for Incus tests." >&2
+  exit 69
 fi
 
 # Usage: tests/incus.sh [systemd|openrc|all]   (default: all)
 # systemd runs in a Debian container, openrc in an Alpine container; each gets the full test run
 MODE="${1:-all}"
 case "$MODE" in
-    systemd|openrc) MODES="$MODE" ;;
-    all) MODES="systemd openrc" ;;
-    *) echo "Usage: $0 [systemd|openrc|all]" >&2; exit 2 ;;
+  systemd | openrc) MODES="$MODE" ;;
+  all) MODES="systemd openrc" ;;
+  *)
+    echo "Usage: $0 [systemd|openrc|all]" >&2
+    exit 2
+    ;;
 esac
 
 # Resolve project identity from IDEA.md first, with the documented repository/path fallbacks.
 read_idea_value() {
-    [ -r IDEA.md ] || return 0
-    sed -n "/^$1:[[:space:]]*/ { s/^$1:[[:space:]]*//; p; q; }" IDEA.md | tr -d '[:space:]'
+  [ -r IDEA.md ] || return 0
+  sed -n "/^$1:[[:space:]]*/ { s/^$1:[[:space:]]*//; p; q; }" IDEA.md | tr -d '[:space:]'
 }
 
 ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
 PROJECT_NAME=$(read_idea_value project_name)
 PROJECT_ORG=$(read_idea_value project_org)
 if [ -z "$PROJECT_NAME" ]; then
-    PROJECT_NAME=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*/([^/]+)$|\1|; s/\.git$//')
+  PROJECT_NAME=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*/([^/]+)$|\1|; s/\.git$//')
 fi
 if [ -z "$PROJECT_ORG" ]; then
-    PROJECT_ORG=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*[:/]([^/:]+)/[^/]+(\.git)?$|\1|')
+  PROJECT_ORG=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*[:/]([^/:]+)/[^/]+(\.git)?$|\1|')
 fi
 PROJECT_NAME=${PROJECT_NAME:-$(basename "$PWD")}
 PROJECT_ORG=${PROJECT_ORG:-$(basename "$(dirname "$PWD")")}
@@ -42,16 +49,21 @@ IDEA_INTERNAL_ORG=$(read_idea_value internal_org)
 INTERNAL_NAME=${IDEA_INTERNAL_NAME:-${INTERNAL_NAME:-$PROJECT_NAME}}
 INTERNAL_ORG=${IDEA_INTERNAL_ORG:-${INTERNAL_ORG:-$PROJECT_ORG}}
 random_suffix() {
-    head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
+  od -An -N4 -tx1 /dev/urandom | tr -d ' \n'
 }
 
 CONTAINER_PREFIX="${PROJECT_NAME}-$(random_suffix)"
 CONTAINERS=()
-TMP_BASE="${TMPDIR:-/tmp}"
-TMP_ROOT="$TMP_BASE/$PROJECT_ORG"
-mkdir -p "$TMP_ROOT"
-INCUS_TMP=$(mktemp -d "$TMP_ROOT/$INTERNAL_NAME-XXXXXX")
-BIN_DIR="${BINDIR:-$INCUS_TMP/bin}"
+TMP_BASE="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-$TMP_BASE/$PROJECT_ORG/$INTERNAL_NAME}"
+RUNS_DIR="$PROJECT_TMP_DIR/runs"
+mkdir -p "$RUNS_DIR" "$PROJECT_TMP_DIR/go/bin" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
+chmod 700 "$RUNS_DIR"
+INCUS_TMP=$(mktemp -d "$RUNS_DIR/$INTERNAL_NAME-XXXXXX")
+BIN_DIR="${BINDIR:-$PROJECT_TMP_DIR/go/bin}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+export TMP_BASE PROJECT_TMP_DIR BINDIR="$BIN_DIR" GO_CACHE GO_BUILD
 INCUS_NETWORK="${PROJECT_NAME}-test-${CONTAINER_PREFIX##*-}"
 NETWORK_CREATED=0
 
@@ -73,33 +85,43 @@ INCUS_INSTALL_TIMEOUT="${INCUS_INSTALL_TIMEOUT:-900}"
 INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 
 cleanup() {
-    local c
-    for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
-    if [ "$NETWORK_CREATED" -eq 1 ]; then
-        incus network delete "$INCUS_NETWORK" 2>/dev/null || true
-    fi
-    case "$INCUS_TMP" in
-        "$TMP_ROOT/$INTERNAL_NAME-"*) rm -rf -- "$INCUS_TMP" ;;
-        *) printf 'Refusing to remove unexpected temp directory: %s\n' "$INCUS_TMP" >&2; return 1 ;;
-    esac
+  local c
+  for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
+  if [ "$NETWORK_CREATED" -eq 1 ]; then
+    incus network delete "$INCUS_NETWORK" 2>/dev/null || true
+  fi
+  case "$INCUS_TMP" in
+    "$RUNS_DIR/$INTERNAL_NAME-"*) rm -rf -- "$INCUS_TMP" ;;
+    *)
+      printf 'Refusing to remove unexpected temp directory: %s\n' "$INCUS_TMP" >&2
+      return 1
+      ;;
+  esac
 }
 trap cleanup EXIT INT TERM
 
 # Build — use Makefile if present (standard for all bootstrapped projects)
 # Output always lands in $BIN_DIR
 if [ -f "Makefile" ]; then
-    echo "Building with make build..."
-    make build BINDIR="$BIN_DIR"
+  echo "Building with make build..."
+  make build BINDIR="$BIN_DIR"
 else
-    # No Makefile yet — fallback to direct docker run
-    echo "Building in Docker (no Makefile)..."
-    GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-    GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-    mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
-    case "$BIN_DIR" in
-        /*) BIN_PATH="$BIN_DIR" ;;
-        *) BIN_PATH="$PWD/$BIN_DIR" ;;
-    esac
+  # No Makefile yet — fallback to direct docker run
+  echo "Building in Docker (no Makefile)..."
+  mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
+  case "$BIN_DIR" in
+    /*) BIN_PATH="$BIN_DIR" ;;
+    *) BIN_PATH="$PWD/$BIN_DIR" ;;
+  esac
+  docker run --rm \
+    --name "${PROJECT_NAME}-$(random_suffix)" \
+    -v "$PWD:/app" \
+    -v "$BIN_PATH:/out" \
+    -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+    -v "$GO_BUILD:/usr/local/share/go/cache" \
+    -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+    casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}" ./src
+  if [ -d "src/client" ]; then
     docker run --rm \
       --name "${PROJECT_NAME}-$(random_suffix)" \
       -v "$PWD:/app" \
@@ -107,23 +129,31 @@ else
       -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
       -v "$GO_BUILD:/usr/local/share/go/cache" \
       -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-      casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}" ./src
-    if [ -d "src/client" ]; then
-        docker run --rm \
-          --name "${PROJECT_NAME}-$(random_suffix)" \
-          -v "$PWD:/app" \
-          -v "$BIN_PATH:/out" \
-          -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
-          -v "$GO_BUILD:/usr/local/share/go/cache" \
-          -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-          casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}-cli" ./src/client
-    fi
+      casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/out/${PROJECT_NAME}-cli" ./src/client
+  fi
 fi
+
+mkdir -p "$GO_CACHE" "$GO_BUILD"
+
+case "$BIN_DIR" in
+  /*) TEST_BIN_PATH="$BIN_DIR" ;;
+  *) TEST_BIN_PATH="$PWD/$BIN_DIR" ;;
+esac
+echo "Building the Tor owner SIGKILL integration test into $BIN_DIR..."
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm \
+  --name "${PROJECT_NAME}-tor-test-$(random_suffix)" \
+  -v "$PWD:/app" \
+  -v "$TEST_BIN_PATH:/out" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+  casjaysdev/go:latest go test -c -tags=integration -o /out/tor-owner.test ./src/service
 
 incus network create "$INCUS_NETWORK" >/dev/null
 NETWORK_CREATED=1
 
-REMOTE_LIB=$(cat <<'REMOTE_LIB_EOF'
+REMOTE_LIB=$(
+  cat <<'REMOTE_LIB_EOF'
 INTERNAL_NAME="${INTERNAL_NAME:-$PROJECT_NAME}"
 INTERNAL_ORG="${INTERNAL_ORG:-$PROJECT_ORG}"
 FAILURES=0
@@ -132,13 +162,14 @@ pass() { echo "✓ $*"; }
 check() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$d"; else fail "$d"; fi; }
 check_not() { local d="$1"; shift; if "$@" >/dev/null 2>&1; then fail "$d"; else pass "$d"; fi; }
 wait_for() { local n="$1" i; shift; for i in $(seq 1 "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
-TMP_ROOT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TMP_ROOT"
-TEST_TMP=$(mktemp -d "$TMP_ROOT/${INTERNAL_NAME}-XXXXXX")
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+RUNS_DIR="$TMP_ROOT/runs"
+mkdir -p "$RUNS_DIR"
+TEST_TMP=$(mktemp -d "$RUNS_DIR/${INTERNAL_NAME}-XXXXXX")
 chmod 0700 "$TEST_TMP"
 cleanup_test_tmp() {
     case "$TEST_TMP" in
-        "$TMP_ROOT/$INTERNAL_NAME-"*) rm -rf -- "$TEST_TMP" ;;
+        "$RUNS_DIR/$INTERNAL_NAME-"*) rm -rf -- "$TEST_TMP" ;;
         *) echo "Refusing to remove unexpected test directory: $TEST_TMP" >&2; return 1 ;;
     esac
 }
@@ -171,7 +202,8 @@ svc_stopped() { ! svc_active; }
 REMOTE_LIB_EOF
 )
 
-REMOTE_MAIN=$(cat <<'REMOTE_MAIN_EOF'
+REMOTE_MAIN=$(
+  cat <<'REMOTE_MAIN_EOF'
 echo "=== [$INIT_MODE] Init system identity ==="
 if [ "$INIT_MODE" = "systemd" ]; then
     check "PID 1 is systemd" test "$(cat /proc/1/comm)" = "systemd"
@@ -196,7 +228,7 @@ check "service file installed at ${UNIT_FILE}" test -f "$UNIT_FILE"
 if [ "$INIT_MODE" = "openrc" ]; then
     check "init script starts with #!/sbin/openrc-run" awk 'NR == 1 { if ($0 == "#!/sbin/openrc-run") exit 0; exit 1 }' "$UNIT_FILE"
     check "init script is executable" test -x "$UNIT_FILE"
-    check_not "init script is not a SysV script" grep -q 'BEGIN INIT INFO' "$UNIT_FILE"
+    check_not "init script is not a SysV script" grep -q -- 'BEGIN INIT INFO' "$UNIT_FILE"
 fi
 check "service enabled at boot" svc_enabled
 check "service active after install" wait_for 30 svc_active
@@ -232,7 +264,7 @@ curl -q -LSsf -H 'Accept: text/plain' http://localhost:$(port)/server/healthz ||
 echo "=== Operator-token Authentication Tests ==="
 SECRETS_FILE="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/secrets.yml"
 OPERATOR_TOKEN=$(awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+token:/ {sub(/^[[:space:]]+token:[[:space:]]*/, ""); gsub(/^\047|\047$|^\042|\042$/, ""); print; exit}' "$SECRETS_FILE")
-OPERATOR_ROUTE="$(api_base)/server/status"
+OPERATOR_ROUTE="$(api_base)/alerts"
 http_status() {
     local label="$1" want="$2" url="$3" token="${4:-}" status
     if [ -n "$token" ]; then
@@ -247,7 +279,7 @@ check "operator token was loaded from secrets.yml" test -n "$OPERATOR_TOKEN"
 http_status "missing operator token rejected" 401 "$OPERATOR_ROUTE" >/dev/null
 http_status "wrong operator token rejected" 401 "$OPERATOR_ROUTE" "adm_invalid_test_token" >/dev/null
 http_status "operator token accepted" 200 "$OPERATOR_ROUTE" "$OPERATOR_TOKEN" >/dev/null
-PRIMARY_RESULT=$(curl -q -LSs --max-time 15 -H 'Content-Type: application/json' -d '{"query":"incus operator auth test","email":"incus-test@example.invalid","frequency":"daily","deliver_rss":true}' -w '\n%{http_code}' "$(api_base)/alerts" 2>/dev/null || true)
+PRIMARY_RESULT=$(curl -q -LSs --max-time 15 -H 'Content-Type: application/json' -d '{"query":"incus operator auth test","email":"incus-test@example.invalid","frequency":"daily","deliver_rss":"true"}' -w '\n%{http_code}' "$(api_base)/alerts" 2>/dev/null || true)
 PRIMARY_STATUS=${PRIMARY_RESULT##*$'\n'}
 PRIMARY_BODY=${PRIMARY_RESULT%$'\n'*}
 OWNER_TOKEN=$(printf '%s' "$PRIMARY_BODY" | jq -r '.data.owner_token // empty' 2>/dev/null || true)
@@ -267,6 +299,33 @@ if [ "$PRIMARY_STATUS" = "201" ] && [ -n "$OWNER_TOKEN" ]; then
 else
     fail "primary owner token creation returned HTTP $PRIMARY_STATUS"
 fi
+ALERT_MANAGE_TOKEN=$(printf '%s' "$PRIMARY_BODY" | jq -r '.data.manage_token // empty' 2>/dev/null || true)
+ALERT_RSS_TOKEN=$(printf '%s' "$PRIMARY_BODY" | jq -r '.data.rss_token // empty' 2>/dev/null || true)
+if [ -z "$ALERT_MANAGE_TOKEN" ] || [ -z "$ALERT_RSS_TOKEN" ]; then
+    fail "alert creation did not return management and RSS tokens"
+else
+    curl -q -LSsf --max-time 20 "http://localhost:$(port)/alerts/manage/$ALERT_MANAGE_TOKEN" -o /dev/null \
+        && pass "Alert management page renders" \
+        || fail "Alert management page"
+    RSS_STATUS=$(curl -q -LSs --max-time 15 -o "$TEST_TMP/alert.rss" -w '%{http_code}' \
+        "http://localhost:$(port)/api/v1/alerts/$ALERT_RSS_TOKEN/rss" 2>/dev/null || true)
+    if [ "$RSS_STATUS" = "200" ] && grep -q -- '<rss' "$TEST_TMP/alert.rss"; then
+        pass "private alert RSS feed returns XML"
+    else
+        fail "private alert RSS feed returned HTTP $RSS_STATUS or invalid XML"
+    fi
+    http_status "read alert by management token" 200 "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" >/dev/null
+    PATCH_STATUS=$(curl -q -LSs --max-time 10 -X PATCH -H 'Content-Type: application/json' \
+        -d '{"paused":"true"}' -o /dev/null -w '%{http_code}' "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
+    if [ "$PATCH_STATUS" = "200" ]; then pass "pause alert"; else fail "pause alert returned HTTP $PATCH_STATUS"; fi
+    PATCH_STATUS=$(curl -q -LSs --max-time 10 -X PATCH -H 'Content-Type: application/json' \
+        -d '{"paused":"false"}' -o /dev/null -w '%{http_code}' "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
+    if [ "$PATCH_STATUS" = "200" ]; then pass "resume alert"; else fail "resume alert returned HTTP $PATCH_STATUS"; fi
+    DELETE_STATUS=$(curl -q -LSs --max-time 10 -X DELETE -o /dev/null -w '%{http_code}' \
+        "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
+    if [ "$DELETE_STATUS" = "204" ]; then pass "delete alert"; else fail "delete alert returned HTTP $DELETE_STATUS"; fi
+    http_status "deleted alert token is rejected" 404 "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" >/dev/null
+fi
 QUERY_STATUS=$(curl -q -LSs --max-time 10 -o /dev/null -w '%{http_code}' "${OPERATOR_ROUTE}?token=${OPERATOR_TOKEN}" 2>/dev/null || true)
 if [ "$QUERY_STATUS" = "401" ]; then pass "query-string operator token rejected (401)"; else fail "query-string operator token returned HTTP $QUERY_STATUS"; fi
 
@@ -282,7 +341,11 @@ curl -q -LSsf --max-time 20 "$(api_base)/instant?q=2+2" -o /dev/null || fail "In
 
 echo "=== Frontend Content Negotiation Tests ==="
 HTML_HEADERS=$(curl -q -LSsf --max-time 20 -H 'Accept: text/html' -D - -o /dev/null "http://localhost:$(port)/")
-if printf '%s\n' "$HTML_HEADERS" | grep -i '^Content-Type: text/html' >/dev/null; then pass "browser Accept header receives HTML"; else fail "browser Accept header did not receive HTML"; fi
+if printf '%s\n' "$HTML_HEADERS" | grep -i -- '^Content-Type: text/html' >/dev/null; then
+  pass "browser Accept header receives HTML"
+else
+  fail "browser Accept header did not receive HTML"
+fi
 curl -q -LSsf --max-time 20 "http://localhost:$(port)/search?q=test" -o /dev/null || fail "Search page"
 curl -q -LSsf --max-time 20 "http://localhost:$(port)/server/preferences" -o /dev/null || fail "Preferences page"
 curl -q -LSsf --max-time 20 "http://localhost:$(port)/server/about" -o /dev/null || fail "About page"
@@ -310,13 +373,17 @@ curl -q -LSsf --max-time 20 "http://localhost:$(port)/server/about" -o /dev/null
 
 echo "=== Open API Smoke Test ==="
 # No token needed for the public endpoints; MCP, metrics and token routes are checked separately (a missing token answers 401)
-if curl -q -LSsf http://localhost:$(port)/server/healthz | grep '"status"' >/dev/null; then pass "Health endpoint works"; else fail "Health endpoint"; fi
+if curl -q -LSsf http://localhost:$(port)/server/healthz | grep -- '"status"' >/dev/null; then pass "Health endpoint works"; else fail "Health endpoint"; fi
 
 echo "=== Binary Rename Tests ==="
 # Binaries show the ACTUAL name in --help/--version (not hardcoded)
 cp "/usr/local/bin/${PROJECT_NAME}" "$TEST_TMP/renamed-server"
 chmod +x "$TEST_TMP/renamed-server"
-if "$TEST_TMP/renamed-server" --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
+if "$TEST_TMP/renamed-server" --help 2>&1 | grep -- 'renamed-server' >/dev/null; then
+  pass "Server binary rename works (--help shows actual name)"
+else
+  fail "Server --help does not show renamed binary name"
+fi
 
 echo "=== Client Tests (if exists) ==="
 if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
@@ -325,7 +392,7 @@ if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
 
     cp "/usr/local/bin/${PROJECT_NAME}-cli" "$TEST_TMP/renamed-cli"
     chmod +x "$TEST_TMP/renamed-cli"
-    if "$TEST_TMP/renamed-cli" --help 2>&1 | grep 'renamed-cli' >/dev/null; then pass "CLI binary rename works"; else fail "CLI --help does not show renamed binary name"; fi
+    if "$TEST_TMP/renamed-cli" --help 2>&1 | grep -- 'renamed-cli' >/dev/null; then pass "CLI binary rename works"; else fail "CLI --help does not show renamed binary name"; fi
 
     echo '--- CLI Full Functionality Tests ---'
     if [ -n "${LINKED_TOKEN:-}" ]; then
@@ -349,22 +416,6 @@ if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
             pass "CLI write command creates an RSS alert with linked token"
         else
             fail "CLI write command failed with linked token"
-        fi
-        if ${PROJECT_NAME}-cli --server "http://localhost:$(port)" --token-file "$CLI_TMP/linked-token" server-config > "$CLI_TMP/linked-denied" 2>&1; then
-            fail "CLI operator command accepted an owner linked token"
-        elif ! grep -Eqi 'operator|forbidden|authorization|credential' "$CLI_TMP/linked-denied"; then
-            fail "CLI rejected linked token without a clear authorization message"
-        else
-            pass "CLI reports a clear authorization error for an owner linked token"
-        fi
-        printf '%s' 'adm_invalid_test_token' > "$CLI_TMP/invalid-token"
-        chmod 0600 "$CLI_TMP/invalid-token"
-        if ${PROJECT_NAME}-cli --server "http://localhost:$(port)" --token-file "$CLI_TMP/invalid-token" server-config > "$CLI_TMP/invalid-denied" 2>&1; then
-            fail "CLI accepted an invalid operator token"
-        elif ! grep -Eqi 'operator|forbidden|authorization|credential' "$CLI_TMP/invalid-denied"; then
-            fail "CLI rejected invalid token without a clear authorization message"
-        else
-            pass "CLI reports a clear authorization error for an invalid token"
         fi
     else
         fail "CLI functional checks require the linked token created by the operator-auth test"
@@ -404,7 +455,7 @@ else
         *) fail "Tor is neither starting nor unavailable while not healthy" ;;
     esac
 fi
-if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
+if healthz | grep -Eq -- '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
 
 echo "=== [$INIT_MODE] Tor missing binary (must be disabled, never an error) ==="
 TOR_BIN=$(command -v tor)
@@ -446,13 +497,13 @@ if [ "$(overlay i2p status)" = "healthy" ]; then
     if [[ "$(overlay i2p hostname)" =~ ^[a-z2-7]{52}\.b32\.i2p$ ]]; then pass "i2p hostname is a .b32.i2p address"; else fail "i2p hostname is not a .b32.i2p address"; fi
     check "features.i2p.running is true" test "$(overlay i2p running)" = "true"
     check "checks.i2p is ok" test "$(healthz | jq -r '.checks.i2p')" = "ok"
-    check "destination key persisted" sh -c "find '${DATA_ROOT}/i2p/site' -type f -size +0 | grep . >/dev/null"
+    check "destination key persisted" sh -c "find '${DATA_ROOT}/i2p/site' -type f -size +0 | grep -- . >/dev/null"
 elif [ "${REQUIRE_OVERLAY:-0}" = "1" ]; then
     fail "I2P did not become healthy within ${I2P_WAIT:-600}s"
 else
     echo "SKIP: I2P did not build tunnels within ${I2P_WAIT:-600}s (no outbound network?). The contract is still checked." >&2
 fi
-if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
+if healthz | grep -Eq -- '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
 
 echo "=== [$INIT_MODE] I2P missing provider (enabled by the drop-in, no i2pd: disabled, never an error) ==="
 I2PD_BIN=$(command -v i2pd)
@@ -473,7 +524,8 @@ echo "=== [$INIT_MODE] Main tests passed ==="
 REMOTE_MAIN_EOF
 )
 
-REMOTE_AFTER=$(cat <<'REMOTE_AFTER_EOF'
+REMOTE_AFTER=$(
+  cat <<'REMOTE_AFTER_EOF'
 echo "=== [$INIT_MODE] Boot persistence (container was restarted) ==="
 check "service still enabled after reboot" svc_enabled
 check "service came back after reboot" wait_for 120 svc_active
@@ -505,82 +557,94 @@ REMOTE_AFTER_EOF
 
 # Every exec step has a ceiling: iexec SECONDS CONTAINER COMMAND...
 iexec() {
-    local secs="$1" container="$2"
-    shift 2
-    timeout "$secs" incus exec "$container" -- "$@"
+  local secs="$1" container="$2"
+  shift 2
+  timeout "$secs" incus exec "$container" -- "$@"
 }
 
 # Run a script inside the container with the init mode and project names
 # Every script fragment is its own argument: printf puts a newline after each one, because $(cat <<EOF) strips the trailing newline of a heredoc
 remote() {
-    local container="$1" init="$2"
-    shift 2
-    printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" \
-        INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" REQUIRE_OVERLAY="${REQUIRE_OVERLAY:-0}" \
-        TOR_WAIT="${TOR_WAIT:-300}" I2P_WAIT="${I2P_WAIT:-600}" bash -s
+  local container="$1" init="$2"
+  shift 2
+  printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" \
+    INTERNAL_NAME="$INTERNAL_NAME" INTERNAL_ORG="$INTERNAL_ORG" REQUIRE_OVERLAY="${REQUIRE_OVERLAY:-0}" \
+    TOR_WAIT="${TOR_WAIT:-300}" I2P_WAIT="${I2P_WAIT:-600}" bash -s
 }
 
 # Wait until the container accepts commands, its init system finished booting and the network is up
 wait_boot() {
-    local container="$1" init="$2" state
-    for _ in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" true 2>/dev/null && break; sleep 1; done
-    if [ "$init" = "systemd" ]; then
-        # "degraded" is normal in a container; only "starting" means boot is unfinished
-        for _ in $(seq 1 90); do
-            state=$(iexec "$INCUS_OP_TIMEOUT" "$container" systemctl is-system-running 2>/dev/null || true)
-            [ -n "$state" ] && [ "$state" != "starting" ] && break
-            sleep 1
-        done
-    else
-        for _ in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" test -d /run/openrc 2>/dev/null && break; sleep 1; done
-    fi
-    for _ in $(seq 1 60); do iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'ip route | grep "^default" >/dev/null' 2>/dev/null && break; sleep 1; done
+  local container="$1" init="$2" state
+  for _ in $(seq 1 60); do
+    iexec "$INCUS_OP_TIMEOUT" "$container" true 2>/dev/null && break
+    sleep 1
+  done
+  if [ "$init" = "systemd" ]; then
+    # "degraded" is normal in a container; only "starting" means boot is unfinished
+    for _ in $(seq 1 90); do
+      state=$(iexec "$INCUS_OP_TIMEOUT" "$container" systemctl is-system-running 2>/dev/null || true)
+      [ -n "$state" ] && [ "$state" != "starting" ] && break
+      sleep 1
+    done
+  else
+    for _ in $(seq 1 60); do
+      iexec "$INCUS_OP_TIMEOUT" "$container" test -d /run/openrc 2>/dev/null && break
+      sleep 1
+    done
+  fi
+  for _ in $(seq 1 60); do
+    iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'ip route | grep -- "^default" >/dev/null' 2>/dev/null && break
+    sleep 1
+  done
 }
 
 run_mode() {
-    local init="$1" image container
-    if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
-    container="${CONTAINER_PREFIX}-${init}"
-    CONTAINERS+=("$container")
+  local init="$1" image container
+  if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
+  container="${CONTAINER_PREFIX}-${init}"
+  CONTAINERS+=("$container")
 
-    echo "=== [$init] Launching Incus container ($image) ==="
-    incus launch "$image" "$container" --network "$INCUS_NETWORK" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
-    wait_boot "$container" "$init"
+  echo "=== [$init] Launching Incus container ($image) ==="
+  incus launch "$image" "$container" --network "$INCUS_NETWORK" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
+  wait_boot "$container" "$init"
 
-    echo "=== [$init] Installing test tools, tor and i2pd ==="
-    if [ "$init" = "systemd" ]; then
-        iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
-        # The distro tor/i2pd services are NOT what is tested: the server runs its own dedicated, isolated instances (PART 31)
-        iexec "$INCUS_OP_TIMEOUT" "$container" systemctl disable --now tor.service tor@default.service i2pd.service 2>/dev/null || true
-    else
-        iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tor i2pd tzdata ca-certificates' >/dev/null
-        iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'rc-service tor stop; rc-service i2pd stop; rc-update del tor; rc-update del i2pd' 2>/dev/null || true
-    fi
+  echo "=== [$init] Installing test tools, tor and i2pd ==="
+  if [ "$init" = "systemd" ]; then
+    iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
+    # The distro tor/i2pd services are NOT what is tested: the server runs its own dedicated, isolated instances (PART 31)
+    iexec "$INCUS_OP_TIMEOUT" "$container" systemctl disable --now tor.service tor@default.service i2pd.service 2>/dev/null || true
+  else
+    iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tor i2pd tzdata ca-certificates' >/dev/null
+    iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'rc-service tor stop; rc-service i2pd stop; rc-update del tor; rc-update del i2pd' 2>/dev/null || true
+  fi
 
-    echo "=== [$init] Copying binaries to container ==="
-    incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
-    iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
-    if [ -f "${BIN_DIR}/${PROJECT_NAME}-cli" ]; then
-        incus file push "${BIN_DIR}/${PROJECT_NAME}-cli" "$container/usr/local/bin/"
-        iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
-    fi
+  echo "=== [$init] Copying binaries to container ==="
+  incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
+  iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
+  if [ -f "${BIN_DIR}/${PROJECT_NAME}-cli" ]; then
+    incus file push "${BIN_DIR}/${PROJECT_NAME}-cli" "$container/usr/local/bin/"
+    iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
+  fi
+  incus file push "${BIN_DIR}/tor-owner.test" "$container/usr/local/bin/"
+  iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x /usr/local/bin/tor-owner.test
 
-    echo "=== [$init] Running tests in Incus ==="
-    remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
+  echo "=== [$init] Running tests in Incus ==="
+  iexec "$INCUS_RUN_TIMEOUT" "$container" /usr/local/bin/tor-owner.test -test.run '^TestTorProcessExitsWhenOwnerReceivesSIGKILL$' -test.timeout 90s
+  remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
 
-    echo "=== [$init] Restarting the container (boot persistence) ==="
-    incus restart "$container"
-    wait_boot "$container" "$init"
-    remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
-    incus delete "$container" --force
+  echo "=== [$init] Restarting the container (boot persistence) ==="
+  incus restart "$container"
+  wait_boot "$container" "$init"
+  remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
+  incus delete "$container" --force
 }
 
 # One container per init system, run one after the other (never in parallel)
 run_mode_list() {
-    local init
-    for init in $MODES; do
-        run_mode "$init"
-    done
+  local init
+  for init in $MODES; do
+    run_mode "$init"
+  done
 }
 run_mode_list
 

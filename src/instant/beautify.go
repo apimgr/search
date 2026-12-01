@@ -115,7 +115,7 @@ func (h *BeautifyHandler) HandleInstantQuery(ctx context.Context, query string) 
 		Content: fmt.Sprintf(`<div class="beautify-result">
 <h2>%s Code (%s)</h2>
 <pre><code class="%s">%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy</button>
+<button type="button" class="copy-btn" data-js-copy>Copy</button>
 </div>`, mode, strings.ToUpper(lang), lang, escapeHTMLContent(result)),
 		Data: map[string]interface{}{
 			"language":   lang,

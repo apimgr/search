@@ -4,12 +4,12 @@ import (
 	"net/http"
 
 	"github.com/apimgr/search/src/common/httputil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 type MCPHelpTool struct {
-	Name        string
-	Description string
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 type MCPHelpInfo struct {
@@ -65,17 +65,17 @@ func containsMCPTool(tools []mcpTool, name string) bool {
 
 func (h *Handler) handleMCPHelp(w http.ResponseWriter, r *http.Request) {
 	info := h.MCPHelpInfo(r)
-	tools := make([]map[string]string, 0, len(info.Tools))
-	for _, tool := range info.Tools {
-		tools = append(tools, map[string]string{"name": tool.Name, "description": tool.Description})
-	}
 	w.Header().Set("Cache-Control", "no-store")
-	h.writeJSON(w, http.StatusOK, APIResponse{OK: true, Data: map[string]interface{}{
-		"enabled": info.Enabled,
-		"url":     info.URL,
-		"aliases": info.Aliases,
-		"auth":    map[string]string{"scheme": "Bearer"},
-		"tools":   tools,
-		"project": info.ProjectMarkdown,
-	}})
+	h.jsonResponse(w, http.StatusOK, routeAPIResponse[mcpHelpResponse]{
+		OK: true,
+		Data: mcpHelpResponse{
+			Enabled: info.Enabled,
+			URL: info.URL,
+			Aliases: info.Aliases,
+			Auth: mcpAuthInfo{Scheme: "Bearer"},
+			Tools: info.Tools,
+			Project: info.ProjectMarkdown,
+		},
+		Meta: &APIMeta{Version: APIVersion},
+	})
 }

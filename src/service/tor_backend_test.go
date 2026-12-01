@@ -118,7 +118,7 @@ func TestCircuitIDFromAddrNeverReturnsAnIP(t *testing.T) {
 // connections carrying a PROXY header to a listener that never parses one, and
 // the HTTP server would read the header line as a malformed request.
 func TestTorrcWiresHiddenServiceToBackendListener(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Port = 8080
 	cfg.Server.Tor.VirtualPort = 80
 
@@ -155,7 +155,7 @@ func TestTorrcWiresHiddenServiceToBackendListener(t *testing.T) {
 // TestTorrcDefaultVirtualPort covers the fallback when virtual_port is unset:
 // the generated torrc must still be valid rather than emitting "HiddenServicePort 0".
 func TestTorrcDefaultVirtualPort(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Port = 8080
 	cfg.Server.Tor.VirtualPort = 0
 

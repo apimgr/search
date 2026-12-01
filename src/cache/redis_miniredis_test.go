@@ -91,12 +91,12 @@ func TestRedisCacheSetAndGet(t *testing.T) {
 	c, _ := newTestRedisCache(t)
 	ctx := context.Background()
 
-	err := c.Set(ctx, "key1", []byte("value1"), time.Minute)
+	err := c.SetCacheValue(ctx, "key1", []byte("value1"), time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
-	val, err := c.Get(ctx, "key1")
+	val, err := c.GetCacheValue(ctx, "key1")
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -110,11 +110,36 @@ func TestRedisCacheSetAndGet(t *testing.T) {
 	}
 }
 
+func TestRedisCacheDiagnosticObserverOmitsKeys(t *testing.T) {
+	c, _ := newTestRedisCache(t)
+	ctx := context.Background()
+	type event struct {
+		operation string
+		outcome   string
+	}
+	var events []event
+	c.SetDiagnosticObserver(func(operation, outcome string, _ time.Duration, _ int64) {
+		events = append(events, event{operation: operation, outcome: outcome})
+	})
+	if err := c.SetCacheValue(ctx, "private-key", []byte("private-value"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetCacheValue(ctx, "private-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetCacheValue(ctx, "missing-key"); err == nil {
+		t.Fatal("GetCacheValue(missing-key) error = nil, want miss")
+	}
+	if len(events) != 3 || events[0].operation != "set" || events[1].outcome != "hit" || events[2].outcome != "miss" {
+		t.Fatalf("diagnostic events = %#v, want set/hit/miss", events)
+	}
+}
+
 func TestRedisCacheGetNotFound(t *testing.T) {
 	c, _ := newTestRedisCache(t)
 	ctx := context.Background()
 
-	_, err := c.Get(ctx, "nonexistent-key")
+	_, err := c.GetCacheValue(ctx, "nonexistent-key")
 	if err == nil {
 		t.Fatal("Get() should return error for nonexistent key")
 	}
@@ -129,14 +154,14 @@ func TestRedisCacheDelete(t *testing.T) {
 	c, _ := newTestRedisCache(t)
 	ctx := context.Background()
 
-	c.Set(ctx, "delete-key", []byte("value"), time.Minute)
+	c.SetCacheValue(ctx, "delete-key", []byte("value"), time.Minute)
 
-	err := c.Delete(ctx, "delete-key")
+	err := c.DeleteCacheValue(ctx, "delete-key")
 	if err != nil {
 		t.Fatalf("Delete() error: %v", err)
 	}
 
-	_, err = c.Get(ctx, "delete-key")
+	_, err = c.GetCacheValue(ctx, "delete-key")
 	if err == nil {
 		t.Error("Get() should return error after Delete()")
 	}
@@ -156,7 +181,7 @@ func TestRedisCacheExists(t *testing.T) {
 	}
 
 	// Set key
-	c.Set(ctx, "yes-key", []byte("v"), time.Minute)
+	c.SetCacheValue(ctx, "yes-key", []byte("v"), time.Minute)
 
 	// Key exists
 	exists, err = c.Exists(ctx, "yes-key")
@@ -174,9 +199,9 @@ func TestRedisCacheClear(t *testing.T) {
 
 	// Set multiple keys
 	for i := 0; i < 5; i++ {
-		c.Set(ctx, "prefix:key"+string(rune('0'+i)), []byte("v"), time.Minute)
+		c.SetCacheValue(ctx, "prefix:key"+string(rune('0'+i)), []byte("v"), time.Minute)
 	}
-	c.Set(ctx, "other:key", []byte("v"), time.Minute)
+	c.SetCacheValue(ctx, "other:key", []byte("v"), time.Minute)
 
 	// Clear matching pattern
 	err := c.Clear(ctx, "prefix:*")
@@ -204,7 +229,7 @@ func TestRedisCacheClearLargeBatch(t *testing.T) {
 	// Add more than 100 keys to test batch deletion
 	for i := 0; i < 150; i++ {
 		key := "batch:key" + string(rune('a'+i%26)) + string(rune('0'+i/26))
-		c.Set(ctx, key, []byte("v"), time.Minute)
+		c.SetCacheValue(ctx, key, []byte("v"), time.Minute)
 	}
 
 	err := c.Clear(ctx, "batch:*")
@@ -233,7 +258,7 @@ func TestRedisCacheStats(t *testing.T) {
 	c, _ := newTestRedisCache(t)
 	ctx := context.Background()
 
-	c.Set(ctx, "stats-key", []byte("value"), time.Minute)
+	c.SetCacheValue(ctx, "stats-key", []byte("value"), time.Minute)
 
 	stats, err := c.Stats(ctx)
 	if err != nil {
@@ -299,7 +324,7 @@ func TestRedisCacheSetNX(t *testing.T) {
 	}
 
 	// Value should still be the first one
-	val, _ := c.Get(ctx, "nx-key")
+	val, _ := c.GetCacheValue(ctx, "nx-key")
 	if string(val) != "first" {
 		t.Errorf("Value = %q, want %q", val, "first")
 	}
@@ -355,7 +380,7 @@ func TestRedisCacheExpire(t *testing.T) {
 	c, _ := newTestRedisCache(t)
 	ctx := context.Background()
 
-	c.Set(ctx, "expire-key", []byte("value"), time.Hour)
+	c.SetCacheValue(ctx, "expire-key", []byte("value"), time.Hour)
 
 	// Set a short expiry
 	err := c.Expire(ctx, "expire-key", 10*time.Millisecond)

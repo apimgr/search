@@ -3,14 +3,20 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/apimgr/search/src/config"
 )
+
+func isContainerServiceManager() bool {
+	return config.IsRunningInContainer()
+}
 
 // Install installs the launchd service on macOS.
 func (sm *ServiceManager) Install() error {
@@ -24,12 +30,87 @@ func (sm *ServiceManager) Uninstall() error {
 
 // Status returns the launchd service status on macOS.
 func (sm *ServiceManager) Status() (string, error) {
+	if sm.hasLaunchdUserAgent() {
+		return sm.statusLaunchdUserAgent()
+	}
 	return sm.statusLaunchd()
+}
+
+func (sm *ServiceManager) installationState() (bool, bool, string, error) {
+	systemPath := sm.getLaunchdPath()
+	userPath, userPathErr := sm.getLaunchdUserAgentPath()
+	path := systemPath
+	userAgent := false
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) && userPathErr == nil {
+		path = userPath
+		userAgent = true
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, false, "unknown", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, false, "stopped", nil
+		}
+		return false, false, "unknown", err
+	}
+	domain := "system"
+	if userAgent {
+		domain = "gui/" + strconv.Itoa(os.Getuid())
+	}
+	output, err := exec.Command("launchctl", "print-disabled", domain).CombinedOutput()
+	if err != nil {
+		return true, false, "unknown", fmt.Errorf("query launchd autostart state: %w", err)
+	}
+	enabled, known := launchdEnabledState(string(output), launchdLabel())
+	if !known {
+		return true, false, "unknown", fmt.Errorf("launchd did not report autostart state for %s", launchdLabel())
+	}
+	state := "stopped"
+	if userAgent {
+		out, err := exec.Command("launchctl", "print", domain+"/"+launchdLabel()).CombinedOutput()
+		if err != nil && !launchdJobNotLoaded(string(out)) {
+			return true, enabled, "unknown", fmt.Errorf("query launchd user-agent state: %w", err)
+		}
+		if err == nil && strings.Contains(string(out), "state = running") {
+			state = "running"
+		}
+	} else {
+		state, err = sm.statusLaunchd()
+		if err != nil {
+			return true, enabled, "unknown", err
+		}
+		if state == "active" {
+			state = "running"
+		} else {
+			state = "stopped"
+		}
+	}
+	return true, enabled, state, nil
+}
+
+func launchdEnabledState(output, label string) (bool, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.Contains(line, label) {
+			continue
+		}
+		if strings.Contains(line, "=> disabled") {
+			return false, true
+		}
+		if strings.Contains(line, "=> enabled") {
+			return true, true
+		}
+	}
+	return false, false
+}
+
+func launchdJobNotLoaded(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "could not find service") || strings.Contains(lower, "service not found") || strings.Contains(lower, "no such process")
 }
 
 // StartAllServices starts the service on macOS.
 func (sm *ServiceManager) StartAllServices() error {
-	if !config.IsPrivileged() {
+	if sm.hasLaunchdUserAgent() {
 		path, err := sm.getLaunchdUserAgentPath()
 		if err != nil {
 			return err
@@ -39,9 +120,30 @@ func (sm *ServiceManager) StartAllServices() error {
 	return runCommand("launchctl", "load", sm.getLaunchdPath())
 }
 
+func (sm *ServiceManager) startCommand() (string, error) {
+	if isContainerServiceManager() {
+		return shellCommand(config.ProjectName, "--service", "start"), nil
+	}
+	installed, _, _, err := sm.installationState()
+	if err != nil {
+		return "", err
+	}
+	if !installed {
+		return "", ErrServiceNotInstalled
+	}
+	if sm.hasLaunchdUserAgent() {
+		path, err := sm.getLaunchdUserAgentPath()
+		if err != nil {
+			return "", err
+		}
+		return shellCommand(append([]string{"launchctl"}, launchdUserArgs("start", path)...)...), nil
+	}
+	return shellCommand("launchctl", "load", sm.getLaunchdPath()), nil
+}
+
 // StopAllServices stops the service on macOS.
 func (sm *ServiceManager) StopAllServices() error {
-	if !config.IsPrivileged() {
+	if sm.hasLaunchdUserAgent() {
 		path, err := sm.getLaunchdUserAgentPath()
 		if err != nil {
 			return err
@@ -66,7 +168,7 @@ func (sm *ServiceManager) Reload() error {
 
 // Enable enables the service to start on boot on macOS.
 func (sm *ServiceManager) Enable() error {
-	if !config.IsPrivileged() {
+	if sm.hasLaunchdUserAgent() {
 		path, err := sm.getLaunchdUserAgentPath()
 		if err != nil {
 			return err
@@ -78,7 +180,7 @@ func (sm *ServiceManager) Enable() error {
 
 // Disable disables the service from starting on boot on macOS.
 func (sm *ServiceManager) Disable() error {
-	if !config.IsPrivileged() {
+	if sm.hasLaunchdUserAgent() {
 		path, err := sm.getLaunchdUserAgentPath()
 		if err != nil {
 			return err
@@ -101,7 +203,11 @@ func (sm *ServiceManager) ensureSystemUser() error {
 }
 
 func (sm *ServiceManager) getLaunchdPath() string {
-	return "/Library/LaunchDaemons/io.github.apimgr.search.plist"
+	return filepath.Join("/Library/LaunchDaemons", launchdLabel()+".plist")
+}
+
+func launchdLabel() string {
+	return "io.github." + config.InternalOrg + "." + config.InternalName
 }
 
 func (sm *ServiceManager) getLaunchdUserAgentPath() (string, error) {
@@ -109,7 +215,30 @@ func (sm *ServiceManager) getLaunchdUserAgentPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to determine home directory: %w", err)
 	}
-	return filepath.Join(homeDir, "Library", "LaunchAgents", "io.github.apimgr.search.plist"), nil
+	return filepath.Join(homeDir, "Library", "LaunchAgents", launchdLabel()+".plist"), nil
+}
+
+func (sm *ServiceManager) statusLaunchdUserAgent() (string, error) {
+	output, err := exec.Command("launchctl", "print", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchdLabel()).CombinedOutput()
+	if err != nil {
+		if launchdJobNotLoaded(string(output)) {
+			return "inactive", nil
+		}
+		return "unknown", fmt.Errorf("query launchd user-agent state: %w", err)
+	}
+	if strings.Contains(string(output), "state = running") {
+		return "active", nil
+	}
+	return "inactive", nil
+}
+
+func (sm *ServiceManager) hasLaunchdUserAgent() bool {
+	path, err := sm.getLaunchdUserAgentPath()
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func launchdUserArgs(action, plistPath string) []string {
@@ -126,47 +255,57 @@ func launchdUserArgs(action, plistPath string) []string {
 }
 
 // launchdTemplate is the macOS launchd plist template.
-// Per AI.md PART 25: Service starts as root, binary drops to search user after port binding.
+// Per AI.md PART 25: the service drops to {internal_name} after port binding.
 const launchdTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>io.github.apimgr.search</string>
+    <string>{{.Label}}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/search</string>
+        <string>{{.Binary}}</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/var/log/apimgr/search/stdout.log</string>
+    <string>{stdout_path}</string>
     <key>StandardErrorPath</key>
-    <string>/var/log/apimgr/search/stderr.log</string>
+    <string>{stderr_path}</string>
 </dict>
 </plist>
 `
 
 func (sm *ServiceManager) installLaunchd() error {
-	if err := sm.ensureSystemUser(); err != nil {
-		return fmt.Errorf("failed to create system user: %w", err)
-	}
-	if err := sm.createServiceDirectories(); err != nil {
-		return fmt.Errorf("failed to create directories: %w", err)
+	if err := sm.prepareSystemServiceDirectories(); err != nil {
+		return fmt.Errorf("failed to prepare service directories and account: %w", err)
 	}
 
-	logDir := "/var/log/apimgr/search"
+	logDir := config.GetLogDir()
 	if err := os.MkdirAll(logDir, 0755); err != nil {
 		return fmt.Errorf("failed to create log directory: %w", err)
 	}
 
 	plistPath := sm.getLaunchdPath()
-	if err := os.WriteFile(plistPath, []byte(launchdTemplate), 0644); err != nil {
+	plist, err := sm.renderTemplate(launchdTemplate, struct {
+		Label  string
+		Binary string
+	}{launchdLabel(), escapePlistText(config.GetBinaryPath())})
+	if err != nil {
+		return fmt.Errorf("failed to render launchd plist: %w", err)
+	}
+	plist = populateLaunchdLogPaths(plist, logDir)
+	if err := os.WriteFile(plistPath, []byte(plist), 0644); err != nil {
 		return fmt.Errorf("failed to write plist file: %w", err)
 	}
 	return nil
+}
+
+func populateLaunchdLogPaths(plist, logDir string) string {
+	plist = strings.ReplaceAll(plist, "{stdout_path}", escapePlistText(filepath.Join(logDir, "stdout.log")))
+	return strings.ReplaceAll(plist, "{stderr_path}", escapePlistText(filepath.Join(logDir, "stderr.log")))
 }
 
 func (sm *ServiceManager) uninstallLaunchd() error {
@@ -187,11 +326,15 @@ func (sm *ServiceManager) uninstallLaunchd() error {
 }
 
 func (sm *ServiceManager) statusLaunchd() (string, error) {
-	out, err := exec.Command("launchctl", "list", "io.github.apimgr.search").Output()
+	label := launchdLabel()
+	out, err := exec.Command("launchctl", "list", label).CombinedOutput()
 	if err != nil {
-		return "inactive", nil
+		if launchdJobNotLoaded(string(out)) {
+			return "inactive", nil
+		}
+		return "unknown", fmt.Errorf("query launchd service state: %w", err)
 	}
-	if strings.Contains(string(out), "io.github.apimgr.search") {
+	if strings.Contains(string(out), label) {
 		return "active", nil
 	}
 	return "inactive", nil
@@ -204,10 +347,10 @@ const launchdUserAgentTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>io.github.apimgr.search</string>
+	<string>{{.Label}}</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/local/bin/search</string>
+		<string>{{.Binary}}</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -238,8 +381,15 @@ func (sm *ServiceManager) installLaunchdUserAgent() error {
 		return fmt.Errorf("failed to create user service log directory: %w", err)
 	}
 
-	plistPath := filepath.Join(homeDir, "Library", "LaunchAgents", "io.github.apimgr.search.plist")
-	plist := strings.ReplaceAll(launchdUserAgentTemplate, "{stdout_path}", escapePlistText(filepath.Join(logDir, "stdout.log")))
+	plistPath := filepath.Join(homeDir, "Library", "LaunchAgents", launchdLabel()+".plist")
+	plist, err := sm.renderTemplate(launchdUserAgentTemplate, struct {
+		Label  string
+		Binary string
+	}{launchdLabel(), escapePlistText(config.GetBinaryPath())})
+	if err != nil {
+		return fmt.Errorf("failed to render LaunchAgent plist: %w", err)
+	}
+	plist = strings.ReplaceAll(plist, "{stdout_path}", escapePlistText(filepath.Join(logDir, "stdout.log")))
 	plist = strings.ReplaceAll(plist, "{stderr_path}", escapePlistText(filepath.Join(logDir, "stderr.log")))
 	if err := os.WriteFile(plistPath, []byte(plist), 0644); err != nil {
 		return fmt.Errorf("failed to write LaunchAgent plist: %w", err)

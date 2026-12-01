@@ -11,6 +11,7 @@ import (
 
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/client/surface"
+	"github.com/apimgr/search/src/common/terminal"
 	"github.com/apimgr/search/src/common/theme"
 )
 
@@ -36,6 +37,26 @@ func TestSetTUIThemeUsesTerminalPalette(t *testing.T) {
 	SetTUITheme("dark")
 	if CurrentTUITheme.Primary != lipgloss.Color(theme.TerminalPaletteDark.Primary) {
 		t.Fatal("dark TUI theme did not use the dark terminal palette")
+	}
+}
+
+func TestGetSpacingForModeMatchesResponsiveScale(t *testing.T) {
+	tests := []struct {
+		mode terminal.SizeMode
+		want int
+	}{
+		{terminal.SizeModeMicro, SpaceXS},
+		{terminal.SizeModeMinimal, SpaceXS},
+		{terminal.SizeModeCompact, SpaceS},
+		{terminal.SizeModeStandard, SpaceM},
+		{terminal.SizeModeWide, SpaceL},
+		{terminal.SizeModeUltrawide, SpaceXL},
+		{terminal.SizeModeMassive, SpaceXL},
+	}
+	for _, test := range tests {
+		if got := GetSpacingForMode(test.mode); got != test.want {
+			t.Errorf("GetSpacingForMode(%s) = %d, want %d", test.mode, got, test.want)
+		}
 	}
 }
 
@@ -319,6 +340,9 @@ func TestModelUpdateWindowSize(t *testing.T) {
 	}
 	if updatedModel.height != 50 {
 		t.Errorf("height = %d, want 50", updatedModel.height)
+	}
+	if updatedModel.sizeMode != terminal.SizeModeStandard {
+		t.Errorf("sizeMode = %v, want standard for 100x50 resize event", updatedModel.sizeMode)
 	}
 }
 

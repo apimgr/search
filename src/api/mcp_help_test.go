@@ -11,7 +11,7 @@ import (
 )
 
 func TestHandleMCPHelpReturnsLiveToolsAndRequestURL(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Pages.Help.MCP = "Search the web with `getApiV1Search`."
 	handler := NewHandler(cfg, nil, nil)
 	request := httptest.NewRequest(http.MethodGet, "https://search.example.test/api/v1/server/help/mcp", nil)
@@ -61,7 +61,7 @@ func TestHandleMCPHelpReturnsLiveToolsAndRequestURL(t *testing.T) {
 }
 
 func TestHandleMCPHelpIsAlwaysAvailable(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := NewHandler(cfg, nil, nil)
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/help/mcp", nil)
 	response := httptest.NewRecorder()

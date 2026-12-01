@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeExpand is the answer type for URL expansion
@@ -90,7 +90,7 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeExpand,
 			Query:   query,
 			Title:   "URL Expander",
-			Content: fmt.Sprintf("<strong>Error:</strong> Invalid URL<br><br>%s", escapeHTML(errMsg)),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Invalid URL<br><br>%s", escapeHTML(errMsg)),
 		}, nil
 	}
 
@@ -101,7 +101,7 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeExpand,
 			Query:   query,
 			Title:   "URL Expander",
-			Content: fmt.Sprintf("<strong>Error:</strong> Could not expand URL<br><br>%s", escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Could not expand URL<br><br>%s", escapeHTML(err.Error())),
 			Data: map[string]interface{}{
 				"original_url": urlStr,
 				"error":        err.Error(),
@@ -114,16 +114,16 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	content.WriteString("<div class=\"expand-result\">")
 
 	// Original URL
-	content.WriteString("<strong>Original URL:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Original URL:</strong><br>")
 	fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%s</code><br><br>", escapeHTML(urlStr))
 
 	// Final URL
-	content.WriteString("<strong>Final URL:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Final URL:</strong><br>")
 	fmt.Fprintf(&content, "&nbsp;&nbsp;<a href=\"%s\" target=\"_blank\">%s</a><br><br>", escapeHTML(finalURL), escapeHTML(finalURL))
 
 	// Redirect chain
 	if len(hops) > 1 {
-		fmt.Fprintf(&content, "<strong>Redirect Chain (%d hops):</strong><br>", len(hops)-1)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Redirect Chain (%d hops):</strong><br>", len(hops)-1)
 		for i, hop := range hops {
 			statusColor := "green"
 			if hop.StatusCode >= 400 {
@@ -141,13 +141,13 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 				prefix, statusColor, hop.StatusCode, escapeHTML(truncateURL(hop.URL, 80)))
 		}
 	} else {
-		content.WriteString("<strong>No redirects</strong> - URL points directly to final destination<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">No redirects</strong> - URL points directly to final destination<br>")
 	}
 
 	// URL analysis
 	finalParsed, _ := url.Parse(finalURL)
 	if finalParsed != nil {
-		content.WriteString("<br><strong>Final URL Analysis:</strong><br>")
+		content.WriteString("<br><strong class=\"instant-answer-emphasis\">Final URL Analysis:</strong><br>")
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Host: %s<br>", escapeHTML(finalParsed.Host))
 		if finalParsed.Path != "" && finalParsed.Path != "/" {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;Path: %s<br>", escapeHTML(finalParsed.Path))
@@ -160,7 +160,7 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	// Compare domains
 	originalParsed, _ := url.Parse(urlStr)
 	if originalParsed != nil && finalParsed != nil && originalParsed.Host != finalParsed.Host {
-		fmt.Fprintf(&content, "<br><span style=\"color: orange;\">Note: Domain changed from <strong>%s</strong> to <strong>%s</strong></span>",
+		fmt.Fprintf(&content, "<br><span style=\"color: orange;\">Note: Domain changed from <strong class=\"instant-answer-emphasis\">%s</strong> to <strong class=\"instant-answer-emphasis\">%s</strong></span>",
 			escapeHTML(originalParsed.Host), escapeHTML(finalParsed.Host))
 	}
 

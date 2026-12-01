@@ -69,18 +69,18 @@ func InitOutput(colorFlag string) {
 	emojiEnabled = stdoutIsTerminal && stderrIsTerminal
 }
 
-// ColorEnabled returns whether color output is enabled
+// IsColorOutputEnabled returns whether color output is enabled
 // Per AI.md PART 8: NO_COLOR disables colors
-func ColorEnabled() bool {
+func IsColorOutputEnabled() bool {
 	if colorForce != nil {
 		return *colorForce && isTerminalFunc(int(os.Stdout.Fd()))
 	}
 	return colorEnabled
 }
 
-// EmojiEnabled returns whether emoji output is enabled
+// IsEmojiOutputEnabled returns whether emoji output is enabled
 // Per AI.md PART 8: NO_COLOR disables both colors AND emojis
-func EmojiEnabled() bool {
+func IsEmojiOutputEnabled() bool {
 	return emojiEnabled
 }
 
@@ -104,8 +104,8 @@ const (
 	DisplayTypeMacOS   DisplayType = "macos"
 )
 
-// Env represents the detected display environment
-type Env struct {
+// DisplayEnv represents the detected display environment
+type DisplayEnv struct {
 	// Display availability
 	// X11, Wayland, Windows, macOS display available
 	HasDisplay bool
@@ -137,9 +137,9 @@ type Env struct {
 	HasColor bool
 }
 
-// Detect detects the current display environment
-func Detect() Env {
-	env := Env{
+// DetectDisplayEnv detects the current display environment
+func DetectDisplayEnv() DisplayEnv {
+	env := DisplayEnv{
 		OS:          runtime.GOOS,
 		DisplayType: DisplayTypeNone,
 	}
@@ -196,45 +196,45 @@ func detectColorSupport() bool {
 	return true
 }
 
-// GetMode determines the appropriate display mode based on environment.
+// DetectDisplayMode determines the appropriate display mode based on environment.
 // Per AI.md PART 7: TERM=dumb forces CLI mode (no TUI, no ANSI escapes).
-func (e Env) GetMode() Mode {
+func (e DisplayEnv) DetectDisplayMode() DisplayMode {
 	// If not a terminal and no display, we're headless
 	if !e.IsTerminal && !e.HasDisplay {
-		return ModeHeadless
+		return DisplayModeHeadless
 	}
 
 	// TERM=dumb: force CLI mode — no TUI, no ANSI escapes, no spinners
 	if os.Getenv("TERM") == "dumb" {
-		return ModeCLI
+		return DisplayModeCLI
 	}
 
 	// If we have a GUI display and not over SSH, GUI mode is available
 	if e.HasDisplay && !e.IsSSH && !e.IsMosh {
-		return ModeGUI
+		return DisplayModeGUI
 	}
 
 	// If we have a terminal, use TUI mode
 	if e.IsTerminal {
-		return ModeTUI
+		return DisplayModeTUI
 	}
 
 	// Default to CLI mode
-	return ModeCLI
+	return DisplayModeCLI
 }
 
-// IsRemote returns true if running in a remote session
-func (e Env) IsRemote() bool {
+// IsDisplayEnvironmentRemoteSession returns true if running in a remote session
+func (e DisplayEnv) IsDisplayEnvironmentRemoteSession() bool {
 	return e.IsSSH || e.IsMosh
 }
 
-// IsMultiplexed returns true if running in a terminal multiplexer
-func (e Env) IsMultiplexed() bool {
+// IsTerminalMultiplexerActive returns true if running in a terminal multiplexer
+func (e DisplayEnv) IsTerminalMultiplexerActive() bool {
 	return e.IsScreen || e.IsTmux
 }
 
 // TerminalSize returns the terminal size or default values
-func (e Env) TerminalSize() (cols, rows int) {
+func (e DisplayEnv) TerminalSize() (cols, rows int) {
 	if e.Cols > 0 && e.Rows > 0 {
 		return e.Cols, e.Rows
 	}

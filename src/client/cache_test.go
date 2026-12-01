@@ -34,9 +34,9 @@ func TestCacheConfigStruct(t *testing.T) {
 func TestGetCacheConfig(t *testing.T) {
 	// Reset viper for test
 	clicfg.Reset()
-	clicfg.Set("cache.enabled", true)
-	clicfg.Set("cache.ttl", 600)
-	clicfg.Set("cache.max_size", 200)
+	clicfg.SetCLIConfigValue("cache.enabled", true)
+	clicfg.SetCLIConfigValue("cache.ttl", 600)
+	clicfg.SetCLIConfigValue("cache.max_size", 200)
 
 	cfg := GetCacheConfig()
 
@@ -48,6 +48,21 @@ func TestGetCacheConfig(t *testing.T) {
 	}
 	if cfg.MaxSize != 200 {
 		t.Errorf("MaxSize = %d, want 200", cfg.MaxSize)
+	}
+}
+
+func TestGetCacheConfigParsesConfiguredUnits(t *testing.T) {
+	clicfg.Reset()
+	clicfg.SetCLIConfigValue("cache.enabled", true)
+	clicfg.SetCLIConfigValue("cache.ttl", "15m")
+	clicfg.SetCLIConfigValue("cache.max_size", "2GB")
+
+	cfg := GetCacheConfig()
+	if cfg.TTL != 900 {
+		t.Errorf("TTL = %d, want 900 seconds", cfg.TTL)
+	}
+	if cfg.MaxSize != 2048 {
+		t.Errorf("MaxSize = %d, want 2048 MB", cfg.MaxSize)
 	}
 }
 
@@ -135,9 +150,9 @@ func TestInitCache(t *testing.T) {
 	clicfg.Reset()
 
 	tempDir := t.TempDir()
-	clicfg.Set("cache.enabled", true)
-	clicfg.Set("cache.ttl", 300)
-	clicfg.Set("cache.max_size", 100)
+	clicfg.SetCLIConfigValue("cache.enabled", true)
+	clicfg.SetCLIConfigValue("cache.ttl", 300)
+	clicfg.SetCLIConfigValue("cache.max_size", 100)
 
 	// Override cache dir through viper isn't straightforward,
 	// but we can test the function runs without error
@@ -217,7 +232,7 @@ func TestCLICacheGetEnabled(t *testing.T) {
 	}
 
 	// Should return false for non-existent key
-	data, found := cache.Get("nonexistent")
+	data, found := cache.GetCLIResponseCache("nonexistent")
 	if found {
 		t.Error("Get() should return false for non-existent key")
 	}
@@ -239,7 +254,7 @@ func TestCLICacheGetDisabled(t *testing.T) {
 	}
 
 	// Should return false when disabled
-	data, found := cache.Get("test")
+	data, found := cache.GetCLIResponseCache("test")
 	if found {
 		t.Error("Get() should return false when cache is disabled")
 	}
@@ -261,7 +276,7 @@ func TestCLICacheGetFromMemory(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
 
-	data, found := cache.Get("testkey")
+	data, found := cache.GetCLIResponseCache("testkey")
 	if !found {
 		t.Error("Get() should return true for existing key")
 	}
@@ -284,7 +299,7 @@ func TestCLICacheGetExpired(t *testing.T) {
 		ExpiresAt: time.Now().Add(-time.Hour),
 	}
 
-	data, found := cache.Get("expired")
+	data, found := cache.GetCLIResponseCache("expired")
 	if found {
 		t.Error("Get() should return false for expired key")
 	}
@@ -304,7 +319,7 @@ func TestCLICacheSetEnabled(t *testing.T) {
 		cacheDir: t.TempDir(),
 	}
 
-	cache.Set("key1", []byte("value1"))
+	cache.StoreCLIResponseCache("key1", []byte("value1"))
 
 	// Verify it was stored
 	entry, ok := cache.memory["key1"]
@@ -325,7 +340,7 @@ func TestCLICacheSetDisabled(t *testing.T) {
 		enabled: false,
 	}
 
-	cache.Set("key1", []byte("value1"))
+	cache.StoreCLIResponseCache("key1", []byte("value1"))
 
 	// Verify it was not stored
 	if len(cache.memory) != 0 {
@@ -350,7 +365,7 @@ func TestCLICacheSetLargeDataToFile(t *testing.T) {
 		largeData[i] = byte(i % 256)
 	}
 
-	cache.Set("largekey", largeData)
+	cache.StoreCLIResponseCache("largekey", largeData)
 
 	// Verify stored in memory
 	if _, ok := cache.memory["largekey"]; !ok {
@@ -380,7 +395,7 @@ func TestCLICacheDelete(t *testing.T) {
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
 
-	cache.Delete("todelete")
+	cache.DeleteCLIResponseCache("todelete")
 
 	if _, ok := cache.memory["todelete"]; ok {
 		t.Error("Delete() should remove entry from memory")
@@ -395,7 +410,7 @@ func TestCLICacheDeleteDisabled(t *testing.T) {
 
 	cache.memory["test"] = CacheEntry{Data: []byte("test")}
 
-	cache.Delete("test")
+	cache.DeleteCLIResponseCache("test")
 
 	// Should still exist when disabled
 	if _, ok := cache.memory["test"]; !ok {
@@ -411,7 +426,7 @@ func TestCLICacheDeleteNonexistent(t *testing.T) {
 	}
 
 	// Should not panic
-	cache.Delete("nonexistent")
+	cache.DeleteCLIResponseCache("nonexistent")
 }
 
 // Tests for CLICache.Clear
@@ -810,7 +825,7 @@ func TestCLICacheConcurrentAccess(t *testing.T) {
 	// Writer goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			cache.Set("key", []byte("value"))
+			cache.StoreCLIResponseCache("key", []byte("value"))
 		}
 		done <- true
 	}()
@@ -818,7 +833,7 @@ func TestCLICacheConcurrentAccess(t *testing.T) {
 	// Reader goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			cache.Get("key")
+			cache.GetCLIResponseCache("key")
 		}
 		done <- true
 	}()
@@ -826,7 +841,7 @@ func TestCLICacheConcurrentAccess(t *testing.T) {
 	// Deleter goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			cache.Delete("key")
+			cache.DeleteCLIResponseCache("key")
 		}
 		done <- true
 	}()
@@ -849,7 +864,7 @@ func TestCLICacheConcurrentCleanup(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 50; i++ {
-			cache.Set("key", []byte("value"))
+			cache.StoreCLIResponseCache("key", []byte("value"))
 		}
 		done <- true
 	}()

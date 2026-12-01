@@ -14,7 +14,7 @@ import (
 )
 
 func TestNewServiceManager(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	if sm == nil {
@@ -33,7 +33,7 @@ func TestNewServiceManagerNilConfig(t *testing.T) {
 }
 
 func TestServiceManagerRenderTemplate(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	tmpl := "Hello, {{.Name}}!"
@@ -49,7 +49,7 @@ func TestServiceManagerRenderTemplate(t *testing.T) {
 }
 
 func TestServiceManagerRenderTemplateError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	tmpl := "Hello, {{.Name"
@@ -79,11 +79,11 @@ func TestMaintenanceModeString(t *testing.T) {
 		mode MaintenanceMode
 		want string
 	}{
-		{ModeNormal, "normal"},
-		{ModeDegraded, "degraded"},
-		{ModeMaintenance, "maintenance"},
-		{ModeRecovery, "recovery"},
-		{ModeEmergency, "emergency"},
+		{MaintenanceModeNormal, "normal"},
+		{MaintenanceModeDegraded, "degraded"},
+		{MaintenanceModeActive, "maintenance"},
+		{MaintenanceModeRecovery, "recovery"},
+		{MaintenanceModeEmergency, "emergency"},
 		{MaintenanceMode(99), "unknown"},
 	}
 
@@ -120,7 +120,7 @@ func TestHealthStatusStruct(t *testing.T) {
 }
 
 func TestNewMaintenanceService(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	if ms == nil {
@@ -135,13 +135,13 @@ func TestNewMaintenanceService(t *testing.T) {
 	if ms.recoveryFuncs == nil {
 		t.Error("recoveryFuncs map should not be nil")
 	}
-	if ms.GetMode() != ModeNormal {
-		t.Error("Initial mode should be ModeNormal")
+	if ms.GetMaintenanceMode() != MaintenanceModeNormal {
+		t.Error("Initial mode should be MaintenanceModeNormal")
 	}
 }
 
 func TestMaintenanceServiceStartStop(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Start should succeed
@@ -166,7 +166,7 @@ func TestMaintenanceServiceStartStop(t *testing.T) {
 }
 
 func TestMaintenanceServiceStartTwice(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// First start
@@ -182,34 +182,34 @@ func TestMaintenanceServiceStartTwice(t *testing.T) {
 	ms.StopMaintenanceService()
 }
 
-func TestMaintenanceServiceSetGetMode(t *testing.T) {
-	cfg := config.DefaultConfig()
+func TestMaintenanceServiceSetGetMaintenanceMode(t *testing.T) {
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	tests := []MaintenanceMode{
-		ModeNormal,
-		ModeDegraded,
-		ModeMaintenance,
-		ModeRecovery,
-		ModeEmergency,
+		MaintenanceModeNormal,
+		MaintenanceModeDegraded,
+		MaintenanceModeActive,
+		MaintenanceModeRecovery,
+		MaintenanceModeEmergency,
 	}
 
 	for _, mode := range tests {
 		t.Run(mode.String(), func(t *testing.T) {
-			ms.SetMode(mode, "test message")
-			got := ms.GetMode()
+			ms.SetMaintenanceMode(mode, "test message")
+			got := ms.GetMaintenanceMode()
 			if got != mode {
-				t.Errorf("GetMode() = %v, want %v", got, mode)
+				t.Errorf("GetMaintenanceMode() = %v, want %v", got, mode)
 			}
 		})
 	}
 }
 
 func TestMaintenanceServiceGetMessage(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
-	ms.SetMode(ModeMaintenance, "System upgrade in progress")
+	ms.SetMaintenanceMode(MaintenanceModeActive, "System upgrade in progress")
 	msg := ms.GetMessage()
 
 	if msg != "System upgrade in progress" {
@@ -218,52 +218,52 @@ func TestMaintenanceServiceGetMessage(t *testing.T) {
 }
 
 func TestMaintenanceServiceModeChecks(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Test IsNormal
-	ms.SetMode(ModeNormal, "")
-	if !ms.IsNormal() {
+	ms.SetMaintenanceMode(MaintenanceModeNormal, "")
+	if !ms.IsMaintenanceMaintenanceModeNormal() {
 		t.Error("IsNormal() should return true")
 	}
 
 	// Test IsDegraded
-	ms.SetMode(ModeDegraded, "")
-	if !ms.IsDegraded() {
+	ms.SetMaintenanceMode(MaintenanceModeDegraded, "")
+	if !ms.IsMaintenanceMaintenanceModeDegraded() {
 		t.Error("IsDegraded() should return true")
 	}
 
 	// Test IsInMaintenance
-	ms.SetMode(ModeMaintenance, "")
-	if !ms.IsInMaintenance() {
+	ms.SetMaintenanceMode(MaintenanceModeActive, "")
+	if !ms.IsMaintenanceModeActive() {
 		t.Error("IsInMaintenance() should return true")
 	}
 }
 
 func TestMaintenanceServiceEnableDisable(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Enable maintenance
 	ms.EnableMaintenance("Scheduled maintenance", 0)
-	if !ms.IsInMaintenance() {
+	if !ms.IsMaintenanceModeActive() {
 		t.Error("Should be in maintenance mode after EnableMaintenance()")
 	}
 
 	// Disable maintenance
 	ms.DisableMaintenance()
-	if !ms.IsNormal() {
+	if !ms.IsMaintenanceMaintenanceModeNormal() {
 		t.Error("Should be in normal mode after DisableMaintenance()")
 	}
 }
 
 func TestMaintenanceServiceEnableWithDuration(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Enable maintenance with duration
 	ms.EnableMaintenance("Quick maintenance", 100*time.Millisecond)
-	if !ms.IsInMaintenance() {
+	if !ms.IsMaintenanceModeActive() {
 		t.Error("Should be in maintenance mode")
 	}
 
@@ -276,7 +276,7 @@ func TestMaintenanceServiceEnableWithDuration(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// Should auto-exit maintenance mode
-	if ms.GetMode() == ModeMaintenance {
+	if ms.GetMaintenanceMode() == MaintenanceModeActive {
 		t.Error("Should have auto-exited maintenance mode")
 	}
 
@@ -284,7 +284,7 @@ func TestMaintenanceServiceEnableWithDuration(t *testing.T) {
 }
 
 func TestMaintenanceServiceRegisterCallback(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	var mu sync.Mutex
@@ -300,7 +300,7 @@ func TestMaintenanceServiceRegisterCallback(t *testing.T) {
 		close(done)
 	})
 
-	ms.SetMode(ModeMaintenance, "test")
+	ms.SetMaintenanceMode(MaintenanceModeActive, "test")
 
 	// Wait for callback — the channel closes from inside the callback, which
 	// establishes happens-before for every write the callback made.
@@ -315,13 +315,13 @@ func TestMaintenanceServiceRegisterCallback(t *testing.T) {
 	if callCount == 0 {
 		t.Error("Callback should have been called")
 	}
-	if calledWith != ModeMaintenance {
-		t.Errorf("Callback received mode %v, want %v", calledWith, ModeMaintenance)
+	if calledWith != MaintenanceModeActive {
+		t.Errorf("Callback received mode %v, want %v", calledWith, MaintenanceModeActive)
 	}
 }
 
 func TestMaintenanceServiceSetDatabaseChecks(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	serverCheck := func(ctx context.Context) error { return nil }
@@ -344,7 +344,7 @@ func TestMaintenanceServiceSetDatabaseChecks(t *testing.T) {
 }
 
 func TestMaintenanceServiceRegisterRecoveryFunc(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	recoveryFunc := func(ctx context.Context) error { return nil }
@@ -360,7 +360,7 @@ func TestMaintenanceServiceRegisterRecoveryFunc(t *testing.T) {
 }
 
 func TestMaintenanceServiceGetHealthStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Start to initialize health status
@@ -381,10 +381,10 @@ func TestMaintenanceServiceGetHealthStatus(t *testing.T) {
 }
 
 func TestMaintenanceServiceGetStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
-	ms.SetMode(ModeMaintenance, "Test maintenance")
+	ms.SetMaintenanceMode(MaintenanceModeActive, "Test maintenance")
 
 	status := ms.GetStatus()
 	if status == nil {
@@ -419,7 +419,7 @@ func TestGracefulDegradationMarkDegraded(t *testing.T) {
 
 	gd.MarkDegraded("search")
 
-	if !gd.IsDegraded("search") {
+	if !gd.IsFeatureDegraded("search") {
 		t.Error("IsDegraded(search) should return true after MarkDegraded")
 	}
 }
@@ -430,7 +430,7 @@ func TestGracefulDegradationMarkHealthy(t *testing.T) {
 	gd.MarkDegraded("search")
 	gd.MarkHealthy("search")
 
-	if gd.IsDegraded("search") {
+	if gd.IsFeatureDegraded("search") {
 		t.Error("IsDegraded(search) should return false after MarkHealthy")
 	}
 }
@@ -439,12 +439,12 @@ func TestGracefulDegradationIsDegraded(t *testing.T) {
 	gd := NewGracefulDegradation()
 
 	// Initially not degraded
-	if gd.IsDegraded("widgets") {
+	if gd.IsFeatureDegraded("widgets") {
 		t.Error("IsDegraded() should return false for non-degraded feature")
 	}
 
 	gd.MarkDegraded("widgets")
-	if !gd.IsDegraded("widgets") {
+	if !gd.IsFeatureDegraded("widgets") {
 		t.Error("IsDegraded() should return true for degraded feature")
 	}
 }
@@ -548,86 +548,6 @@ func TestGracefulDegradationGetDegradedFeatures(t *testing.T) {
 
 // File helper tests
 
-func TestCopyFile(t *testing.T) {
-	// Create temp source file
-	src, err := os.CreateTemp("", "test-src-*.txt")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	defer os.Remove(src.Name())
-
-	content := []byte("test content for copy")
-	if _, err := src.Write(content); err != nil {
-		t.Fatalf("Failed to write to temp file: %v", err)
-	}
-	src.Close()
-
-	// Create destination path
-	dst, err := os.CreateTemp("", "test-dst-*.txt")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	dst.Close()
-	defer os.Remove(dst.Name())
-
-	// Copy file
-	if err := copyFile(src.Name(), dst.Name()); err != nil {
-		t.Fatalf("copyFile() error = %v", err)
-	}
-
-	// Verify content
-	copiedContent, err := os.ReadFile(dst.Name())
-	if err != nil {
-		t.Fatalf("Failed to read copied file: %v", err)
-	}
-
-	if string(copiedContent) != string(content) {
-		t.Errorf("Copied content = %q, want %q", copiedContent, content)
-	}
-}
-
-func TestFileChecksum(t *testing.T) {
-	// Create temp file
-	f, err := os.CreateTemp("", "test-checksum-*.txt")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	defer os.Remove(f.Name())
-
-	content := []byte("test content for checksum")
-	if _, err := f.Write(content); err != nil {
-		t.Fatalf("Failed to write to temp file: %v", err)
-	}
-	f.Close()
-
-	checksum, err := fileChecksum(f.Name())
-	if err != nil {
-		t.Fatalf("fileChecksum() error = %v", err)
-	}
-
-	// SHA256 checksum should be 64 hex characters
-	if len(checksum) != 64 {
-		t.Errorf("Checksum length = %d, want 64", len(checksum))
-	}
-
-	// Verify same content produces same checksum
-	checksum2, err := fileChecksum(f.Name())
-	if err != nil {
-		t.Fatalf("Second fileChecksum() error = %v", err)
-	}
-
-	if checksum != checksum2 {
-		t.Error("Same file should produce same checksum")
-	}
-}
-
-func TestFileChecksumError(t *testing.T) {
-	_, err := fileChecksum("/nonexistent/file.txt")
-	if err == nil {
-		t.Error("fileChecksum() should error for nonexistent file")
-	}
-}
-
 // Helper function
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsHelper(s, substr))
@@ -644,32 +564,8 @@ func containsHelper(s, substr string) bool {
 
 // Additional tests for improved coverage
 
-func TestCopyFileSourceNotExist(t *testing.T) {
-	err := copyFile("/nonexistent/source/file.txt", "/tmp/dest.txt")
-	if err == nil {
-		t.Error("copyFile() should fail when source doesn't exist")
-	}
-}
-
-func TestCopyFileDestDirNotExist(t *testing.T) {
-	// Create temp source file
-	src, err := os.CreateTemp("", "test-src-*.txt")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	src.Write([]byte("test content"))
-	src.Close()
-	defer os.Remove(src.Name())
-
-	// Try to copy to non-existent directory
-	err = copyFile(src.Name(), "/nonexistent/dir/dest.txt")
-	if err == nil {
-		t.Error("copyFile() should fail when dest directory doesn't exist")
-	}
-}
-
 func TestMaintenanceServiceCheckComponent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Create a check function that fails
@@ -693,7 +589,7 @@ func TestMaintenanceServiceCheckComponent(t *testing.T) {
 }
 
 func TestMaintenanceServiceMultipleCallbacks(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	var mu sync.Mutex
@@ -713,7 +609,7 @@ func TestMaintenanceServiceMultipleCallbacks(t *testing.T) {
 		})
 	}
 
-	ms.SetMode(ModeMaintenance, "test")
+	ms.SetMaintenanceMode(MaintenanceModeActive, "test")
 
 	seen := make([]bool, 3)
 	for i := 0; i < 3; i++ {
@@ -763,11 +659,11 @@ func TestHealthStatusStructComplete(t *testing.T) {
 func TestMaintenanceModeConstants(t *testing.T) {
 	// Verify all mode constants are distinct
 	modes := map[MaintenanceMode]bool{
-		ModeNormal:      true,
-		ModeDegraded:    true,
-		ModeMaintenance: true,
-		ModeRecovery:    true,
-		ModeEmergency:   true,
+		MaintenanceModeNormal:      true,
+		MaintenanceModeDegraded:    true,
+		MaintenanceModeActive: true,
+		MaintenanceModeRecovery:    true,
+		MaintenanceModeEmergency:   true,
 	}
 
 	if len(modes) != 5 {
@@ -776,7 +672,7 @@ func TestMaintenanceModeConstants(t *testing.T) {
 }
 
 func TestServiceManagerRenderTemplateWithMap(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	tmpl := "User: {{.User}}, Binary: {{.Binary}}"
@@ -817,7 +713,7 @@ func TestGracefulDegradationExecuteFailureWithFallback(t *testing.T) {
 	}
 
 	// Feature should now be marked as degraded
-	if !gd.IsDegraded("flaky") {
+	if !gd.IsFeatureDegraded("flaky") {
 		t.Error("Feature should be marked as degraded after failure")
 	}
 }
@@ -836,27 +732,27 @@ func TestGracefulDegradationExecuteFailureNoFallback(t *testing.T) {
 }
 
 func TestMaintenanceServiceIsRecovery(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
-	ms.SetMode(ModeRecovery, "Attempting recovery")
-	if ms.GetMode() != ModeRecovery {
-		t.Error("Mode should be ModeRecovery")
+	ms.SetMaintenanceMode(MaintenanceModeRecovery, "Attempting recovery")
+	if ms.GetMaintenanceMode() != MaintenanceModeRecovery {
+		t.Error("Mode should be MaintenanceModeRecovery")
 	}
 }
 
 func TestMaintenanceServiceIsEmergency(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
-	ms.SetMode(ModeEmergency, "Critical failure")
-	if ms.GetMode() != ModeEmergency {
-		t.Error("Mode should be ModeEmergency")
+	ms.SetMaintenanceMode(MaintenanceModeEmergency, "Critical failure")
+	if ms.GetMaintenanceMode() != MaintenanceModeEmergency {
+		t.Error("Mode should be MaintenanceModeEmergency")
 	}
 }
 
 func TestMaintenanceServiceScheduledEndZero(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Enable maintenance without duration
@@ -870,131 +766,10 @@ func TestMaintenanceServiceScheduledEndZero(t *testing.T) {
 	ms.DisableMaintenance()
 }
 
-func TestMaintenanceServiceBackupDatabase(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	// Create temp directory for test
-	tempDir, err := os.MkdirTemp("", "maintenance-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create test database file
-	dbPath := filepath.Join(tempDir, "test.db")
-	if err := os.WriteFile(dbPath, []byte("test database content"), 0644); err != nil {
-		t.Fatalf("Failed to create test db: %v", err)
-	}
-
-	backupDir := filepath.Join(tempDir, "backups")
-
-	// Backup database
-	backupPath, err := ms.BackupDatabase(dbPath, backupDir)
-	if err != nil {
-		t.Fatalf("BackupDatabase() error = %v", err)
-	}
-
-	// Verify backup exists
-	if _, err := os.Stat(backupPath); err != nil {
-		t.Errorf("Backup file not created: %v", err)
-	}
-
-	// Verify checksum file exists
-	checksumPath := backupPath + ".sha256"
-	if _, err := os.Stat(checksumPath); err != nil {
-		t.Errorf("Checksum file not created: %v", err)
-	}
-}
-
-func TestMaintenanceServiceRestoreDatabase(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	// Create temp directory for test
-	tempDir, err := os.MkdirTemp("", "maintenance-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create backup file
-	backupPath := filepath.Join(tempDir, "backup.db")
-	backupContent := []byte("backup database content")
-	if err := os.WriteFile(backupPath, backupContent, 0644); err != nil {
-		t.Fatalf("Failed to create backup: %v", err)
-	}
-
-	// Create checksum
-	checksum, _ := fileChecksum(backupPath)
-	checksumPath := backupPath + ".sha256"
-	os.WriteFile(checksumPath, []byte(checksum), 0600)
-
-	// Create current database
-	dbPath := filepath.Join(tempDir, "current.db")
-	if err := os.WriteFile(dbPath, []byte("current content"), 0644); err != nil {
-		t.Fatalf("Failed to create current db: %v", err)
-	}
-
-	// Restore
-	err = ms.RestoreDatabase(backupPath, dbPath)
-	if err != nil {
-		t.Fatalf("RestoreDatabase() error = %v", err)
-	}
-
-	// Verify content was restored
-	content, err := os.ReadFile(dbPath)
-	if err != nil {
-		t.Fatalf("Failed to read restored db: %v", err)
-	}
-
-	if string(content) != string(backupContent) {
-		t.Errorf("Restored content = %q, want %q", string(content), string(backupContent))
-	}
-}
-
-func TestMaintenanceServiceRestoreDatabaseNotFound(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	err := ms.RestoreDatabase("/nonexistent/backup.db", "/tmp/db.db")
-	if err == nil {
-		t.Error("RestoreDatabase() should fail when backup not found")
-	}
-}
-
-func TestMaintenanceServiceRestoreDatabaseChecksumMismatch(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	// Create temp directory
-	tempDir, err := os.MkdirTemp("", "maintenance-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create backup file
-	backupPath := filepath.Join(tempDir, "backup.db")
-	os.WriteFile(backupPath, []byte("backup content"), 0644)
-
-	// Create bad checksum
-	checksumPath := backupPath + ".sha256"
-	os.WriteFile(checksumPath, []byte("bad_checksum"), 0600)
-
-	dbPath := filepath.Join(tempDir, "db.db")
-
-	// Restore should fail due to checksum mismatch
-	err = ms.RestoreDatabase(backupPath, dbPath)
-	if err == nil {
-		t.Error("RestoreDatabase() should fail with checksum mismatch")
-	}
-}
-
 func TestServiceManagerStartStopRestart(t *testing.T) {
 	// These operations require root and actual service management
 	// We just test they don't panic when called
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Start should fail without privileges
@@ -1017,7 +792,7 @@ func TestServiceManagerStartStopRestart(t *testing.T) {
 }
 
 func TestServiceManagerEnableDisable(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// These require root
@@ -1031,7 +806,7 @@ func TestServiceManagerEnableDisable(t *testing.T) {
 }
 
 func TestServiceManagerReload(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Reload requires root
@@ -1044,6 +819,14 @@ func TestRunCommandError(t *testing.T) {
 	err := runCommand("nonexistent_command_12345", "arg1", "arg2")
 	if err == nil {
 		t.Error("runCommand() should fail for non-existent command")
+	}
+}
+
+func TestShellCommandQuotesArgumentsForSafeCopying(t *testing.T) {
+	got := shellCommand("systemctl", "start", "service name", "operator's unit")
+	want := `'systemctl' 'start' 'service name' 'operator'"'"'s unit'`
+	if got != want {
+		t.Fatalf("shellCommand() = %q, want %q", got, want)
 	}
 }
 
@@ -1105,7 +888,7 @@ func TestGracefulDegradationGetDegradedFeaturesEmpty(t *testing.T) {
 }
 
 func TestMaintenanceServiceInitHealthStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.StartMaintenanceService()
@@ -1125,7 +908,7 @@ func TestMaintenanceServiceInitHealthStatus(t *testing.T) {
 }
 
 func TestMaintenanceServiceCallbacksNotCalledOnSameMode(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	var callCount int
@@ -1134,9 +917,9 @@ func TestMaintenanceServiceCallbacksNotCalledOnSameMode(t *testing.T) {
 	})
 
 	// Set to same mode multiple times
-	ms.SetMode(ModeNormal, "")
-	ms.SetMode(ModeNormal, "")
-	ms.SetMode(ModeNormal, "")
+	ms.SetMaintenanceMode(MaintenanceModeNormal, "")
+	ms.SetMaintenanceMode(MaintenanceModeNormal, "")
+	ms.SetMaintenanceMode(MaintenanceModeNormal, "")
 
 	time.Sleep(50 * time.Millisecond)
 
@@ -1147,7 +930,7 @@ func TestMaintenanceServiceCallbacksNotCalledOnSameMode(t *testing.T) {
 }
 
 func TestMaintenanceServiceStopIdempotent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.StartMaintenanceService()
@@ -1160,7 +943,7 @@ func TestMaintenanceServiceStopIdempotent(t *testing.T) {
 }
 
 func TestMaintenanceServiceStatusScheduledEnd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.EnableMaintenance("Scheduled", 1*time.Hour)
@@ -1183,7 +966,7 @@ func TestMaintenanceServiceStatusScheduledEnd(t *testing.T) {
 }
 
 func TestMaintenanceServiceModeAfterCallback(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	var mu sync.Mutex
@@ -1197,7 +980,7 @@ func TestMaintenanceServiceModeAfterCallback(t *testing.T) {
 		close(done)
 	})
 
-	ms.SetMode(ModeDegraded, "testing")
+	ms.SetMaintenanceMode(MaintenanceModeDegraded, "testing")
 
 	select {
 	case <-done:
@@ -1207,8 +990,8 @@ func TestMaintenanceServiceModeAfterCallback(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if capturedMode != ModeDegraded {
-		t.Errorf("Callback received mode %v, want %v", capturedMode, ModeDegraded)
+	if capturedMode != MaintenanceModeDegraded {
+		t.Errorf("Callback received mode %v, want %v", capturedMode, MaintenanceModeDegraded)
 	}
 }
 
@@ -1218,7 +1001,7 @@ func TestMaintenanceServiceModeAfterCallback(t *testing.T) {
 
 // Test ServiceManager Install/Uninstall/Status methods
 func TestServiceManagerInstall(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Install requires root and will fail, but should not panic
@@ -1228,7 +1011,7 @@ func TestServiceManagerInstall(t *testing.T) {
 }
 
 func TestServiceManagerUninstall(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Uninstall will fail without privileges
@@ -1237,7 +1020,7 @@ func TestServiceManagerUninstall(t *testing.T) {
 }
 
 func TestServiceManagerStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.Status()
@@ -1252,7 +1035,7 @@ func TestServiceManagerStatus(t *testing.T) {
 
 // Test maintenance service health check scenarios
 func TestMaintenanceServiceEvaluateSystemHealthNormal(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Set all components as healthy
@@ -1265,13 +1048,13 @@ func TestMaintenanceServiceEvaluateSystemHealthNormal(t *testing.T) {
 	ms.evaluateSystemHealth()
 
 	// Should be normal mode
-	if ms.GetMode() != ModeNormal {
-		t.Errorf("Mode should be ModeNormal when all healthy, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeNormal {
+		t.Errorf("Mode should be MaintenanceModeNormal when all healthy, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 func TestMaintenanceServiceEvaluateSystemHealthCriticalUnhealthy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Set server_db as unhealthy (critical)
@@ -1283,13 +1066,13 @@ func TestMaintenanceServiceEvaluateSystemHealthCriticalUnhealthy(t *testing.T) {
 	ms.evaluateSystemHealth()
 
 	// Should be emergency mode for critical component
-	if ms.GetMode() != ModeEmergency {
-		t.Errorf("Mode should be ModeEmergency when critical unhealthy, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeEmergency {
+		t.Errorf("Mode should be MaintenanceModeEmergency when critical unhealthy, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 func TestMaintenanceServiceEvaluateSystemHealthMultipleUnhealthy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Set multiple non-critical components as unhealthy
@@ -1304,17 +1087,17 @@ func TestMaintenanceServiceEvaluateSystemHealthMultipleUnhealthy(t *testing.T) {
 
 	// Per AI.md PART 6: only critical components (database, file_write) trigger mode
 	// changes. Non-critical components self-heal without affecting public mode.
-	if ms.GetMode() != ModeNormal {
-		t.Errorf("Mode should remain ModeNormal when only non-critical unhealthy, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeNormal {
+		t.Errorf("Mode should remain MaintenanceModeNormal when only non-critical unhealthy, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 func TestMaintenanceServiceEvaluateSystemHealthInMaintenanceMode(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Set maintenance mode
-	ms.SetMode(ModeMaintenance, "Manual maintenance")
+	ms.SetMaintenanceMode(MaintenanceModeActive, "Manual maintenance")
 
 	// Set all as healthy
 	ms.mu.Lock()
@@ -1325,13 +1108,13 @@ func TestMaintenanceServiceEvaluateSystemHealthInMaintenanceMode(t *testing.T) {
 	ms.evaluateSystemHealth()
 
 	// Should stay in maintenance mode (not auto-change)
-	if ms.GetMode() != ModeMaintenance {
-		t.Errorf("Mode should stay ModeMaintenance, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeActive {
+		t.Errorf("Mode should stay MaintenanceModeActive, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 func TestMaintenanceServiceAttemptRecoveryNoUnhealthy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// All healthy
@@ -1340,16 +1123,16 @@ func TestMaintenanceServiceAttemptRecoveryNoUnhealthy(t *testing.T) {
 	ms.mu.Unlock()
 
 	// Should not panic and not change mode
-	initialMode := ms.GetMode()
+	initialMode := ms.GetMaintenanceMode()
 	ms.attemptRecovery()
 
-	if ms.GetMode() != initialMode {
+	if ms.GetMaintenanceMode() != initialMode {
 		t.Errorf("Mode should not change when no unhealthy components")
 	}
 }
 
 func TestMaintenanceServiceAttemptRecoveryWithRecoveryFunc(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	recovered := false
@@ -1371,7 +1154,7 @@ func TestMaintenanceServiceAttemptRecoveryWithRecoveryFunc(t *testing.T) {
 }
 
 func TestMaintenanceServiceAttemptRecoveryWithFailingRecoveryFunc(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.RegisterRecoveryFunc("cache", func(ctx context.Context) error {
@@ -1388,7 +1171,7 @@ func TestMaintenanceServiceAttemptRecoveryWithFailingRecoveryFunc(t *testing.T) 
 }
 
 func TestMaintenanceServicePerformHealthChecksWithDBChecks(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	serverChecked := false
@@ -1416,7 +1199,7 @@ func TestMaintenanceServicePerformHealthChecksWithDBChecks(t *testing.T) {
 }
 
 func TestMaintenanceServicePerformHealthChecksWithFailingDBChecks(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.initializeHealthStatus()
@@ -1437,7 +1220,7 @@ func TestMaintenanceServicePerformHealthChecksWithFailingDBChecks(t *testing.T) 
 }
 
 func TestMaintenanceServiceCheckComponentNewComponent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ctx := context.Background()
@@ -1467,7 +1250,7 @@ func TestGracefulDegradationExecuteFailureThenDegraded(t *testing.T) {
 	}
 
 	// Feature should now be degraded
-	if !gd.IsDegraded("volatile") {
+	if !gd.IsFeatureDegraded("volatile") {
 		t.Error("Feature should be degraded after failure")
 	}
 }
@@ -1482,7 +1265,7 @@ func TestAppendToFileError(t *testing.T) {
 
 // Test renderTemplate with execution error
 func TestServiceManagerRenderTemplateExecuteError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Template with missing field should cause execution error
@@ -1497,7 +1280,7 @@ func TestServiceManagerRenderTemplateExecuteError(t *testing.T) {
 
 // Test createServiceDirectories
 func TestServiceManagerCreateServiceDirectories(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// This should create directories (may fail due to permissions)
@@ -1507,7 +1290,7 @@ func TestServiceManagerCreateServiceDirectories(t *testing.T) {
 
 // Test maintenance service with auto-exit maintenance mode cancelled
 func TestMaintenanceServiceEnableMaintenanceCancelled(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Enable with duration
@@ -1523,89 +1306,8 @@ func TestMaintenanceServiceEnableMaintenanceCancelled(t *testing.T) {
 }
 
 // Test maintenance backup with checksum write error (simulated)
-func TestMaintenanceServiceBackupDatabaseNoChecksumDir(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	// Create temp directory
-	tempDir, err := os.MkdirTemp("", "maintenance-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create test database
-	dbPath := filepath.Join(tempDir, "test.db")
-	os.WriteFile(dbPath, []byte("test"), 0644)
-
-	backupDir := filepath.Join(tempDir, "backups")
-
-	// Backup should succeed
-	backupPath, err := ms.BackupDatabase(dbPath, backupDir)
-	if err != nil {
-		t.Fatalf("BackupDatabase() error = %v", err)
-	}
-
-	if backupPath == "" {
-		t.Error("Backup path should not be empty")
-	}
-}
-
 // Test RestoreDatabase without checksum file
-func TestMaintenanceServiceRestoreDatabaseNoChecksum(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	tempDir, err := os.MkdirTemp("", "restore-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create backup without checksum
-	backupPath := filepath.Join(tempDir, "backup.db")
-	os.WriteFile(backupPath, []byte("backup data"), 0644)
-
-	dbPath := filepath.Join(tempDir, "current.db")
-	os.WriteFile(dbPath, []byte("current"), 0644)
-
-	// Should succeed even without checksum
-	err = ms.RestoreDatabase(backupPath, dbPath)
-	if err != nil {
-		t.Errorf("RestoreDatabase() error = %v", err)
-	}
-}
-
 // Test RestoreDatabase without existing current database
-func TestMaintenanceServiceRestoreDatabaseNoCurrentDB(t *testing.T) {
-	cfg := config.DefaultConfig()
-	ms := NewMaintenanceService(cfg)
-
-	tempDir, err := os.MkdirTemp("", "restore-test-")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Create backup
-	backupPath := filepath.Join(tempDir, "backup.db")
-	os.WriteFile(backupPath, []byte("backup data"), 0644)
-
-	// doesn't exist
-	dbPath := filepath.Join(tempDir, "new.db")
-
-	// Should succeed
-	err = ms.RestoreDatabase(backupPath, dbPath)
-	if err != nil {
-		t.Errorf("RestoreDatabase() error = %v", err)
-	}
-
-	// Verify file was created
-	if _, err := os.Stat(dbPath); err != nil {
-		t.Error("Database should be created by restore")
-	}
-}
-
 // Test runCommand with valid command
 func TestRunCommandSuccess(t *testing.T) {
 	// Run a simple command that should succeed
@@ -1617,7 +1319,7 @@ func TestRunCommandSuccess(t *testing.T) {
 
 // Test health status initialization
 func TestMaintenanceServiceInitializeHealthStatus(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.initializeHealthStatus()
@@ -1637,11 +1339,11 @@ func TestMaintenanceServiceInitializeHealthStatus(t *testing.T) {
 
 // Test GetStatus returns all expected fields
 func TestMaintenanceServiceGetStatusComplete(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	ms.initializeHealthStatus()
-	ms.SetMode(ModeDegraded, "Test degraded")
+	ms.SetMaintenanceMode(MaintenanceModeDegraded, "Test degraded")
 
 	status := ms.GetStatus()
 
@@ -1662,7 +1364,7 @@ func TestMaintenanceServiceGetStatusComplete(t *testing.T) {
 
 // Test single unhealthy non-critical component
 func TestMaintenanceServiceEvaluateSystemHealthSingleUnhealthy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// Only cache unhealthy (non-critical)
@@ -1676,14 +1378,14 @@ func TestMaintenanceServiceEvaluateSystemHealthSingleUnhealthy(t *testing.T) {
 
 	// Per AI.md PART 6: only critical components (database, file_write) trigger mode
 	// changes. Non-critical components self-heal without affecting public mode.
-	if ms.GetMode() != ModeNormal {
-		t.Errorf("Mode should remain ModeNormal when only non-critical unhealthy, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeNormal {
+		t.Errorf("Mode should remain MaintenanceModeNormal when only non-critical unhealthy, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 // Test users_db critical unhealthy
 func TestMaintenanceServiceEvaluateSystemHealthUsersDBUnhealthy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// users_db unhealthy (critical)
@@ -1695,14 +1397,14 @@ func TestMaintenanceServiceEvaluateSystemHealthUsersDBUnhealthy(t *testing.T) {
 	ms.evaluateSystemHealth()
 
 	// Should be emergency mode
-	if ms.GetMode() != ModeEmergency {
-		t.Errorf("Mode should be ModeEmergency when users_db unhealthy, got %v", ms.GetMode())
+	if ms.GetMaintenanceMode() != MaintenanceModeEmergency {
+		t.Errorf("Mode should be MaintenanceModeEmergency when users_db unhealthy, got %v", ms.GetMaintenanceMode())
 	}
 }
 
 // Test attemptRecovery with low error count (should not recover)
 func TestMaintenanceServiceAttemptRecoveryLowErrorCount(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	recovered := false
@@ -1741,7 +1443,7 @@ func TestGracefulDegradationConcurrent(t *testing.T) {
 	// Reader goroutine
 	go func() {
 		for i := 0; i < 100; i++ {
-			_ = gd.IsDegraded("feature")
+			_ = gd.IsFeatureDegraded("feature")
 			_ = gd.GetDegradedFeatures()
 		}
 		done <- true
@@ -1753,16 +1455,16 @@ func TestGracefulDegradationConcurrent(t *testing.T) {
 
 // Test MaintenanceService concurrent access
 func TestMaintenanceServiceConcurrent(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	done := make(chan bool)
 
 	// Mode writer
 	go func() {
-		modes := []MaintenanceMode{ModeNormal, ModeDegraded, ModeMaintenance}
+		modes := []MaintenanceMode{MaintenanceModeNormal, MaintenanceModeDegraded, MaintenanceModeActive}
 		for i := 0; i < 100; i++ {
-			ms.SetMode(modes[i%3], "test")
+			ms.SetMaintenanceMode(modes[i%3], "test")
 		}
 		done <- true
 	}()
@@ -1770,9 +1472,9 @@ func TestMaintenanceServiceConcurrent(t *testing.T) {
 	// Mode reader
 	go func() {
 		for i := 0; i < 100; i++ {
-			_ = ms.GetMode()
+			_ = ms.GetMaintenanceMode()
 			_ = ms.GetMessage()
-			_ = ms.IsNormal()
+			_ = ms.IsMaintenanceMaintenanceModeNormal()
 		}
 		done <- true
 	}()
@@ -1785,11 +1487,11 @@ func TestMaintenanceServiceConcurrent(t *testing.T) {
 func TestMaintenanceModeStringUnique(t *testing.T) {
 	strings := make(map[string]bool)
 	modes := []MaintenanceMode{
-		ModeNormal,
-		ModeDegraded,
-		ModeMaintenance,
-		ModeRecovery,
-		ModeEmergency,
+		MaintenanceModeNormal,
+		MaintenanceModeDegraded,
+		MaintenanceModeActive,
+		MaintenanceModeRecovery,
+		MaintenanceModeEmergency,
 	}
 
 	for _, mode := range modes {
@@ -1802,25 +1504,7 @@ func TestMaintenanceModeStringUnique(t *testing.T) {
 }
 
 // Test copyFile source open error
-func TestCopyFileSourceOpenError(t *testing.T) {
-	err := copyFile("/nonexistent/source", "/tmp/dest")
-	if err == nil {
-		t.Error("copyFile should fail when source cannot be opened")
-	}
-}
-
 // Test fileChecksum read error during copy
-func TestFileChecksumCopyError(t *testing.T) {
-	// Create a directory instead of a file
-	tempDir, _ := os.MkdirTemp("", "checksum-test-")
-	defer os.RemoveAll(tempDir)
-
-	_, err := fileChecksum(tempDir)
-	// On most systems, this will fail because we're trying to read a directory
-	// The exact error depends on the OS
-	_ = err
-}
-
 // Table-driven test for MaintenanceMode helper functions
 func TestMaintenanceModeHelperFunctions(t *testing.T) {
 	tests := []struct {
@@ -1830,27 +1514,27 @@ func TestMaintenanceModeHelperFunctions(t *testing.T) {
 		isDegraded    bool
 		isMaintenance bool
 	}{
-		{"Normal", ModeNormal, true, false, false},
-		{"Degraded", ModeDegraded, false, true, false},
-		{"Maintenance", ModeMaintenance, false, false, true},
-		{"Recovery", ModeRecovery, false, false, false},
-		{"Emergency", ModeEmergency, false, false, false},
+		{"Normal", MaintenanceModeNormal, true, false, false},
+		{"Degraded", MaintenanceModeDegraded, false, true, false},
+		{"Maintenance", MaintenanceModeActive, false, false, true},
+		{"Recovery", MaintenanceModeRecovery, false, false, false},
+		{"Emergency", MaintenanceModeEmergency, false, false, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
+			cfg := config.DefaultServerConfig()
 			ms := NewMaintenanceService(cfg)
-			ms.SetMode(tt.mode, "test")
+			ms.SetMaintenanceMode(tt.mode, "test")
 
-			if ms.IsNormal() != tt.isNormal {
-				t.Errorf("IsNormal() = %v, want %v", ms.IsNormal(), tt.isNormal)
+			if ms.IsMaintenanceMaintenanceModeNormal() != tt.isNormal {
+				t.Errorf("IsNormal() = %v, want %v", ms.IsMaintenanceMaintenanceModeNormal(), tt.isNormal)
 			}
-			if ms.IsDegraded() != tt.isDegraded {
-				t.Errorf("IsDegraded() = %v, want %v", ms.IsDegraded(), tt.isDegraded)
+			if ms.IsMaintenanceMaintenanceModeDegraded() != tt.isDegraded {
+				t.Errorf("IsDegraded() = %v, want %v", ms.IsMaintenanceMaintenanceModeDegraded(), tt.isDegraded)
 			}
-			if ms.IsInMaintenance() != tt.isMaintenance {
-				t.Errorf("IsInMaintenance() = %v, want %v", ms.IsInMaintenance(), tt.isMaintenance)
+			if ms.IsMaintenanceModeActive() != tt.isMaintenance {
+				t.Errorf("IsInMaintenance() = %v, want %v", ms.IsMaintenanceModeActive(), tt.isMaintenance)
 			}
 		})
 	}
@@ -1858,7 +1542,7 @@ func TestMaintenanceModeHelperFunctions(t *testing.T) {
 
 // Test GetHealthStatus returns copies not originals
 func TestMaintenanceServiceGetHealthStatusCopy(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 	ms.initializeHealthStatus()
 
@@ -1887,7 +1571,7 @@ func TestInstallUserServiceNonLinux(t *testing.T) {
 		t.Skip("Test covers the unsupported-platform error branch only")
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.InstallUserService()
@@ -1905,7 +1589,7 @@ func TestCreateServiceDirectoriesMkdirFails(t *testing.T) {
 	}
 	defer func() { mkdirAll = orig }()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	if err := sm.createServiceDirectories(); err == nil {
@@ -1928,7 +1612,7 @@ func TestCreateServiceDirectoriesSecureDirFails(t *testing.T) {
 	}
 	defer func() { mkdirAll = orig }()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	if err := sm.createServiceDirectories(); err == nil {
@@ -1947,7 +1631,7 @@ func TestCreateServiceDirectoriesSecureDirMode(t *testing.T) {
 	}
 	defer func() { mkdirAll = orig }()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 	_ = sm.createServiceDirectories()
 
@@ -1977,17 +1661,18 @@ func TestCreateServiceDirectoriesChownFails(t *testing.T) {
 		runCmd = origRunCmd
 	}()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
-	// Chown errors are non-fatal and silently ignored; no error expected.
+	// Chown happens only after the system account has been created.
 	if err := sm.createServiceDirectories(); err != nil {
 		t.Errorf("createServiceDirectories() returned unexpected error: %v", err)
 	}
+	sm.chownServiceDirectories()
 }
 
 // Test RegisterCallback with nil (should handle gracefully)
 func TestMaintenanceServiceRegisterNilCallback(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	ms := NewMaintenanceService(cfg)
 
 	// This might panic if not handled, but ideally should be graceful
@@ -2000,6 +1685,6 @@ func TestMaintenanceServiceRegisterNilCallback(t *testing.T) {
 	}()
 
 	ms.RegisterCallback(nil)
-	ms.SetMode(ModeDegraded, "test")
+	ms.SetMaintenanceMode(MaintenanceModeDegraded, "test")
 	time.Sleep(50 * time.Millisecond)
 }

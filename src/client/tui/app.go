@@ -124,7 +124,7 @@ func initialModel(client *api.Client, debug bool) model {
 		debug:        debug,
 		sizeMode:     mode,
 		layout:       GetLayoutConfig(mode),
-		symbols:      GetTUISymbols(display.Detect()),
+		symbols:      GetTUISymbols(display.DetectDisplayEnv()),
 		inputFocused: false,
 	}
 }
@@ -148,7 +148,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		// Per AI.md PART 32: responsive breakpoint tier for the current size.
-		m.sizeMode = terminal.GetSize().Mode
+		m.sizeMode = terminal.SizeFor(msg.Width, msg.Height).Mode
 		m.layout = GetLayoutConfig(m.sizeMode)
 		m.viewport = viewport.New(msg.Width, m.contentHeight())
 		m.viewport.SetContent(m.renderContent())
@@ -399,7 +399,7 @@ func (m model) doCommand() tea.Msg {
 	if len(m.commands) == 0 {
 		return commandResultMsg{err: fmt.Errorf("%s", surface.Text("client.surface.no_commands"))}
 	}
-	output, err := surface.Run(context.Background(), m.client, m.commands[m.commandIndex], m.commandValues())
+	output, err := surface.ExecuteClientSurfaceCommand(context.Background(), m.client, m.commands[m.commandIndex], m.commandValues())
 	return commandResultMsg{output: output, err: err}
 }
 

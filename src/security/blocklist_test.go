@@ -280,7 +280,7 @@ func TestBlocklistManager_Update_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := m.Update(ctx)
+	err := m.RefreshBlocklists(ctx)
 	if err == nil {
 		t.Error("Update() should return error when context is canceled")
 	}

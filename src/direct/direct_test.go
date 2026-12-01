@@ -136,7 +136,7 @@ func TestRulesAliasProcess(t *testing.T) {
 	m := NewManager()
 	ctx := context.Background()
 
-	answer, err := m.Process(ctx, "rule:34")
+	answer, err := m.GenerateDirectAnswer(ctx, "rule:34")
 	if err != nil {
 		t.Fatalf("Process(rule:34) error: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestRulesAliasProcess(t *testing.T) {
 		t.Fatalf("answer title = %q, want %q", answer.Title, "Rule 34 of the Internet")
 	}
 
-	answer, err = m.Process(ctx, "rule:")
+	answer, err = m.GenerateDirectAnswer(ctx, "rule:")
 	if err != nil {
 		t.Fatalf("Process(rule:) error: %v", err)
 	}
@@ -826,7 +826,7 @@ func TestHTMLHandlerViaManager(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			answer, err := m.Process(ctx, tt.term)
+			answer, err := m.GenerateDirectAnswer(ctx, tt.term)
 			if err != nil {
 				t.Fatalf("Process(%q) error: %v", tt.term, err)
 			}
@@ -1252,7 +1252,7 @@ func TestQRHandlerDirectAppliesPresentationOptions(t *testing.T) {
 	if answer.Data["size"] != 512 || answer.Data["level"] != "H" || answer.Data["foreground"] != "#123456" || answer.Data["background"] != "#ABCDEF" {
 		t.Fatalf("QR data did not preserve options: %#v", answer.Data)
 	}
-	for _, marker := range []string{`name="size"`, `value="L" selected`, `name="level"`, `value="H" selected`, `name="foreground" value="#123456"`, `name="background" value="#ABCDEF"`, `name="logo"`, `name="csrf_token" value="test-csrf-token"`, `enctype="multipart/form-data"`, `width="512" height="512"`} {
+	for _, marker := range []string{`class="form-row"`, `class="form-group"`, `class="form-group-label" for="qr-size"`, `class="input" id="qr-size" name="size"`, `value="L" selected`, `class="input" id="qr-level" name="level"`, `value="H" selected`, `name="foreground" value="#123456"`, `name="background" value="#ABCDEF"`, `name="logo"`, `name="csrf_token" value="test-csrf-token"`, `enctype="multipart/form-data"`, `class="btn btn-primary"`, `class="btn btn-secondary"`, `class="code-block" tabindex="0"`, `<h3>Encoded Text</h3>`, `width="512" height="512"`} {
 		if !strings.Contains(answer.Content, marker) {
 			t.Errorf("QR controls missing %q", marker)
 		}
@@ -2704,8 +2704,8 @@ func TestProcessIdempotency(t *testing.T) {
 	}
 	for _, q := range queries {
 		t.Run(q, func(t *testing.T) {
-			a1, err1 := m.Process(ctx, q)
-			a2, err2 := m.Process(ctx, q)
+			a1, err1 := m.GenerateDirectAnswer(ctx, q)
+			a2, err2 := m.GenerateDirectAnswer(ctx, q)
 			if (err1 != nil) != (err2 != nil) {
 				t.Errorf("idempotency: first error=%v, second error=%v", err1, err2)
 			}

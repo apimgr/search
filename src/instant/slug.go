@@ -69,12 +69,12 @@ func (h *SlugHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	maxLen := toTruncatedSlug(text, 50)
 
 	content := fmt.Sprintf(`<div class="slug-result">
-<strong>Input:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong> %s<br><br>
 <table class="slug-table">
-<tr><td><strong>Standard Slug:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Underscore Slug:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>CamelCase:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Truncated (50 chars):</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Standard Slug:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Underscore Slug:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">CamelCase:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Truncated (50 chars):</strong></td><td><code>%s</code></td></tr>
 </table>
 <br>
 <small>Slugs are URL-friendly versions of text with special characters removed.</small>

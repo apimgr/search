@@ -57,9 +57,9 @@ type ContactAntispamProvider interface {
 
 func (s *Server) contactSpamSettings() config.ContactAntispamConfig {
 	if s == nil || s.config == nil {
-		return config.DefaultConfig().Server.Pages.Contact.Antispam
+		return config.DefaultServerConfig().Server.Pages.Contact.Antispam
 	}
-	return s.config.Get().Pages.Contact.Antispam
+	return s.config.GetServerSettingsSnapshot().Pages.Contact.Antispam
 }
 
 func (s *Server) ContactFormToken() string {
@@ -230,7 +230,7 @@ func contactReviewFieldsHash(values url.Values) string {
 
 func (s *Server) contactFormSigningKey() []byte {
 	if s != nil && s.config != nil {
-		cfg := s.config.Get()
+		cfg := s.config.GetServerSettingsSnapshot()
 		if cfg.Security.InstallationSecret != "" {
 			return []byte(cfg.Security.InstallationSecret)
 		}
@@ -339,6 +339,9 @@ func (s *Server) ValidateContactOrigin(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	referer := strings.TrimSpace(r.Header.Get("Referer"))
 	fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	if strings.EqualFold(origin, "null") {
+		origin = ""
+	}
 	if origin == "" && referer == "" && fetchSite == "" {
 		return false
 	}
@@ -389,7 +392,7 @@ func (s *Server) AcceptContactSubmission(r *http.Request, ip, emailAddress, name
 		{name: "global", limit: settings.Global},
 		{name: "email:" + strings.ToLower(emailAddress), limit: settings.PerEmail},
 	}
-	if !isOnionRequest(s.config, r) && !isI2PRequest(r) {
+	if !isOnionRequest(s.config, r) && !s.isI2PRequest(r) {
 		keys = append(keys, struct {
 			name  string
 			limit int
@@ -475,7 +478,7 @@ func (s *Server) CheckContactSubmissionLimit(r *http.Request, ip, emailAddress s
 		name  string
 		limit int
 	}{{"global", settings.Global}, {"email:" + strings.ToLower(emailAddress), settings.PerEmail}}
-	if !isOnionRequest(s.config, r) && !isI2PRequest(r) {
+	if !isOnionRequest(s.config, r) && !s.isI2PRequest(r) {
 		keys = append(keys, struct {
 			name  string
 			limit int
@@ -508,7 +511,7 @@ func (s *Server) ForgetContactSubmission(r *http.Request, ip, emailAddress, name
 		window = parsed
 	}
 	keys := []string{"global", "email:" + strings.ToLower(emailAddress)}
-	if !isOnionRequest(s.config, r) && !isI2PRequest(r) {
+	if !isOnionRequest(s.config, r) && !s.isI2PRequest(r) {
 		keys = append(keys, "ip:"+ip)
 	}
 	state.mu.Lock()
@@ -614,7 +617,7 @@ func (s *Server) RecordContactBlock(reason string, r *http.Request) {
 		ip = getClientIPSimple(r)
 	}
 	slog.Warn("contact.spam_blocked", "reason", reason, "client_ip", ip)
-	if r != nil && ip != "" && !isOnionRequest(s.config, r) && !isI2PRequest(r) && isContactStrike(reason) {
+	if r != nil && ip != "" && !isOnionRequest(s.config, r) && !s.isI2PRequest(r) && isContactStrike(reason) {
 		settings := s.contactSpamSettings()
 		state := s.contactSpam()
 		state.mu.Lock()
@@ -648,7 +651,7 @@ func isContactStrike(reason string) bool {
 }
 
 func (s *Server) ContactBanned(r *http.Request) bool {
-	if r == nil || isOnionRequest(s.config, r) || isI2PRequest(r) {
+	if r == nil || isOnionRequest(s.config, r) || s.isI2PRequest(r) {
 		return false
 	}
 	state := s.contactSpam()

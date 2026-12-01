@@ -126,17 +126,17 @@ const (
 func GetSpacingForMode(mode terminal.SizeMode) int {
 	switch mode {
 	case terminal.SizeModeMicro:
-		return 0
+		return SpaceXS
 	case terminal.SizeModeMinimal:
 		return SpaceXS
 	case terminal.SizeModeCompact:
 		return SpaceS
 	case terminal.SizeModeStandard:
-		return SpaceS
-	case terminal.SizeModeWide:
 		return SpaceM
-	case terminal.SizeModeUltrawide:
+	case terminal.SizeModeWide:
 		return SpaceL
+	case terminal.SizeModeUltrawide:
+		return SpaceXL
 	case terminal.SizeModeMassive:
 		return SpaceXL
 	default:
@@ -189,8 +189,8 @@ var TUISymbolsASCII = SymbolSet{
 // GetTUISymbols selects the Unicode or ASCII symbol set for the environment.
 // Per AI.md PART 32: fall back to ASCII when the terminal cannot render
 // Unicode or when emoji/rich output is disabled.
-func GetTUISymbols(env display.Env) SymbolSet {
-	if !env.IsTerminal || !display.EmojiEnabled() {
+func GetTUISymbols(env display.DisplayEnv) SymbolSet {
+	if !env.IsTerminal || !display.IsEmojiOutputEnabled() {
 		return TUISymbolsASCII
 	}
 	return TUISymbols

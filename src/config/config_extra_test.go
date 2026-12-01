@@ -10,7 +10,7 @@ import (
 
 // TestSanitized verifies sensitive fields are redacted and non-sensitive fields are preserved.
 func TestSanitized(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Token = "super-secret-token"
 	cfg.Server.SecretKey = "my-secret-key"
 	cfg.Server.Port = 8080
@@ -52,7 +52,7 @@ func TestSanitized(t *testing.T) {
 
 // TestSanitizedDoesNotExposeLiveToken verifies the real token never appears in the output.
 func TestSanitizedDoesNotExposeLiveToken(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Token = "my-very-secret-operator-token"
 
 	s := cfg.Sanitized()
@@ -68,7 +68,7 @@ func TestSanitizedDoesNotExposeLiveToken(t *testing.T) {
 
 // TestAddConfigComments verifies YAML node gets section comments without panicking.
 func TestAddConfigComments(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		t.Fatalf("yaml.Marshal() error = %v", err)
@@ -256,7 +256,7 @@ func TestMigrateYamlToYmlWriteError(t *testing.T) {
 
 // TestValidateAndApplyDefaultsEmptyMode verifies empty mode gets set to production.
 func TestValidateAndApplyDefaultsEmptyMode(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Mode = ""
 
 	warnings := cfg.ValidateAndApplyDefaults()
@@ -280,7 +280,7 @@ func TestGetConfigPathFromEnv(t *testing.T) {
 	}
 }
 
-// TestLoadOrCreateWithExistingFile verifies LoadOrCreate returns existing config without creating.
+// TestLoadOrCreateWithExistingFile verifies LoadOrCreateServerConfig returns existing config without creating.
 func TestLoadOrCreateWithExistingFile(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "loadorcreate-test-*")
 	if err != nil {
@@ -289,25 +289,25 @@ func TestLoadOrCreateWithExistingFile(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	path := tmpDir + "/server.yml"
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "ExistingTitle"
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 
-	loaded, created, err := LoadOrCreate(path)
+	loaded, created, err := LoadOrCreateServerConfig(path)
 	if err != nil {
-		t.Fatalf("LoadOrCreate() error = %v", err)
+		t.Fatalf("LoadOrCreateServerConfig() error = %v", err)
 	}
 	if created {
-		t.Error("LoadOrCreate() created = true, want false for existing file")
+		t.Error("LoadOrCreateServerConfig() created = true, want false for existing file")
 	}
 	if loaded.Server.Title != "ExistingTitle" {
-		t.Errorf("LoadOrCreate() title = %q, want 'ExistingTitle'", loaded.Server.Title)
+		t.Errorf("LoadOrCreateServerConfig() title = %q, want 'ExistingTitle'", loaded.Server.Title)
 	}
 }
 
-// TestLoadOrCreateMigrationError verifies LoadOrCreate returns an error when migration fails.
+// TestLoadOrCreateMigrationError verifies LoadOrCreateServerConfig returns an error when migration fails.
 func TestLoadOrCreateMigrationError(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "loadorcreate-migrate-*")
 	if err != nil {
@@ -330,14 +330,14 @@ func TestLoadOrCreateMigrationError(t *testing.T) {
 	}
 
 	ymlPath := tmpDir + "/server.yml"
-	_, _, err = LoadOrCreate(ymlPath)
+	_, _, err = LoadOrCreateServerConfig(ymlPath)
 	// Migration write to ymlPath (which is a directory) should fail
 	if err == nil {
-		t.Error("LoadOrCreate() with migration target that is a directory should return error")
+		t.Error("LoadOrCreateServerConfig() with migration target that is a directory should return error")
 	}
 }
 
-// TestLoadOrCreateSaveErrorOnNewFile verifies LoadOrCreate returns error when Save fails for a new config.
+// TestLoadOrCreateSaveErrorOnNewFile verifies LoadOrCreateServerConfig returns error when Save fails for a new config.
 func TestLoadOrCreateSaveErrorOnNewFile(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "loadorcreate-save-err-*")
 	if err != nil {
@@ -352,11 +352,11 @@ func TestLoadOrCreateSaveErrorOnNewFile(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	// Config path whose parent directory is actually a regular file — MkdirAll will fail
+	// ServerConfig path whose parent directory is actually a regular file — MkdirAll will fail
 	configPath := blockingFile + "/server.yml"
-	_, _, err = LoadOrCreate(configPath)
+	_, _, err = LoadOrCreateServerConfig(configPath)
 	if err == nil {
-		t.Error("LoadOrCreate() when Save fails on new config should return error")
+		t.Error("LoadOrCreateServerConfig() when Save fails on new config should return error")
 	}
 }
 
@@ -369,10 +369,10 @@ func TestConfigSaveIncludesAddConfigComments(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	path := tmpDir + "/server.yml"
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "CommentTest"
 
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 

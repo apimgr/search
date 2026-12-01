@@ -2,19 +2,22 @@ package surface
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/config"
 )
 
 func TestCommandScreensAndViewsCoverEachAPIFacingLeaf(t *testing.T) {
 	want := []string{
 		"alerts create", "alerts get", "alerts update", "alerts delete",
-		"answer", "autocomplete", "autodiscover", "bangs", "categories",
+		"answer", "autocomplete", "bangs", "categories",
 		"engines", "health", "info", "instant", "metrics", "preferences",
-		"preferences set", "related", "scheduler list", "scheduler show",
-		"scheduler run", "scheduler history", "search", "server-config", "status", "widget",
+		"preferences set", "related", "search", "status", "widget",
 		"widgets",
 	}
 	commands := Commands()
@@ -96,12 +99,14 @@ func TestSurfaceAndOwnerTokenTranslationsExistForEveryLocale(t *testing.T) {
 		"client.setup.server_url_prompt", "client.setup.server_url_required",
 		"client.setup.invalid_url_retry", "client.setup.choice_label", "client.setup.choose_one",
 		"client.setup.prompt_default", "client.setup.prompt", "client.init.log_warning",
-		"client.init.directories_failed",
+		"client.init.log_unavailable", "client.init.cache_unavailable", "client.init.directories_failed",
+		"client.init.config_create_failed",
 		"swagger.text.missing_or_invalid_owner_token_e7687308b918",
 		"swagger.text.valid_owner_or_linked_token_lacks_operator_scope_42a78f769c1c",
 		"swagger.text.primary_owner_bearer_token_required_send_either_7aa2bb6abc65",
 		"swagger.text.send_any_of_name_expires_or_expires_on_expiry_fi_e88d9e35db97",
 		"swagger.text.invalid_linked_token_expiry_1e6b76bfcb72",
+		"client.api.token_file_failed",
 	}
 	for _, command := range Commands() {
 		keys = append(keys, command.Description)
@@ -193,5 +198,39 @@ func flattenLocale(prefix string, value interface{}, result map[string]string) {
 		if prefix != "" {
 			result[prefix] = item
 		}
+	}
+}
+
+func TestProjectTempRootUsesStableProjectPath(t *testing.T) {
+	t.Setenv("PROJECT_TMP_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	root, err := projectTempRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(os.Getenv("TMPDIR"), config.InternalOrg, config.InternalName)
+	if root != want {
+		t.Fatalf("projectTempRoot() = %q, want %q", root, want)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0700 {
+			t.Errorf("project temp root mode = %04o, want 0700", got)
+		}
+	}
+}
+
+func TestProjectTempRootHonorsExplicitOverride(t *testing.T) {
+	rootOverride := filepath.Join(t.TempDir(), "project-temp")
+	t.Setenv("PROJECT_TMP_DIR", rootOverride)
+	root, err := projectTempRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root != rootOverride {
+		t.Fatalf("projectTempRoot() = %q, want override %q", root, rootOverride)
 	}
 }

@@ -36,10 +36,18 @@ import (
 // available; that is a container property, not something the tests under
 // test can see or depend on.
 func newBrowserContext(t *testing.T) context.Context {
-	return newBrowserContextWithTimeout(t, 30*time.Second)
+	return newBrowserContextWithConsent(t, 30*time.Second, true)
 }
 
 func newBrowserContextWithTimeout(t *testing.T, timeout time.Duration) context.Context {
+	return newBrowserContextWithConsent(t, timeout, true)
+}
+
+func newBrowserContextWithoutConsent(t *testing.T) context.Context {
+	return newBrowserContextWithConsent(t, 30*time.Second, false)
+}
+
+func newBrowserContextWithConsent(t *testing.T, timeout time.Duration, grantEssentialConsent bool) context.Context {
 	t.Helper()
 
 	base := context.Background()
@@ -74,6 +82,16 @@ func newBrowserContextWithTimeout(t *testing.T, timeout time.Duration) context.C
 		cancelBrowser()
 		t.Fatalf("chromedp: connect Chromium: %v (no local Chromium? run tests/e2e.sh, which starts the headless-shell sidecar and sets CHROMEDP_WS)", err)
 	}
+	if grantEssentialConsent {
+		if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
+			cancelBrowser()
+			t.Fatalf("chromedp: initialize browser page for cookie consent: %v", err)
+		}
+		if err := setEssentialConsent(ctx); err != nil {
+			cancelBrowser()
+			t.Fatalf("chromedp: set essential cookie consent: %v", err)
+		}
+	}
 
 	t.Cleanup(cancelBrowser)
 
@@ -106,10 +124,18 @@ func clickAndWaitForMainFrameNavigation(ctx context.Context, selector string) er
 	)
 	select {
 	case <-navigated:
-		return nil
+		return chromedp.Run(ctx, chromedp.WaitReady("body", chromedp.ByQuery))
 	case <-time.After(5 * time.Second):
 		if clickErr != nil {
-			return clickErr
+			var state string
+			_ = chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
+				const element = document.querySelector(%s);
+				if (!element) return JSON.stringify({url: location.href, missing: true});
+				const rect = element.getBoundingClientRect();
+				const target = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+				return JSON.stringify({url: location.href, visible: rect.width > 0 && rect.height > 0, value: document.querySelector('#searchQuery')?.value, valid: element.form?.checkValidity(), disabled: element.disabled, target: target?.tagName + '.' + target?.className});
+			})()`, strconv.Quote(selector)), &state))
+			return fmt.Errorf("%w (click target state %s)", clickErr, state)
 		}
 		var currentURL string
 		if err := chromedp.Run(ctx, chromedp.Location(&currentURL)); err == nil && currentURL != startURL {

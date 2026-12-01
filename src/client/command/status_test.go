@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -258,6 +259,26 @@ func TestRunStatusInitClientError(t *testing.T) {
 
 	if err == nil {
 		t.Error("runStatus() should return error when no server configured")
+	}
+}
+
+func TestRunStatusConnectionFailurePreservesConnectionExitCode(t *testing.T) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	serverURL := testServer.URL
+	testServer.Close()
+	apiClient = api.NewClient(serverURL, "", 1)
+	output = "json"
+	t.Cleanup(func() {
+		apiClient = nil
+		output = ""
+	})
+
+	err := runStatus()
+	if !errors.Is(err, api.ErrConnection) {
+		t.Fatalf("runStatus() error = %v, want connection error", err)
+	}
+	if code := ExitCodeForError(err); code != 69 {
+		t.Fatalf("connection exit code = %d, want 69", code)
 	}
 }
 

@@ -55,9 +55,6 @@ func cliActionsFromUsage(name, usage string) []string {
 		}
 	}
 	open, close := "[", "]"
-	if name == "scheduler" {
-		open, close = "<", ">"
-	}
 	start := strings.Index(usage, open)
 	if start < 0 {
 		return nil

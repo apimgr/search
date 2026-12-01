@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -61,35 +63,27 @@ func TestParseBool(t *testing.T) {
 	}
 }
 
-func TestMustParseBool(t *testing.T) {
-	tests := []struct {
-		name       string
-		input      string
-		defaultVal bool
-		want       bool
-	}{
-		{"true", "true", false, true},
-		{"false", "false", true, false},
-		{"empty returns default", "", true, true},
-	}
+func TestParseBoolOrDefaultWarnsOnce(t *testing.T) {
+	var logOutput bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logOutput, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	setting := "test.invalid_boolean.warn_once"
+	invalidBooleanWarnings.Delete(setting)
+	t.Cleanup(func() { invalidBooleanWarnings.Delete(setting) })
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := MustParseBool(tt.input, tt.defaultVal)
-			if got != tt.want {
-				t.Errorf("MustParseBool(%q, %v) = %v, want %v", tt.input, tt.defaultVal, got, tt.want)
-			}
-		})
+	if got := ParseBoolOrDefault(setting, "invalid", true); !got {
+		t.Fatal("invalid config boolean did not use its default")
 	}
-}
-
-func TestMustParseBoolPanicsOnInvalid(t *testing.T) {
-	defer func() {
-		if r := recover(); r == nil {
-			t.Error("MustParseBool should panic on invalid value")
-		}
-	}()
-	MustParseBool("invalid", false)
+	if got := ParseBoolOrDefault(setting, "still-invalid", true); !got {
+		t.Fatal("second invalid config boolean did not use its default")
+	}
+	if got := ParseBoolOrDefault(setting, "false", true); got {
+		t.Fatal("valid config boolean did not override its default")
+	}
+	if got := strings.Count(logOutput.String(), "invalid boolean, using default"); got != 1 {
+		t.Fatalf("warning count = %d, want 1", got)
+	}
 }
 
 func TestIsTruthy(t *testing.T) {

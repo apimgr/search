@@ -163,7 +163,7 @@ func (h *ResolveHandler) HandleInstantQuery(ctx context.Context, query string) (
 			Type:  AnswerTypeResolve,
 			Query: query,
 			Title: fmt.Sprintf("DNS Lookup: %s", hostname),
-			Content: fmt.Sprintf("<strong>Error:</strong> No DNS records found for %s<br><br>Errors:<br>%s",
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> No DNS records found for %s<br><br>Errors:<br>%s",
 				escapeHTML(hostname), escapeHTML(strings.Join(errors, "<br>"))),
 			Data: map[string]interface{}{
 				"hostname": hostname,
@@ -175,7 +175,7 @@ func (h *ResolveHandler) HandleInstantQuery(ctx context.Context, query string) (
 	// Build content
 	var content strings.Builder
 	content.WriteString("<div class=\"resolve-result\">")
-	fmt.Fprintf(&content, "<strong>Hostname:</strong> %s<br><br>", escapeHTML(hostname))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Hostname:</strong> %s<br><br>", escapeHTML(hostname))
 
 	// Group records by type
 	recordsByType := make(map[string][]DNSRecord)
@@ -193,7 +193,7 @@ func (h *ResolveHandler) HandleInstantQuery(ctx context.Context, query string) (
 	// Display records by type
 	for _, recordType := range types {
 		recs := recordsByType[recordType]
-		fmt.Fprintf(&content, "<strong>%s Records (%d):</strong><br>", recordType, len(recs))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s Records (%d):</strong><br>", recordType, len(recs))
 		for _, rec := range recs {
 			value := rec.Value
 			// Truncate long TXT records
@@ -212,7 +212,7 @@ func (h *ResolveHandler) HandleInstantQuery(ctx context.Context, query string) (
 			names, err := h.resolver.LookupAddr(resolveCtx, rec.Value)
 			if err == nil && len(names) > 0 {
 				reverseHostname = strings.TrimSuffix(names[0], ".")
-				fmt.Fprintf(&content, "<strong>Reverse DNS (PTR):</strong><br>&nbsp;&nbsp;%s -> %s<br><br>",
+				fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Reverse DNS (PTR):</strong><br>&nbsp;&nbsp;%s -> %s<br><br>",
 					escapeHTML(rec.Value), escapeHTML(reverseHostname))
 			}
 			break
@@ -220,7 +220,7 @@ func (h *ResolveHandler) HandleInstantQuery(ctx context.Context, query string) (
 	}
 
 	// Summary
-	content.WriteString("<strong>Summary:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Summary:</strong><br>")
 	for _, t := range types {
 		fmt.Fprintf(&content, "&nbsp;&nbsp;%s: %d record(s)<br>", t, len(recordsByType[t]))
 	}

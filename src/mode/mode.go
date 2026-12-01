@@ -115,6 +115,6 @@ func FromEnv() {
 	// A non-empty DEBUG overrides the mode default; an empty value behaves as
 	// unset. MODE=debug DEBUG=false runs debug mode with debug off.
 	if v, set := os.LookupEnv("DEBUG"); set && strings.TrimSpace(v) != "" {
-		SetDebugEnabled(config.IsTruthy(v))
+		SetDebugEnabled(config.ParseBoolOrDefault("DEBUG", v, false))
 	}
 }

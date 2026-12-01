@@ -12,10 +12,11 @@ import (
 	"os"
 	"strings"
 
+	"golang.org/x/term"
+
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/client/clicfg"
 	"github.com/apimgr/search/src/client/gui"
-	"github.com/apimgr/search/src/client/path"
 	"github.com/apimgr/search/src/client/surface"
 	"github.com/apimgr/search/src/common/display"
 )
@@ -30,32 +31,32 @@ func (noTerminalError) Error() string {
 	return surface.Text("client.setup.no_terminal")
 }
 
-// Mode names the interface the wizard runs in.
-type Mode string
+// SetupMode names the interface the wizard runs in.
+type SetupMode string
 
 const (
-	// ModeTUI is the terminal wizard, used on SSH/Mosh sessions and local TTYs.
-	ModeTUI Mode = "tui"
-	// ModeGUI is the graphical wizard, only reachable in gui-tagged builds.
-	ModeGUI Mode = "gui"
-	// ModeNone means no interactive interface is available.
-	ModeNone Mode = "none"
+	// SetupModeTUI is the terminal wizard, used on SSH/Mosh sessions and local TTYs.
+	SetupModeTUI SetupMode = "tui"
+	// SetupModeGUI is the graphical wizard, only reachable in gui-tagged builds.
+	SetupModeGUI SetupMode = "gui"
+	// SetupModeNone means no interactive interface is available.
+	SetupModeNone SetupMode = "none"
 )
 
 // SelectSetupMode picks the wizard interface for the current environment.
 // Per AI.md PART 32: remote sessions always use the TUI even when a display is
 // advertised, a local display prefers the GUI, and a bare TTY uses the TUI.
-func SelectSetupMode(env display.Env) Mode {
+func SelectSetupMode(env display.DisplayEnv) SetupMode {
 	if env.IsSSH || env.IsMosh {
-		return ModeTUI
+		return SetupModeTUI
 	}
 	if env.HasDisplay {
-		return ModeGUI
+		return SetupModeGUI
 	}
 	if env.IsTerminal {
-		return ModeTUI
+		return SetupModeTUI
 	}
-	return ModeNone
+	return SetupModeNone
 }
 
 // IsConfigured reports whether a server address is already known.
@@ -77,38 +78,66 @@ func EnsureConfigured() error {
 
 // RunSetupWizard prompts for the client settings and persists them to cli.yml.
 func RunSetupWizard() error {
-	env := display.Detect()
+	env := display.DetectDisplayEnv()
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb") {
+		if !hasInteractiveTerminal() {
+			return ErrNoTerminal
+		}
+		return runWizard(os.Stdin, os.Stdout)
+	}
 	override := strings.ToLower(strings.TrimSpace(clicfg.GetString("display.mode")))
 	if override == "gui" {
-		if !env.HasDisplay || env.IsSSH || env.IsMosh || !gui.Available() {
+		if !env.HasDisplay || env.IsSSH || env.IsMosh || !gui.IsGUIAvailable() {
 			return fmt.Errorf("%s", surface.Text("client.setup.gui_requires_local_display"))
 		}
 		return gui.Configure()
 	}
 	if override == "tui" {
-		if !env.IsTerminal {
+		if !hasInteractiveTerminal() {
 			return fmt.Errorf("%s", surface.Text("client.setup.tui_requires_terminal"))
 		}
 		if !clicfg.GetBool("tui.enabled") {
 			return fmt.Errorf("%s", surface.Text("client.setup.tui_disabled"))
 		}
-		return runWizard(os.Stdin, os.Stdout)
+		return runSetupInterface()
 	}
 	if override != "" && override != "auto" && override != "tui" {
 		return fmt.Errorf("%s", surface.Text("client.setup.invalid_display_mode", override))
 	}
 	switch SelectSetupMode(env) {
-	case ModeGUI:
-		if gui.Available() {
+	case SetupModeGUI:
+		if gui.IsGUIAvailable() {
 			return gui.Configure()
 		}
-		if !env.IsTerminal {
+		if !hasInteractiveTerminal() {
 			return ErrNoTerminal
 		}
-	case ModeNone:
+	case SetupModeNone:
 		return ErrNoTerminal
 	}
-	return runWizard(os.Stdin, os.Stdout)
+	if !hasInteractiveTerminal() {
+		return ErrNoTerminal
+	}
+	return runSetupInterface()
+}
+
+func runSetupInterface() error {
+	columns, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil {
+		columns = 0
+	}
+	if needsInlineWizard(os.Getenv("TERM"), columns) {
+		return runWizard(os.Stdin, os.Stdout)
+	}
+	return runTUIWizard()
+}
+
+func hasInteractiveTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+func needsInlineWizard(termName string, columns int) bool {
+	return termName == "dumb" || columns < 40
 }
 
 // runWizard drives the prompt loop against explicit streams so the flow is
@@ -126,16 +155,23 @@ func runWizard(in io.Reader, out io.Writer) error {
 		return err
 	}
 
-	var serverAddr, tokenVal string
+	serverAddr, err := promptServer(reader, out)
+	if err != nil {
+		return err
+	}
+	tokenVal, err := promptSecret(in, out)
+	if err != nil {
+		return err
+	}
+	saveConfig, err := promptChoice(reader, out, surface.Text("client.setup.save_config_prompt"), "yes", []string{"yes", "no"})
+	if err != nil {
+		return err
+	}
+	setDefault, err := promptChoice(reader, out, surface.Text("client.setup.default_server_prompt"), "no", []string{"yes", "no"})
+	if err != nil {
+		return err
+	}
 	for {
-		serverAddr, err := promptServer(reader, out)
-		if err != nil {
-			return err
-		}
-		tokenVal, err = prompt(reader, out, surface.Text("client.setup.token_prompt"), "")
-		if err != nil {
-			return err
-		}
 		probe := api.NewClient(serverAddr, tokenVal, 10)
 		if _, err := probe.GetVersion(); err == nil {
 			if tokenVal != "" {
@@ -150,6 +186,14 @@ func runWizard(in io.Reader, out io.Writer) error {
 					}
 					if retry == "no" {
 						return fmt.Errorf("%s", surface.Text("client.setup.invalid_token_cancelled"))
+					}
+					serverAddr, err = promptServer(reader, out)
+					if err != nil {
+						return err
+					}
+					tokenVal, err = promptSecret(in, out)
+					if err != nil {
+						return err
 					}
 					continue
 				}
@@ -169,43 +213,55 @@ func runWizard(in io.Reader, out io.Writer) error {
 			if retry == "no" {
 				return fmt.Errorf("%s", surface.Text("client.setup.server_unreachable_cancelled"))
 			}
+			serverAddr, err = promptServer(reader, out)
+			if err != nil {
+				return err
+			}
+			tokenVal, err = promptSecret(in, out)
+			if err != nil {
+				return err
+			}
 		}
 	}
-	clicfg.Set("server.primary", serverAddr)
-	if tokenVal != "" {
-		clicfg.Set("auth.token", tokenVal)
+	if err := clicfg.SaveServerConfiguration(serverAddr, tokenVal, saveConfig == "yes", setDefault == "yes"); err != nil {
+		return fmt.Errorf("%s: %w", surface.Text("client.setup.persist_failed"), err)
 	}
-
-	format, err := promptChoice(reader, out, surface.Text("client.setup.output_format"), "table",
-		[]string{"table", "json", "yaml", "plain", "csv"})
-	if err != nil {
+	if saveConfig == "yes" {
+		configPath, err := clicfg.ConfigFilePath()
+		if err != nil {
+			return fmt.Errorf("%s: %w", surface.Text("client.setup.resolve_config_failed"), err)
+		}
+		_, err = fmt.Fprint(out, "\n"+surface.Text("client.setup.config_saved", configPath)+"\n")
 		return err
 	}
-	clicfg.Set("output.format", format)
-
-	themeName, err := promptChoice(reader, out, surface.Text("client.setup.tui_theme"), "dark", []string{"dark", "light"})
-	if err != nil {
-		return err
-	}
-	clicfg.Set("tui.theme", themeName)
-
-	if err := path.EnsureDirs(); err != nil {
-		return fmt.Errorf("%s: %w", surface.Text("client.setup.create_directories_failed"), err)
-	}
-
-	configPath, err := path.ConfigFile()
-	if err != nil {
-		return fmt.Errorf("%s: %w", surface.Text("client.setup.resolve_config_failed"), err)
-	}
-	if err := clicfg.WriteConfigAs(configPath); err != nil {
-		return fmt.Errorf("%s: %w", surface.Text("client.setup.write_config_failed", configPath), err)
-	}
-	if err := os.Chmod(configPath, 0600); err != nil {
-		return fmt.Errorf("%s: %w", surface.Text("client.setup.set_permissions_failed", configPath), err)
-	}
-
-	_, err = fmt.Fprint(out, "\n"+surface.Text("client.setup.config_saved", configPath)+"\n")
+	_, err = fmt.Fprintln(out, "\n"+surface.Text("client.setup.config_not_saved"))
 	return err
+}
+
+func promptSecret(in io.Reader, out io.Writer) (string, error) {
+	if _, err := fmt.Fprint(out, surface.Text("client.setup.token_prompt"), ": "); err != nil {
+		return "", err
+	}
+	if file, ok := in.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+		value, err := term.ReadPassword(int(file.Fd()))
+		_, writeErr := fmt.Fprintln(out)
+		if err != nil {
+			return "", err
+		}
+		if writeErr != nil {
+			return "", writeErr
+		}
+		return strings.TrimSpace(string(value)), nil
+	}
+	reader := bufio.NewReader(in)
+	line, err := reader.ReadString('\n')
+	if err != nil && line == "" {
+		if err == io.EOF {
+			return "", ErrNoTerminal
+		}
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
 }
 
 // promptServer asks for the server URL until a syntactically valid one is given.
@@ -242,6 +298,13 @@ func promptChoice(reader *bufio.Reader, out io.Writer, question, def string, all
 		answer, err := prompt(reader, out, label, def)
 		if err != nil {
 			return "", err
+		}
+		answer = strings.ToLower(answer)
+		switch answer {
+		case "y":
+			answer = "yes"
+		case "n":
+			answer = "no"
 		}
 		for _, a := range allowed {
 			if answer == a {

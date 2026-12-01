@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -40,6 +40,7 @@ import (
 	"github.com/apimgr/search/src/i2p"
 	"github.com/apimgr/search/src/instant"
 	"github.com/apimgr/search/src/logging"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/owner"
@@ -50,6 +51,7 @@ import (
 	"github.com/apimgr/search/src/security"
 	"github.com/apimgr/search/src/service"
 	"github.com/apimgr/search/src/ssl"
+	"github.com/apimgr/search/src/swagger"
 	"github.com/apimgr/search/src/widget"
 	"github.com/go-chi/chi/v5"
 	xhtml "golang.org/x/net/html"
@@ -58,57 +60,71 @@ import (
 
 // Server represents the HTTP server
 type Server struct {
-	config                        *config.Config
-	securityReportsRecoveryFailed bool
+	config                        *config.ServerConfig
+	securityReportsRecoveryFailed atomic.Bool
+	schemaMigrationFailed         atomic.Bool
+	databaseInitializationFailed  atomic.Bool
+	schemaMigrationSince          atomic.Int64
+	reportedMaintenanceSince      atomic.Int64
+	schemaRetry                   *database.SchemaRetry
+	schemaRetryStartOnce          sync.Once
+	schemaRecoveryMu              sync.Mutex
+	schemaRecoveryReloadOnce      sync.Once
 	publicIPProviders             []string
 	httpServer                    *http.Server
 	// For dual port mode
-	httpsServer             *http.Server
-	preboundListeners       map[int]net.Listener
-	preboundRedirect        net.Listener
-	redirectServer          *http.Server
-	pidFile                 string
-	registry                *engine.Registry
-	healthRegistry          *health.Registry
-	healthRegistryMu        sync.RWMutex
-	aggregator              *search.Aggregator
-	startTime               time.Time
-	middleware              *Middleware
-	rateLimiter             *RateLimiter
-	strictLimiter           *EndpointRateLimiter
-	csrf                    *CSRFMiddleware
-	renderer                *TemplateRenderer
-	apiHandler              *api.Handler
-	torService              *service.TorService
-	bangManager             *bang.Manager
-	widgetManager           *widget.Manager
-	relatedSearches         *search.RelatedSearches
-	logManager              *logging.Manager
-	tlsManager              *ssl.Manager
-	instantManager          *instant.Manager
-	directManager           *direct.Manager
-	geoipLookup             *geoip.Lookup
-	mailerMu                sync.RWMutex
-	mailer                  *email.Mailer
-	notifyManager           *notify.Manager
-	notifyCancel            context.CancelFunc
-	scheduler               *scheduler.Scheduler
-	metrics                 *Metrics
-	dbManager               *database.DatabaseManager
-	alertManager            *alert.Manager
-	ownerManager            *owner.Manager
-	diskLowMu               sync.Mutex
-	diskLowState            map[string]diskLowState
-	databaseFailureMu       sync.Mutex
-	databaseFailureSince    time.Time
-	databaseFailureCount    int
-	databaseFailureNotified time.Time
-	contactSpamMu           sync.Mutex
-	contactSpamState        *contactSpamState
-	feedQueriesMu           sync.RWMutex
-	feedQueries             []feedQuery
-	blocklistManager        *security.BlocklistManager
-	cveManager              *security.CVEManager
+	httpsServer              *http.Server
+	preboundListeners        map[int]net.Listener
+	preboundRedirect         net.Listener
+	redirectServer           *http.Server
+	pidFile                  string
+	registry                 *engine.Registry
+	healthRegistry           *health.Registry
+	healthRegistryMu         sync.RWMutex
+	healthResponseSnapshot   *HealthResponse
+	healthResponseSnapshotMu sync.RWMutex
+	healthRefreshMu          sync.Mutex
+	aggregator               *search.Aggregator
+	cacheBackend             cache.Cache
+	startTime                time.Time
+	middleware               *Middleware
+	rateLimiter              *RateLimiter
+	csrf                     *CSRFMiddleware
+	renderer                 *TemplateRenderer
+	brandingAssets           *brandingAssetStore
+	apiHandler               *api.Handler
+	torService               *service.TorService
+	bangManager              *bang.Manager
+	widgetManager            *widget.Manager
+	relatedSearches          *search.RelatedSearches
+	logManager               *logging.Manager
+	tlsManager               *ssl.Manager
+	instantManager           *instant.Manager
+	directManager            *direct.Manager
+	geoipLookup              *geoip.Lookup
+	mailerMu                 sync.RWMutex
+	mailer                   *email.Mailer
+	notifyManager            *notify.Manager
+	notifyCancel             context.CancelFunc
+	scheduler                *scheduler.Scheduler
+	metrics                  *Metrics
+	dbManager                *database.DatabaseManager
+	alertManager             *alert.Manager
+	alertManagerMu           sync.RWMutex
+	ownerManager             *owner.Manager
+	ownerManagerMu           sync.RWMutex
+	diskLowMu                sync.Mutex
+	diskLowState             map[string]diskLowState
+	databaseFailureMu        sync.Mutex
+	databaseFailureSince     time.Time
+	databaseFailureCount     int
+	databaseFailureNotified  time.Time
+	contactSpamMu            sync.Mutex
+	contactSpamState         *contactSpamState
+	feedQueriesMu            sync.RWMutex
+	feedQueries              []feedQuery
+	blocklistManager         *security.BlocklistManager
+	cveManager               *security.CVEManager
 	// Per AI.md PART 5: config sync persists settings back to server.yml
 	configSync *config.ConfigSync
 
@@ -174,6 +190,30 @@ func (s *Server) currentMailer() *email.Mailer {
 	return s.mailer
 }
 
+func (s *Server) currentAlertManager() *alert.Manager {
+	s.alertManagerMu.RLock()
+	defer s.alertManagerMu.RUnlock()
+	return s.alertManager
+}
+
+func (s *Server) setAlertManager(manager *alert.Manager) {
+	s.alertManagerMu.Lock()
+	s.alertManager = manager
+	s.alertManagerMu.Unlock()
+}
+
+func (s *Server) currentOwnerManager() *owner.Manager {
+	s.ownerManagerMu.RLock()
+	defer s.ownerManagerMu.RUnlock()
+	return s.ownerManager
+}
+
+func (s *Server) setOwnerManager(manager *owner.Manager) {
+	s.ownerManagerMu.Lock()
+	s.ownerManager = manager
+	s.ownerManagerMu.Unlock()
+}
+
 func (s *Server) replaceMailer(mailer *email.Mailer) *email.Mailer {
 	s.mailerMu.Lock()
 	previous := s.mailer
@@ -183,19 +223,26 @@ func (s *Server) replaceMailer(mailer *email.Mailer) *email.Mailer {
 }
 
 // NewServer creates a new server instance with the production public-IP providers.
-func NewServer(cfg *config.Config) *Server {
-	return newServer(cfg, append([]string(nil), publicIPProviders...))
+func NewServer(cfg *config.ServerConfig) *Server {
+	return newServer(cfg, append([]string(nil), publicIPProviders...), true)
+}
+
+// NewMaintenanceServer creates the runtime dependencies and persistent
+// scheduler state needed by a local maintenance command without starting the
+// scheduler dispatch loop or accepting HTTP requests.
+func NewMaintenanceServer(cfg *config.ServerConfig) *Server {
+	return newServer(cfg, append([]string(nil), publicIPProviders...), false)
 }
 
 // NewServerWithPublicIPProviders creates a server with an explicit public-IP
 // provider list. An empty list disables outbound public-IP discovery, which is
 // useful for deterministic tests and deployments that supply this value by
 // another mechanism.
-func NewServerWithPublicIPProviders(cfg *config.Config, providers []string) *Server {
-	return newServer(cfg, append([]string{}, providers...))
+func NewServerWithPublicIPProviders(cfg *config.ServerConfig, providers []string) *Server {
+	return newServer(cfg, append([]string{}, providers...), true)
 }
 
-func newServer(cfg *config.Config, providers []string) *Server {
+func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool) *Server {
 	// Per AI.md PART 21: resolve and cache the backup dir once at startup —
 	// cleanup/retention logic must never re-resolve the path later
 	backup.SetBackupDir(config.GetBackupDir())
@@ -203,12 +250,13 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	// Create logging manager
 	logDir := config.GetLogDir()
 	logMgr := logging.NewManager(logDir)
+	installServerSlogRoute(logMgr)
 	if err := configureAuditRetention(cfg, logMgr.Audit()); err != nil {
 		slog.Error("configure audit log retention", "err", err)
 	}
 
 	// Configure log levels based on config
-	switch cfg.Server.Logs.Level {
+	switch effectiveServerLogLevel(cfg) {
 	case "debug":
 		logMgr.Server().SetLevel(logging.LevelDebug)
 	case "warn":
@@ -229,18 +277,21 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	registry := engine.DefaultRegistry()
 
 	// Apply any operator-configured engine credentials (API keys, OAuth
-	// client_id/client_secret, contact email) from server.yml onto the
+	// client_id/client_secret, contact email) from yaml.d/app.yml and secrets.yml onto the
 	// matching registered engine's config so they take effect at runtime.
 	applyEngineConfiguration(registry, cfg.Engines)
 
-	// Get all enabled engines (already filtered by IsEnabled())
+	// Get all currently available engines (already filtered by IsEnabled()).
 	enabledEngines := registry.GetEnabled()
 
 	// Create cache backend based on config
 	// Per AI.md PART 9: Redis/Valkey cache wire-up when configured
 	var cacheBackend cache.Cache
 	cacheType := strings.ToLower(cfg.Server.Cache.Type)
-	if cacheType == "redis" || cacheType == "valkey" {
+	switch cacheType {
+	case "memory":
+		cacheBackend = newMemoryCacheBackend(cfg.Server.Cache.TTL)
+	case "redis", "valkey":
 		timeout := 5 * time.Second
 		if cfg.Server.Cache.Timeout != "" {
 			if d, err := time.ParseDuration(cfg.Server.Cache.Timeout); err == nil {
@@ -271,17 +322,28 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		redisCache, err := cache.NewRedisCache(redisCfg)
 		if err != nil {
 			slog.Warn("Redis cache init failed, using memory cache", "err", err)
+			cacheBackend = newMemoryCacheBackend(cfg.Server.Cache.TTL)
 		} else {
 			if err := redisCache.Ping(context.Background()); err != nil {
 				slog.Warn("Redis ping failed, using memory cache", "err", err)
 				if err := redisCache.Close(); err != nil {
 					slog.Warn("failed to close inactive Redis cache", "error", err)
 				}
+				cacheBackend = newMemoryCacheBackend(cfg.Server.Cache.TTL)
 			} else {
 				cacheBackend = redisCache
 				slog.Info("Redis cache enabled", "type", cacheType)
 			}
 		}
+	}
+	if diagnosticCache, ok := cacheBackend.(cache.DiagnosticCache); ok && mode.IsDebugEnabled() && cfg.Server.Debug.LogCache {
+		diagnosticCache.SetDiagnosticObserver(func(operation, outcome string, duration time.Duration, evictions int64) {
+			if !mode.IsDebugEnabled() || !cfg.Server.Debug.LogCache {
+				return
+			}
+			slog.Debug("cache operation", "operation", operation, "outcome", outcome,
+				"duration_us", duration.Microseconds(), "evictions", evictions)
+		})
 	}
 
 	// Create aggregator with 30 second timeout and caching
@@ -302,7 +364,8 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	// Re-sync on every hot-reload so a live server.yml change takes effect immediately.
 	// Tracks the last-applied SMTP config so only real SMTP changes are audited.
 	lastSMTP := cfg.Server.Notifications.Email.SMTP
-	cfg.OnReload(func(c *config.Config) {
+	cfg.OnReload(func(c *config.ServerConfig) {
+		resetOperatorContentPreviewLog()
 		httputil.SetAdditionalTrustedProxies(c.Server.TrustedProxies.Additional)
 
 		// Per AI.md audit table: an SMTP settings change is audited as
@@ -321,7 +384,9 @@ func newServer(cfg *config.Config, providers []string) *Server {
 
 	// Create rate limiter
 	rl := NewRateLimiter(&cfg.Server.RateLimit)
-	strictLimiter := NewEndpointRateLimiter(cfg.Server.RateLimit.Strict.Requests, time.Duration(cfg.Server.RateLimit.Strict.Window)*time.Second)
+	cfg.OnReload(func(c *config.ServerConfig) {
+		rl.SetConfig(&c.Server.RateLimit)
+	})
 
 	// Create CSRF middleware
 	csrf := NewCSRFMiddleware(cfg)
@@ -337,6 +402,12 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	// Create Tor service - auto-enabled if tor binary found per AI.md PART 32
 	// "Auto-enabled if tor binary is installed - no enable flag needed"
 	torSvc := service.NewTorService(cfg)
+	mw.SetTorAddressResolver(func() string {
+		if torSvc == nil || !torSvc.IsRunning() {
+			return ""
+		}
+		return torSvc.GetOnionAddress()
+	})
 
 	// Set Tor service on API handler for health checks per AI.md PART 32
 	apiHandler.SetTorService(torSvc)
@@ -366,7 +437,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	// Create bang manager
 	bangMgr := bang.NewManager()
 	bangMgr.SetEngineAvailability(func(engineID string) bool {
-		configured, err := registry.Get(engineID)
+		configured, err := registry.GetSearchEngine(engineID)
 		if err != nil || !configured.IsEnabled() {
 			return false
 		}
@@ -399,30 +470,25 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		tlsMgr = ssl.NewManagerWithKeysAndHost(&cfg.Server.SSL, dataDir, cfg.Server.Security.InstallationSecret, cfg.Server.Security.EncryptionKey, cfg.Server.FQDN)
 	}
 
-	// Create GeoIP lookup if enabled (uses MMDB from sapics/ip-location-db)
-	// Per AI.md PART 19: dir defaults to {data_dir}/security/geoip via config.GetGeoIPDir()
-	var geoLookup *geoip.Lookup
-	if cfg.Server.GeoIP.Enabled {
-		geoDir := cfg.Server.GeoIP.Dir
-		if geoDir == "" {
-			geoDir = config.GetGeoIPDir()
-		}
-		geoCfg := &geoip.Config{
-			Enabled:          true,
-			Dir:              geoDir,
-			DenyCountries:    cfg.Server.GeoIP.DenyCountries,
-			AllowedCountries: cfg.Server.GeoIP.AllowedCountries,
-			ASN:              cfg.Server.GeoIP.Databases.ASN,
-			Country:          cfg.Server.GeoIP.Databases.Country,
-			City:             cfg.Server.GeoIP.Databases.City,
-		}
-		geoLookup = geoip.NewLookup(geoCfg)
-		if err := geoLookup.LoadDatabases(); err != nil {
-			slog.Warn("GeoIP database load failed", "err", err)
-			geoLookup = nil
-		} else {
-			slog.Info("GeoIP databases loaded", "dir", geoDir)
-		}
+	// Create the always-active GeoIP lookup using MMDBs from ip-location-db.
+	// Per AI.md PART 19, the directory defaults to {data_dir}/security/geoip.
+	geoDir := cfg.Server.GeoIP.Dir
+	if geoDir == "" {
+		geoDir = config.GetGeoIPDir()
+	}
+	geoLookup := geoip.NewLookup(&geoip.GeoIPConfig{
+		Dir:              geoDir,
+		DenyCountries:    cfg.Server.GeoIP.DenyCountries,
+		AllowedCountries: cfg.Server.GeoIP.AllowedCountries,
+		ASN:              true,
+		Country:          true,
+		City:             true,
+	})
+	if err := geoLookup.LoadDatabases(); err != nil {
+		slog.Warn("GeoIP database load failed", "err", err)
+		geoLookup = nil
+	} else {
+		slog.Info("GeoIP databases loaded", "dir", geoDir)
 	}
 
 	// Create widget manager and register fetchers
@@ -526,68 +592,20 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	var encryptionRotationReason string
 	var err error
 	securityReportsRecoveryFailed := false
+	var schemaMigrationErr error
+	var databaseInitializationErr error
 
-	databaseSettings := cfg.Server.Database
-	databaseURL := strings.TrimSpace(databaseSettings.URL)
-	databaseDriver := strings.TrimSpace(databaseSettings.Driver)
-	if databaseURL != "" {
-		if schemeDriver := databaseURLDriver(databaseURL); schemeDriver != "" {
-			databaseDriver = schemeDriver
-		}
-	}
-	if databaseDriver == "" {
-		databaseDriver = "sqlite"
-	}
-	databaseDir := config.GetDatabaseDir()
-	databaseDSN := databaseURL
-	if databaseDriver == "libsql" && databaseSettings.Token != "" {
-		parsed, parseErr := url.Parse(databaseDSN)
-		if parseErr == nil {
-			query := parsed.Query()
-			if query.Get("authToken") == "" {
-				query.Set("authToken", databaseSettings.Token)
-				parsed.RawQuery = query.Encode()
-				databaseDSN = parsed.String()
-			}
-		}
-	}
-	if databaseDriver == "sqlite" && databaseURL != "" {
-		if parsed, parseErr := url.Parse(databaseURL); parseErr == nil {
-			switch parsed.Scheme {
-			case "file":
-				databaseDSN = parsed.Path
-			case "":
-				databaseDSN = databaseURL
-			}
-		}
-		if databaseDSN != "" {
-			if !filepath.IsAbs(databaseDSN) {
-				databaseDSN = filepath.Join(databaseDir, databaseDSN)
-			}
-			databaseDir = filepath.Dir(databaseDSN)
-		}
-	}
-	databaseConfig := databaseSettings.Pool
-	maxLifetime := parseDatabasePoolDuration(databaseConfig.MaxLifetime, 5*time.Minute)
-	maxIdleTime := parseDatabasePoolDuration(databaseConfig.MaxIdleTime, time.Minute)
-	dbConfig := &database.Config{
-		Driver:   databaseDriver,
-		DSN:      databaseDSN,
-		DataDir:  databaseDir,
-		MaxOpen:  databaseConfig.MaxOpen,
-		MaxIdle:  databaseConfig.MaxIdle,
-		Lifetime: int(maxLifetime / time.Second),
-		IdleTime: int(maxIdleTime / time.Second),
-	}
-	dbMgr, err = database.NewDatabaseManager(dbConfig)
+	dbConfig := config.DatabaseRuntimeConfig(cfg.Server.Database, config.GetDatabaseDir())
+	dbMgr, err = database.NewRecoverableDatabaseManager(dbConfig)
 	if err != nil {
+		databaseInitializationErr = err
 		securityReportsRecoveryFailed = true
 		// Driver errors can include the full connection URL, which may contain
 		// credentials. The notification path applies its own redaction.
-		if databaseDriver == "invalid-url" {
+		if dbConfig.Driver == "invalid-url" {
 			slog.Error("invalid DATABASE_URL; use the URL form")
 		} else {
-			slog.Warn("Database initialization failed", "driver", databaseDriver)
+			slog.Error("Database initialization failed", "driver", dbConfig.Driver)
 		}
 		if mailer != nil {
 			if notifyErr := mailer.SendDatabaseError(err, time.Now().UTC()); notifyErr != nil {
@@ -596,8 +614,9 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		}
 	} else {
 		if err := database.InitSchema(context.Background(), dbMgr); err != nil {
+			schemaMigrationErr = err
 			securityReportsRecoveryFailed = true
-			slog.Warn("Database schema initialization failed", "err", err)
+			slog.Error("Database schema initialization failed", "err", err)
 			if mailer != nil {
 				if notifyErr := mailer.SendDatabaseError(err, time.Now().UTC()); notifyErr != nil {
 					slog.Error("database error notification failed", "err", notifyErr)
@@ -629,7 +648,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 						cfg.Server.Security.EncryptionKey = currentKey
 					}
 					if pending {
-						if err := cfg.Save(config.GetConfigPath()); err != nil {
+						if err := cfg.SaveServerConfigToFile(config.GetConfigPath()); err != nil {
 							securityReportsRecoveryFailed = true
 							slog.Error("Encryption key recovery could not be persisted; encrypted data access is disabled", "err", err)
 						}
@@ -674,7 +693,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 								securityReportsRecoveryFailed = true
 								slog.Error("DNS credential encryption recovery failed", "err", err)
 							} else if changed {
-								if err := cfg.Save(config.GetConfigPath()); err != nil {
+								if err := cfg.SaveServerConfigToFile(config.GetConfigPath()); err != nil {
 									securityReportsRecoveryFailed = true
 									slog.Error("DNS credential encryption recovery could not be persisted", "err", err)
 								}
@@ -727,9 +746,14 @@ func newServer(cfg *config.Config, providers []string) *Server {
 				}
 			}
 			if serverDB := dbMgr.ServerDB(); serverDB != nil {
-				cfg.OnReload(func(reloaded *config.Config) {
+				cfg.OnReload(func(reloaded *config.ServerConfig) {
 					if err := reloaded.ImportLegacyAppSecrets(context.Background(), serverDB); err != nil {
 						slog.Error("Failed to reload application secrets", "err", err)
+					}
+					if reloaded.ServerTokenRegenerated() {
+						if _, err := database.EnsureCSRFSecret(context.Background(), serverDB, time.Now().UTC(), true); err != nil {
+							slog.Error("CSRF secret rotation after server token regeneration failed", "err", err)
+						}
 					}
 				})
 			}
@@ -750,6 +774,46 @@ func newServer(cfg *config.Config, providers []string) *Server {
 			}
 		}
 	}
+	if schemaMigrationErr != nil && dbMgr != nil && dbMgr.ServerDB() != nil {
+		prefix := ""
+		if dbMgr.ServerDB().Driver() == "libsql" {
+			prefix = "srv_"
+		}
+		ownerMgr, err = owner.NewManagerWithDB(dbMgr.ServerDB(), prefix, cfg.Server.Security.EncryptionKey, cfg.Server.Tokens.MaxLinked)
+		if err != nil {
+			slog.Error("Owner token manager initialization failed during schema migration outage", "err", err)
+		} else {
+			apiHandler.SetOwnerManager(ownerMgr)
+		}
+	}
+	if dbMgr != nil && dbMgr.ServerDB() != nil {
+		if schemaMigrationErr == nil {
+			if _, secretErr := database.EnsureCSRFSecret(context.Background(), dbMgr.ServerDB(), time.Now().UTC(), cfg.ServerTokenRegenerated()); secretErr != nil {
+				slog.Error("CSRF secret initialization or rotation failed", "error", secretErr)
+			}
+		}
+		secret, secretErr := database.EnsureSecret(context.Background(), dbMgr.ServerDB(), database.SecretInstallation)
+		if secretErr != nil {
+			rl.storageUnavailable.Store(true)
+			slog.Error("rate-limit identity secret unavailable", "error", secretErr)
+		} else {
+			key, decodeErr := base64.StdEncoding.DecodeString(secret.Value)
+			if decodeErr != nil {
+				rl.storageUnavailable.Store(true)
+				slog.Error("rate-limit identity secret is invalid", "error", decodeErr)
+			} else if configureErr := rl.ConfigurePersistence(dbMgr.ServerDB(), key, cacheBackend, slog.Default()); configureErr != nil {
+				slog.Error("rate-limit persistence initialization failed", "error", configureErr)
+			}
+		}
+	} else {
+		rl.storageUnavailable.Store(true)
+		slog.Error("rate-limit persistence database unavailable")
+	}
+	if cacheType == "redis" || cacheType == "valkey" {
+		if _, configured := cacheBackend.(cache.AtomicRateLimitCache); !configured {
+			rl.SetCacheFallback()
+		}
+	}
 	if tlsMgr != nil && dbMgr != nil && dbMgr.ServerDB() != nil {
 		serverDB := dbMgr.ServerDB()
 		if err := tlsMgr.SetDNSValidatedAtWriter(func(value string) error {
@@ -760,7 +824,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		lastProvider := cfg.Server.SSL.LetsEncrypt.DNSProvider
 		lastCredentials := cloneStringMap(cfg.Server.SSL.LetsEncrypt.DNSCredentials)
 		lastEncryptionKey := cfg.Server.Security.EncryptionKey
-		cfg.OnReload(func(c *config.Config) {
+		cfg.OnReload(func(c *config.ServerConfig) {
 			tlsMgr.SetEncryptionKey(c.Server.Security.EncryptionKey)
 			letsencrypt := c.Server.SSL.LetsEncrypt
 			if letsencrypt.DNSProvider != lastProvider || !sameDNSCredentials(lastCredentials, lastEncryptionKey, letsencrypt.DNSCredentials, c.Server.Security.EncryptionKey) {
@@ -779,16 +843,45 @@ func newServer(cfg *config.Config, providers []string) *Server {
 
 	// Create metrics collector
 	metrics := NewMetrics(cfg)
-	strictLimiter.SetMetrics(metrics)
+	aggregator.SetMetrics(metrics)
+	if resultCache := aggregator.Cache(); resultCache != nil {
+		resultCache.SetMetrics(metrics)
+		metrics.SetCacheStatsProvider(func() (*cache.Stats, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			return resultCache.BackendStats(ctx)
+		})
+	}
 	if dbMgr != nil {
 		dbMgr.SetBusyObserver(metrics.RecordDBBusy)
+		dbMgr.SetQueryObserver(func(operation, table string, duration time.Duration, err error) {
+			metrics.RecordDBQuery(operation, table, duration)
+			if err != nil {
+				metrics.RecordDBError(operation, databaseMetricErrorType(err))
+			}
+		})
+		if mode.IsDebugEnabled() && cfg.Server.Debug.LogQueries {
+			dbMgr.SetQueryDiagnosticObserver(func(query, operation, table string, duration time.Duration, rows int64, err error) {
+				if !mode.IsDebugEnabled() || !cfg.Server.Debug.LogQueries {
+					return
+				}
+				fields := []any{"query", query, "operation", operation, "table", table,
+					"duration_ms", duration.Milliseconds(), "rows", rows}
+				if err != nil {
+					fields = append(fields, "error_type", databaseMetricErrorType(err))
+				}
+				slog.Debug("database query", fields...)
+			})
+		}
 		if db := dbMgr.ServerDB(); db != nil {
+			metrics.SetDatabaseStatsProvider(db.Stats)
 			if err := metrics.SetRequestStatsDB(context.Background(), db); err != nil {
 				slog.Error("failed to load persisted request statistics", "err", err)
 			}
 		}
 	}
 	apiHandler.SetHealthMetrics(metrics)
+	apiHandler.SetAuthMetrics(metrics)
 	rl.SetMetrics(metrics)
 
 	// Initialize i18n manager per AI.md PART 32
@@ -797,6 +890,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		slog.Warn("i18n manager initialization failed, falling back to key passthrough", "err", err)
 	} else {
 		slog.Info("i18n translations loaded", "language_count", len(i18nMgr.SupportedLanguageCodes()))
+		apiHandler.SetI18nManager(i18nMgr)
 	}
 
 	renderer = NewTemplateRenderer(cfg, i18nMgr)
@@ -817,7 +911,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 			})
 		}
 	}
-	cfg.OnReload(func(c *config.Config) {
+	cfg.OnReload(func(c *config.ServerConfig) {
 		blocklistMgr.SetSecurityDir(c.Data.SecurityDir)
 		blocklistMgr.SetSources(blocklistSources(c.Server.Security.ExtraSources))
 	})
@@ -834,7 +928,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		cveSource = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 	}
 	cveMgr := security.NewCVEManagerWithSecurityDir(config.GetDataDir(), dataConfig.SecurityDir, []security.CVESource{{Name: "nvd", URL: cveSource}})
-	cfg.OnReload(func(c *config.Config) {
+	cfg.OnReload(func(c *config.ServerConfig) {
 		source := strings.TrimSpace(c.Data.CVE.Source)
 		if source == "" {
 			source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
@@ -862,26 +956,26 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	}
 
 	s := &Server{
-		config:                        cfg,
-		securityReportsRecoveryFailed: securityReportsRecoveryFailed,
-		publicIPProviders:             providers,
-		registry:                      registry,
-		aggregator:                    aggregator,
-		middleware:                    mw,
-		rateLimiter:                   rl,
-		strictLimiter:                 strictLimiter,
-		csrf:                          csrf,
-		renderer:                      renderer,
-		apiHandler:                    apiHandler,
-		torService:                    torSvc,
-		bangManager:                   bangMgr,
-		widgetManager:                 widgetMgr,
-		logManager:                    logMgr,
-		tlsManager:                    tlsMgr,
-		instantManager:                instantMgr,
-		directManager:                 directMgr,
-		geoipLookup:                   geoLookup,
-		mailer:                        mailer,
+		config:            cfg,
+		publicIPProviders: providers,
+		registry:          registry,
+		aggregator:        aggregator,
+		cacheBackend:      cacheBackend,
+		middleware:        mw,
+		rateLimiter:       rl,
+		csrf:              csrf,
+		renderer:          renderer,
+		brandingAssets:    newBrandingAssetStore(config.GetConfigDir(), config.GetCacheDir()),
+		apiHandler:        apiHandler,
+		torService:        torSvc,
+		bangManager:       bangMgr,
+		widgetManager:     widgetMgr,
+		logManager:        logMgr,
+		tlsManager:        tlsMgr,
+		instantManager:    instantMgr,
+		directManager:     directMgr,
+		geoipLookup:       geoLookup,
+		mailer:            mailer,
 		// scheduler is initialized below after Server creation
 		metrics:          metrics,
 		dbManager:        dbMgr,
@@ -895,7 +989,66 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		cache: resultCache,
 		db:    serverDB,
 	}
-	cfg.OnReload(func(reloaded *config.Config) {
+	mw.SetI2PRelayResolver(func(r *http.Request) bool {
+		return s.i2pManager != nil && s.i2pManager.IsEepsiteConn(r.RemoteAddr)
+	})
+	mw.SetRateIdentityResolver(func(r *http.Request) string {
+		token, ok := extractBearerToken(r)
+		if !ok {
+			return ""
+		}
+		if ValidateOperatorToken(r, cfg) {
+			return "bearer:" + token
+		}
+		if manager := s.currentOwnerManager(); manager != nil {
+			if _, err := manager.Resolve(r.Context(), token); err == nil {
+				return "bearer:" + token
+			}
+		}
+		return ""
+	})
+	apiHandler.SetStrictRateLimit(func(r *http.Request) (bool, time.Duration, map[string]any) {
+		identity := "ip:" + mw.clientIdentity(r)
+		if token, ok := extractBearerToken(r); ok {
+			if manager := s.currentOwnerManager(); manager != nil {
+				if ownerIdentity, resolveErr := manager.Resolve(r.Context(), token); resolveErr == nil {
+					identity = "owner:" + ownerIdentity.OwnerID
+				}
+			}
+		}
+		allowed, retry := rl.AllowStrict(identity)
+		limits := rl.currentConfig()
+		if limits == nil {
+			return allowed, retry, nil
+		}
+		return allowed, retry, rl.debugContext(identity, "strict", limits.Strict.Requests, limits.Strict.Window, retry)
+	})
+	apiHandler.SetAuthFailureRecorder(func(r *http.Request) {
+		rl.RecordAuthFailure("ip:" + mw.clientIdentity(r))
+	})
+	if schemaMigrationErr != nil || databaseInitializationErr != nil {
+		s.schemaMigrationFailed.Store(true)
+		s.schemaMigrationSince.Store(time.Now().UTC().UnixNano())
+	}
+	if databaseInitializationErr != nil {
+		s.databaseInitializationFailed.Store(true)
+	}
+	s.securityReportsRecoveryFailed.Store(securityReportsRecoveryFailed)
+	if cfg.Server.MaintenanceMode {
+		s.reportedMaintenanceSince.Store(time.Now().UTC().UnixNano())
+	}
+	var priorMaintenanceMode atomic.Bool
+	priorMaintenanceMode.Store(cfg.Server.MaintenanceMode)
+	cfg.OnReload(func(reloaded *config.ServerConfig) {
+		current := reloaded.Server.MaintenanceMode
+		previous := priorMaintenanceMode.Swap(current)
+		if current && !previous {
+			s.reportedMaintenanceSince.Store(time.Now().UTC().UnixNano())
+		} else if !current && previous {
+			s.reportedMaintenanceSince.Store(0)
+		}
+	})
+	cfg.OnReload(func(reloaded *config.ServerConfig) {
 		var next *email.Mailer
 		if strings.TrimSpace(reloaded.Server.FQDN) == "" {
 			slog.Warn("Email disabled because server FQDN is empty", "email.configured", false)
@@ -912,6 +1065,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 				if bootstrapErr != nil {
 					slog.Warn("detected SMTP settings could not be persisted", "err", bootstrapErr)
 				}
+				candidate.SetI2PAddress(s.I2PAddress())
 				if queueErr := candidate.StartQueue(context.Background(), email.QueueConfig{}); queueErr != nil {
 					slog.Warn("SMTP queue unavailable after configuration reload; email notifications disabled", "email.configured", false, "err", queueErr)
 				} else {
@@ -927,14 +1081,14 @@ func newServer(cfg *config.Config, providers []string) *Server {
 		}
 	})
 	s.rebuildHealthRegistry()
-	cfg.OnReload(func(*config.Config) {
+	cfg.OnReload(func(*config.ServerConfig) {
 		s.rebuildHealthRegistry()
 	})
-	s.notifyManager = notify.NewManager(func() *config.Config { return s.config }, nil, nil)
+	s.notifyManager = notify.NewManager(func() *config.ServerConfig { return s.config }, nil, nil)
 	s.middleware.SetNotificationManager(s.notifyManager)
 
 	// Per AI.md PART 5: server.yml is the source of truth (single-instance, AI.md line 2055)
-	if dbMgr != nil {
+	if dbMgr != nil && dbMgr.ServerDB() != nil {
 		configPath := cfg.GetPath()
 		if configPath == "" {
 			configPath = "/etc/search/server.yml"
@@ -966,6 +1120,7 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	s.apiHandler.SetRelatedSearches(s.relatedSearches)
 	s.apiHandler.SetAlertManager(alertMgr)
 	s.apiHandler.SetGeoIPLookup(s.geoipLookup)
+	s.apiHandler.SetBangManager(s.bangManager)
 
 	// Initialize scheduler - ALWAYS RUNNING per AI.md PART 19
 	// Use server.db for persistent task state if available
@@ -973,11 +1128,10 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	if dbMgr != nil {
 		schedulerDB = dbMgr.ServerDB()
 	}
-	s.initScheduler(schedulerDB)
+	s.initScheduler(schedulerDB, startScheduler)
 	s.apiHandler.SetHealthProvider(s)
 
-	// Wire the scheduler and audit logger into the API handler so the
-	// /api/v1/server/scheduler/* endpoints (AI.md PART 18) work.
+	// Attach the scheduler health provider; task management is CLI-only.
 	s.apiHandler.SetScheduler(s.scheduler)
 	if s.logManager != nil {
 		s.apiHandler.SetAuditLogger(s.logManager.Audit())
@@ -986,18 +1140,18 @@ func newServer(cfg *config.Config, providers []string) *Server {
 	return s
 }
 
-// applyEngineConfiguration applies server.yml engine selection and ranking
-// settings before the enabled-engine snapshot is passed to the aggregator.
+// applyEngineConfiguration applies ranking and category settings before the
+// enabled-engine snapshot is passed to the aggregator. Provider availability
+// is automatic: built-ins remain active when omitted from config, while Reddit
+// becomes active only when its required OAuth credentials are present.
 func applyEngineConfiguration(registry *engine.Registry, engines map[string]config.EngineConfig) {
 	for _, registered := range registry.GetAll() {
 		configured, ok := engines[registered.Name()]
+		engineConfig := registered.GetConfig()
+		engineConfig.Enabled = registered.Name() != "reddit" || redditCredentialsConfigured(configured, ok)
 		if !ok {
-			registered.GetConfig().Enabled = false
 			continue
 		}
-
-		engineConfig := registered.GetConfig()
-		engineConfig.Enabled = configured.Enabled
 		engineConfig.Priority = configured.Priority
 		if configured.Categories != nil {
 			engineConfig.Categories = append([]string(nil), configured.Categories...)
@@ -1007,13 +1161,19 @@ func applyEngineConfiguration(registry *engine.Registry, engines map[string]conf
 	applyEngineCredentials(registry, engines)
 }
 
+func redditCredentialsConfigured(configured config.EngineConfig, present bool) bool {
+	return present && strings.TrimSpace(configured.ClientID) != "" &&
+		strings.TrimSpace(configured.ClientSecret) != "" &&
+		strings.TrimSpace(configured.ContactUsername) != ""
+}
+
 // applyEngineCredentials copies operator-configured credentials (API keys, OAuth
-// client_id/client_secret, contact email) from server.yml's `engines:` section onto
+// client_id/client_secret, contact email) from the merged `engines:` config onto
 // the matching registered engine's model.EngineConfig.Settings map, so engines that
 // support authenticated/higher-rate-limit access can read them at search time.
 func applyEngineCredentials(registry *engine.Registry, engines map[string]config.EngineConfig) {
 	for name, ov := range engines {
-		eng, err := registry.Get(name)
+		eng, err := registry.GetSearchEngine(name)
 		if err != nil {
 			continue
 		}
@@ -1038,35 +1198,6 @@ func applyEngineCredentials(registry *engine.Registry, engines map[string]config
 			mc.Settings["contact_username"] = ov.ContactUsername
 		}
 	}
-}
-
-func databaseURLDriver(raw string) string {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return "invalid-url"
-	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "libsql", "https":
-		return "libsql"
-	case "file":
-		return "sqlite"
-	default:
-		if parsed.Scheme == "" {
-			if strings.Contains(raw, ";") || strings.Contains(raw, "=") {
-				return "invalid-url"
-			}
-			return "sqlite"
-		}
-		return "invalid-url"
-	}
-}
-
-func parseDatabasePoolDuration(raw string, fallback time.Duration) time.Duration {
-	duration, err := time.ParseDuration(strings.TrimSpace(raw))
-	if err != nil || duration <= 0 {
-		return fallback
-	}
-	return duration
 }
 
 // TorAddress returns the active .onion address, or empty string if Tor is not running.
@@ -1095,6 +1226,9 @@ func (s *Server) I2PAddress() string {
 	address := s.i2pManager.EepsiteAddress()
 	if address != "" {
 		s.i2pManager.MarkAddressDisplayed()
+		if mailer := s.currentMailer(); mailer != nil {
+			mailer.SetI2PAddress(address)
+		}
 	}
 	return address
 }
@@ -1135,6 +1269,9 @@ func (s *Server) logI2PAddressWhenAvailable() {
 	defer ticker.Stop()
 	for {
 		if address := s.i2pManager.EepsiteAddressFromDisk(); address != "" {
+			if mailer := s.currentMailer(); mailer != nil {
+				mailer.SetI2PAddress(address)
+			}
 			timer := time.NewTimer(5 * time.Second)
 			select {
 			case <-timer.C:
@@ -1176,6 +1313,7 @@ func (s *Server) listen(port int, addr string) (net.Listener, error) {
 // readyCh must be a buffered channel (capacity ≥ 1) or nil to skip the signal.
 // The call blocks until shutdown — run it in a goroutine.
 func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
+	s.startSchemaMigrationRetry()
 	// PID file is already written by main.go per AI.md PART 8 step 12
 	// Do not create a duplicate PID file here
 
@@ -1214,7 +1352,7 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 	// network bootstrap never delays the HTTP listener.
 	if s.i2pManager != nil {
 		go func() {
-			if err := s.i2pManager.Start(); err != nil {
+			if err := s.i2pManager.StartI2PService(); err != nil {
 				slog.Warn("I2P eepsite start failed", "err", err)
 				return
 			}
@@ -1227,7 +1365,7 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 	// The scheduler is ALWAYS RUNNING - no enable/disable check needed
 
 	// Setup routes
-	mux := s.setupRoutes()
+	mux := s.overlayURLContext(s.setupRoutes())
 
 	// Resolve HTTP port (0 means random port in 64xxx range)
 	httpPort := s.config.Server.GetHTTPPort()
@@ -1253,13 +1391,33 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 	return s.startSinglePortMode(mux, httpPort, readyCh)
 }
 
+func (s *Server) overlayURLContext(next http.Handler) http.Handler {
+	return overlayURLContextMiddleware(next, func() (string, string, bool, int, int) {
+		torAddress := ""
+		if s.torService != nil {
+			torAddress = s.torService.GetOnionAddress()
+		}
+		i2pEnabled := s.config != nil && s.config.I2PEnabled()
+		i2pAddress := ""
+		if i2pEnabled && s.i2pManager != nil {
+			i2pAddress = s.i2pManager.EepsiteAddressFromDisk()
+		}
+		httpPort, httpsPort := 0, 0
+		if s.config != nil {
+			httpPort = s.config.Server.Port
+			httpsPort = s.config.Server.HTTPSPort
+		}
+		return torAddress, i2pAddress, i2pEnabled, httpPort, httpsPort
+	})
+}
+
 func (s *Server) startNotifyWorkers() {
 	if s.notifyManager == nil || s.notifyCancel != nil {
 		return
 	}
 	workerCtx, cancel := context.WithCancel(context.Background())
 	s.notifyCancel = cancel
-	s.notifyManager.Start(workerCtx)
+	s.notifyManager.StartWebhookDelivery(workerCtx)
 }
 
 // startDualPortMode starts both HTTP and HTTPS servers on separate ports.
@@ -1421,11 +1579,285 @@ func (s *Server) startSinglePortMode(mux http.Handler, port int, readyCh chan<- 
 	return nil
 }
 
+func (s *Server) startSchemaMigrationRetry() {
+	if s == nil || s.dbManager == nil || !s.schemaMigrationFailed.Load() {
+		return
+	}
+	s.schemaRetryStartOnce.Do(func() {
+		interval, err := time.ParseDuration(s.config.Server.Maintenance.SelfHealing.RetryInterval)
+		if err != nil || interval <= 0 {
+			interval = 30 * time.Second
+		}
+		s.schemaRetry = database.StartRecoveryRetry(context.Background(), interval, s.config.Server.Maintenance.SelfHealing.MaxAttempts,
+			func(ctx context.Context) error {
+				if err := s.dbManager.Reconnect(); err != nil {
+					return err
+				}
+				if err := database.InitSchema(ctx, s.dbManager); err != nil {
+					return err
+				}
+				return s.dbManager.Probe(ctx)
+			},
+			func(attempt int, err error) {
+				slog.Error("Database recovery retry failed", "attempt", attempt, "err", s.safeDatabaseRecoveryError(err))
+			},
+			func() error {
+				reason := s.maintenanceReason()
+				maintenanceSince := s.maintenanceStartedAt()
+				manualMaintenance := s.config.Server.MaintenanceMode
+				if err := s.recoverAfterSchemaMigration(); err != nil {
+					return err
+				}
+				if !manualMaintenance && s.config.Server.Maintenance.Notify.OnExit {
+					duration := time.Since(maintenanceSince)
+					if mailer := s.currentMailer(); mailer != nil {
+						if err := mailer.SendMaintenanceRecovered(reason, duration); err != nil {
+							slog.Error("maintenance recovery notification failed", "err", err)
+						}
+					}
+				}
+				s.schemaMigrationFailed.Store(false)
+				s.databaseInitializationFailed.Store(false)
+				s.schemaMigrationSince.Store(0)
+				if !manualMaintenance {
+					s.reportedMaintenanceSince.Store(0)
+					slog.Info("Issue resolved, exiting maintenance mode", "reason", reason)
+				} else {
+					slog.Info("Database recovery succeeded; operator maintenance mode remains enabled")
+				}
+				return nil
+			},
+		)
+		go s.reportSchemaRecoveryExhaustion(s.schemaRetry)
+	})
+}
+
+func (s *Server) safeDatabaseRecoveryError(err error) string {
+	if err == nil {
+		return "unknown database recovery error"
+	}
+	message := err.Error()
+	if s.config == nil {
+		return message
+	}
+	for _, secret := range []string{s.config.Server.Database.Token} {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "xxxxx")
+			message = strings.ReplaceAll(message, url.QueryEscape(secret), "xxxxx")
+		}
+	}
+	for _, value := range []string{s.config.Server.Database.URL} {
+		if parsed, parseErr := url.Parse(value); parseErr == nil && parsed != nil {
+			if password, ok := parsed.User.Password(); ok && password != "" {
+				message = strings.ReplaceAll(message, password, "xxxxx")
+			}
+			if token := parsed.Query().Get("authToken"); token != "" {
+				message = strings.ReplaceAll(message, token, "xxxxx")
+				message = strings.ReplaceAll(message, url.QueryEscape(token), "xxxxx")
+			}
+		}
+	}
+	return message
+}
+
+func (s *Server) reportSchemaRecoveryExhaustion(retry *database.SchemaRetry) {
+	if retry == nil {
+		return
+	}
+	<-retry.Done()
+	if !retry.Exhausted() {
+		return
+	}
+	attempts := retry.Attempts()
+	reason := s.maintenanceReason()
+	if audit := s.logManager.Audit(); audit != nil {
+		audit.LogEvent(logging.AuditActionSelfHealingExhausted, logging.AuditCategorySystem, logging.AuditSeverityError, logging.AuditActor{Type: "system", Username: "system"}, nil, "failed", map[string]interface{}{"reason": reason, "attempts": attempts}, reason)
+	}
+	if mailer := s.currentMailer(); mailer != nil {
+		problem := fmt.Errorf("automatic database recovery exhausted after %d attempts; operator action is required", attempts)
+		if err := mailer.SendDatabaseError(problem, time.Now().UTC()); err != nil {
+			slog.Error("database recovery exhaustion notification failed", "err", err)
+		}
+	}
+}
+
+func (s *Server) maintenanceReason() string {
+	if s.databaseInitializationFailed.Load() {
+		return "database_connection"
+	}
+	return "database_schema_migration"
+}
+
+func (s *Server) maintenanceStartedAt() time.Time {
+	if value := s.schemaMigrationSince.Load(); value != 0 {
+		return time.Unix(0, value).UTC()
+	}
+	if value := s.reportedMaintenanceSince.Load(); value != 0 {
+		return time.Unix(0, value).UTC()
+	}
+	if !s.startTime.IsZero() {
+		return s.startTime
+	}
+	return time.Now().UTC()
+}
+
+func (s *Server) recoverAfterSchemaMigration() error {
+	s.schemaRecoveryMu.Lock()
+	defer s.schemaRecoveryMu.Unlock()
+
+	if s.dbManager == nil || s.dbManager.ServerDB() == nil {
+		return errors.New("schema recovery has no server database")
+	}
+	ctx := context.Background()
+	serverDB := s.dbManager.ServerDB()
+	s.schemaRecoveryReloadOnce.Do(func() {
+		s.config.OnReload(func(reloaded *config.ServerConfig) {
+			if err := reloaded.ImportLegacyAppSecrets(context.Background(), serverDB); err != nil {
+				slog.Error("Failed to reload application secrets", "err", err)
+			}
+		})
+	})
+	if err := security.RecoverPGPRotation(config.GetConfigDir(), serverDB); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("PGP rotation recovery failed: %w", err)
+	}
+	if err := s.config.ImportLegacyAppSecrets(ctx, serverDB); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("legacy application secret migration failed: %w", err)
+	}
+	if s.scheduler != nil {
+		if err := s.scheduler.AttachDatabase(serverDB); err != nil {
+			return fmt.Errorf("scheduler database recovery failed: %w", err)
+		}
+	}
+	if s.metrics != nil {
+		if err := s.metrics.SetRequestStatsDB(ctx, serverDB); err != nil {
+			return fmt.Errorf("request statistics database recovery failed: %w", err)
+		}
+	}
+	if s.configSync == nil {
+		configPath := s.config.GetPath()
+		if configPath == "" {
+			configPath = "/etc/search/server.yml"
+		}
+		s.configSync = config.NewConfigSyncWithDB(serverDB, s.config, configPath)
+	}
+	if s.currentAlertManager() == nil {
+		manager := alert.NewManagerWithDB(serverDB, s.config, s.aggregator, s.currentMailer())
+		s.setAlertManager(manager)
+		s.apiHandler.SetAlertManager(manager)
+	}
+
+	currentKey, previousKey, _, rotationReason, rotationPending, err := security.ResumeEncryptionKeyRotation(ctx, serverDB, s.config.Server.Security.EncryptionKey)
+	if err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("encryption key recovery failed: %w", err)
+	}
+	if currentKey != s.config.Server.Security.EncryptionKey {
+		s.config.Server.Security.EncryptionKey = currentKey
+	}
+	if rotationPending {
+		if err := s.config.SaveServerConfigToFile(config.GetConfigPath()); err != nil {
+			s.securityReportsRecoveryFailed.Store(true)
+			return fmt.Errorf("encryption key recovery could not be persisted: %w", err)
+		}
+	}
+
+	var publicKey, encryptedPrivateKey string
+	if key, err := security.LoadPublicKey(config.GetConfigDir()); err == nil {
+		publicKey = key
+	}
+	if key, err := security.LoadEncryptedPrivateKey(config.GetConfigDir()); err == nil {
+		encryptedPrivateKey = key
+	}
+	if _, err := security.MigrateLegacyReportPlaintext(ctx, serverDB, currentKey, previousKey, publicKey, encryptedPrivateKey, s.config.Server.Security.InstallationSecret); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("legacy security report migration failed: %w", err)
+	}
+	prefix := ""
+	if serverDB.Driver() == "libsql" {
+		prefix = "srv_"
+	}
+	if _, err := owner.ReencryptTokenCopies(ctx, serverDB, prefix, previousKey, currentKey); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("owner token encryption recovery failed: %w", err)
+	}
+	if _, err := security.ReencryptAESReportData(ctx, serverDB, currentKey, previousKey); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("security report encryption recovery failed: %w", err)
+	}
+	if _, err := security.ReencryptQRShortlinks(ctx, serverDB, currentKey, previousKey); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("QR short-link encryption recovery failed: %w", err)
+	}
+	changed, err := s.config.ReencryptDNSCredentials(currentKey, previousKey)
+	if err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("DNS credential encryption recovery failed: %w", err)
+	}
+	if changed {
+		if err := s.config.SaveServerConfigToFile(config.GetConfigPath()); err != nil {
+			s.securityReportsRecoveryFailed.Store(true)
+			return fmt.Errorf("DNS credential encryption recovery could not be persisted: %w", err)
+		}
+	}
+
+	previousKey, _, err = security.EnsurePreviousEncryptionKey(ctx, serverDB, s.config.Server.Security.EncryptionKey, s.config.Server.Security.EncryptionKeyPrevious, s.config.Server.Security.EncryptionKeyPreviousExpires)
+	if err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("previous encryption key could not be loaded: %w", err)
+	}
+	if migrated, err := security.MigrateLegacyReportPlaintext(ctx, serverDB, s.config.Server.Security.EncryptionKey, previousKey, publicKey, encryptedPrivateKey, s.config.Server.Security.InstallationSecret); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("legacy security report migration failed: %w", err)
+	} else if migrated > 0 {
+		slog.Info("legacy security report plaintext encrypted", "reports", migrated)
+	}
+	if created, err := security.MigrateSecurityThanks(ctx, serverDB); err != nil {
+		s.securityReportsRecoveryFailed.Store(true)
+		return fmt.Errorf("security acknowledgment migration failed: %w", err)
+	} else if created > 0 {
+		slog.Info("legacy disclosed security reports added to acknowledgments", "reports", created)
+	}
+	if rotationPending {
+		auditManager := logging.NewManager(config.GetLogDir())
+		if audit := auditManager.Audit(); audit != nil {
+			audit.LogEvent(logging.AuditActionEncryptionKeyRotated, logging.AuditCategorySecurity, logging.AuditSeverityCritical, logging.AuditActor{Type: "system", Username: "system"}, &logging.AuditTarget{Type: "secret", Name: "encryption_key"}, "success", map[string]interface{}{"recovered": true}, rotationReason)
+		}
+		if err := auditManager.Close(); err != nil {
+			slog.Warn("close encryption rotation audit logger", "err", err)
+		}
+		if err := security.CompleteEncryptionKeyRotation(ctx, serverDB); err != nil {
+			s.securityReportsRecoveryFailed.Store(true)
+			return fmt.Errorf("encryption key recovery marker could not be cleared: %w", err)
+		}
+	}
+
+	if s.currentOwnerManager() == nil {
+		manager, err := owner.NewManagerWithDB(serverDB, prefix, s.config.Server.Security.EncryptionKey, s.config.Server.Tokens.MaxLinked)
+		if err != nil {
+			return fmt.Errorf("owner token manager initialization failed after database recovery: %w", err)
+		}
+		s.setOwnerManager(manager)
+		s.apiHandler.SetOwnerManager(manager)
+		s.metrics.SetOwnerManager(manager)
+	}
+	if _, err := s.currentOwnerManager().BackfillTokenLast4(ctx); err != nil {
+		return fmt.Errorf("owner token display metadata migration failed: %w", err)
+	}
+	s.securityReportsRecoveryFailed.Store(false)
+	return nil
+}
+
 // Shutdown gracefully shuts down the server with a context
 func (s *Server) Shutdown(ctx context.Context) error {
 	// Flag first per AI.md PART 13: healthz reports "shutting_down" (503)
 	// from the moment draining begins.
 	s.shuttingDown.Store(true)
+	s.refreshHealthResponseSnapshot()
+	if s.schemaRetry != nil {
+		s.schemaRetry.StopSchemaRetries()
+	}
 	s.logManager.Server().Info("Server shutting down...")
 	if s.notifyCancel != nil {
 		s.notifyCancel()
@@ -1435,6 +1867,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.scheduler != nil {
 		s.scheduler.StopTaskScheduler()
 		slog.Info("Scheduler stopped")
+	}
+	if s.metrics != nil {
+		s.metrics.StopMetricsCollection()
 	}
 
 	// Drain and stop the email delivery queue. StopQueue drains messages
@@ -1475,7 +1910,17 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// Shutdown HTTP server
 	if s.httpServer != nil {
 		if err := s.httpServer.Shutdown(ctx); err != nil {
+			if s.rateLimiter != nil {
+				if flushErr := s.rateLimiter.Close(); flushErr != nil {
+					slog.Error("rate-limit counter flush failed during shutdown", "err", flushErr)
+				}
+			}
 			return fmt.Errorf("server shutdown failed: %w", err)
+		}
+	}
+	if s.rateLimiter != nil {
+		if err := s.rateLimiter.Close(); err != nil {
+			slog.Error("rate-limit counter flush failed during shutdown", "err", err)
 		}
 	}
 
@@ -1523,7 +1968,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 // UpdateConfig updates the server configuration
-func (s *Server) UpdateConfig(cfg *config.Config) {
+func (s *Server) UpdateConfig(cfg *config.ServerConfig) {
 	s.config = cfg
 	slog.Info("Server configuration updated")
 }
@@ -1635,11 +2080,38 @@ func (s *Server) NotifyUpdateFailed(version, reason string) {
 // Per AI.md PART 32: Tor section shown if enabled (always, not just when connected)
 // Per AI.md PART 16: Theme read from cookie set by client-side JS
 func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page string) *PageData {
-	data := NewPageData(s.config, title, page)
+	cfg := s.config
+	if cfg == nil {
+		cfg = config.DefaultServerConfig()
+	}
+	data := NewPageData(cfg, title, page)
+	if s.brandingAssets != nil {
+		var logoVariants map[string]string
+		data.BrandingLogo, logoVariants = s.brandingAssets.resolveVariants(r.Context(), "server.branding.logo", cfg.Server.Branding.Logo, assetURL("/static/images/logo.svg"), "logo")
+		data.BrandingLogoMobile = logoVariants["50"]
+		if data.BrandingLogoMobile == "" {
+			data.BrandingLogoMobile = data.BrandingLogo
+		}
+		var faviconVariants map[string]string
+		data.BrandingFavicon, faviconVariants = s.brandingAssets.resolveVariants(r.Context(), "server.branding.favicon", cfg.Server.Branding.Favicon, "", "favicon")
+		faviconSizes := []string{"16", "32", "48", "180", "192", "512"}
+		for _, size := range faviconSizes {
+			if iconURL := faviconVariants[size]; iconURL != "" {
+				contentType, _ := brandingContentType(filepath.Ext(strings.SplitN(iconURL, "?", 2)[0]))
+				data.BrandingFaviconVariants = append(data.BrandingFaviconVariants, BrandingFaviconVariant{URL: iconURL, Size: size, Type: contentType})
+			}
+		}
+		var ogVariants map[string]string
+		ogImage, ogVariants := s.brandingAssets.resolveVariants(r.Context(), "server.seo.og_image", cfg.Server.SEO.OGImage, assetURL("/static/icons/icon-512.svg"), "og")
+		data.SEO.OpenGraphImage = ogVariants["1200x630"]
+		if data.SEO.OpenGraphImage == "" {
+			data.SEO.OpenGraphImage = ogImage
+		}
+	}
 	data.MCPEnabled = true
 	i18nManager := s.getI18nManager()
 	data.Lang = i18nManager.ResolveLanguage(w, r, CanSetPreferenceCookie(r))
-	if langCookie, err := r.Cookie("lang"); err == nil {
+	if langCookie, err := r.Cookie("lang"); err == nil && !isPrivacyOptOut(r) {
 		data.LangPinned = i18nManager.IsSupported(strings.TrimSpace(langCookie.Value))
 	}
 	if i18nManager.IsSupported(strings.TrimSpace(r.URL.Query().Get("lang"))) {
@@ -1654,14 +2126,21 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 		data.Dir = "ltr"
 	}
 	data.AvailableLanguages = i18nManager.SupportedLanguages()
+	data.PrivacySignal = privacySignalFromRequest(r)
 	prefsQuery := strings.TrimSpace(r.URL.Query().Get("prefs"))
 	prefs := parseSearchPreferences(prefsQuery)
 	// Per AI.md PART 16: Theme read from cookie. "auto" renders the theme-auto class so
 	// the no-JS CSS fallback (@media (prefers-color-scheme: light)) can resolve it; JS
 	// additionally applies the live system preference on page load when mode is "auto".
-	themeMode := GetTheme(r)
-	if _, cookieErr := r.Cookie("theme"); cookieErr != nil && r.URL.Query().Get("theme") == "" && s.config.Web.UI.Theme != "" {
-		themeMode = s.config.Web.UI.Theme
+	themeMode := cfg.Web.UI.Theme
+	if themeMode == "" {
+		themeMode = DefaultTheme
+	}
+	if !isPrivacyOptOut(r) {
+		themeMode = GetTheme(r)
+		if _, cookieErr := r.Cookie("theme"); cookieErr != nil && r.URL.Query().Get("theme") == "" && cfg.Web.UI.Theme != "" {
+			themeMode = cfg.Web.UI.Theme
+		}
 	}
 	if prefs.Theme != "" {
 		themeMode = prefs.Theme
@@ -1686,7 +2165,7 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 	// Per AI.md URL & FQDN Detection: embedded template URLs must use {proto}://{fqdn}/path,
 	// never a bare /path — set once here so every page template can build full URLs.
 	data.ServerURL = s.getBaseURL(r)
-	data.SEO = buildSEOPageData(s.config, r, data)
+	data.SEO = buildSEOPageData(cfg, r, data)
 	if prefs.DefaultCategory != "" {
 		data.Category = prefs.DefaultCategory.String()
 	}
@@ -1715,8 +2194,8 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 	consent := consentFromRequest(r)
 	if consent != nil {
 		data.HasConsentCookie = true
-		data.ConsentPreferences = consent.Preferences
-		data.ConsentAnalytics = consent.Analytics
+		data.ConsentPreferences = consent.Preferences && !isPrivacyOptOut(r)
+		data.ConsentAnalytics = consent.Analytics && !isPrivacyOptOut(r)
 	}
 	// Analytics injection is gated on the same consent, per AI.md PART 16:
 	// no valid analytics consent means no third-party script in the page.
@@ -1728,7 +2207,7 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 		data.CCPAOptedOut = true
 	}
 	// Filter out already-dismissed announcements from the dismissed_announcements cookie
-	if dc, err := r.Cookie("dismissed_announcements"); err == nil && dc.Value != "" {
+	if dc, err := r.Cookie("dismissed_announcements"); err == nil && dc.Value != "" && !isPrivacyOptOut(r) {
 		dismissed := strings.Split(dc.Value, ",")
 		dmSet := make(map[string]bool, len(dismissed))
 		for _, id := range dismissed {
@@ -1745,7 +2224,7 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 	return data
 }
 
-func buildSEOPageData(cfg *config.Config, r *http.Request, page *PageData) SEOPageData {
+func buildSEOPageData(cfg *config.ServerConfig, r *http.Request, page *PageData) SEOPageData {
 	seo := cfg.Server.SEO
 	title := strings.TrimSpace(page.Title)
 	if title == "" {
@@ -1755,6 +2234,9 @@ func buildSEOPageData(cfg *config.Config, r *http.Request, page *PageData) SEOPa
 		title = strings.TrimSpace(cfg.Server.Title)
 	}
 	description := strings.TrimSpace(page.Description)
+	if page.Page == "about" && strings.TrimSpace(cfg.Server.Branding.Description) != "" {
+		description = strings.TrimSpace(cfg.Server.Branding.Description)
+	}
 	if description == "" {
 		description = strings.TrimSpace(cfg.Server.Branding.Description)
 	}
@@ -1793,6 +2275,16 @@ func buildSEOPageData(cfg *config.Config, r *http.Request, page *PageData) SEOPa
 	if isPublicSEORoute(r.URL.Path) && !seo.NoIndex {
 		canonicalURL = canonicalSEOURL(seo.Canonical, r)
 	}
+	structuredDataURL := canonicalURL
+	if structuredDataURL == "" {
+		structuredDataURL = httputil.BuildURL(r, "/")
+	}
+	runtimeCSS, runtimeCSSVersion := runtimeCSSValues(
+		cfg.Web.UI.Accent,
+		page.Prefs.AccentColor,
+		cfg.Server.Notifications.WebUI.Duration,
+		cfg.Server.Notifications.WebUI.WarningDuration,
+	)
 	customCSSVersion := ""
 	if page.Prefs.CustomCSS != "" {
 		digest := sha256.Sum256([]byte(page.Prefs.CustomCSS))
@@ -1807,7 +2299,9 @@ func buildSEOPageData(cfg *config.Config, r *http.Request, page *PageData) SEOPa
 		CanonicalURL:      canonicalURL,
 		TitleSeparator:    separator,
 		OpenGraphEnabled:  seo.OpenGraph.Enabled,
-		AccentCSSEnabled:  validAccentColor(cfg.Web.UI.Accent) || validAccentColor(page.Prefs.AccentColor),
+		RuntimeCSSEnabled: runtimeCSS != "",
+		RuntimeCSSVersion: runtimeCSSVersion,
+		ThemeCSSVersion:   generatedThemeCSSVersion(page.Page, GetTheme(r)),
 		CustomCSSEnabled:  page.Prefs.CustomCSS != "",
 		CustomCSSVersion:  customCSSVersion,
 		OpenGraphType:     seo.OpenGraph.Type,
@@ -1818,6 +2312,8 @@ func buildSEOPageData(cfg *config.Config, r *http.Request, page *PageData) SEOPa
 		TwitterSite:       seo.TwitterHandle,
 		TwitterCreator:    seo.Twitter.Creator,
 		MetaTags:          tags,
+		VerificationTags:  seoVerificationTags(seo.Verification),
+		StructuredData:    seoStructuredData(fullTitle, description, structuredDataURL),
 	}
 }
 
@@ -1894,13 +2390,15 @@ func (s *Server) removePIDFile() {
 // mutating browser requests that fail validation receive the canonical 403
 // CSRF_FAILED body.
 func (s *Server) csrfProtect(h http.HandlerFunc) http.HandlerFunc {
+	if s.csrf != nil && s.dbManager != nil && s.dbManager.ServerDB() != nil {
+		s.csrf.SetDatabase(s.dbManager.ServerDB())
+	}
 	return s.csrf.Protect(h).ServeHTTP
 }
 
 // setupRoutes sets up HTTP routes with middleware
 func (s *Server) setupRoutes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(s.contentNegotiationMiddleware)
 	if s.metrics != nil {
 		r.Use(s.metrics.MetricsMiddleware)
 	}
@@ -1912,19 +2410,7 @@ func (s *Server) setupRoutes() http.Handler {
 	// chi NotFound handler: stdlib mux's "/" matched everything; with chi we
 	// route "/" exactly and dispatch other unmatched paths to handleNotFound.
 	r.NotFound(s.handleNotFound)
-
-	// Health check endpoints per AI.md PART 13
-	// Canonical route: /server/healthz (content-negotiated HTML/JSON/text)
-	// Root alias (/healthz) is opt-in via server.healthz.root.enabled in server.yml (default: false)
-	// Versioned /api/v1/server/healthz and direct /api/healthz are registered by apiHandler.RegisterRoutes().
-	r.HandleFunc("/server/healthz", s.handleHealthz)
-	r.HandleFunc("/server/healthz.txt", s.handleHealthz)
-	if s.config.Server.Healthz.Root.Enabled {
-		r.HandleFunc("/healthz", s.handleHealthz)
-		r.HandleFunc("/healthz.txt", s.handleHealthz)
-	}
-	r.HandleFunc("/readyz", s.handleReadyz)
-	r.HandleFunc("/livez", s.handleLivez)
+	routeRegistry := swagger.NewRouteRegistry()
 
 	r.Get("/s/{code}", s.handleQRShortlinkRedirect)
 	if s.config.Server.ImageProxy.Enabled {
@@ -1975,12 +2461,7 @@ func (s *Server) setupRoutes() http.Handler {
 	r.HandleFunc("/server/security/thanks", s.handleSecurityThanks)
 	r.Get("/server/security/report/{tracking_id}", s.handleSecurityReportStatus)
 
-	// Public browser-report endpoints advertised by the CSP report-uri/report-to,
-	// Reporting-Endpoints, Report-To, and NEL headers per AI.md PART 11 "Reporting
-	// API" — CSP violations, NEL, deprecation/intervention/crash, and the generic
-	// default group all POST here and receive 204 No Content.
-	s.registerReportRoutes(api.APIPrefix)
-
+	// Browser-report endpoints are mounted from the shared Route declarations below.
 	// robots.txt, sitemap.xml, and security.txt (/.well-known/ only per RFC 9116)
 	r.HandleFunc("/robots.txt", s.handleRobotsTxt)
 	r.MethodFunc(http.MethodGet, "/sitemap.xml", s.handleSitemap)
@@ -2011,8 +2492,6 @@ func (s *Server) setupRoutes() http.Handler {
 	if s.config.Search.OpenSearch.Enabled {
 		r.HandleFunc("/opensearch.xml", s.handleOpenSearch)
 	}
-
-	// Swagger/OpenAPI endpoints are registered by apiHandler.RegisterOpenAPIRoutes() below
 
 	// Bang proxy (for privacy-preserving redirects)
 	if s.config.Search.Bangs.Enabled {
@@ -2061,9 +2540,13 @@ func (s *Server) setupRoutes() http.Handler {
 	// the root so its scope covers the whole origin; the manifest lives alongside it.
 	r.HandleFunc("/sw.js", s.handleServiceWorker)
 	r.HandleFunc("/manifest.json", s.handleManifest)
+	r.MethodFunc(http.MethodGet, "/favicon.ico", s.handleFavicon)
+	r.MethodFunc(http.MethodHead, "/favicon.ico", s.handleFavicon)
 
 	// Static files (served from embedded filesystem)
-	r.Get("/static/css/accent.css", s.handleAccentCSS)
+	r.MethodFunc(http.MethodGet, "/static/branding/{name}", s.handleBrandingAsset)
+	r.MethodFunc(http.MethodHead, "/static/branding/{name}", s.handleBrandingAsset)
+	r.Get("/static/css/runtime.css", s.handleRuntimeCSS)
 	r.Get("/static/css/custom.css", s.handleCustomCSS)
 	r.Get("/static/css/swagger-theme.css", s.handleSwaggerThemeCSS)
 	r.Get("/static/css/graphql-theme.css", s.handleGraphQLThemeCSS)
@@ -2075,58 +2558,22 @@ func (s *Server) setupRoutes() http.Handler {
 	// bearer token (see src/server/auth.go).
 
 	// API routes
-	s.apiHandler.RegisterRoutes(r)
+	s.apiHandler.RegisterRoutesWithRegistry(r, routeRegistry)
 	r.Get("/server/docs/swagger", s.handleSwaggerDocs)
 
-	// GraphQL routes per AI.md PART 14
-	graphqlDependencies := graphqlpkg.Dependencies{
-		Aggregator:   s.aggregator,
-		Direct:       s.directManager,
-		Instant:      s.instantManager,
-		StartedAt:    s.startTime,
-		Autocomplete: s.apiHandler.AutocompleteSuggestions,
-		RelatedSearches: func(ctx context.Context, query string, limit int) ([]string, error) {
-			return s.relatedSearches.GetRelated(ctx, query, limit)
-		},
-		Widgets:           s.widgetManager,
-		API:               s.apiHandler,
-		ServerInfo:        s.apiHandler.Info,
-		GeoIPLookup:       s.apiHandler.LookupGeoIP,
-		OperatorStatus:    s.apiHandler.OperatorServerStatus,
-		OperatorConfig:    s.apiHandler.OperatorServerConfig,
-		Preferences:       func() interface{} { return s.apiHandler.PreferenceSchema() },
-		SavePreferences:   func() interface{} { return s.apiHandler.SavePreferences() },
-		EngineInventory:   s.apiHandler.EngineInventory,
-		ThumbnailRewriter: s.apiHandler.RewriteThumbnail,
-	}
+	// GraphQL documentation uses the same dependencies as the canonical API routes.
+	graphqlDependencies := s.graphqlDependencies()
 	// GET /server/docs/graphql → GraphiQL explorer with native read-only query submission.
 	explorerHandler := graphqlpkg.UIHandlerWithRenderer(s.config, graphqlDependencies, s.renderGraphQLDocs)
 	r.MethodFunc(http.MethodGet, "/server/docs/graphql", explorerHandler)
-	r.MethodFunc(http.MethodPost, "/server/docs/graphql", explorerHandler)
-	// GraphQL API routes accept POST operations and read-only GET queries.
-	queryHandler := graphqlpkg.QueryHandlerWithDependencies(s.config, graphqlDependencies)
-	for _, path := range []string{"/api/graphql", api.APIPrefix + "/server/graphql"} {
-		r.Post(path, queryHandler)
-		r.Get(path, queryHandler)
+	for _, route := range s.routeDefinitions() {
+		if route.DebugOnly && !s.config.IsDebugEnabled() {
+			continue
+		}
+		if err := s.apiHandler.MountRoute(r, route); err != nil {
+			panic(err)
+		}
 	}
-
-	// OpenAPI/Swagger routes
-	s.apiHandler.RegisterOpenAPIRoutes(r)
-
-	// Metrics endpoints (Prometheus/Grafana/Loki) per AI.md PART 20 —
-	// every alias invokes the same handler, never a redirect.
-	if s.config.Server.Metrics.Enabled {
-		s.registerMetricsRoutes(r)
-	}
-
-	// Debug endpoints (DEBUG=true only)
-	// Per AI.md PART 7: pprof, expvar, and custom debug endpoints
-	s.registerDebugRoutes(r)
-
-	// Internal Tor control endpoints (loopback-only) per AI.md PART 31 —
-	// used by `search --maintenance tor <subcommand>` to reach the embedded Tor process
-	// owned by this running server. Never public, never documented.
-	s.registerTorInternalRoutes(r)
 
 	// Apply middleware chain per AI.md PART 5 execution order (1→10).
 	// Chain() iterates from last to first, so index 0 = outermost = first to execute.
@@ -2136,14 +2583,16 @@ func (s *Server) setupRoutes() http.Handler {
 	// RateLimit(7) → GeoIP(8) → Logging(10). Auth(9) is per-route.
 	handler := Chain(
 		r,
+		// Timing wraps recovery so every response, including recovered errors, is covered.
+		ServerTiming,
 		// outermost: catches all panics
 		s.middleware.Recovery,
+		// 1. Normalize URLs before any request processing.
+		URLNormalizeMiddleware,
 		// Apply the configured request-body limit to every route before parsing.
 		s.middleware.MaxBodySize,
 		// Add build-scoped validators to rendered HTML without changing private cache policy.
-		HTMLCacheHeadersWithCSRF(s.config.Server.Security.CSRF.CookieName),
-		// 1. normalize URLs (trailing slash, etc.)
-		URLNormalizeMiddleware,
+		HTMLCacheHeadersWithCSRF(s.config.Server.Security.CSRF.CookieName, s.isI2PRequest),
 		// 2. attach request ID (before logging)
 		s.middleware.RequestID,
 		// 3. validate paths, block traversal
@@ -2162,15 +2611,85 @@ func (s *Server) setupRoutes() http.Handler {
 		s.middleware.Blocklist,
 		// 7. rate limiting
 		s.middleware.RateLimit(s.rateLimiter),
+		// Parse and normalize text inputs only after the request has passed its rate limit.
+		s.normalizeRequestInputs,
 		// 8. country blocking
 		s.middleware.GeoBlock(s.geoipLookup),
 		// 10. log requests (innermost of spec chain)
 		s.middleware.Logger,
 		// Keep every explicit and catch-all /.well-known route read-only.
 		wellKnownMethods,
+		// Content negotiation runs after canonicalization and shared request
+		// middleware so frontend JSON aliases cannot bypass them.
+		s.contentNegotiationMiddleware,
 	)
 
-	return handler
+	return pageHEADMiddleware(handler)
+}
+
+type headOnlyContextKey struct{}
+
+type headPageCapture struct {
+	header       http.Header
+	status       int
+	bytesWritten int
+}
+
+func (capture *headPageCapture) Header() http.Header { return capture.header }
+
+func (capture *headPageCapture) WriteHeader(status int) {
+	if capture.status == 0 {
+		capture.status = status
+	}
+}
+
+func (capture *headPageCapture) Write(body []byte) (int, error) {
+	if capture.status == 0 {
+		capture.status = http.StatusOK
+	}
+	capture.bytesWritten += len(body)
+	return len(body), nil
+}
+
+func pageHEADMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || isAPIClassPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		request := r.Clone(context.WithValue(r.Context(), headOnlyContextKey{}, true))
+		request.Method = http.MethodGet
+		capture := &headPageCapture{header: make(http.Header)}
+		next.ServeHTTP(capture, request)
+		for key, values := range capture.header {
+			if strings.EqualFold(key, "Set-Cookie") {
+				continue
+			}
+			for _, value := range values {
+				w.Header().Add(key, value)
+			}
+		}
+		status := capture.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if w.Header().Get("Content-Length") == "" && status != http.StatusNoContent && status != http.StatusNotModified {
+			w.Header().Set("Content-Length", strconv.Itoa(capture.bytesWritten))
+		}
+		w.WriteHeader(status)
+	})
+}
+
+func isAPIClassPath(path string) bool {
+	return path == "/api" || strings.HasPrefix(path, "/api/") || path == "/mcp"
+}
+
+func isHEADOnlyRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	value, _ := r.Context().Value(headOnlyContextKey{}).(bool)
+	return value
 }
 
 // handleSitemap serves sitemap.xml per AI.md spec
@@ -2182,8 +2701,6 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-
-	lastMod := time.Now().Format("2006-01-02")
 
 	// XML header
 	var output strings.Builder
@@ -2199,20 +2716,27 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 
 	entries := []sitemapEntry{
 		{"/", "1.0", "daily"},
-		{"/search", "0.9", "daily"},
-		{"/server/about", "0.5", "monthly"},
-		{"/server/privacy", "0.3", "monthly"},
-		{"/server/dpo", "0.3", "monthly"},
-		{"/server/help", "0.5", "monthly"},
-		{"/server/terms", "0.3", "monthly"},
-		{"/server/docs/swagger", "0.4", "weekly"},
-		{"/server/docs/graphql", "0.4", "weekly"},
-		{"/server/security", "0.4", "monthly"},
-		{"/server/security/policy", "0.4", "monthly"},
-		{"/server/security/thanks", "0.3", "yearly"},
+		{"/search", "0.8", "weekly"},
+		{"/server/about", "0.8", "weekly"},
+		{"/server/privacy", "0.8", "weekly"},
+		{"/server/dpo", "0.8", "weekly"},
+		{"/server/help", "0.8", "weekly"},
+		{"/server/docs/swagger", "0.7", "weekly"},
+		{"/server/docs/graphql", "0.7", "weekly"},
+		{"/server/terms", "0.8", "weekly"},
+		{"/server/security", "0.8", "weekly"},
+		{"/server/security/policy", "0.8", "weekly"},
+	}
+	entryPaths := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		entryPaths[entry.loc] = struct{}{}
 	}
 	for _, page := range s.helpPages(r) {
-		entries = append(entries, sitemapEntry{page.Path, "0.5", "monthly"})
+		if _, exists := entryPaths[page.Path]; exists || !isPublicSEORoute(page.Path) {
+			continue
+		}
+		entryPaths[page.Path] = struct{}{}
+		entries = append(entries, sitemapEntry{page.Path, "0.8", "weekly"})
 	}
 	preferencePages := make(map[string]struct{})
 	for _, page := range s.preferencesPages() {
@@ -2224,12 +2748,11 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 		if _, excluded := preferencePages[entry.loc]; excluded {
 			continue
 		}
-		if !sitemapRobotsAllows(entry.loc, s.config.Server.Web.Robots.Allow, s.config.Server.Web.Robots.Deny) {
+		if !sitemapRobotsAllows(entry.loc, s.config.Web.Robots.Allow, s.config.Web.Robots.Deny) {
 			continue
 		}
 		fmt.Fprint(&output, "  <url>\n")
 		fmt.Fprintf(&output, "    <loc>%s</loc>\n", xmlText(httputil.BuildURL(r, entry.loc)))
-		fmt.Fprintf(&output, "    <lastmod>%s</lastmod>\n", lastMod)
 		fmt.Fprintf(&output, "    <changefreq>%s</changefreq>\n", entry.changefreq)
 		fmt.Fprintf(&output, "    <priority>%s</priority>\n", entry.priority)
 		fmt.Fprint(&output, "  </url>\n")
@@ -2377,7 +2900,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	// Check for instant answers first (only for general category)
 	var instantAnswer *instant.Answer
 	if category == "general" && s.instantManager != nil {
-		answer, err := s.instantManager.Process(ctx, queryStr)
+		answer, err := s.instantManager.GenerateInstantAnswer(ctx, queryStr)
 		if err == nil && answer != nil {
 			instantAnswer = answer
 		}
@@ -2433,7 +2956,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	//    Render full HTML first, then convert to terminal-friendly plain text
 	if responseFormat == "text/plain" {
 		data := s.buildSearchPageData(w, r, queryStr, results, category, instantAnswer)
-		s.renderHTMLToText(w, "search", data)
+		s.renderHTMLToText(r.Context(), w, "search", data)
 		return
 	}
 
@@ -2644,7 +3167,12 @@ func (s *Server) handleDirect(w http.ResponseWriter, r *http.Request) {
 		if background := getOption("background"); qr.ValidColor(background) {
 			options.Background = background
 		}
-		if config.IsTruthy(getOption("shorten_url")) {
+		shortenURL, parseErr := config.ParseBool(getOption("shorten_url"), false)
+		if parseErr != nil {
+			s.handleError(w, r, http.StatusBadRequest, i18n.RequestString(r, "errors.invalid_request_title"), i18n.RequestString(r, "errors.bad_request"))
+			return
+		}
+		if shortenURL {
 			code, shortErr := s.createQRShortlink(ctx, term)
 			if shortErr != nil {
 				s.handleError(w, r, http.StatusBadRequest, i18n.RequestString(r, "errors.invalid_request_title"), i18n.RequestString(r, "errors.bad_request"))
@@ -2777,6 +3305,7 @@ func (s *Server) renderDirectAnswer(w http.ResponseWriter, r *http.Request, answ
 	baseData := s.newPageData(w, r, answer.Title, "direct")
 	baseData.Description = answer.Description
 	baseData.Query = fmt.Sprintf("%s:%s", answer.Type, answer.Term)
+	answer.Content = sanitizeAnswerHTML(answer.Content)
 	content, err := demoteDirectContentHeadings(answer.Content, answer.Title)
 	if err != nil {
 		slog.Error("failed to normalize direct answer headings", "err", err)
@@ -2893,7 +3422,7 @@ func (s *Server) renderPageTemplateStatus(w http.ResponseWriter, r *http.Request
 	if s.renderer == nil {
 		err = errors.New("template renderer is unavailable")
 	} else {
-		err = s.renderer.Render(&body, name, data)
+		err = s.renderer.RenderContext(r.Context(), &body, name, data)
 	}
 	if err != nil {
 		slog.Error("failed to render server page", "template", name, "error", err)
@@ -2910,23 +3439,13 @@ func (s *Server) renderPageTemplateStatus(w http.ResponseWriter, r *http.Request
 // renderTemplateFailure emits the specified minimal recovery response when a
 // server page cannot be rendered. API clients receive the canonical JSON error.
 func (s *Server) renderTemplateFailure(w http.ResponseWriter, r *http.Request, status int) {
-	lang := "en"
-	heading := "Something went wrong"
-	message := "The server could not complete this request. Please try again."
-	manager := i18n.NewManager("en", i18n.DefaultSupportedLanguages())
-	if s != nil {
-		manager = s.getI18nManager()
-	}
-	lang = manager.ResolveLanguage(nil, r, false)
-	heading = manager.T(lang, "errors.recovery_heading")
-	message = manager.T(lang, "errors.recovery_message")
-	if heading == "errors.recovery_heading" || heading == "" {
-		heading = "Something went wrong"
-	}
-	if message == "errors.recovery_message" || message == "" {
-		message = "The server could not complete this request. Please try again."
-	}
 	if s != nil && s.renderer != nil && s.config != nil {
+		manager := s.getI18nManager()
+		lang := manager.ResolveLanguage(nil, r, false)
+		message := manager.T(lang, "errors.recovery_message")
+		if message == "errors.recovery_message" || message == "" {
+			message = "The server could not complete this request. Please try again."
+		}
 		page := s.newPageData(w, r, manager.T(lang, "errors.recovery_title"), "error")
 		page.RequestPath = ""
 		data := &ErrorPageData{
@@ -2936,7 +3455,7 @@ func (s *Server) renderTemplateFailure(w http.ResponseWriter, r *http.Request, s
 			Message:    message,
 		}
 		var body bytes.Buffer
-		if err := s.renderer.Render(&body, "error", data); err == nil {
+		if err := s.renderer.RenderContext(r.Context(), &body, "error", data); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(status)
@@ -2946,20 +3465,22 @@ func (s *Server) renderTemplateFailure(w http.ResponseWriter, r *http.Request, s
 			return
 		}
 	}
-	writeRecoveryHTMLStatusLocalized(w, r, status, lang, heading, message)
+	renderFallbackError(w, r, status)
 }
 
-func writeRecoveryHTMLStatusLocalized(w http.ResponseWriter, r *http.Request, status int, lang, heading, message string) {
+func renderFallbackError(w http.ResponseWriter, r *http.Request, status int) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Build", buildAssetStamp())
 	if acceptsJSONError(r) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = fmt.Fprintf(w, "{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":%q}\n", http.StatusText(status))
+		respondJSON(w, status, map[string]any{
+			"ok": false, "error": "SERVER_ERROR", "message": http.StatusText(status),
+		})
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	page := fmt.Sprintf("<!doctype html><html lang=\"%s\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>%d %s</title></head><body><main><h1>%s</h1><p>%s</p><p><a href=\"/\">Home</a></p></main></body></html>", html.EscapeString(lang), status, html.EscapeString(http.StatusText(status)), html.EscapeString(heading), html.EscapeString(message))
+	page := fmt.Sprintf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>%d %s</title></head><body><main><h1>%d %s</h1><p><a href=\"/\">Home</a></p></main></body></html>", status, http.StatusText(status), status, http.StatusText(status))
 	if _, err := io.WriteString(w, page); err != nil {
 		slog.Warn("failed to write recovery response", "error", err)
 	}
@@ -3002,6 +3523,11 @@ func (s *Server) renderSearchError(w http.ResponseWriter, r *http.Request, query
 // Used by renderSearchResultsWithInstant, renderNoJSSearch, and renderHTMLToText.
 func (s *Server) buildSearchPageData(w http.ResponseWriter, r *http.Request, query string, results *model.SearchResults, category string, instantAnswer *instant.Answer) *SearchPageData {
 	safeSearch, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("safe_search")))
+	if instantAnswer != nil {
+		answerCopy := *instantAnswer
+		answerCopy.Content = sanitizeAnswerHTML(answerCopy.Content)
+		instantAnswer = &answerCopy
+	}
 	s.prepareInstantWikipediaAnswer(instantAnswer)
 	filters := make(url.Values)
 	for name, value := range map[string]string{
@@ -3028,7 +3554,7 @@ func (s *Server) buildSearchPageData(w http.ResponseWriter, r *http.Request, que
 	baseData.Query = query
 	baseData.Category = category
 
-	pageResults := append([]model.Result(nil), results.GetPage(results.Page)...)
+	pageResults := append([]model.SearchResult(nil), results.GetPage(results.Page)...)
 	if s.config.Server.ImageProxy.Enabled {
 		for i := range pageResults {
 			if pageResults[i].Thumbnail != "" {

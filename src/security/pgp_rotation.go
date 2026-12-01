@@ -69,21 +69,17 @@ func DiscardPGPRotation(configDir string) error {
 	return errors.Join(errs...)
 }
 
-// CheckPGPRotationFiles prevents entering the database commit point when the
-// fixed old-key retention path is still occupied by a previous rotation.
+// CheckPGPRotationFiles verifies that the active and retained-key paths are
+// inspectable before entering the database commit point. A second rotation is
+// allowed to replace the retained key after the new key has committed.
 func CheckPGPRotationFiles(configDir string) error {
 	dir := filepath.Join(configDir, PGPDirName)
-	oldPath := filepath.Join(dir, PGPOldEncryptedPrivateKeyFilename)
-	activePath := filepath.Join(dir, PGPEncryptedPrivateKeyFilename)
-	if _, err := os.Stat(oldPath); err != nil {
-		if os.IsNotExist(err) { return nil }
-		return fmt.Errorf("inspect retained PGP private key: %w", err)
+	for _, name := range []string{PGPOldEncryptedPrivateKeyFilename, PGPEncryptedPrivateKeyFilename} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("inspect PGP private key %s: %w", name, err)
+		}
 	}
-	if _, err := os.Stat(activePath); err != nil {
-		if os.IsNotExist(err) { return nil }
-		return fmt.Errorf("inspect active PGP private key: %w", err)
-	}
-	return fmt.Errorf("retired PGP private key already exists; wait for its retention period to expire before rotating again")
+	return nil
 }
 
 // FinalizePGPRotation promotes staged keys after the database fingerprint has
@@ -92,17 +88,9 @@ func FinalizePGPRotation(configDir, expectedFingerprint string) error {
 	dir := filepath.Join(configDir, PGPDirName)
 	stagedPrivate := filepath.Join(dir, PGPEncryptedPrivateKeyStagedFilename)
 	oldPrivate := filepath.Join(dir, PGPOldEncryptedPrivateKeyFilename)
-	if _, stagedErr := os.Stat(stagedPrivate); stagedErr == nil {
-		if _, oldErr := os.Stat(oldPrivate); oldErr == nil {
-			if _, activeErr := os.Stat(filepath.Join(dir, PGPEncryptedPrivateKeyFilename)); activeErr == nil {
-				return fmt.Errorf("retired PGP private key already exists; refusing to replace retained key")
-			} else if !os.IsNotExist(activeErr) {
-				return fmt.Errorf("inspect active PGP private key: %w", activeErr)
-			}
-		} else if !os.IsNotExist(oldErr) {
-			return fmt.Errorf("inspect retired PGP private key: %w", oldErr)
-		}
-	} else if !os.IsNotExist(stagedErr) {
+	activePrivate := filepath.Join(dir, PGPEncryptedPrivateKeyFilename)
+	previousOld := filepath.Join(dir, ".pgp.priv.old.asc.enc.replaced")
+	if _, stagedErr := os.Stat(stagedPrivate); stagedErr != nil && !os.IsNotExist(stagedErr) {
 		return fmt.Errorf("inspect staged PGP private key: %w", stagedErr)
 	}
 	activePublic := filepath.Join(dir, PGPPublicKeyFilename)
@@ -130,17 +118,67 @@ func FinalizePGPRotation(configDir, expectedFingerprint string) error {
 		}
 	}
 
-	activePrivate := filepath.Join(dir, PGPEncryptedPrivateKeyFilename)
 	if _, err := os.Stat(stagedPrivate); err == nil {
-		if _, activeErr := os.Stat(activePrivate); activeErr == nil {
-			if err := os.Rename(activePrivate, oldPrivate); err != nil {
-				return fmt.Errorf("archive previous PGP private key: %w", err)
-			}
-		} else if !os.IsNotExist(activeErr) {
+		_, oldErr := os.Stat(oldPrivate)
+		_, backupErr := os.Stat(previousOld)
+		_, activeErr := os.Stat(activePrivate)
+		_, stagedErr := os.Stat(stagedPrivate)
+		if backupErr != nil && !os.IsNotExist(backupErr) {
+			return fmt.Errorf("inspect previously retained PGP private key: %w", backupErr)
+		}
+		if oldErr != nil && !os.IsNotExist(oldErr) {
+			return fmt.Errorf("inspect retained PGP private key: %w", oldErr)
+		}
+		if activeErr != nil && !os.IsNotExist(activeErr) {
 			return fmt.Errorf("inspect active PGP private key: %w", activeErr)
+		}
+		if stagedErr != nil && !os.IsNotExist(stagedErr) {
+			return fmt.Errorf("inspect staged PGP private key: %w", stagedErr)
+		}
+		if !os.IsNotExist(backupErr) {
+			// A previous attempt moved the old retained key aside. Resume the
+			// committed rotation without losing the key currently being retired.
+			if os.IsNotExist(oldErr) && !os.IsNotExist(activeErr) {
+				if err := os.Rename(activePrivate, oldPrivate); err != nil {
+					return fmt.Errorf("archive active PGP private key: %w", err)
+				}
+			} else if !os.IsNotExist(oldErr) && os.IsNotExist(activeErr) {
+				// The active key has already moved to the retention path.
+			} else if !os.IsNotExist(oldErr) && !os.IsNotExist(activeErr) && os.IsNotExist(stagedErr) {
+				if err := os.Remove(previousOld); err != nil {
+					return fmt.Errorf("remove superseded retained PGP private key: %w", err)
+				}
+			} else {
+				return fmt.Errorf("inconsistent PGP private-key rotation files")
+			}
+		} else if !os.IsNotExist(oldErr) && !os.IsNotExist(activeErr) {
+			if err := os.Rename(oldPrivate, previousOld); err != nil {
+				return fmt.Errorf("stage superseded retained PGP private key: %w", err)
+			}
+			if err := syncDirectory(dir); err != nil {
+				return fmt.Errorf("sync staged retained PGP private key: %w", err)
+			}
+		}
+		if _, oldErr = os.Stat(oldPrivate); os.IsNotExist(oldErr) {
+			if _, activeErr = os.Stat(activePrivate); activeErr == nil {
+				if err := os.Rename(activePrivate, oldPrivate); err != nil {
+					return fmt.Errorf("archive active PGP private key: %w", err)
+				}
+			} else if !os.IsNotExist(activeErr) {
+				return fmt.Errorf("inspect active PGP private key: %w", activeErr)
+			}
 		}
 		if err := os.Rename(stagedPrivate, activePrivate); err != nil {
 			return fmt.Errorf("promote staged PGP private key: %w", err)
+		}
+		if err := os.Remove(previousOld); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove superseded retained PGP private key: %w", err)
+		}
+	} else if _, err := os.Stat(previousOld); err == nil {
+		// The key promotion completed before interruption; discard only the
+		// superseded grace-period key left behind by that completed rotation.
+		if err := os.Remove(previousOld); err != nil {
+			return fmt.Errorf("remove superseded retained PGP private key: %w", err)
 		}
 	}
 
@@ -150,7 +188,11 @@ func FinalizePGPRotation(configDir, expectedFingerprint string) error {
 	} {
 		staged := filepath.Join(dir, pair[0])
 		if _, err := os.Stat(staged); err == nil {
-			if err := os.Rename(staged, filepath.Join(dir, pair[1])); err != nil {
+		target := filepath.Join(dir, pair[1])
+			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove prior PGP rotation file %s: %w", pair[1], err)
+			}
+			if err := os.Rename(staged, target); err != nil {
 				return fmt.Errorf("promote PGP rotation file %s: %w", pair[0], err)
 			}
 		} else if !os.IsNotExist(err) {
@@ -212,7 +254,9 @@ func writeSyncedFile(path string, data []byte, mode os.FileMode) (err error) {
 }
 
 func syncDirectory(path string) error {
-	if runtime.GOOS == "windows" { return nil }
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	dir, err := os.Open(path)
 	if err != nil {
 		return err

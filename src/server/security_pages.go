@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/security"
@@ -40,7 +41,7 @@ type SecurityPolicyDefaultPageData struct {
 }
 
 func (s *Server) SecurityOverview(r *http.Request) interface{} {
-	webSecurity := s.config.Server.Web.Security
+	webSecurity := s.config.Web.Security
 	baseURL := s.getBaseURL(r)
 	securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
 	contacts := make([]string, 0, 3)
@@ -74,14 +75,15 @@ func (s *Server) SecurityOverview(r *http.Request) interface{} {
 	if expires == "" {
 		expires = time.Now().AddDate(1, 0, 0).UTC().Format(time.RFC3339)
 	}
-	return map[string]interface{}{
-		"contacts": contacts, "expires": expires, "pgp": pgp,
+	return output.AllowFields(map[string]interface{}{
+		"contacts": contacts, "expires": expires,
+		"pgp":        output.AllowFields(pgp, "available", "url", "fingerprint"),
 		"policy_url": baseURL + "/server/security/policy", "thanks_url": baseURL + "/server/security/thanks",
-	}
+	}, "contacts", "expires", "pgp", "policy_url", "thanks_url")
 }
 
 func (s *Server) SecurityPolicy(r *http.Request) interface{} {
-	policy := s.config.Server.Web.Security.Policy
+	policy := s.config.Web.Security.Policy
 	if policy == "" {
 		lang := s.getI18nManager().ResolveLanguage(nil, r, false)
 		im := s.getI18nManager()
@@ -89,7 +91,7 @@ func (s *Server) SecurityPolicy(r *http.Request) interface{} {
 		onion, i2pAddress := s.securityPolicyOverlayAddresses()
 		policy = defaultSecurityPolicyMarkdown(lang, im.T, fqdn, domains, onion, i2pAddress)
 	}
-	return map[string]string{"policy": policy}
+	return output.AllowFields(map[string]any{"policy": policy}, "policy")
 }
 
 func (s *Server) securityPolicyOverlayAddresses() (string, string) {
@@ -192,7 +194,7 @@ func (s *Server) SecurityThanks(ctx context.Context) (interface{}, error) {
 // rendering of /.well-known/security.txt plus reporting instructions, per
 // AI.md PART 11 "Public Pages" table.
 func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) {
-	webSecurity := s.config.Server.Web.Security
+	webSecurity := s.config.Web.Security
 	baseURL := s.getBaseURL(r)
 
 	securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
@@ -238,7 +240,7 @@ func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) 
 		data.ContactURL = baseURL + "/server/contact?security_id=" + securityID
 	}
 
-	if err := s.renderer.Render(w, "security", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "security", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -248,19 +250,19 @@ func (s *Server) handleSecurityOverview(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleSecurityPolicy(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "", "security-policy")
 	data.Title = s.getI18nManager().T(data.Lang, "security.policy_title")
-	if s.config.Server.Web.Security.Policy != "" {
+	if s.config.Web.Security.Policy != "" {
 		custom := struct {
 			PageData
 			PolicyMarkdown string
-		}{PageData: *data, PolicyMarkdown: s.config.Server.Web.Security.Policy}
-		if err := s.renderer.Render(w, "security_policy_custom", custom); err != nil {
+		}{PageData: *data, PolicyMarkdown: s.config.Web.Security.Policy}
+		if err := s.renderer.RenderContext(r.Context(), w, "security_policy_custom", custom); err != nil {
 			s.handleInternalError(w, r, "template render", err)
 		}
 		return
 	}
 	fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, r.Host)
 	defaultData := SecurityPolicyDefaultPageData{PageData: *data, FQDN: fqdn, Domains: domains}
-	if err := s.renderer.Render(w, "security_policy", defaultData); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "security_policy", defaultData); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -285,7 +287,7 @@ func (s *Server) handleSecurityThanks(w http.ResponseWriter, r *http.Request) {
 		pageData.Entries = values
 	}
 
-	if err := s.renderer.Render(w, "security_thanks", pageData); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "security_thanks", pageData); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -294,10 +296,10 @@ func (s *Server) handleSecurityThanks(w http.ResponseWriter, r *http.Request) {
 // page at /server/security/report/{tracking_id}.
 type SecurityReportStatusPageData struct {
 	PageData
-	TrackingID      string
-	Status          string
+	TrackingID        string
+	Status            string
 	ResearcherComment string
-	DisclosureDate  string
+	DisclosureDate    string
 }
 
 // handleSecurityReportStatus renders /server/security/report/{tracking_id},
@@ -305,7 +307,7 @@ type SecurityReportStatusPageData struct {
 // requires the one-shot token issued in the acknowledgment email; the token
 // is accepted once per UTC calendar day and expires 30 days after report closure.
 func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Request) {
-	trackingID := chi.URLParam(r, "tracking_id")
+	trackingID := strings.TrimSpace(chi.URLParam(r, "tracking_id"))
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 
 	if trackingID == "" || token == "" || s.dbManager == nil {
@@ -341,28 +343,35 @@ func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	accessDate := now.UTC().Format("2006-01-02")
-	allowed, err := security.RecordReportStatusAccess(r.Context(), s.dbManager.ServerDB(), trackingID, accessDate)
-	if err != nil {
-		s.handleInternalError(w, r, "record security report status access", err)
-		return
-	}
-	if !allowed {
-		s.handleNotFound(w, r)
-		return
+	if r.Method == http.MethodHead || isHEADOnlyRequest(r) {
+		if status.LastAccessDate == accessDate {
+			s.handleNotFound(w, r)
+			return
+		}
+	} else {
+		allowed, err := security.RecordReportStatusAccess(r.Context(), s.dbManager.ServerDB(), trackingID, accessDate)
+		if err != nil {
+			s.handleInternalError(w, r, "record security report status access", err)
+			return
+		}
+		if !allowed {
+			s.handleNotFound(w, r)
+			return
+		}
 	}
 
 	baseData := s.newPageData(w, r, "", "security-report-status")
 	baseData.Title = s.getI18nManager().T(baseData.Lang, "security.report_status_title")
 
 	data := &SecurityReportStatusPageData{
-		PageData:         *baseData,
-		TrackingID:       status.TrackingID,
-		Status:           status.Status,
+		PageData:          *baseData,
+		TrackingID:        status.TrackingID,
+		Status:            status.Status,
 		ResearcherComment: status.ResearcherComment,
-		DisclosureDate:   status.DisclosureDate,
+		DisclosureDate:    status.DisclosureDate,
 	}
 
-	if err := s.renderer.Render(w, "security_report_status", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "security_report_status", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }

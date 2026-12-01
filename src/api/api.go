@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -14,12 +15,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -34,7 +35,9 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/hubpages"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/prefsync"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/geoip"
@@ -42,6 +45,7 @@ import (
 	"github.com/apimgr/search/src/i2p"
 	"github.com/apimgr/search/src/instant"
 	"github.com/apimgr/search/src/logging"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/owner"
@@ -50,7 +54,7 @@ import (
 	searchbang "github.com/apimgr/search/src/search/bang"
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/apimgr/search/src/service"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/swagger"
 	"github.com/apimgr/search/src/widget"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
@@ -77,11 +81,29 @@ type HealthMetrics interface {
 	GetActiveConnections() int64
 }
 
+// AuthMetrics is the bounded authentication-attempt metric surface provided by
+// the server without coupling the API package to its Prometheus implementation.
+type AuthMetrics interface {
+	RecordAuthAttempt(method, status string)
+}
+
 type HealthSnapshot struct {
 	Status         string
+	Project        ProjectInfo
+	Version        string
+	GoVersion      string
+	Build          BuildInfo
+	Uptime         string
+	Mode           string
+	Timestamp      string
+	Features       FeaturesInfo
+	CacheFallback  bool
 	PendingRestart bool
 	RestartReason  []string
+	Maintenance    *MaintenanceInfo
 	Checks         ChecksInfo
+	RequestsTotal  int64
+	Requests24h    int64
 	StatsExtra     []health.Stat
 }
 
@@ -139,7 +161,8 @@ type SecurityPagesProvider interface {
 
 // Handler handles API requests
 type Handler struct {
-	config          *config.Config
+	config          *config.ServerConfig
+	i18nManager     *i18n.Manager
 	registry        *engine.Registry
 	aggregator      *search.Aggregator
 	widgetManager   *widget.Manager
@@ -149,31 +172,42 @@ type Handler struct {
 	// Per AI.md PART 32: Tor service for health status
 	torService *service.TorService
 	// Per AI.md PART 31.2: I2P manager for health status
-	i2pManager        *i2p.I2PManager
-	geoipLookup       *geoip.Lookup
-	startTime         time.Time
-	healthMetrics     HealthMetrics
-	healthProvider    HealthProvider
-	contactSubmitter  ContactSubmitter
-	contactCaptcha    ContactCaptchaProvider
-	securityContact   SecurityContactSubmitter
-	securityPages     SecurityPagesProvider
-	alertManager      *alert.Manager
-	ownerManager      *owner.Manager
-	strictMu          sync.Mutex
-	strictAttempts    map[string][]time.Time
-	mcpOriginAllowed  func(*http.Request, *url.URL) bool
-	apiRoutes         http.Handler
-	thumbnailRewriter func(string) string
-	// scheduler backs the /server/scheduler/* endpoints per AI.md PART 18
+	i2pManager          *i2p.I2PManager
+	geoipLookup         *geoip.Lookup
+	startTime           time.Time
+	healthMetrics       HealthMetrics
+	authMetrics         AuthMetrics
+	authFailureRecorder func(*http.Request)
+	strictRateLimit     func(*http.Request) (bool, time.Duration, map[string]any)
+	healthProvider      HealthProvider
+	contactSubmitter    ContactSubmitter
+	contactCaptcha      ContactCaptchaProvider
+	securityContact     SecurityContactSubmitter
+	securityPages       SecurityPagesProvider
+	alertManager        *alert.Manager
+	ownerManager        *owner.Manager
+	managerMu           sync.RWMutex
+	strictMu            sync.Mutex
+	strictAttempts      map[string][]time.Time
+	mcpOriginAllowed    func(*http.Request, *url.URL) bool
+	apiRoutes           http.Handler
+	routeRegistry       *swagger.RouteRegistry
+	thumbnailRewriter   func(string) string
+	// scheduler supplies the health check and internal runtime status.
 	scheduler *scheduler.Scheduler
-	// auditLogger writes the scheduler.task_manual_run audit event per PART 11
+	// bangManager provides the public tools-page descriptor and available bang metadata.
+	bangManager *searchbang.Manager
 	auditLogger *logging.AuditLogger
 	// validate is the input validator per AI.md PART 3 requirement
 	validate           *validator.Validate
 	autocompleteMu     sync.RWMutex
 	autocompleteCache  map[string]autocompleteCacheEntry
 	autocompleteClient *http.Client
+}
+
+// SetI18nManager shares the server's configured locale selection with API responses.
+func (h *Handler) SetI18nManager(manager *i18n.Manager) {
+	h.i18nManager = manager
 }
 
 type autocompleteCacheEntry struct {
@@ -190,7 +224,23 @@ const (
 )
 
 // SetOwnerManager connects anonymous resource-token management to the server database.
-func (h *Handler) SetOwnerManager(manager *owner.Manager) { h.ownerManager = manager }
+func (h *Handler) SetOwnerManager(manager *owner.Manager) {
+	h.managerMu.Lock()
+	h.ownerManager = manager
+	h.managerMu.Unlock()
+}
+
+func (h *Handler) currentOwnerManager() *owner.Manager {
+	h.managerMu.RLock()
+	defer h.managerMu.RUnlock()
+	return h.ownerManager
+}
+
+func (h *Handler) currentAlertManager() *alert.Manager {
+	h.managerMu.RLock()
+	defer h.managerMu.RUnlock()
+	return h.alertManager
+}
 
 // SetMCPOriginAllowlist shares the server's fully resolved CORS/public-origin
 // policy with the MCP DNS-rebinding guard.
@@ -198,7 +248,7 @@ func (h *Handler) SetMCPOriginAllowlist(check func(*http.Request, *url.URL) bool
 	h.mcpOriginAllowed = check
 }
 
-// SetScheduler sets the scheduler for the API handler (PART 18 endpoints)
+// SetScheduler supplies the scheduler health dependency and internal status.
 func (h *Handler) SetScheduler(s *scheduler.Scheduler) {
 	h.scheduler = s
 }
@@ -206,6 +256,40 @@ func (h *Handler) SetScheduler(s *scheduler.Scheduler) {
 // SetHealthMetrics connects the server's live request counters to health responses.
 func (h *Handler) SetHealthMetrics(metrics HealthMetrics) {
 	h.healthMetrics = metrics
+}
+
+// SetAuthMetrics connects bounded API authentication outcomes to server metrics.
+func (h *Handler) SetAuthMetrics(metrics AuthMetrics) {
+	h.managerMu.Lock()
+	h.authMetrics = metrics
+	h.managerMu.Unlock()
+}
+
+// SetAuthFailureRecorder connects request-scoped API failures to IP lockout.
+func (h *Handler) SetAuthFailureRecorder(record func(*http.Request)) {
+	h.managerMu.Lock()
+	h.authFailureRecorder = record
+	h.managerMu.Unlock()
+}
+
+// SetStrictRateLimit shares the server's strict action counter with REST routes.
+func (h *Handler) SetStrictRateLimit(check func(*http.Request) (bool, time.Duration, map[string]any)) {
+	h.managerMu.Lock()
+	h.strictRateLimit = check
+	h.managerMu.Unlock()
+}
+
+func (h *Handler) recordAuthAttempt(method, status string, requests ...*http.Request) {
+	h.managerMu.RLock()
+	metrics := h.authMetrics
+	recorder := h.authFailureRecorder
+	h.managerMu.RUnlock()
+	if metrics != nil {
+		metrics.RecordAuthAttempt(method, status)
+	}
+	if status == "failure" && recorder != nil && len(requests) > 0 && requests[0] != nil {
+		recorder(requests[0])
+	}
 }
 
 // SetHealthProvider shares the server's component checks with API health routes.
@@ -235,7 +319,7 @@ func (h *Handler) SetAuditLogger(al *logging.AuditLogger) {
 }
 
 // NewHandler creates a new API handler
-func NewHandler(cfg *config.Config, registry *engine.Registry, aggregator *search.Aggregator) *Handler {
+func NewHandler(cfg *config.ServerConfig, registry *engine.Registry, aggregator *search.Aggregator) *Handler {
 	return &Handler{
 		config:            cfg,
 		registry:          registry,
@@ -255,6 +339,11 @@ func NewHandler(cfg *config.Config, registry *engine.Registry, aggregator *searc
 // SetWidgetManager sets the widget manager for the API handler
 func (h *Handler) SetWidgetManager(wm *widget.Manager) {
 	h.widgetManager = wm
+}
+
+// SetBangManager provides the shared bang catalog used by the WebUI and API.
+func (h *Handler) SetBangManager(manager *searchbang.Manager) {
+	h.bangManager = manager
 }
 
 // SetInstantManager sets the instant answer manager for the API handler
@@ -285,7 +374,9 @@ func (h *Handler) SetI2PManager(im *i2p.I2PManager) {
 }
 
 func (h *Handler) SetAlertManager(am *alert.Manager) {
+	h.managerMu.Lock()
 	h.alertManager = am
+	h.managerMu.Unlock()
 }
 
 // SetThumbnailRewriter applies the server's privacy-preserving image proxy to
@@ -310,201 +401,45 @@ func (h *Handler) SetGeoIPLookup(g *geoip.Lookup) {
 }
 
 // RegisterRoutes registers API routes
-func (h *Handler) RegisterRoutes(r chi.Router) {
-	h.apiRoutes = r
+func (h *Handler) RegisterRoutes(baseRouter chi.Router) {
+	h.RegisterRoutesWithRegistry(baseRouter, swagger.NewRouteRegistry())
+}
+
+// RegisterRoutesWithRegistry mounts the canonical API declarations into a
+// registry shared with other server-owned API route providers.
+func (h *Handler) RegisterRoutesWithRegistry(baseRouter chi.Router, registry *swagger.RouteRegistry) {
+	if registry == nil {
+		panic("API routes require a shared route registry")
+	}
+	h.routeRegistry = registry
+	h.apiRoutes = baseRouter
+	r := baseRouter
 	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		if methods := registry.AllowedMethods(req.URL.Path); len(methods) > 0 {
+			w.Header().Set("Allow", strings.Join(methods, ", "))
+		}
 		h.errorResponse(w, http.StatusMethodNotAllowed, "method not allowed", req.Method, req)
 	})
-	// Autodiscover - non-versioned per AI.md PART 32 line 38077-38157
-	r.Get("/api/autodiscover", h.handleAutodiscover)
-	r.Get("/cli/binaries/{filename}", h.handleCLIBinary)
-
-	// Health and info - Per AI.md PART 13/14
-	// Canonical API route: /api/v1/server/healthz (JSON default, text via .txt or Accept header)
-	// Unversioned operational alias per PART 14 mounts the same handler.
-	r.Get(APIPrefix+"/server/healthz", h.handleHealthz)
-	r.Get(APIPrefix+"/server/healthz.txt", h.handleHealthz)
-	r.Get("/api/healthz", h.handleHealthz)
-	r.Get(APIPrefix+"/info", h.handleInfo)
-	r.Get(APIPrefix+"/info.txt", h.handleInfo)
-
-	// Search
-	r.Get(APIPrefix+"/search", h.handleSearch)
-	r.Post(APIPrefix+"/search", h.handleSearch)
-	r.Get(APIPrefix+"/search/related", h.handleRelatedSearches)
-	r.Get(APIPrefix+"/autocomplete", h.handleAutocomplete)
-
-	// Engines
-	r.Get(APIPrefix+"/engines", h.handleEngines)
-	r.Get(APIPrefix+"/engines/*", h.handleEngineByID)
-
-	// Categories
-	r.Get(APIPrefix+"/categories", h.handleCategories)
-
-	// Bangs
-	r.Get(APIPrefix+"/bangs", h.handleBangs)
-
-	// Widgets
-	r.Get(APIPrefix+"/widgets", h.handleWidgets)
-	r.Get(APIPrefix+"/widgets/*", h.handleWidgetData)
-
-	// Instant Answers
-	r.Get(APIPrefix+"/instant", h.handleInstantAnswer)
-
-	// Direct Answers (full-page results per IDEA.md)
-	r.Get(APIPrefix+"/direct/*", h.handleDirectAnswer)
-
-	// Server info pages (per AI.md PART 16)
-	r.Get(APIPrefix+"/server/about", h.handleServerAbout)
-	r.Get(APIPrefix+"/server/privacy", h.handleServerPrivacy)
-	r.Get(APIPrefix+"/server/dpo", h.handleServerDPO)
-	r.Get(APIPrefix+"/server/help", h.handleServerHelp)
-	r.Get(APIPrefix+"/server/help/mcp", h.handleMCPHelp)
-	r.Get(APIPrefix+"/server/terms", h.handleServerTerms)
-	r.Get(APIPrefix+"/server/contact", h.handleServerContact)
-	r.Post(APIPrefix+"/server/contact", h.handleServerContact)
-	r.Get(APIPrefix+"/server/security", h.handleServerSecurity)
-	r.Get(APIPrefix+"/server/security/policy", h.handleServerSecurityPolicy)
-	r.Get(APIPrefix+"/server/security/thanks", h.handleServerSecurityThanks)
-	r.Get(APIPrefix+"/server/auth/check", h.handleAuthCheck)
-	r.Get(APIPrefix+"/server/preferences", h.handlePreferences)
-	r.Post(APIPrefix+"/server/preferences", h.handlePreferences)
-	r.Get(APIPrefix+"/server/preferences/sync", h.handleServerPreferencesExport)
-	r.Get(APIPrefix+"/server/preferences/sync/import", h.handleServerPreferencesImport)
-	r.Post(APIPrefix+"/server/mcp", h.handleMCP)
-	r.Post("/api/mcp", h.handleMCP)
-	r.Post("/mcp", h.handleMCP)
-	r.Get(APIPrefix+"/server/preferences/tokens", h.ownerTokensList)
-	r.Post(APIPrefix+"/server/preferences/tokens", h.ownerLinkedCreate)
-	r.Patch(APIPrefix+"/server/preferences/tokens/{id}", h.ownerLinkedUpdate)
-	r.Delete(APIPrefix+"/server/preferences/tokens/{id}", h.ownerLinkedRevoke)
-
-	// Favicon proxy - privacy-preserving favicon fetching
-	// Per AI.md PART 16: NO external requests from client, server proxies content
-	r.Get(APIPrefix+"/favicon", h.handleFavicon)
-	r.Get(APIPrefix+"/alerts", h.handleAlerts)
-	r.Post(APIPrefix+"/alerts", h.handleAlerts)
-	r.Get(APIPrefix+"/alerts/{token}", h.handleAlertByToken)
-	r.Patch(APIPrefix+"/alerts/{token}", h.handleAlertByToken)
-	r.Delete(APIPrefix+"/alerts/{token}", h.handleAlertByToken)
-	r.Post(APIPrefix+"/alerts/{token}/pause", h.handleAlertByToken)
-	r.Get(APIPrefix+"/alerts/{token}/rss", h.handleAlertByToken)
-
-	// Operator-gated server status and config — per AI.md PART 14
-	r.Get(APIPrefix+"/server/status", h.requireOperator(h.handleServerStatus))
-	r.Get(APIPrefix+"/server/config", h.requireOperator(h.handleServerConfig))
-	r.Post(APIPrefix+"/server/config/contact/webhooks", h.requireOperator(h.handleContactWebhookConfigSave))
-
-	// GeoIP lookup and operator-authored country-list presets — per AI.md PART 19.
-	// Lookup is public (it only exposes the requester's own or an explicitly
-	// supplied address); presets live in server.yml and are operator-gated.
-	r.Get(APIPrefix+"/server/geoip/ips", h.handleGeoIPLookup)
-	r.Get(APIPrefix+"/server/geoip/ips.txt", h.handleGeoIPLookup)
-	r.Get(APIPrefix+"/server/geoip/ips/{ip}", h.handleGeoIPLookup)
-	r.Get(APIPrefix+"/server/geoip/ips/{ip}.txt", h.handleGeoIPLookup)
-	r.Get(APIPrefix+"/server/geoip/presets", h.requireOperator(h.handleGeoIPPresets))
-	r.Post(APIPrefix+"/server/geoip/presets", h.requireOperator(h.handleGeoIPPresetSave))
-	r.Get(APIPrefix+"/server/geoip/presets/{name}", h.requireOperator(h.handleGeoIPPreset))
-	r.Delete(APIPrefix+"/server/geoip/presets/{name}", h.requireOperator(h.handleGeoIPPresetDelete))
-
-	// Scheduler status is read-only; manual runs are operator-triggered and audited.
-	r.Get(APIPrefix+"/server/scheduler/tasks", h.requireOperator(h.handleSchedulerTasks))
-	r.Get(APIPrefix+"/server/scheduler/tasks/{task}", h.requireOperator(h.handleSchedulerTask))
-	r.Get(APIPrefix+"/server/scheduler/tasks/{task}/history", h.requireOperator(h.handleSchedulerTaskHistory))
-	r.Post(APIPrefix+"/server/scheduler/tasks/{task}/run", h.requireOperator(h.handleSchedulerTaskRun))
-
-	// Owner-token issue/reveal/rotate/revoke operations consume the strict limiter,
-	// including attempts that fail authentication or confirmation.
-	r.Post(APIPrefix+"/server/preferences/tokens/primary", h.strictOwnerAction(h.ownerPrimaryIssue))
-	r.Post(APIPrefix+"/server/preferences/tokens/primary/reveal", h.strictOwnerAction(h.ownerPrimaryReveal))
-	r.Post(APIPrefix+"/server/preferences/tokens/primary/rotate", h.strictOwnerAction(h.ownerPrimaryRotate))
-	r.Delete(APIPrefix+"/server/preferences/tokens/primary", h.strictOwnerAction(h.ownerPrimaryRevoke))
-	r.Post(APIPrefix+"/server/preferences/tokens/{id}/reveal", h.strictOwnerAction(h.ownerLinkedReveal))
-	r.Post(APIPrefix+"/server/preferences/tokens/{id}/rotate", h.strictOwnerAction(h.ownerLinkedRotate))
+	for _, route := range h.routeDefinitions() {
+		if err := h.routeRegistry.AddAndMount(baseRouter, route); err != nil {
+			panic(err)
+		}
+	}
 }
 
-// handleSchedulerTasks handles GET /api/v1/server/scheduler/tasks.
-// Returns all registered tasks with their last/next run status per docs/api.md.
-func (h *Handler) handleSchedulerTasks(w http.ResponseWriter, r *http.Request) {
-	if h.scheduler == nil {
-		h.errorResponse(w, http.StatusServiceUnavailable, "SCHEDULER_UNAVAILABLE", "scheduler is not running", r)
-		return
+// MountRoute mounts one server-owned route into the same API route registry.
+func (h *Handler) MountRoute(router chi.Router, route swagger.Route) error {
+	if h == nil || h.routeRegistry == nil {
+		return fmt.Errorf("API route registry is not initialized")
 	}
-	tasks := h.scheduler.GetTasks()
-	if tasks == nil {
-		tasks = []*scheduler.TaskInfo{}
-	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"tasks": tasks}})
-}
-
-// handleSchedulerTask returns details for one scheduled task.
-func (h *Handler) handleSchedulerTask(w http.ResponseWriter, r *http.Request) {
-	if h.scheduler == nil {
-		h.errorResponse(w, http.StatusServiceUnavailable, "SCHEDULER_UNAVAILABLE", "scheduler is not running", r)
-		return
-	}
-	task, err := h.scheduler.GetTask(scheduler.TaskID(chi.URLParam(r, "task")))
-	if err != nil {
-		h.errorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error(), r)
-		return
-	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: task})
-}
-
-// handleSchedulerTaskHistory returns recent persisted runs for one task.
-func (h *Handler) handleSchedulerTaskHistory(w http.ResponseWriter, r *http.Request) {
-	if h.scheduler == nil {
-		h.errorResponse(w, http.StatusServiceUnavailable, "SCHEDULER_UNAVAILABLE", "scheduler is not running", r)
-		return
-	}
-	taskID := scheduler.TaskID(chi.URLParam(r, "task"))
-	if _, err := h.scheduler.GetTask(taskID); err != nil {
-		h.errorResponse(w, http.StatusNotFound, "NOT_FOUND", err.Error(), r)
-		return
-	}
-	history, err := h.scheduler.GetHistory(taskID, 20)
-	if err != nil {
-		h.errorResponse(w, http.StatusInternalServerError, "HISTORY_UNAVAILABLE", err.Error(), r)
-		return
-	}
-	if history == nil {
-		history = []*scheduler.TaskHistoryEntry{}
-	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"history": history}})
-}
-
-// handleSchedulerTaskRun handles POST /api/v1/server/scheduler/tasks/{task}/run.
-// Triggers an immediate run of the named task, per docs/api.md.
-func (h *Handler) handleSchedulerTaskRun(w http.ResponseWriter, r *http.Request) {
-	taskID := chi.URLParam(r, "task")
-	if taskID == "" {
-		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "missing task id", r)
-		return
-	}
-	if h.scheduler == nil {
-		h.errorResponse(w, http.StatusServiceUnavailable, "SCHEDULER_UNAVAILABLE", "scheduler is not running", r)
-		return
-	}
-	if err := h.scheduler.RunNow(scheduler.TaskID(taskID)); err != nil {
-		h.errorResponse(w, http.StatusNotFound, "NOT_FOUND", fmt.Sprintf("task %q cannot be run: %v", taskID, err), r)
-		return
-	}
-	// Per AI.md PART 11 audit table: a manual run is audit event
-	// scheduler.task_manual_run. Operator-triggered over loopback/API with a
-	// bearer token, so the actor is the operator token subject ("-": privacy
-	// per PART 11, no client IP is logged).
-	if al := h.auditLogger; al != nil {
-		al.LogSchedulerTaskManualRun("operator", "-", taskID, true)
-	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"task": taskID, "triggered": true}})
+	return h.routeRegistry.AddAndMount(router, route)
 }
 
 // Response types
 
-// APIResponse is the base response structure
-// Per AI.md PART 16: Unified Response Format (NON-NEGOTIABLE)
+// APIResponse is the base response structure per AI.md PART 14.
 // Success: {"ok": true, "data": {...}}
-// Error: {"ok": false, "error": "ERROR_CODE", "message": "Human readable message"}
+// Error: {"ok": false, "error": "ERROR_CODE", "message": "Human readable message", "details": {...}}
 type APIResponse struct {
 	OK   bool        `json:"ok"`
 	Data interface{} `json:"data,omitempty"`
@@ -517,7 +452,9 @@ type APIResponse struct {
 	// Pagination is a sibling of data (never nested inside it) per AI.md PART 14
 	Pagination *Pagination `json:"pagination,omitempty"`
 	// Optional metadata (request_id, process_time_ms)
-	Meta *APIMeta `json:"meta,omitempty"`
+	Meta                 *APIMeta       `json:"meta,omitempty"`
+	Debug                map[string]any `json:"_debug,omitempty" dev_only:"true"`
+	debugContextProvided bool
 }
 
 // APIMeta contains response metadata
@@ -539,7 +476,8 @@ type HealthResponse struct {
 	// true if restart needed
 	PendingRestart bool `json:"pending_restart,omitempty"`
 	// settings that changed
-	RestartReason []string `json:"restart_reason,omitempty"`
+	RestartReason []string         `json:"restart_reason,omitempty"`
+	Maintenance   *MaintenanceInfo `json:"maintenance,omitempty"`
 
 	// 3. Version & build info (PART 7: binary requirements)
 	// SemVer "1.0.0"
@@ -564,6 +502,21 @@ type HealthResponse struct {
 
 	// 7. Statistics (public-safe aggregates)
 	Stats StatsInfo `json:"stats"`
+}
+
+type MaintenanceInfo struct {
+	Reason      string          `json:"reason"`
+	Message     string          `json:"message"`
+	Since       string          `json:"since"`
+	SelfHealing SelfHealingInfo `json:"self_healing"`
+}
+
+type SelfHealingInfo struct {
+	Enabled     bool    `json:"enabled"`
+	Exhausted   bool    `json:"exhausted"`
+	Attempts    int     `json:"attempts"`
+	LastAttempt *string `json:"last_attempt"`
+	NextAttempt *string `json:"next_attempt"`
 }
 
 // MarshalJSON fixes API health output to the canonical PART 13 field order.
@@ -652,8 +605,14 @@ type FeaturesInfo struct {
 	Tor TorInfo `json:"tor"`
 	// PART 31.2: I2P eepsite
 	I2P I2PInfo `json:"i2p"`
-	// PART 20: GeoIP enabled
-	GeoIP bool `json:"geoip"`
+	// GeoIP is always active; dataset availability is reported by checks.geoip_*.
+	GeoIP string            `json:"geoip"`
+	Cache *CacheFeatureInfo `json:"cache,omitempty"`
+}
+
+// CacheFeatureInfo reports non-critical cache fallback state.
+type CacheFeatureInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // TorInfo represents Tor status per AI.md PART 13 (line 16290-16296)
@@ -741,7 +700,7 @@ type SearchRequest struct {
 	Query      string   `json:"query"                    validate:"required,min=1,max=500"`
 	Category   string   `json:"category"                 validate:"omitempty,max=50"`
 	Page       int      `json:"page"                     validate:"omitempty,min=1,max=1000"`
-	Limit      int      `json:"limit"                    validate:"omitempty,min=1,max=100"`
+	Limit      int      `json:"limit"                    validate:"omitempty,min=1,max=250"`
 	Engines    []string `json:"engines,omitempty"        validate:"omitempty,max=50,dive,min=1,max=50"`
 	SafeSearch *int     `json:"safe_search,omitempty"   validate:"omitempty,min=0,max=2"`
 	TimeRange  string   `json:"time_range,omitempty"     validate:"omitempty,oneof=any hour day week month year custom"`
@@ -823,8 +782,7 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	// same complete field set in text format; the normal API envelope is an
 	// intentional exception for these routes.
 	if strings.HasSuffix(r.URL.Path, ".txt") ||
-		(strings.Contains(r.Header.Get("Accept"), "text/plain") && !strings.Contains(r.Header.Get("Accept"), "application/json")) ||
-		(r.URL.Query().Get("format") == "text" || r.URL.Query().Get("format") == "txt" || r.URL.Query().Get("format") == "plain") {
+		(strings.Contains(r.Header.Get("Accept"), "text/plain") && !strings.Contains(r.Header.Get("Accept"), "application/json")) {
 		h.textResponse(w, statusCode, formatHealthText(health))
 		return
 	}
@@ -840,12 +798,20 @@ func formatHealthText(health HealthResponse) string {
 			fmt.Fprintf(&text, "restart_reason: %s\n", reason)
 		}
 	}
+	if health.Maintenance != nil {
+		fmt.Fprintf(&text, "maintenance.reason: %s\nmaintenance.message: %s\nmaintenance.since: %s\nmaintenance.self_healing.enabled: %t\nmaintenance.self_healing.exhausted: %t\nmaintenance.self_healing.attempts: %d\nmaintenance.self_healing.last_attempt: %s\nmaintenance.self_healing.next_attempt: %s\n",
+			health.Maintenance.Reason, health.Maintenance.Message, health.Maintenance.Since,
+			health.Maintenance.SelfHealing.Enabled, health.Maintenance.SelfHealing.Exhausted,
+			health.Maintenance.SelfHealing.Attempts,
+			formatNullableHealthTime(health.Maintenance.SelfHealing.LastAttempt),
+			formatNullableHealthTime(health.Maintenance.SelfHealing.NextAttempt))
+	}
 	fmt.Fprintf(&text, "version: %s\ngo_version: %s\nbuild.commit: %s\nbuild.date: %s\nuptime: %s\nmode: %s\ntimestamp: %s\nfeatures.tor: %s\nfeatures.i2p: %s\nfeatures.geoip: %s\nchecks.database: %s\nchecks.cache: %s\nchecks.disk: %s\nchecks.scheduler: %s\n",
 		health.Version, health.GoVersion, health.Build.Commit, health.Build.Date, health.Uptime,
 		health.Mode, health.Timestamp,
 		healthFeatureText(health.Features.Tor.Status, health.Features.Tor.Hostname),
 		healthFeatureText(health.Features.I2P.Status, health.Features.I2P.Hostname),
-		map[bool]string{true: "enabled", false: "disabled"}[health.Features.GeoIP], health.Checks.Database,
+		health.Features.GeoIP, health.Checks.Database,
 		health.Checks.Cache, health.Checks.Disk, health.Checks.Scheduler)
 	if health.Checks.Tor != "" {
 		fmt.Fprintf(&text, "checks.tor: %s\n", health.Checks.Tor)
@@ -861,6 +827,13 @@ func formatHealthText(health HealthResponse) string {
 		fmt.Fprintf(&text, "stats.%s: %d\n", stat.Key, stat.Value)
 	}
 	return text.String()
+}
+
+func formatNullableHealthTime(value *string) string {
+	if value == nil {
+		return "null"
+	}
+	return *value
 }
 
 func healthFeatureText(status, hostname string) string {
@@ -971,17 +944,10 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 				Hostname: torHostname,
 			},
 			I2P:   i2pInfo,
-			GeoIP: h.config.Server.GeoIP.Enabled,
+			GeoIP: "active",
 		},
 		// 7. Checks per AI.md PART 13
-		Checks: ChecksInfo{
-			Database:  "ok",
-			Cache:     h.checkCacheHealth(),
-			Disk:      h.checkDiskHealth(),
-			Scheduler: h.checkSchedulerHealth(),
-			Tor:       torCheck,
-			I2P:       i2pCheck,
-		},
+		Checks: ChecksInfo{Database: "error", Cache: "error", Disk: "error", Scheduler: "error", Tor: torCheck, I2P: i2pCheck},
 		// 8. Stats
 		Stats: StatsInfo{
 			RequestsTotal: h.getRequestsTotal(),
@@ -993,9 +959,24 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 	if h.healthProvider != nil {
 		snapshot := h.healthProvider.HealthSnapshot()
 		health.Status = snapshot.Status
+		health.Project = snapshot.Project
+		health.Version = snapshot.Version
+		health.GoVersion = snapshot.GoVersion
+		health.Build = snapshot.Build
+		health.Uptime = snapshot.Uptime
+		health.Mode = snapshot.Mode
+		health.Timestamp = snapshot.Timestamp
+		health.Features = snapshot.Features
 		health.PendingRestart = snapshot.PendingRestart
 		health.RestartReason = snapshot.RestartReason
+		health.Maintenance = snapshot.Maintenance
 		health.Checks = snapshot.Checks
+		health.Stats.RequestsTotal = snapshot.RequestsTotal
+		health.Stats.Requests24h = snapshot.Requests24h
+		health.Stats.ActiveConns = h.getActiveConnections()
+		if snapshot.CacheFallback {
+			health.Features.Cache = &CacheFeatureInfo{Fallback: true}
+		}
 		health.Stats.Extra = append(health.Stats.Extra[:0], snapshot.StatsExtra...)
 	} else {
 		switch {
@@ -1029,7 +1010,7 @@ func (h *Handler) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	serverConfig := h.config.Get()
+	serverConfig := h.config.GetServerSettingsSnapshot()
 	resp := AutodiscoverResponse{
 		Name:          config.ProjectName,
 		Version:       config.Version,
@@ -1045,7 +1026,7 @@ func (h *Handler) handleAutodiscover(w http.ResponseWriter, r *http.Request) {
 		resp.I2P = h.i2pManager.EepsiteAddressFromDisk()
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[AutodiscoverResponse]{
 		OK:   true,
 		Data: resp,
 	})
@@ -1170,7 +1151,7 @@ func (h *Handler) handleCLIBinary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	filename := chi.URLParam(r, "filename")
+	filename := strings.TrimSpace(routePathParam(r, "filename"))
 	if strings.Contains(filename, "/") || strings.Contains(filename, `\\`) {
 		h.errorResponse(w, http.StatusNotFound, "not found", "", r)
 		return
@@ -1234,12 +1215,6 @@ func (h *Handler) Info() InfoResponse {
 	}
 }
 
-func (h *Handler) handleInfo(w http.ResponseWriter, _ *http.Request) {
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK: true, Data: h.Info(), Meta: &APIMeta{Version: APIVersion},
-	})
-}
-
 func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
@@ -1255,35 +1230,28 @@ func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
 		// Trim query from JSON body
 		req.Query = strings.TrimSpace(req.Query)
 	} else {
-		// Parse from query params (trim all text inputs)
-		req.Query = strings.TrimSpace(r.URL.Query().Get("q"))
-		req.Category = strings.TrimSpace(r.URL.Query().Get("category"))
-		req.Page, _ = strconv.Atoi(r.URL.Query().Get("page"))
-		req.Limit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
-		if safeSearch := strings.TrimSpace(r.URL.Query().Get("safe_search")); safeSearch != "" {
-			value, err := strconv.Atoi(safeSearch)
-			if err != nil {
-				invalid := -1
-				req.SafeSearch = &invalid
-			} else {
-				req.SafeSearch = &value
-			}
-		}
-		req.Language = strings.TrimSpace(r.URL.Query().Get("lang"))
-		req.Region = strings.TrimSpace(r.URL.Query().Get("region"))
-		req.TimeRange = strings.TrimSpace(r.URL.Query().Get("time_range"))
-		req.TimeFrom = strings.TrimSpace(r.URL.Query().Get("time_from"))
-		req.TimeTo = strings.TrimSpace(r.URL.Query().Get("time_to"))
-		req.Engines = splitSearchEngineFilters(r.URL.Query()["engines"])
+		var query searchQueryModel
+		decodeQueryModel(r, &query)
+		req.Query = query.Query
+		req.Category = query.Category
+		req.Page = query.Page
+		req.Limit = query.Limit
+		req.SafeSearch = query.SafeSearch
+		req.Language = query.Language
+		req.Region = query.Region
+		req.TimeRange = query.TimeRange
+		req.TimeFrom = query.TimeFrom
+		req.TimeTo = query.TimeTo
+		req.Engines = query.Engines
 	}
 
 	// Validate all request fields per AI.md PART 3 using go-playground/validator
 	if err := h.validate.Struct(req); err != nil {
-		h.errorResponse(w, http.StatusBadRequest, "Invalid request parameters", err.Error(), r)
+		h.errorResponseWithDebug(w, http.StatusBadRequest, "Invalid request parameters", err.Error(), r, validationDebugContext(req, err))
 		return
 	}
 	if err := validateSearchDateRange(req); err != nil {
-		h.errorResponse(w, http.StatusBadRequest, "Invalid request parameters", err.Error(), r)
+		h.errorResponseWithDebug(w, http.StatusBadRequest, "Invalid request parameters", err.Error(), r, map[string]any{"check": "validation", "field": "time_from,time_to", "rule": "date_range", "input": strings.TrimSpace(req.TimeFrom) + ".." + strings.TrimSpace(req.TimeTo)})
 		return
 	}
 
@@ -1292,8 +1260,8 @@ func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if req.Page <= 0 {
 		req.Page = 1
 	}
-	if req.Limit <= 0 || req.Limit > 100 {
-		req.Limit = 20
+	if req.Limit <= 0 || req.Limit > 250 {
+		req.Limit = 250
 	}
 
 	// Perform search
@@ -1367,7 +1335,7 @@ func (h *Handler) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Calculate total pages per AI.md PART 14 pagination format
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[SearchResponse]{
 		OK: true,
 		Data: SearchResponse{
 			Query:      req.Query,
@@ -1440,11 +1408,14 @@ func (h *Handler) AutocompleteSuggestions(ctx context.Context, query string) []s
 }
 
 func (h *Handler) handleAutocomplete(w http.ResponseWriter, r *http.Request) {
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var request autocompleteQueryModel
+	decodeQueryModel(r, &request)
+	query := request.Query
 	if query == "" {
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		emptySuggestions := []string{}
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[*[]string]{
 			OK:   true,
-			Data: []string{},
+			Data: &emptySuggestions,
 			Meta: &APIMeta{Version: APIVersion},
 		})
 		return
@@ -1463,7 +1434,7 @@ func (h *Handler) handleAutocomplete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[[]string]{
 		OK:   true,
 		Data: suggestions,
 		Meta: &APIMeta{Version: APIVersion},
@@ -1640,8 +1611,19 @@ func (h *Handler) cacheAutocomplete(key string, suggestions []string) {
 }
 
 func (h *Handler) handleEngines(w http.ResponseWriter, r *http.Request) {
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK: true, Data: h.EngineInventory(), Meta: &APIMeta{Version: APIVersion},
+	var request listQueryModel
+	decodeQueryModel(r, &request)
+	engines := h.EngineInventory()
+	if request.Offset > 0 && request.Offset < len(engines) {
+		engines = engines[request.Offset:]
+	} else if request.Offset >= len(engines) && len(engines) > 0 {
+		engines = []EngineInfo{}
+	}
+	if request.Limit > 0 && request.Limit < len(engines) {
+		engines = engines[:request.Limit]
+	}
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[[]EngineInfo]{
+		OK: true, Data: engines, Meta: &APIMeta{Version: APIVersion},
 	})
 }
 
@@ -1666,17 +1648,18 @@ func (h *Handler) EngineInventory() []EngineInfo {
 }
 
 func (h *Handler) handleEngineByID(w http.ResponseWriter, r *http.Request) {
-	// Extract engine ID from path
-	path := r.URL.Path
-	id := strings.TrimPrefix(path, APIPrefix+"/engines/")
-	id = strings.TrimSuffix(id, "/")
+	id := strings.TrimSpace(routePathParam(r, "engine_id"))
+	if id == "" {
+		id = strings.TrimSpace(strings.TrimPrefix(r.URL.Path, APIPrefix+"/engines/"))
+		id = strings.TrimSuffix(id, "/")
+	}
 
 	if id == "" {
 		h.handleEngines(w, r)
 		return
 	}
 
-	engine, err := h.registry.Get(id)
+	engine, err := h.registry.GetSearchEngine(id)
 	if err != nil {
 		h.errorResponse(w, http.StatusNotFound, "Engine not found", fmt.Sprintf("No engine with ID: %s", id), r)
 		return
@@ -1690,7 +1673,7 @@ func (h *Handler) handleEngineByID(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[EngineInfo]{
 		OK: true,
 		Data: EngineInfo{
 			ID:         engine.Name(),
@@ -1717,7 +1700,7 @@ func engineHealth(engine search.Engine) *search.EngineHealth {
 func (h *Handler) handleCategories(w http.ResponseWriter, r *http.Request) {
 	categories := AvailableCategories()
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[[]CategoryInfo]{
 		OK:   true,
 		Data: categories,
 		Meta: &APIMeta{Version: APIVersion},
@@ -1744,19 +1727,62 @@ func AvailableCategories() []CategoryInfo {
 
 // jsonResponse sends JSON response with 2-space indentation per AI.md PART 14
 func (h *Handler) jsonResponse(w http.ResponseWriter, status int, data interface{}) {
+	if debugResponse, ok := data.(interface{ setDebugErrorContext(int, bool) }); ok {
+		debugResponse.setDebugErrorContext(status, mode.IsDebugEnabled())
+	}
+	data = output.SanitizeJSON(data, mode.IsAppModeProd())
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(data); err != nil {
+		slog.Error("failed to encode API response", "error", err)
+		status = http.StatusInternalServerError
+		body.Reset()
+		body.WriteString("{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":\"Internal server error\"}\n")
+	}
+	setJSONCacheControl(w, status)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-API-Version", APIVersion)
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(data); err != nil {
-		slog.Debug("failed to encode API response", "error", err)
+	if _, err := w.Write(body.Bytes()); err != nil {
+		slog.Debug("failed to write API response", "error", err)
 	}
+}
+
+func apiErrorDebugContext(r *http.Request, status int, code string) map[string]any {
+	if r == nil {
+		return map[string]any{"error_code": code, "http_status": status}
+	}
+	route := ""
+	if routeContext := chi.RouteContext(r.Context()); routeContext != nil {
+		route = routeContext.RoutePattern()
+	}
+	if route == "" {
+		route = "/<unmatched>"
+	}
+	return map[string]any{
+		"error_code":  code,
+		"http_status": status,
+		"method":      r.Method,
+		"route":       route,
+	}
+}
+
+func setJSONCacheControl(w http.ResponseWriter, status int) {
+	if w.Header().Get("Cache-Control") != "" {
+		return
+	}
+	if status >= http.StatusBadRequest {
+		w.Header().Set("Cache-Control", "no-store")
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=60")
 }
 
 // textResponse sends plain text response per AI.md PART 14
 // Ensures response ends with exactly one newline
 func (h *Handler) textResponse(w http.ResponseWriter, status int, text string) {
+	setJSONCacheControl(w, status)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("X-API-Version", APIVersion)
 	w.WriteHeader(status)
@@ -1765,34 +1791,6 @@ func (h *Handler) textResponse(w http.ResponseWriter, status int, text string) {
 	if _, err := w.Write([]byte(text)); err != nil {
 		slog.Debug("failed to write API text response", "error", err)
 	}
-}
-
-// respondWithFormat sends response based on format (supports .txt extension)
-// Per AI.md PART 14: .txt extension support for plain text API output
-func (h *Handler) respondWithFormat(w http.ResponseWriter, r *http.Request, status int, data interface{}, textFormatter func() string) {
-	// Check for .txt extension in URL path
-	path := r.URL.Path
-	if strings.HasSuffix(path, ".txt") {
-		h.textResponse(w, status, textFormatter())
-		return
-	}
-
-	// Check Accept header for text/plain preference
-	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") && !strings.Contains(accept, "application/json") {
-		h.textResponse(w, status, textFormatter())
-		return
-	}
-
-	// Check format query parameter
-	format := r.URL.Query().Get("format")
-	if format == "text" || format == "txt" || format == "plain" {
-		h.textResponse(w, status, textFormatter())
-		return
-	}
-
-	// Default to JSON
-	h.jsonResponse(w, status, data)
 }
 
 // stripTxtExtension removes .txt extension from URL path for routing
@@ -1808,6 +1806,10 @@ func stripTxtExtension(path string) string {
 // Error format: {"ok": false, "error": "ERROR_CODE", "message": "Human readable message"}
 // Per AI.md PART 7-9: RequestID must be included in error response meta
 func (h *Handler) errorResponse(w http.ResponseWriter, status int, message, detail string, r *http.Request) {
+	h.errorResponseWithDebug(w, status, message, detail, r, nil)
+}
+
+func (h *Handler) errorResponseWithDebug(w http.ResponseWriter, status int, message, detail string, r *http.Request, extraDebug map[string]any) {
 	// Get request ID from response header (set by middleware)
 	requestID := w.Header().Get("X-Request-ID")
 
@@ -1819,15 +1821,56 @@ func (h *Handler) errorResponse(w http.ResponseWriter, status int, message, deta
 
 	localizedMessage := i18n.RequestString(r, apiErrorTranslationKey(status, message))
 
-	h.jsonResponse(w, status, &APIResponse{
+	debugContext := map[string]any(nil)
+	if mode.IsDebugEnabled() {
+		debugContext = apiErrorDebugContext(r, status, model.ErrorCodeFromHTTP(status))
+		for key, value := range extraDebug {
+			debugContext[key] = value
+		}
+	}
+	apiResponse := &APIResponse{
 		OK:      false,
 		Error:   model.ErrorCodeFromHTTP(status),
 		Message: localizedMessage,
+		Debug:   debugContext,
 		Meta: &APIMeta{
 			RequestID: requestID,
 			Version:   APIVersion,
 		},
-	})
+	}
+	apiResponse.debugContextProvided = debugContext != nil
+	h.jsonResponse(w, status, apiResponse)
+}
+
+func validationDebugContext(request any, validationError error) map[string]any {
+	validationErrors, ok := validationError.(validator.ValidationErrors)
+	if !ok || len(validationErrors) == 0 {
+		return map[string]any{"check": "validation", "rule": "request_model"}
+	}
+	fieldError := validationErrors[0]
+	input := fmt.Sprint(fieldError.Value())
+	if len(input) > 64 {
+		input = input[:64]
+	}
+	if input == "" {
+		input = "<empty>"
+	}
+	fieldName := fieldError.Field()
+	requestValue := reflect.ValueOf(request)
+	if requestValue.Kind() == reflect.Pointer && !requestValue.IsNil() {
+		requestValue = requestValue.Elem()
+	}
+	if requestValue.IsValid() && requestValue.Kind() == reflect.Struct {
+		if requestField, exists := requestValue.Type().FieldByName(fieldError.StructField()); exists {
+			if requestField.Tag.Get("secret") == "true" || requestField.Tag.Get("sensitive") == "true" {
+				input = "[redacted]"
+			}
+			if jsonName := strings.Split(requestField.Tag.Get("json"), ",")[0]; jsonName != "" && jsonName != "-" {
+				fieldName = jsonName
+			}
+		}
+	}
+	return map[string]any{"check": "validation", "field": fieldName, "rule": fieldError.Tag(), "input": input}
 }
 
 func apiErrorTranslationKey(status int, messages ...string) string {
@@ -1921,45 +1964,6 @@ func (h *Handler) formatBytes(b uint64) string {
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
-// checkCacheHealth verifies the cache backend responds per AI.md PART 13.
-// The aggregator result cache is the active cache; Ping exercises the backend.
-func (h *Handler) checkCacheHealth() string {
-	if h.aggregator == nil {
-		return "error"
-	}
-	rc := h.aggregator.Cache()
-	if rc == nil {
-		return "error"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if err := rc.Ping(ctx); err != nil {
-		return "error"
-	}
-	return "ok"
-}
-
-// checkDiskHealth verifies the data directory is accessible
-func (h *Handler) checkDiskHealth() string {
-	dataDir := config.GetDataDir()
-	if dataDir == "" {
-		return "error"
-	}
-	if _, err := os.Stat(dataDir); err != nil {
-		return "error"
-	}
-	return "ok"
-}
-
-// checkSchedulerHealth verifies the scheduler is running per AI.md PART 18.
-// The scheduler is always running — nil or stopped is an error.
-func (h *Handler) checkSchedulerHealth() string {
-	if h.scheduler == nil || !h.scheduler.IsRunning() {
-		return "error"
-	}
-	return "ok"
-}
-
 // getRequestsTotal returns total requests since startup.
 func (h *Handler) getRequestsTotal() int64 {
 	if h.healthMetrics == nil {
@@ -2018,10 +2022,12 @@ func (h *Handler) handleBangs(w http.ResponseWriter, r *http.Request) {
 	// Return built-in bangs list
 	// Custom bangs are stored client-side in localStorage
 
+	var request bangQueryModel
+	decodeQueryModel(r, &request)
 	bangs := h.AvailableBangs()
 
 	// Filter by category if specified
-	category := r.URL.Query().Get("category")
+	category := request.Category
 	if category != "" {
 		filtered := make([]BangInfo, 0)
 		for _, b := range bangs {
@@ -2033,7 +2039,7 @@ func (h *Handler) handleBangs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Search filter
-	search := r.URL.Query().Get("search")
+	search := request.Search
 	if search != "" {
 		search = strings.ToLower(search)
 		filtered := make([]BangInfo, 0)
@@ -2046,12 +2052,12 @@ func (h *Handler) handleBangs(w http.ResponseWriter, r *http.Request) {
 		bangs = filtered
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[bangListResponse]{
 		OK: true,
-		Data: map[string]interface{}{
-			"bangs": bangs,
-			"total": len(bangs),
-			"categories": []string{
+		Data: bangListResponse{
+			Bangs: bangs,
+			Total: len(bangs),
+			Categories: []string{
 				"general", "images", "video", "maps", "news",
 				"knowledge", "social", "code", "shopping", "files",
 				"music", "science", "translate", "privacy", "misc",
@@ -2082,7 +2088,7 @@ func (h *Handler) localEngineAvailable(name string) bool {
 	if h == nil || h.registry == nil {
 		return false
 	}
-	configured, err := h.registry.Get(name)
+	configured, err := h.registry.GetSearchEngine(name)
 	if err != nil || !configured.IsEnabled() {
 		return false
 	}
@@ -2131,7 +2137,7 @@ func (h *Handler) handleInstantAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.instantManager == nil {
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[InstantAnswerResponse]{
 			OK: true,
 			Data: InstantAnswerResponse{
 				Query: query,
@@ -2167,14 +2173,14 @@ func (h *Handler) handleInstantAnswer(w http.ResponseWriter, r *http.Request) {
 	ctx = instant.WithUnits(ctx, units)
 	ctx = instant.WithWeatherUnits(ctx, weatherUnits)
 
-	answer, err := h.instantManager.Process(ctx, query)
+	answer, err := h.instantManager.GenerateInstantAnswer(ctx, query)
 	if err != nil {
 		h.errorResponse(w, http.StatusInternalServerError, "Failed to process instant answer", err.Error(), r)
 		return
 	}
 
 	if answer == nil {
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[InstantAnswerResponse]{
 			OK: true,
 			Data: InstantAnswerResponse{
 				Query: query,
@@ -2188,7 +2194,7 @@ func (h *Handler) handleInstantAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[InstantAnswerResponse]{
 		OK: true,
 		Data: InstantAnswerResponse{
 			Query:   query,
@@ -2231,20 +2237,23 @@ func (h *Handler) handleDirectAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse path: /api/{api_version}/direct/{type}/{term}
-	path := strings.TrimPrefix(r.URL.Path, APIPrefix+"/direct/")
-	parts := strings.SplitN(path, "/", 2)
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+	answerTypeValue := strings.TrimSpace(routePathParam(r, "type"))
+	termValue := strings.TrimSpace(routePathParam(r, "term"))
+	if answerTypeValue == "" || termValue == "" {
+		path := strings.TrimPrefix(r.URL.Path, APIPrefix+"/direct/")
+		parts := strings.SplitN(path, "/", 2)
+		if len(parts) == 2 {
+			answerTypeValue = strings.TrimSpace(parts[0])
+			termValue = strings.TrimSpace(parts[1])
+		}
+	}
+	if answerTypeValue == "" || termValue == "" {
 		h.errorResponse(w, http.StatusBadRequest, "Invalid request", "URL format: /api/v1/direct/{type}/{term}", r)
 		return
 	}
 
-	answerType := direct.AnswerType(parts[0])
-	term, err := url.PathUnescape(parts[1])
-	if err != nil {
-		term = parts[1]
-	}
-	term = strings.TrimSpace(term)
+	answerType := direct.AnswerType(answerTypeValue)
+	term := termValue
 
 	if term == "" {
 		h.errorResponse(w, http.StatusBadRequest, "Invalid request", "Term is required", r)
@@ -2331,7 +2340,9 @@ type RelatedSearchResponse struct {
 func (h *Handler) handleRelatedSearches(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	var request queryTextModel
+	decodeQueryModel(r, &request)
+	query := request.Query
 	if query == "" {
 		h.errorResponse(w, http.StatusBadRequest, "Query parameter is required", "", r)
 		return
@@ -2339,15 +2350,13 @@ func (h *Handler) handleRelatedSearches(w http.ResponseWriter, r *http.Request) 
 
 	// Parse limit parameter, default to 8
 	limit := 8
-	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 && l <= 20 {
-			limit = l
-		}
+	if request.Limit > 0 && request.Limit <= 20 {
+		limit = request.Limit
 	}
 
 	// If related searches provider not set, return empty
 	if h.relatedSearches == nil {
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[RelatedSearchResponse]{
 			OK: true,
 			Data: RelatedSearchResponse{
 				Query:       query,
@@ -2375,7 +2384,7 @@ func (h *Handler) handleRelatedSearches(w http.ResponseWriter, r *http.Request) 
 		suggestions = []string{}
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[RelatedSearchResponse]{
 		OK: true,
 		Data: RelatedSearchResponse{
 			Query:       query,
@@ -2467,11 +2476,11 @@ type HelpPageLink struct {
 	Path  string `json:"path"`
 }
 
-func helpPageLinks() []HelpPageLink {
+func helpPageLinks(r *http.Request) []HelpPageLink {
 	pages := hubpages.Help(true)
 	links := make([]HelpPageLink, 0, len(pages))
 	for _, page := range pages {
-		links = append(links, HelpPageLink{Title: page.Title, Path: page.Path})
+		links = append(links, HelpPageLink{Title: i18n.RequestString(r, page.TitleKey), Path: page.Path})
 	}
 	return links
 }
@@ -2494,7 +2503,7 @@ func (h *Handler) handleServerDPO(w http.ResponseWriter, r *http.Request) {
 	if email == "" {
 		email = strings.TrimSpace(h.config.Server.Contact.General.Email)
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ServerDPOResponse]{
 		OK: true,
 		Data: ServerDPOResponse{
 			Name:       name,
@@ -2536,9 +2545,7 @@ func (h *Handler) handleServerAbout(w http.ResponseWriter, r *http.Request) {
 		description = "Search aggregates results directly from primary and specialized search engines without tracking users."
 	}
 	builtIn := fmt.Sprintf("# %s\n\n%s\n\n## About\n\n%s\n\n## Features\n\n- Private metasearch across primary and specialized sources.\n- Search categories, bangs, instant answers and direct answers.\n- Server-rendered pages that work without JavaScript.\n- Optional accountless alerts and private RSS feeds.\n\n## Links\n\n- [Project site](https://scour.li)\n- [Source code](https://github.com/apimgr/search)\n- [Documentation](https://search.readthedocs.io)\n", appName, tagline, description)
-	if h.config.Server.GeoIP.Enabled {
-		builtIn += "\n## Third-party attribution\n\n[IP Geolocation by DB-IP](https://db-ip.com/)\n\n" + geoIPAttributionText + "\n"
-	}
+	builtIn += "\n## Third-party attribution\n\n[IP Geolocation by DB-IP](https://db-ip.com/)\n\n" + geoIPAttributionText + "\n"
 	content, format := h.brandingPageContent("about", builtIn, r)
 	metadata := map[string]string{
 		"version":    config.Version,
@@ -2548,7 +2555,7 @@ func (h *Handler) handleServerAbout(w http.ResponseWriter, r *http.Request) {
 	if h.config.Server.Tor.Enabled {
 		metadata["tor_enabled"] = "true"
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ServerPageResponse]{
 		OK: true,
 		Data: ServerPageResponse{
 			Title:    "About " + appName,
@@ -2616,38 +2623,38 @@ func (h *Handler) handleServerPrivacy(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie("ccpa_opt_out"); err == nil && cookie.Value == "true" {
 		userOptedOut = true
 	}
-	data := map[string]any{
-		"summary": map[string]any{
+	data := output.AllowFields(map[string]any{
+		"summary": output.AllowFields(map[string]any{
 			"data_stored_on_server": privacy.Data.StoredOnServer,
-			"data_sold":            privacy.Data.Sold,
-			"user_control":         true,
-		},
-		"cookies": map[string]any{
-			"essential": map[string]any{"enabled": privacy.Cookies.Essential.Enabled, "description": privacy.Cookies.Essential.Description},
-			"preferences": map[string]any{"enabled": privacy.Cookies.Preferences.Enabled, "description": privacy.Cookies.Preferences.Description},
-			"analytics": map[string]any{"enabled": privacy.Cookies.Analytics.Enabled, "description": analyticsDescription},
-		},
-		"data": map[string]any{
+			"data_sold":             privacy.Data.Sold,
+			"user_control":          true,
+		}, "data_stored_on_server", "data_sold", "user_control"),
+		"cookies": output.AllowFields(map[string]any{
+			"essential":   output.AllowFields(map[string]any{"enabled": privacy.Cookies.Essential.Enabled, "description": privacy.Cookies.Essential.Description}, "enabled", "description"),
+			"preferences": output.AllowFields(map[string]any{"enabled": privacy.Cookies.Preferences.Enabled, "description": privacy.Cookies.Preferences.Description}, "enabled", "description"),
+			"analytics":   output.AllowFields(map[string]any{"enabled": privacy.Cookies.Analytics.Enabled, "description": analyticsDescription}, "enabled", "description"),
+		}, "essential", "preferences", "analytics"),
+		"data": output.AllowFields(map[string]any{
 			"sold": privacy.Data.Sold, "stored_on_server": privacy.Data.StoredOnServer, "sharing": sharing,
-		},
-		"tracking": map[string]any{
+		}, "sold", "stored_on_server", "sharing"),
+		"tracking": output.AllowFields(map[string]any{
 			"enabled": trackingEnabled, "type": trackingType, "type_name": trackingName,
-		},
-		"retention": map[string]any{
-			"period": retentionPeriod,
-			"export_available": privacy.Retention.ExportAvailable,
+		}, "enabled", "type", "type_name"),
+		"retention": output.AllowFields(map[string]any{
+			"period":             retentionPeriod,
+			"export_available":   privacy.Retention.ExportAvailable,
 			"deletion_available": privacy.Retention.DeletionAvailable,
-		},
-		"third_party": map[string]any{"services": services},
-		"ccpa": map[string]any{
+		}, "period", "export_available", "deletion_available"),
+		"third_party": output.AllowFields(map[string]any{"services": services}, "services"),
+		"ccpa": output.AllowFields(map[string]any{
 			"applicable": privacy.IsCCPAApplicable(), "opt_out_url": "/server/privacy#ccpa-opt-out", "user_opted_out": userOptedOut,
-		},
-		"content": map[string]any{
+		}, "applicable", "opt_out_url", "user_opted_out"),
+		"content": output.AllowFields(map[string]any{
 			"consent_message": privacy.ConsentMessage(), "data_usage": privacy.DataUsageContent(),
-		},
-	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK: true,
+		}, "consent_message", "data_usage"),
+	}, "summary", "cookies", "data", "tracking", "retention", "third_party", "ccpa", "content")
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[any]{
+		OK:   true,
 		Data: data,
 		Meta: &APIMeta{Version: APIVersion},
 	})
@@ -2661,9 +2668,12 @@ func (h *Handler) handleServerHelp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	appName := h.config.Server.Branding.Title
+	appName := strings.TrimSpace(h.config.Server.Branding.Title)
 	if appName == "" {
-		appName = h.config.Server.Title
+		appName = strings.TrimSpace(h.config.Server.Title)
+	}
+	if appName == "" {
+		appName = "Search"
 	}
 
 	sections := []PageSection{
@@ -2717,14 +2727,25 @@ func (h *Handler) handleServerHelp(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	content, ok := config.ResolveHelpContent(h.config.Server.Pages.Help.Content, i18n.RequestLanguage(r))
+	if !ok {
+		var builtIn strings.Builder
+		for _, section := range sections {
+			builtIn.WriteString("## ")
+			builtIn.WriteString(section.Title)
+			builtIn.WriteString("\n\n")
+			builtIn.WriteString(section.Content)
+			builtIn.WriteString("\n\n")
+		}
+		content = strings.TrimSpace(builtIn.String())
+	}
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ServerPageResponse]{
 		OK: true,
 		Data: ServerPageResponse{
-			Title:       i18n.RequestString(r, "help.title"),
-			Description: i18n.RequestFormat(r, "help.subtitle", "app_name", appName),
-			Content:     h.config.Server.Pages.Help.Content,
-			Sections:    sections,
-			Pages:       helpPageLinks(),
+			Title:   i18n.RequestString(r, "help.title"),
+			Content: content,
+			Format:  "markdown",
+			Pages:   helpPageLinks(r),
 		},
 		Meta: &APIMeta{Version: APIVersion},
 	})
@@ -2747,7 +2768,7 @@ func (h *Handler) handleServerTerms(w http.ResponseWriter, r *http.Request) {
 	}
 	builtIn := fmt.Sprintf("## Acceptance\n\nUsing %s means accepting these terms. Stop using it if you do not agree.\n\n## Acceptable use\n\nDo not use the service unlawfully, abuse other people, bypass rate limits or access controls, or test beyond the security policy at [/server/security/policy](/server/security/policy).\n\n## Liability\n\nThe service is provided as is, without warranty of any kind. To the extent the law allows, the operator is not liable for loss arising from its use.\n\n## Changes\n\nThese terms may change. The current text on this page applies from the moment it is published.\n\n## Governing law\n\nThe laws of the United States apply, without regard to conflict-of-law rules.\n", appName)
 	content, format := h.brandingPageContent("terms", builtIn, r)
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ServerPageResponse]{
 		OK: true,
 		Data: ServerPageResponse{
 			Title:   "Terms of Service",
@@ -2758,103 +2779,11 @@ func (h *Handler) handleServerTerms(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleFavicon handles favicon proxy requests
-// Per AI.md PART 16: NO external requests from client, server proxies content
-// This provides privacy-preserving favicon fetching for search results
-func (h *Handler) handleFavicon(w http.ResponseWriter, r *http.Request) {
-	urlParam := strings.TrimSpace(r.URL.Query().Get("url"))
-	if urlParam == "" {
-		h.serveFaviconFallback(w)
-		return
-	}
-
-	// Extract domain from URL
-	domain := extractDomain(urlParam)
-	if domain == "" {
-		h.serveFaviconFallback(w)
-		return
-	}
-
-	// Try to fetch favicon from the domain
-	faviconURL := "https://" + domain + "/favicon.ico"
-
-	// Create HTTP client with timeout
-	client := &http.Client{
-		Timeout: 5 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
-			}
-			return nil
-		},
-	}
-
-	req, err := http.NewRequestWithContext(r.Context(), "GET", faviconURL, nil)
-	if err != nil {
-		slog.Debug("favicon error", "domain", domain, "err", err)
-		h.serveFaviconFallback(w)
-		return
-	}
-
-	// Set a generic user agent
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; FaviconFetcher/1.0)")
-	req.Header.Set("Accept", "image/*")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		slog.Debug("favicon error", "domain", domain, "err", err)
-		h.serveFaviconFallback(w)
-		return
-	}
-	defer closeutil.Close(resp.Body)
-
-	// Check response status
-	if resp.StatusCode != http.StatusOK {
-		h.serveFaviconFallback(w)
-		return
-	}
-
-	// Validate content type is an image
-	contentType := resp.Header.Get("Content-Type")
-	if !strings.HasPrefix(contentType, "image/") {
-		// Some servers return favicon.ico without proper content-type
-		// Accept common favicon patterns
-		if !strings.Contains(contentType, "icon") && contentType != "application/octet-stream" {
-			h.serveFaviconFallback(w)
-			return
-		}
-		// Default to ICO if content-type is ambiguous
-		if contentType == "application/octet-stream" || contentType == "" {
-			contentType = "image/x-icon"
-		}
-	}
-
-	// Limit response size to prevent abuse (max 100KB for favicon)
-	limitedReader := io.LimitReader(resp.Body, 100*1024)
-	body, err := io.ReadAll(limitedReader)
-	if err != nil {
-		slog.Debug("favicon error", "domain", domain, "err", err)
-		h.serveFaviconFallback(w)
-		return
-	}
-
-	// Set response headers
-	w.Header().Set("Content-Type", contentType)
-	// Cache for 24 hours
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(body); err != nil {
-		slog.Debug("failed to write API binary response", "error", err)
-	}
-}
-
-// serveFaviconFallback serves a 1x1 transparent PNG as fallback
-// This allows the client-side JS to detect load failure and show placeholder
 // handleServerContact handles GET|POST /api/v1/server/contact per AI.md PART 1.
 // GET: returns contact form availability and config.
 // POST: submits a contact message (JSON body); same validation as web form.
 func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	contactEnabled := h.config.Server.Pages.Contact.Enabled &&
 		(h.config.Server.Contact.General.Email != "" || h.config.Server.Contact.Admin.Email != "" ||
 			h.config.Server.Contact.Abuse.Email != "" || h.config.Server.Contact.DPO.Email != "" ||
@@ -2865,7 +2794,7 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodGet {
-		cfg := h.config.Get()
+		cfg := h.config.GetServerSettingsSnapshot()
 		abuseEmail := cfg.Contact.Abuse.Email
 		if abuseEmail == "" {
 			abuseEmail = cfg.Contact.General.Email
@@ -2914,13 +2843,17 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 			types = []string{"security"}
 		}
 		formToken := h.contactFormToken(r)
+		fieldObjects := make([]output.FieldMap, 0, len(fields))
+		for _, field := range fields {
+			fieldObjects = append(fieldObjects, output.AllowFields(field, "name", "type", "required", "max_length", "values", "max_length_when", "required_when", "must_be_empty"))
+		}
 		h.jsonResponse(w, http.StatusOK, &APIResponse{
 			OK: true,
-			Data: map[string]interface{}{
-				"enabled": contactEnabled, "title": "Contact", "fields": fields, "captcha": captcha,
+			Data: output.AllowFields(map[string]interface{}{
+				"enabled": contactEnabled, "title": "Contact", "fields": fieldObjects, "captcha": captcha,
 				"security_url": httputil.BuildURL(r, "/server/security"), "abuse_email": abuseEmail,
 				"security_mode": securityMode, "form_token": formToken, "types": types,
-			},
+			}, "enabled", "title", "fields", "captcha", "security_url", "abuse_email", "security_mode", "form_token", "types"),
 		})
 		return
 	}
@@ -2933,41 +2866,7 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 		h.errorResponse(w, http.StatusNotFound, "Contact form is not enabled", "", r)
 		return
 	}
-	var body struct {
-		Name               string `json:"name"`
-		Email              string `json:"email"`
-		Subject            string `json:"subject"`
-		Message            string `json:"message"`
-		Type               string `json:"type"`
-		ReportedURL        string `json:"reported_url"`
-		Reason             string `json:"reason"`
-		CopyrightedWork    string `json:"copyrighted_work"`
-		GoodFaithStatement bool   `json:"good_faith_statement"`
-		AccuracyStatement  bool   `json:"accuracy_statement"`
-		Signature          string `json:"signature"`
-		RequestKind        string `json:"request_kind"`
-		Step               string `json:"step"`
-		ReviewToken        string `json:"review_token"`
-		Confirmed          bool   `json:"confirmed"`
-		FormToken          string `json:"form_token"`
-		CaptchaID          string `json:"captcha_id"`
-		CaptchaAnswer      string `json:"captcha_answer"`
-		CaptchaResponse    string `json:"captcha_response"`
-		SecurityID         string `json:"security_id"`
-		ResearcherGPG      string `json:"researcher_gpg"`
-		AffectedComponent  string `json:"affected_component"`
-		AffectedEndpoint   string `json:"affected_endpoint"`
-		Severity           string `json:"severity"`
-		Summary            string `json:"summary"`
-		StepsToReproduce   string `json:"steps_to_reproduce"`
-		Impact             string `json:"impact"`
-		SuggestedFix       string `json:"suggested_fix"`
-		CVERequested       bool   `json:"cve_requested"`
-		DisclosureDays     int    `json:"disclosure_days"`
-		CreditPreference   string `json:"credit_preference"`
-		CreditHandle       string `json:"credit_handle"`
-		AgreedToDisclosure bool   `json:"agreed_to_disclosure"`
-	}
+	var body contactAPIRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	requestBody, readErr := io.ReadAll(r.Body)
 	if readErr != nil || !utf8.Valid(requestBody) {
@@ -3017,6 +2916,28 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 	body.SuggestedFix = strings.TrimSpace(body.SuggestedFix)
 	body.CreditPreference = strings.ToLower(strings.TrimSpace(body.CreditPreference))
 	body.CreditHandle = strings.TrimSpace(body.CreditHandle)
+	contactBooleans := make(map[string]bool, 5)
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{name: "good_faith_statement", value: body.GoodFaithStatement},
+		{name: "accuracy_statement", value: body.AccuracyStatement},
+		{name: "confirmed", value: body.Confirmed},
+		{name: "cve_requested", value: body.CVERequested},
+		{name: "agreed_to_disclosure", value: body.AgreedToDisclosure},
+	} {
+		parsed, parseErr := config.ParseBool(field.value, false)
+		if parseErr != nil {
+			h.jsonResponse(w, http.StatusBadRequest, &APIResponse{
+				OK: false, Error: "VALIDATION_FAILED",
+				Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusBadRequest, "VALIDATION_FAILED")),
+				Details: map[string]interface{}{"field": field.name, "rule": "boolean"},
+			})
+			return
+		}
+		contactBooleans[field.name] = parsed
+	}
 	securityMode := body.SecurityID != "" && h.securityContact != nil && h.securityContact.ValidContactSecurityID(r, body.SecurityID)
 	step := body.Step
 	if step == "" {
@@ -3061,7 +2982,7 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 		validator, ok := h.contactSubmitter.(interface {
 			ValidateContactReviewToken(url.Values, string, bool) bool
 		})
-		if !ok || !validator.ValidateContactReviewToken(formValues, body.ReviewToken, body.Confirmed) {
+		if !ok || !validator.ValidateContactReviewToken(formValues, body.ReviewToken, contactBooleans["confirmed"]) {
 			h.recordContactBlock("review", r)
 			reviewToken := ""
 			if provider, ok := h.contactSubmitter.(interface {
@@ -3069,7 +2990,7 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 			}); ok {
 				reviewToken = provider.ContactReviewToken(formValues, "")
 			}
-			h.jsonResponse(w, http.StatusBadRequest, &APIResponse{OK: false, Error: "VALIDATION_FAILED", Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusBadRequest, "VALIDATION_FAILED")), Data: map[string]interface{}{"review": map[string]string{"type": body.Type, "email": body.Email, "subject": body.Subject}, "review_token": reviewToken}})
+			h.jsonResponse(w, http.StatusBadRequest, &APIResponse{OK: false, Error: "VALIDATION_FAILED", Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusBadRequest, "VALIDATION_FAILED")), Details: map[string]interface{}{"review": map[string]string{"type": body.Type, "email": body.Email, "subject": body.Subject}, "review_token": reviewToken}})
 			return
 		}
 	} else if !h.validateContactFormToken(r, body.FormToken) {
@@ -3189,7 +3110,7 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 	if securityMode {
 		validSeverity := map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "informational": true}
 		validCredit := map[string]bool{"real_name": true, "handle": true, "no": true, "anonymous": true}
-		if !validSeverity[body.Severity] || !validCredit[body.CreditPreference] || body.AffectedComponent == "" || body.Summary == "" || body.StepsToReproduce == "" || body.Impact == "" || !body.AgreedToDisclosure || body.DisclosureDays < 0 {
+		if !validSeverity[body.Severity] || !validCredit[body.CreditPreference] || body.AffectedComponent == "" || body.Summary == "" || body.StepsToReproduce == "" || body.Impact == "" || !contactBooleans["agreed_to_disclosure"] || body.DisclosureDays < 0 {
 			h.jsonResponse(w, http.StatusBadRequest, &APIResponse{OK: false, Error: "VALIDATION_FAILED", Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusBadRequest, "VALIDATION_FAILED")), Details: map[string]interface{}{"field": "security_report", "rule": "required_or_format"}})
 			return
 		}
@@ -3217,20 +3138,20 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 			}); ok {
 				token = provider.ContactReviewToken(formValues, "")
 			}
-			minSeconds := h.config.Get().Pages.Contact.Antispam.ReviewMinSeconds
+			minSeconds := h.config.GetServerSettingsSnapshot().Pages.Contact.Antispam.ReviewMinSeconds
 			if minSeconds <= 0 {
 				minSeconds = 2
 			}
-			h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{
-				"review":       map[string]string{"type": reviewType, "email": address.Address, "subject": body.Summary},
+			h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]interface{}{
+				"review":       output.AllowFields(map[string]any{"type": reviewType, "email": address.Address, "subject": body.Summary}, "type", "email", "subject"),
 				"review_token": token, "confirm_after_seconds": minSeconds,
-			}})
+			}, "review", "review_token", "confirm_after_seconds")})
 			return
 		}
 		if reason, retryAfter := h.acceptContactSubmission(r, address.Address, body.Name, body.Summary, body.StepsToReproduce, true); reason != "" {
 			h.recordContactBlock(reason, r)
 			if reason == "duplicate" {
-				h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"status": "received"}})
+				h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]any{"status": "received"}, "status")})
 				return
 			}
 			if retryAfter > 0 {
@@ -3241,12 +3162,12 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 			h.jsonResponse(w, http.StatusBadRequest, &APIResponse{OK: false, Error: "VALIDATION_FAILED", Message: i18n.RequestString(r, "errors.validation_failed"), Details: map[string]interface{}{"field": "contact", "rule": reason}})
 			return
 		}
-		trackingID, submitErr := h.securityContact.SubmitSecurityContact(r, SecurityContactMessage{SecurityID: body.SecurityID, Name: body.Name, Email: address.Address, ResearcherGPG: body.ResearcherGPG, AffectedComponent: body.AffectedComponent, AffectedEndpoint: body.AffectedEndpoint, Severity: body.Severity, Summary: body.Summary, StepsToReproduce: body.StepsToReproduce, Impact: body.Impact, SuggestedFix: body.SuggestedFix, CVERequested: body.CVERequested, DisclosureDays: body.DisclosureDays, CreditPreference: body.CreditPreference, CreditHandle: body.CreditHandle, AgreedToDisclosure: body.AgreedToDisclosure})
+		trackingID, submitErr := h.securityContact.SubmitSecurityContact(r, SecurityContactMessage{SecurityID: body.SecurityID, Name: body.Name, Email: address.Address, ResearcherGPG: body.ResearcherGPG, AffectedComponent: body.AffectedComponent, AffectedEndpoint: body.AffectedEndpoint, Severity: body.Severity, Summary: body.Summary, StepsToReproduce: body.StepsToReproduce, Impact: body.Impact, SuggestedFix: body.SuggestedFix, CVERequested: contactBooleans["cve_requested"], DisclosureDays: body.DisclosureDays, CreditPreference: body.CreditPreference, CreditHandle: body.CreditHandle, AgreedToDisclosure: contactBooleans["agreed_to_disclosure"]})
 		if submitErr != nil {
 			h.writeError(w, r, "DELIVERY_UNAVAILABLE", i18n.RequestString(r, apiErrorTranslationKey(http.StatusServiceUnavailable)), http.StatusServiceUnavailable)
 			return
 		}
-		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"tracking_id": trackingID}})
+		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]any{"tracking_id": trackingID}, "tracking_id")})
 		return
 	}
 	if h.contactSubmitter == nil {
@@ -3269,20 +3190,20 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 		}); ok {
 			token = provider.ContactReviewToken(formValues, "")
 		}
-		minSeconds := h.config.Get().Pages.Contact.Antispam.ReviewMinSeconds
+		minSeconds := h.config.GetServerSettingsSnapshot().Pages.Contact.Antispam.ReviewMinSeconds
 		if minSeconds <= 0 {
 			minSeconds = 2
 		}
-		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{
-			"review":       map[string]string{"type": body.Type, "email": address.Address, "subject": body.Subject},
+		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]interface{}{
+			"review":       output.AllowFields(map[string]any{"type": body.Type, "email": address.Address, "subject": body.Subject}, "type", "email", "subject"),
 			"review_token": token, "confirm_after_seconds": minSeconds,
-		}})
+		}, "review", "review_token", "confirm_after_seconds")})
 		return
 	}
 	if reason, retryAfter := h.acceptContactSubmission(r, address.Address, body.Name, body.Subject, body.Message, false); reason != "" {
 		h.recordContactBlock(reason, r)
 		if reason == "duplicate" {
-			h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"status": "received"}})
+			h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]any{"status": "received"}, "status")})
 			return
 		}
 		if retryAfter > 0 {
@@ -3296,17 +3217,17 @@ func (h *Handler) handleServerContact(w http.ResponseWriter, r *http.Request) {
 	if err := h.contactSubmitter.SubmitContact(r.Context(), ContactMessage{
 		Name: body.Name, Email: address.Address, Subject: body.Subject, Message: body.Message, Type: body.Type,
 		ReportedURL: body.ReportedURL, Reason: body.Reason, CopyrightedWork: body.CopyrightedWork,
-		GoodFaithStatement: body.GoodFaithStatement, AccuracyStatement: body.AccuracyStatement,
+		GoodFaithStatement: contactBooleans["good_faith_statement"], AccuracyStatement: contactBooleans["accuracy_statement"],
 		Signature: body.Signature, RequestKind: body.RequestKind, SourceIP: httputil.GetClientIP(r),
 	}); err != nil {
 		h.forgetContactSubmission(r, address.Address, body.Name, body.Subject, body.Message, false)
 		h.writeError(w, r, "DELIVERY_UNAVAILABLE", i18n.RequestString(r, apiErrorTranslationKey(http.StatusServiceUnavailable)), http.StatusServiceUnavailable)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"status": "received"}})
+	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: output.AllowFields(map[string]any{"status": "received"}, "status")})
 }
 
-func (h *Handler) contactCaptchaInfo(r *http.Request) map[string]interface{} {
+func (h *Handler) contactCaptchaInfo(r *http.Request) any {
 	provider := h.contactCaptcha
 	if provider == nil {
 		provider, _ = h.contactSubmitter.(ContactCaptchaProvider)
@@ -3317,12 +3238,15 @@ func (h *Handler) contactCaptchaInfo(r *http.Request) map[string]interface{} {
 			fallback["challenge_id"], fallback["question"] = id, question
 		}
 	}
-	cfg := h.config.Get().Pages.Contact
+	cfg := h.config.GetServerSettingsSnapshot().Pages.Contact
 	name := strings.ToLower(strings.TrimSpace(cfg.Captcha))
 	if name == "recaptcha" || name == "hcaptcha" {
-		return map[string]interface{}{"provider": name, "site_key": cfg.CaptchaSiteKey, "fallback": fallback}
+		return output.AllowFields(map[string]interface{}{
+			"provider": name, "site_key": cfg.CaptchaSiteKey,
+			"fallback": output.AllowFields(fallback, "provider", "challenge_id", "question"),
+		}, "provider", "site_key", "fallback")
 	}
-	return fallback
+	return output.AllowFields(fallback, "provider", "challenge_id", "question")
 }
 
 func (h *Handler) contactCaptchaFailure(w http.ResponseWriter, r *http.Request) {
@@ -3361,7 +3285,7 @@ func (h *Handler) validateContactFormToken(r *http.Request, token string) bool {
 	if err != nil || issued <= 0 || issued > time.Now().Unix() {
 		return false
 	}
-	settings := h.config.Get().Pages.Contact.Antispam
+	settings := h.config.GetServerSettingsSnapshot().Pages.Contact.Antispam
 	maxAge := settings.MaxAgeSeconds
 	if maxAge <= 0 {
 		maxAge = 43200
@@ -3378,7 +3302,7 @@ func (h *Handler) validateContactFormToken(r *http.Request, token string) bool {
 
 func (h *Handler) contactFormSigningKey() []byte {
 	if h.config != nil {
-		cfg := h.config.Get()
+		cfg := h.config.GetServerSettingsSnapshot()
 		if cfg.Security.InstallationSecret != "" {
 			return []byte(cfg.Security.InstallationSecret)
 		}
@@ -3419,7 +3343,16 @@ func (h *Handler) handleServerSecurity(w http.ResponseWriter, r *http.Request) {
 		h.errorResponse(w, http.StatusServiceUnavailable, "Security page unavailable", "Security page data is not initialized", r)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: h.securityPages.SecurityOverview(r), Meta: &APIMeta{Version: APIVersion}})
+	data := h.securityPages.SecurityOverview(r)
+	if overview, ok := data.(map[string]interface{}); ok {
+		pgp, _ := overview["pgp"].(map[string]interface{})
+		data = output.AllowFields(map[string]interface{}{
+			"contacts": overview["contacts"], "expires": overview["expires"],
+			"pgp":        output.AllowFields(pgp, "available", "url", "fingerprint"),
+			"policy_url": overview["policy_url"], "thanks_url": overview["thanks_url"],
+		}, "contacts", "expires", "pgp", "policy_url", "thanks_url")
+	}
+	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data, Meta: &APIMeta{Version: APIVersion}})
 }
 
 func (h *Handler) handleServerSecurityPolicy(w http.ResponseWriter, r *http.Request) {
@@ -3427,7 +3360,11 @@ func (h *Handler) handleServerSecurityPolicy(w http.ResponseWriter, r *http.Requ
 		h.errorResponse(w, http.StatusServiceUnavailable, "Security policy unavailable", "Security page data is not initialized", r)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: h.securityPages.SecurityPolicy(r), Meta: &APIMeta{Version: APIVersion}})
+	data := h.securityPages.SecurityPolicy(r)
+	if policy, ok := data.(map[string]string); ok {
+		data = output.AllowFields(map[string]any{"policy": policy["policy"]}, "policy")
+	}
+	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data, Meta: &APIMeta{Version: APIVersion}})
 }
 
 func (h *Handler) handleServerSecurityThanks(w http.ResponseWriter, r *http.Request) {
@@ -3444,31 +3381,48 @@ func (h *Handler) handleServerSecurityThanks(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *Handler) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	kind := ""
+	authReason := "operator_token_unconfigured"
 	if h.config != nil {
-		expected := h.config.Get().Token
+		expected := h.config.GetServerSettingsSnapshot().Token
 		const prefix = "Bearer "
 		header := r.Header.Get("Authorization")
+		if expected != "" {
+			authReason = "bearer_token_missing_or_malformed"
+		}
 		if expected != "" && len(header) > len(prefix) && strings.EqualFold(header[:len(prefix)], prefix) {
 			presented := strings.TrimSpace(header[len(prefix):])
 			expectedHash := sha256.Sum256([]byte(expected))
 			presentedHash := sha256.Sum256([]byte(presented))
 			if subtle.ConstantTimeCompare(expectedHash[:], presentedHash[:]) == 1 {
 				kind = "operator"
+			} else {
+				authReason = "invalid_operator_token"
 			}
 		}
-		if kind == "" && h.ownerManager != nil {
-			if _, err := h.ownerManager.Resolve(r.Context(), bearerToken(r)); err == nil {
+		if kind == "" && h.currentOwnerManager() != nil {
+			if _, err := h.currentOwnerManager().Resolve(r.Context(), bearerToken(r)); err == nil {
 				kind = "owner"
+			} else if bearerToken(r) != "" {
+				authReason = "invalid_owner_token"
 			}
 		}
 	}
 	if kind == "" {
+		h.recordAuthAttempt("operator_token", "failure", r)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="server"`)
-		h.jsonResponse(w, http.StatusUnauthorized, &APIResponse{OK: false, Error: "UNAUTHORIZED", Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusUnauthorized))})
+		response := &APIResponse{OK: false, Error: "UNAUTHORIZED", Message: i18n.RequestString(r, apiErrorTranslationKey(http.StatusUnauthorized))}
+		if mode.IsDebugEnabled() {
+			response.Debug = apiErrorDebugContext(r, http.StatusUnauthorized, "UNAUTHORIZED")
+			response.Debug["check"] = "authentication"
+			response.Debug["reason"] = authReason
+			response.debugContextProvided = true
+		}
+		h.jsonResponse(w, http.StatusUnauthorized, response)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"kind": kind}})
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[authCheckResponse]{OK: true, Data: authCheckResponse{Kind: kind}, Meta: &APIMeta{Version: APIVersion}})
 }
 
 func bearerToken(r *http.Request) string {
@@ -3492,10 +3446,11 @@ func (h *Handler) SavePreferences() map[string]string {
 }
 
 func (h *Handler) handlePreferences(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method == http.MethodGet {
 		manager := h.syncI18nManager()
 		state := prefsync.Current(r, "search", manager.DetectLanguage(r), manager.SupportedLanguageCodes())
-		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: state, Meta: &APIMeta{Version: APIVersion}})
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[prefsync.PreferenceSyncState]{OK: true, Data: state, Meta: &APIMeta{Version: APIVersion}})
 		return
 	}
 
@@ -3536,7 +3491,7 @@ func (h *Handler) handlePreferences(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		prefsync.Apply(w, r, "search", result)
-		h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"theme": result.State.Theme, "lang": result.State.Lang, "prefs": result.State.Prefs, "applied": result.Applied, "ignored": result.Ignored}, Meta: &APIMeta{Version: APIVersion}})
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[preferenceSyncImportResponse]{OK: true, Data: preferenceSyncImportResponse{Theme: result.PreferenceSyncState.Theme, Lang: result.PreferenceSyncState.Lang, Prefs: result.PreferenceSyncState.Prefs, Applied: result.Applied, Ignored: result.Ignored}, Meta: &APIMeta{Version: APIVersion}})
 		return
 	}
 
@@ -3561,6 +3516,7 @@ func (h *Handler) syncI18nManager() *i18n.Manager {
 // cookies and returns the full import URL plus a base64url short code for
 // the same state. Stateless - nothing is written or looked up server-side.
 func (h *Handler) handleServerPreferencesExport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		h.errorResponse(w, http.StatusMethodNotAllowed, "Method not allowed", "Only GET is supported", r)
 		return
@@ -3569,9 +3525,35 @@ func (h *Handler) handleServerPreferencesExport(w http.ResponseWriter, r *http.R
 	manager := h.syncI18nManager()
 	state, fullURL, shortCode := prefsync.Export(r, "search", manager.DetectLanguage(r), manager.SupportedLanguageCodes())
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[preferenceSyncExportResponse]{
 		OK:   true,
-		Data: map[string]interface{}{"theme": state.Theme, "lang": state.Lang, "prefs": state.Prefs, "url": fullURL, "code": shortCode},
+		Data: preferenceSyncExportResponse{Theme: state.Theme, Lang: state.Lang, Prefs: state.Prefs, URL: fullURL, Code: shortCode},
+		Meta: &APIMeta{Version: APIVersion},
+	})
+}
+
+// handlePreferencesTools describes the available search tools used by the
+// server-rendered preferences tools page. Per IDEA.md, user-defined bangs,
+// filters, and OpenSearch settings remain in the browser; this endpoint never
+// reads or writes that local state.
+func (h *Handler) handlePreferencesTools(w http.ResponseWriter, r *http.Request) {
+	bangs := make([]*searchbang.Bang, 0)
+	var categories []string
+	if h.bangManager != nil {
+		bangs = h.bangManager.GetAll()
+		categories = h.bangManager.GetCategories()
+	}
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[preferencesToolsResponse]{
+		OK: true,
+		Data: preferencesToolsResponse{
+			Bangs:      bangs,
+			Categories: categories,
+			LocalTools: map[string]string{
+				"custom_bangs": "browser-local",
+				"filters":      "browser-local",
+				"opensearch":   "browser-local",
+			},
+		},
 		Meta: &APIMeta{Version: APIVersion},
 	})
 }
@@ -3586,29 +3568,32 @@ func (h *Handler) handleServerPreferencesExport(w http.ResponseWriter, r *http.R
 // unlike the WebUI mirror this never redirects, since API clients expect a
 // JSON body back.
 func (h *Handler) handleServerPreferencesImport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method != http.MethodGet {
 		h.errorResponse(w, http.StatusMethodNotAllowed, "Method not allowed", "Only GET is supported", r)
 		return
 	}
 
-	manager := h.syncI18nManager()
-	result := prefsync.Import(r, "search", manager.DetectLanguage(r), manager.SupportedLanguageCodes())
-	prefsync.Apply(w, r, "search", result)
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"theme": result.State.Theme, "lang": result.State.Lang, "prefs": result.State.Prefs, "applied": result.Applied, "ignored": result.Ignored}, Meta: &APIMeta{Version: APIVersion}})
-}
-
-func (h *Handler) serveFaviconFallback(w http.ResponseWriter) {
-	// 1x1 transparent PNG (smallest valid PNG)
-	transparentPNG := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-	data, _ := base64.StdEncoding.DecodeString(transparentPNG)
-
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(data); err != nil {
-		slog.Debug("failed to write API fallback response", "error", err)
+	var request preferenceImportQueryModel
+	decodeQueryModel(r, &request)
+	values := r.URL.Query()
+	if values.Has("theme") {
+		values.Set("theme", request.Theme)
 	}
+	if values.Has("lang") {
+		values.Set("lang", request.Lang)
+	}
+	if values.Has("code") {
+		values.Set("code", request.Code)
+	}
+	clone := r.Clone(r.Context())
+	urlCopy := *r.URL
+	urlCopy.RawQuery = values.Encode()
+	clone.URL = &urlCopy
+	manager := h.syncI18nManager()
+	result := prefsync.Import(clone, "search", manager.DetectLanguage(clone), manager.SupportedLanguageCodes())
+	prefsync.Apply(w, r, "search", result)
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[preferenceSyncImportResponse]{OK: true, Data: preferenceSyncImportResponse{Theme: result.PreferenceSyncState.Theme, Lang: result.PreferenceSyncState.Lang, Prefs: result.PreferenceSyncState.Prefs, Applied: result.Applied, Ignored: result.Ignored}, Meta: &APIMeta{Version: APIVersion}})
 }
 
 // requireOperator wraps a handler and rejects requests without a valid operator
@@ -3626,68 +3611,31 @@ func (h *Handler) operatorAuthError(r *http.Request) error {
 	hdr := r.Header.Get("Authorization")
 	const prefix = "Bearer "
 	if len(hdr) <= len(prefix) || !strings.EqualFold(hdr[:len(prefix)], prefix) {
+		h.recordAuthAttempt("operator_token", "failure", r)
 		return finishFailure("missing_token", errors.New("operator authorization required"))
 	}
 	presented := strings.TrimSpace(hdr[len(prefix):])
-	if expected := h.config.Get().Token; expected != "" {
+	if expected := h.config.GetServerSettingsSnapshot().Token; expected != "" {
 		expectedSum := sha256.Sum256([]byte(expected))
 		presentedSum := sha256.Sum256([]byte(presented))
 		if subtle.ConstantTimeCompare(expectedSum[:], presentedSum[:]) == 1 {
+			h.recordAuthAttempt("operator_token", "success")
 			return nil
 		}
 	}
-	if h.ownerManager != nil {
-		if _, err := h.ownerManager.Resolve(r.Context(), presented); err == nil {
+	if h.currentOwnerManager() != nil {
+		if _, err := h.currentOwnerManager().Resolve(r.Context(), presented); err == nil {
+			h.recordAuthAttempt("owner_token", "failure", r)
 			return finishFailure("owner_token_insufficient_scope", errOwnerTokenCannotAuthorizeOperator)
 		}
 	}
+	h.recordAuthAttempt("operator_token", "failure", r)
 	return finishFailure("invalid_token", errors.New("operator authorization required"))
-}
-
-// OperatorServerStatus and OperatorServerConfig preserve the REST operator-token requirement for GraphQL fields.
-func (h *Handler) OperatorServerStatus(r *http.Request) (interface{}, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	return h.serverStatusData(), nil
-}
-
-func (h *Handler) serverStatusData() map[string]interface{} {
-	cfg := h.config.Get()
-	status := "healthy"
-	if cfg.MaintenanceMode {
-		status = "maintenance"
-	}
-	torRunning := false
-	if h.torService != nil && !h.torService.IsStarting() {
-		torRunning = h.torService.IsRunning()
-	}
-	return map[string]interface{}{
-		"status": status, "version": APIVersion, "mode": cfg.Mode,
-		"uptime": h.formatDuration(time.Since(h.startTime)), "go_version": runtime.Version(),
-		"tor": map[string]interface{}{"enabled": cfg.Tor.Enabled, "running": torRunning},
-	}
-}
-
-func (h *Handler) OperatorServerConfig(r *http.Request) (interface{}, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	return h.serverConfigData(), nil
-}
-
-func (h *Handler) serverConfigData() map[string]interface{} {
-	cfg := h.config.Get()
-	return map[string]interface{}{
-		"mode": cfg.Mode, "port": cfg.Port, "https_port": cfg.HTTPSPort,
-		"address": cfg.Address, "base_url": cfg.BaseURL, "maintenance": cfg.MaintenanceMode,
-		"branding": map[string]string{"title": cfg.Branding.Title, "tagline": cfg.Branding.Tagline, "description": cfg.Branding.Description},
-		"features": map[string]bool{"tor": cfg.Tor.Enabled, "geoip": cfg.GeoIP.Enabled, "metrics": cfg.Metrics.Enabled},
-	}
 }
 
 func (h *Handler) requireOperator(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
 		if err := h.operatorAuthError(r); err != nil {
 			h.writeOperatorAuthError(w, r, err)
 			return
@@ -3706,19 +3654,6 @@ func (h *Handler) writeOperatorAuthError(w http.ResponseWriter, r *http.Request,
 	h.errorResponse(w, http.StatusUnauthorized, "Invalid credentials", "", r)
 }
 
-// handleServerStatus handles GET /api/v1/server/status (operator token required).
-// Per AI.md PART 14: operator-gated machine-only JSON status endpoint.
-func (h *Handler) handleServerStatus(w http.ResponseWriter, _ *http.Request) {
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: h.serverStatusData()})
-}
-
-// handleServerConfig handles GET /api/v1/server/config (operator token required).
-// Per AI.md PART 14: returns a redacted view of the current server configuration.
-// Sensitive fields (token, secret_key) are never included in the response.
-func (h *Handler) handleServerConfig(w http.ResponseWriter, _ *http.Request) {
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: h.serverConfigData()})
-}
-
 // GeoIP attribution notices required verbatim by AI.md PART 19. Both are
 // required together: the DB-IP notice does not cover the NRO-sourced country
 // data, and the NRO notice does not cover the DB-IP city data.
@@ -3726,373 +3661,3 @@ const (
 	geoIPAttributionHTML = `<a href="https://db-ip.com/">IP Geolocation by DB-IP</a>`
 	geoIPAttributionText = "Country and ASN data licensed CC BY 4.0 by the Number Resource Organization (NRO)."
 )
-
-// GeoIPLookupResponse is the payload of a GeoIP IP lookup.
-// Organization data comes from the ASN database's autonomous_system_organization
-// field — BGP/RIR data, never an RDAP/WHOIS registrant record (AI.md PART 19).
-type GeoIPLookupResponse struct {
-	IP          string  `json:"ip"`
-	Found       bool    `json:"found"`
-	Private     bool    `json:"private"`
-	CountryCode string  `json:"country_code,omitempty"`
-	CountryName string  `json:"country_name,omitempty"`
-	Continent   string  `json:"continent,omitempty"`
-	City        string  `json:"city,omitempty"`
-	Region      string  `json:"region,omitempty"`
-	PostalCode  string  `json:"postal_code,omitempty"`
-	Latitude    float64 `json:"latitude,omitempty"`
-	Longitude   float64 `json:"longitude,omitempty"`
-	Timezone    string  `json:"timezone,omitempty"`
-	ASN         uint    `json:"asn,omitempty"`
-	ASNOrg      string  `json:"asn_org,omitempty"`
-	Attribution string  `json:"attribution"`
-}
-
-// GeoIPPresetResponse is a single named country-list preset.
-type GeoIPPresetResponse struct {
-	Name  string   `json:"name"`
-	Codes []string `json:"codes"`
-}
-
-// geoIPPresetRequest is the body accepted when saving a preset.
-// Either codes or from is supplied: from copies the current deny_countries or
-// allow_countries selection, which is the "save the current selection as a
-// named preset" flow required by AI.md PART 19.
-type geoIPPresetRequest struct {
-	Name  string   `json:"name"`
-	Codes []string `json:"codes"`
-	From  string   `json:"from"`
-}
-
-// handleGeoIPLookup handles GET /api/v1/server/geoip/ips and
-// GET /api/v1/server/geoip/ips/{ip}. With no {ip} the requesting client's
-// resolved IP is used. Per AI.md PART 19 private addresses are never
-// looked up and the response always carries the required attribution.
-func (h *Handler) handleGeoIPLookup(w http.ResponseWriter, r *http.Request) {
-	target := stripTxtExtension(chi.URLParam(r, "ip"))
-	if target == "" {
-		target = httputil.GetClientIP(r)
-	}
-	payload, err := h.LookupGeoIP(target)
-	if err != nil {
-		if h.geoipLookup == nil || !h.geoipLookup.IsLoaded() {
-			h.errorResponse(w, http.StatusServiceUnavailable, "GeoIP database is not available", "", r)
-			return
-		}
-		h.errorResponse(w, http.StatusBadRequest, "Invalid IP address", "", r)
-		return
-	}
-
-	h.respondWithFormat(w, r, http.StatusOK, &APIResponse{
-		OK:   true,
-		Data: payload,
-		Meta: &APIMeta{Version: APIVersion},
-	}, func() string {
-		var b strings.Builder
-		fmt.Fprintf(&b, "IP: %s\n", payload.IP)
-		if payload.Private {
-			b.WriteString("Private: yes\n")
-		}
-		if payload.CountryCode != "" {
-			fmt.Fprintf(&b, "Country: %s (%s)\n", payload.CountryName, payload.CountryCode)
-		}
-		if payload.City != "" {
-			fmt.Fprintf(&b, "City: %s\n", payload.City)
-		}
-		if payload.Region != "" {
-			fmt.Fprintf(&b, "Region: %s\n", payload.Region)
-		}
-		if payload.Timezone != "" {
-			fmt.Fprintf(&b, "Timezone: %s\n", payload.Timezone)
-		}
-		if payload.ASN != 0 {
-			fmt.Fprintf(&b, "ASN: AS%d %s\n", payload.ASN, payload.ASNOrg)
-		}
-		b.WriteString(geoIPAttributionText)
-		return b.String()
-	})
-}
-
-// LookupGeoIP returns the same attributed payload used by the REST lookup endpoint.
-func (h *Handler) LookupGeoIP(target string) (GeoIPLookupResponse, error) {
-	if h.geoipLookup == nil || !h.geoipLookup.IsLoaded() {
-		return GeoIPLookupResponse{}, errors.New("GeoIP database is not available")
-	}
-	if net.ParseIP(target) == nil {
-		return GeoIPLookupResponse{}, errors.New("invalid IP address")
-	}
-	result := h.geoipLookup.Lookup(target)
-	return GeoIPLookupResponse{
-		IP: result.IP, Found: result.Found, Private: result.Private,
-		CountryCode: result.CountryCode, CountryName: result.CountryName, Continent: result.Continent,
-		City: result.City, Region: result.Region, PostalCode: result.PostalCode,
-		Latitude: result.Latitude, Longitude: result.Longitude, Timezone: result.Timezone,
-		ASN: result.ASN, ASNOrg: result.ASNOrg, Attribution: geoIPAttributionText,
-	}, nil
-}
-
-// handleGeoIPPresets handles GET /api/v1/server/geoip/presets (operator token
-// required) and lists the operator-authored country lists from server.yml.
-func (h *Handler) handleGeoIPPresets(w http.ResponseWriter, r *http.Request) {
-	cfg := h.config.Get()
-	presets := make([]GeoIPPresetResponse, 0, len(cfg.GeoIP.Presets))
-	for _, name := range cfg.GeoIP.PresetNames() {
-		codes, _ := cfg.GeoIP.Preset(name)
-		presets = append(presets, GeoIPPresetResponse{Name: name, Codes: codes})
-	}
-
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK:   true,
-		Data: map[string]interface{}{"presets": presets},
-		Meta: &APIMeta{Version: APIVersion},
-	})
-}
-
-// handleGeoIPPreset handles GET /api/v1/server/geoip/presets/{name} (operator
-// token required). Per AI.md PART 19 resolving a preset only returns the codes
-// for the operator to review — it never applies them to deny_countries or
-// allow_countries.
-func (h *Handler) handleGeoIPPreset(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
-	cfg := h.config.Get()
-	codes, ok := cfg.GeoIP.Preset(name)
-	if !ok {
-		h.errorResponse(w, http.StatusNotFound, "Preset not found", "", r)
-		return
-	}
-
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK:   true,
-		Data: GeoIPPresetResponse{Name: name, Codes: codes},
-		Meta: &APIMeta{Version: APIVersion},
-	})
-}
-
-// handleGeoIPPresetSave handles POST /api/v1/server/geoip/presets (operator
-// token required) and persists a named country list to server.yml. Saving a
-// preset never changes the enforced deny_countries/allow_countries values.
-func (h *Handler) handleGeoIPPresetSave(w http.ResponseWriter, r *http.Request) {
-	var req geoIPPresetRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
-		h.errorResponse(w, http.StatusBadRequest, "Invalid JSON body", err.Error(), r)
-		return
-	}
-
-	name := strings.ToLower(strings.TrimSpace(req.Name))
-	if !config.IsValidPresetName(name) {
-		h.errorResponse(w, http.StatusBadRequest, "Invalid preset name (a-z, 0-9, hyphen, underscore)", "", r)
-		return
-	}
-
-	cfg := h.config.Get()
-	codes := req.Codes
-	switch strings.TrimSpace(req.From) {
-	case "deny_countries":
-		codes = cfg.GeoIP.DenyCountries
-	case "allow_countries":
-		codes = cfg.GeoIP.AllowedCountries
-	case "":
-	default:
-		h.errorResponse(w, http.StatusBadRequest, "Invalid from value (deny_countries or allow_countries)", "", r)
-		return
-	}
-
-	normalized := config.NormalizeCountryCodes(codes)
-	if len(normalized) == 0 {
-		h.errorResponse(w, http.StatusBadRequest, "No valid ISO 3166-1 alpha-2 country codes supplied", "", r)
-		return
-	}
-
-	h.config.Update(func(s *config.ServerConfig) {
-		s.GeoIP.SetPreset(name, normalized)
-	})
-	if err := h.saveConfig(); err != nil {
-		h.errorResponse(w, http.StatusInternalServerError, "Failed to persist preset", err.Error(), r)
-		return
-	}
-
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK:   true,
-		Data: GeoIPPresetResponse{Name: name, Codes: normalized},
-		Meta: &APIMeta{Version: APIVersion},
-	})
-}
-
-// handleGeoIPPresetDelete handles DELETE /api/v1/server/geoip/presets/{name}
-// (operator token required) and removes a stored preset from server.yml.
-func (h *Handler) handleGeoIPPresetDelete(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
-
-	var removed bool
-	h.config.Update(func(s *config.ServerConfig) {
-		removed = s.GeoIP.DeletePreset(name)
-	})
-	if !removed {
-		h.errorResponse(w, http.StatusNotFound, "Preset not found", "", r)
-		return
-	}
-	if err := h.saveConfig(); err != nil {
-		h.errorResponse(w, http.StatusInternalServerError, "Failed to persist preset removal", err.Error(), r)
-		return
-	}
-
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
-		OK:   true,
-		Data: map[string]interface{}{"name": name, "deleted": true},
-		Meta: &APIMeta{Version: APIVersion},
-	})
-}
-
-// saveConfig writes the in-memory configuration back to server.yml.
-func (h *Handler) saveConfig() error {
-	path := h.config.GetPath()
-	if path == "" {
-		return errors.New("config path is not set")
-	}
-	return h.config.Save(path)
-}
-
-// SchedulerTasksForGraphQL returns scheduler tasks after the REST operator check.
-func (h *Handler) SchedulerTasksForGraphQL(r *http.Request) ([]*scheduler.TaskInfo, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	if h.scheduler == nil {
-		return nil, errors.New("scheduler is unavailable")
-	}
-	tasks := h.scheduler.GetTasks()
-	if tasks == nil {
-		tasks = []*scheduler.TaskInfo{}
-	}
-	return tasks, nil
-}
-
-// SchedulerTaskForGraphQL returns one registered task after the REST operator check.
-func (h *Handler) SchedulerTaskForGraphQL(r *http.Request, id string) (*scheduler.TaskInfo, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	if h.scheduler == nil {
-		return nil, errors.New("scheduler is unavailable")
-	}
-	return h.scheduler.GetTask(scheduler.TaskID(id))
-}
-
-// SchedulerHistoryForGraphQL returns the same bounded history as the REST endpoint.
-func (h *Handler) SchedulerHistoryForGraphQL(r *http.Request, id string) ([]*scheduler.TaskHistoryEntry, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	if h.scheduler == nil {
-		return nil, errors.New("scheduler is unavailable")
-	}
-	if _, err := h.scheduler.GetTask(scheduler.TaskID(id)); err != nil {
-		return nil, err
-	}
-	history, err := h.scheduler.GetHistory(scheduler.TaskID(id), 20)
-	if err != nil {
-		return nil, err
-	}
-	if history == nil {
-		history = []*scheduler.TaskHistoryEntry{}
-	}
-	return history, nil
-}
-
-// RunSchedulerTaskForGraphQL triggers and audits the same manual operation as REST.
-func (h *Handler) RunSchedulerTaskForGraphQL(r *http.Request, id string) (map[string]interface{}, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	if h.scheduler == nil {
-		return nil, errors.New("scheduler is unavailable")
-	}
-	if err := h.scheduler.RunNow(scheduler.TaskID(id)); err != nil {
-		return nil, errors.New("task cannot be run")
-	}
-	if h.auditLogger != nil {
-		h.auditLogger.LogSchedulerTaskManualRun("operator", "-", id, true)
-	}
-	return map[string]interface{}{"task": id, "triggered": true}, nil
-}
-
-// GeoIPPresetSaveInput is the JSON input for saving an operator-authored preset.
-type GeoIPPresetSaveInput struct {
-	Name  string   `json:"name"`
-	Codes []string `json:"codes"`
-	From  string   `json:"from"`
-}
-
-// GeoIPPresetsForGraphQL returns the configured presets after operator authorization.
-func (h *Handler) GeoIPPresetsForGraphQL(r *http.Request) ([]GeoIPPresetResponse, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	cfg := h.config.Get()
-	presets := make([]GeoIPPresetResponse, 0, len(cfg.GeoIP.Presets))
-	for _, name := range cfg.GeoIP.PresetNames() {
-		codes, _ := cfg.GeoIP.Preset(name)
-		presets = append(presets, GeoIPPresetResponse{Name: name, Codes: codes})
-	}
-	return presets, nil
-}
-
-// GeoIPPresetForGraphQL returns one configured preset after operator authorization.
-func (h *Handler) GeoIPPresetForGraphQL(r *http.Request, name string) (GeoIPPresetResponse, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return GeoIPPresetResponse{}, err
-	}
-	cfg := h.config.Get()
-	codes, ok := cfg.GeoIP.Preset(name)
-	if !ok {
-		return GeoIPPresetResponse{}, errors.New("preset not found")
-	}
-	return GeoIPPresetResponse{Name: name, Codes: codes}, nil
-}
-
-// SaveGeoIPPresetForGraphQL persists a named country list without applying it to enforcement.
-func (h *Handler) SaveGeoIPPresetForGraphQL(r *http.Request, input GeoIPPresetSaveInput) (GeoIPPresetResponse, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return GeoIPPresetResponse{}, err
-	}
-	name := strings.ToLower(strings.TrimSpace(input.Name))
-	if !config.IsValidPresetName(name) {
-		return GeoIPPresetResponse{}, errors.New("invalid preset name")
-	}
-	cfg := h.config.Get()
-	codes := input.Codes
-	switch strings.TrimSpace(input.From) {
-	case "deny_countries":
-		codes = cfg.GeoIP.DenyCountries
-	case "allow_countries":
-		codes = cfg.GeoIP.AllowedCountries
-	case "":
-	default:
-		return GeoIPPresetResponse{}, errors.New("invalid preset source")
-	}
-	normalized := config.NormalizeCountryCodes(codes)
-	if len(normalized) == 0 {
-		return GeoIPPresetResponse{}, errors.New("preset has no valid country codes")
-	}
-	h.config.Update(func(server *config.ServerConfig) { server.GeoIP.SetPreset(name, normalized) })
-	if err := h.saveConfig(); err != nil {
-		return GeoIPPresetResponse{}, errors.New("preset persistence failed")
-	}
-	return GeoIPPresetResponse{Name: name, Codes: normalized}, nil
-}
-
-// DeleteGeoIPPresetForGraphQL removes and persists a preset after operator authorization.
-func (h *Handler) DeleteGeoIPPresetForGraphQL(r *http.Request, name string) (map[string]interface{}, error) {
-	if err := h.operatorAuthError(r); err != nil {
-		return nil, err
-	}
-	var removed bool
-	h.config.Update(func(server *config.ServerConfig) { removed = server.GeoIP.DeletePreset(name) })
-	if !removed {
-		return nil, errors.New("preset not found")
-	}
-	if err := h.saveConfig(); err != nil {
-		return nil, errors.New("preset persistence failed")
-	}
-	return map[string]interface{}{"name": name, "deleted": true}, nil
-}

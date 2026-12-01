@@ -15,8 +15,8 @@ func TestImportDirectValuesWinAndRemainAdditive(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?code=theme%3Dlight%26lang%3Dfr%26search_pref_units%3Dmetric&theme=dark&cookie_consent=no&search_owner_token=secret&search_pref_video_previews=0", nil)
 	req.AddCookie(&http.Cookie{Name: "search_pref_category", Value: "news"})
 	result := Import(req, "search", "en", testLanguages)
-	if result.State.Theme != "dark" || result.State.Lang != "fr" || result.State.Prefs["units"] != "metric" || result.State.Prefs["category"] != "news" {
-		t.Fatalf("unexpected merged state: %#v", result.State)
+	if result.PreferenceSyncState.Theme != "dark" || result.PreferenceSyncState.Lang != "fr" || result.PreferenceSyncState.Prefs["units"] != "metric" || result.PreferenceSyncState.Prefs["category"] != "news" {
+		t.Fatalf("unexpected merged state: %#v", result.PreferenceSyncState)
 	}
 	if !contains(result.Applied, "theme") || !contains(result.Applied, "lang") || !contains(result.Applied, "search_pref_units") {
 		t.Fatalf("applied=%v", result.Applied)
@@ -45,8 +45,8 @@ func TestImportPaddedCodeAndUnsupportedRegionFallback(t *testing.T) {
 	encoded := base64.URLEncoding.EncodeToString([]byte("lang=fr-CA&search_pref_safe_search=2"))
 	req := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?code="+url.QueryEscape(encoded), nil)
 	result := Import(req, "search", "en", testLanguages)
-	if result.State.Lang != "fr" || result.State.Prefs["safe_search"] != "2" {
-		t.Fatalf("state=%#v", result.State)
+	if result.PreferenceSyncState.Lang != "fr" || result.PreferenceSyncState.Prefs["safe_search"] != "2" {
+		t.Fatalf("state=%#v", result.PreferenceSyncState)
 	}
 }
 
@@ -54,8 +54,8 @@ func TestImportInvalidAndOversizedValuesAreIgnored(t *testing.T) {
 	oversized := strings.Repeat("x", 2049)
 	req := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?theme=neon&lang=zz&search_pref_units=stones&search_pref_private=not+safe&code="+oversized, nil)
 	result := Import(req, "search", "en", testLanguages)
-	if result.State.Theme != "dark" || result.State.Lang != "en" || len(result.State.Prefs) != 0 {
-		t.Fatalf("state=%#v", result.State)
+	if result.PreferenceSyncState.Theme != "dark" || result.PreferenceSyncState.Lang != "en" || len(result.PreferenceSyncState.Prefs) != 0 {
+		t.Fatalf("state=%#v", result.PreferenceSyncState)
 	}
 	for _, name := range []string{"theme", "lang", "search_pref_units", "search_pref_private"} {
 		if !contains(result.Ignored, name) {
@@ -122,20 +122,20 @@ func TestEnginePreferenceCookiesCanBeExportedAndImported(t *testing.T) {
 	}
 	importRequest := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?search_pref_engines=AQIDBA&search_pref_engine_order=AQIDBA", nil)
 	result := Import(importRequest, "search", "en", []string{"en"})
-	if result.State.Prefs["engines"] != value || result.State.Prefs["engine_order"] != value {
-		t.Fatalf("engine preference cookies did not round-trip through sync: %#v", result.State.Prefs)
+	if result.PreferenceSyncState.Prefs["engines"] != value || result.PreferenceSyncState.Prefs["engine_order"] != value {
+		t.Fatalf("engine preference cookies did not round-trip through sync: %#v", result.PreferenceSyncState.Prefs)
 	}
 }
 
 func TestImportValidatesVisualPreferences(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?search_pref_font_size=large&search_pref_results_density=spacious&search_pref_accent_color=%23ABCDEF&search_pref_weather_units=metric&search_pref_custom_css=html%7Bcolor%3Ared%7D", nil)
 	result := Import(req, "search", "en", testLanguages)
-	if result.State.Prefs["font_size"] != "large" || result.State.Prefs["results_density"] != "spacious" || result.State.Prefs["accent_color"] != "#ABCDEF" || result.State.Prefs["weather_units"] != "metric" || result.State.Prefs["custom_css"] != "html{color:red}" {
-		t.Fatalf("valid values not imported: %#v", result.State.Prefs)
+	if result.PreferenceSyncState.Prefs["font_size"] != "large" || result.PreferenceSyncState.Prefs["results_density"] != "spacious" || result.PreferenceSyncState.Prefs["accent_color"] != "#ABCDEF" || result.PreferenceSyncState.Prefs["weather_units"] != "metric" || result.PreferenceSyncState.Prefs["custom_css"] != "html{color:red}" {
+		t.Fatalf("valid values not imported: %#v", result.PreferenceSyncState.Prefs)
 	}
 	invalid := httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?search_pref_font_size=huge&search_pref_results_density=tight&search_pref_accent_color=red&search_pref_weather_units=kelvin&search_pref_custom_css=html%7Bbackground%3Aurl%28x%29%7D", nil)
 	result = Import(invalid, "search", "en", testLanguages)
-	if len(result.State.Prefs) != 0 || !contains(result.Ignored, "search_pref_font_size") || !contains(result.Ignored, "search_pref_results_density") || !contains(result.Ignored, "search_pref_accent_color") || !contains(result.Ignored, "search_pref_weather_units") || !contains(result.Ignored, "search_pref_custom_css") {
+	if len(result.PreferenceSyncState.Prefs) != 0 || !contains(result.Ignored, "search_pref_font_size") || !contains(result.Ignored, "search_pref_results_density") || !contains(result.Ignored, "search_pref_accent_color") || !contains(result.Ignored, "search_pref_weather_units") || !contains(result.Ignored, "search_pref_custom_css") {
 		t.Fatalf("invalid visual values were not rejected: %#v", result)
 	}
 }

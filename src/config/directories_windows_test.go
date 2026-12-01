@@ -49,7 +49,7 @@ func TestWindowsDirectoryPathsResolveKnownFolders(t *testing.T) {
 		wantData = filepath.Join(base, "data")
 		wantLogs = filepath.Join(base, "logs")
 		wantCache = filepath.Join(base, "cache")
-		wantDatabase = filepath.Join(base, "db")
+		wantDatabase = filepath.Join(base, "data", "db")
 		wantBinary = filepath.Join(`C:\Program Files`, ProjectOrg, ProjectName, ProjectName+".exe")
 	}
 

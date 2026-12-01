@@ -39,7 +39,9 @@ type CVESource struct {
 
 // CVEManager manages CVE/security database updates
 type CVEManager struct {
-	mu            sync.RWMutex
+	mu sync.RWMutex
+	// updateMu serializes updates and reloads without blocking snapshot readers.
+	updateMu      sync.Mutex
 	securityDirMu sync.RWMutex
 	dataDir       string
 	securityDir   string
@@ -86,6 +88,8 @@ func (m *CVEManager) cveCacheDir() string {
 
 // SetSources replaces the CVE feeds used by subsequent updates.
 func (m *CVEManager) SetSources(sources []CVESource) {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sources = append([]CVESource(nil), sources...)
@@ -93,6 +97,8 @@ func (m *CVEManager) SetSources(sources []CVESource) {
 
 // SetSecurityDir changes the external security data directory and reloads its cache.
 func (m *CVEManager) SetSecurityDir(securityDir string) error {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	securityDir = strings.TrimSpace(securityDir)
@@ -116,9 +122,23 @@ func DefaultCVESources() []CVESource {
 }
 
 // Update downloads and updates the CVE database from configured sources
-func (m *CVEManager) Update(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+func (m *CVEManager) UpdateCVEData(ctx context.Context) error {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
+
+	m.mu.RLock()
+	working := &CVEManager{
+		dataDir:     m.dataDir,
+		securityDir: m.securityDir,
+		sources:     append([]CVESource(nil), m.sources...),
+		entries:     make(map[string]CVEEntry, len(m.entries)),
+		client:      m.client,
+		lastSync:    m.lastSync,
+	}
+	for id, entry := range m.entries {
+		working.entries[id] = entry
+	}
+	m.mu.RUnlock()
 
 	cveDir := m.cveCacheDir()
 	if err := os.MkdirAll(cveDir, 0750); err != nil {
@@ -127,34 +147,53 @@ func (m *CVEManager) Update(ctx context.Context) error {
 
 	var totalNew int
 	var failedSources int
-	for _, source := range m.sources {
+	var canceled error
+	for _, source := range working.sources {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			canceled = ctx.Err()
 		default:
+		}
+		if canceled != nil {
+			break
 		}
 
 		var count int
 		var err error
 		if source.Name == "nvd" {
-			count, err = m.updateNVD(ctx, source)
+			count, err = working.updateNVD(ctx, source)
 		} else {
-			count, err = m.downloadSource(ctx, source, cveDir)
+			count, err = working.downloadSource(ctx, source, cveDir)
 		}
 		if err != nil {
 			slog.Warn("CVE source download failed", "source", source.Name, "err", err)
 			failedSources++
+			if ctx.Err() != nil {
+				canceled = ctx.Err()
+				break
+			}
 			continue
 		}
 		totalNew += count
 		slog.Info("CVE source updated", "source", source.Name, "entries", count)
 	}
 
-	slog.Info("CVE update complete", "total_entries", len(m.entries), "new_entries", totalNew)
-	if failedSources > 0 {
-		return fmt.Errorf("CVE update incomplete: %d of %d sources failed", failedSources, len(m.sources))
+	m.mu.Lock()
+	m.entries = working.entries
+	m.lastSync = working.lastSync
+	if failedSources == 0 && canceled == nil {
+		m.lastSync = time.Now()
 	}
-	m.lastSync = time.Now()
+	totalEntries := len(m.entries)
+	m.mu.Unlock()
+
+	slog.Info("CVE update complete", "total_entries", totalEntries, "new_entries", totalNew)
+	if canceled != nil {
+		return canceled
+	}
+	if failedSources > 0 {
+		return fmt.Errorf("CVE update incomplete: %d of %d sources failed", failedSources, len(working.sources))
+	}
 	return nil
 }
 
@@ -326,6 +365,8 @@ func (m *CVEManager) parseGenericJSON(data []byte) int {
 
 // LoadFromDisk loads cached CVE data from disk
 func (m *CVEManager) LoadFromDisk() error {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.loadFromDiskLocked()

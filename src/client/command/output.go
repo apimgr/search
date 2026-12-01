@@ -1,27 +1,23 @@
 package cmd
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
-
-	"gopkg.in/yaml.v3"
 )
 
 // view is the format-agnostic description of a command result.
-// Per AI.md PART 32 cli.yml reference, output.format supports
-// table, json, yaml, plain and csv; every command renders through this type so
-// all five formats behave identically across the whole CLI.
+// Every command renders through this type so table, JSON, and plain output
+// behave consistently across the whole CLI.
 type view struct {
-	// Data is the structured payload rendered by the json and yaml formats.
+	// Data is the structured payload rendered by the JSON format.
 	Data any
-	// Headers are the column names for the table and csv formats.
+	// Headers are the column names for the table format.
 	Headers []string
-	// Rows are the tabular cells for the table and csv formats.
+	// Rows are the tabular cells for the table format.
 	Rows [][]string
 	// Plain holds one pre-rendered line per record for the plain format.
 	// When empty, plain falls back to tab-joined Rows.
@@ -42,27 +38,6 @@ func renderTo(w io.Writer, format string, v view) error {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(v.Data)
-	case "yaml", "yml":
-		enc := yaml.NewEncoder(w)
-		enc.SetIndent(2)
-		if err := enc.Encode(v.Data); err != nil {
-			return err
-		}
-		return enc.Close()
-	case "csv":
-		cw := csv.NewWriter(w)
-		if len(v.Headers) > 0 {
-			if err := cw.Write(localizedHeaders(v.Headers)); err != nil {
-				return err
-			}
-		}
-		for _, row := range v.Rows {
-			if err := cw.Write(row); err != nil {
-				return err
-			}
-		}
-		cw.Flush()
-		return cw.Error()
 	case "plain":
 		if len(v.Plain) > 0 {
 			for _, line := range v.Plain {
@@ -78,7 +53,7 @@ func renderTo(w io.Writer, format string, v view) error {
 			}
 		}
 		return nil
-	default:
+	case "", "table":
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		if len(v.Headers) > 0 {
 			if _, err := fmt.Fprintln(tw, strings.Join(localizedHeaders(v.Headers), "\t")); err != nil {
@@ -99,6 +74,8 @@ func renderTo(w io.Writer, format string, v view) error {
 			}
 		}
 		return nil
+	default:
+		return fmt.Errorf("%s", localizedCLITextf("unsupported output format {format}; use table, json, or plain", "format", fmt.Sprintf("%q", format)))
 	}
 }
 

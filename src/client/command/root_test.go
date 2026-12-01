@@ -2,16 +2,20 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/apimgr/search/src/client/clicfg"
 
 	"github.com/apimgr/search/src/client/api"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/common/display"
 )
 
 // TestMain sets up HOME environment for all tests in this package.
@@ -49,6 +53,72 @@ func TestProjectName(t *testing.T) {
 	}
 }
 
+func TestPaginationDefaultPrecedence(t *testing.T) {
+	originalPage, originalLimit := page, limit
+	defer func() {
+		page, limit = originalPage, originalLimit
+		clicfg.Reset()
+	}()
+
+	t.Run("flag wins", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetCLIConfigValue("defaults.page", 4)
+		clicfg.SetCLIConfigValue("defaults.limit", 12)
+		t.Setenv("SEARCH_PAGE", "6")
+		t.Setenv("SEARCH_LIMIT", "30")
+		page, limit = 2, 7
+		if err := applyPaginationDefaults([]string{"--page", "2", "--limit=7"}); err != nil {
+			t.Fatal(err)
+		}
+		if page != 2 || limit != 7 {
+			t.Fatalf("page/limit = %d/%d, want explicit flags 2/7", page, limit)
+		}
+	})
+
+	t.Run("environment wins over config", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetCLIConfigValue("defaults.page", 4)
+		clicfg.SetCLIConfigValue("defaults.limit", 12)
+		t.Setenv("SEARCH_PAGE", "6")
+		t.Setenv("SEARCH_LIMIT", "30")
+		page, limit = 0, 0
+		if err := applyPaginationDefaults(nil); err != nil {
+			t.Fatal(err)
+		}
+		if page != 6 || limit != 30 {
+			t.Fatalf("page/limit = %d/%d, want environment 6/30", page, limit)
+		}
+	})
+
+	t.Run("config wins over hardcoded default", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetCLIConfigValue("defaults.page", 3)
+		clicfg.SetCLIConfigValue("defaults.limit", 17)
+		t.Setenv("SEARCH_PAGE", "")
+		t.Setenv("SEARCH_LIMIT", "")
+		page, limit = 0, 0
+		if err := applyPaginationDefaults(nil); err != nil {
+			t.Fatal(err)
+		}
+		if page != 3 || limit != 17 {
+			t.Fatalf("page/limit = %d/%d, want config 3/17", page, limit)
+		}
+	})
+
+	t.Run("hardcoded default", func(t *testing.T) {
+		clicfg.Reset()
+		t.Setenv("SEARCH_PAGE", "")
+		t.Setenv("SEARCH_LIMIT", "")
+		page, limit = 0, 0
+		if err := applyPaginationDefaults(nil); err != nil {
+			t.Fatal(err)
+		}
+		if page != 1 || limit != 20 {
+			t.Fatalf("page/limit = %d/%d, want hardcoded defaults 1/20", page, limit)
+		}
+	})
+}
+
 func TestVersion(t *testing.T) {
 	if Version == "" {
 		t.Error("Version should not be empty")
@@ -64,6 +134,73 @@ func TestCommitID(t *testing.T) {
 func TestBuildDate(t *testing.T) {
 	if BuildDate == "" {
 		t.Error("BuildDate should not be empty")
+	}
+}
+
+func TestVersionStringStartsWithCanonicalBuildMetadata(t *testing.T) {
+	previousServer, previousOfficialSite, previousLanguage := server, OfficialSite, langFlag
+	t.Cleanup(func() {
+		server, OfficialSite = previousServer, previousOfficialSite
+		langFlag = previousLanguage
+		clicfg.Reset()
+	})
+	server, OfficialSite = "", ""
+	langFlag = "en"
+	clicfg.Reset()
+	t.Setenv("SEARCH_SERVER_PRIMARY", "")
+
+	lines := strings.Split(strings.TrimSuffix(versionString(), "\n"), "\n")
+	if len(lines) < 4 {
+		t.Fatalf("version output has %d lines, expected build metadata", len(lines))
+	}
+	wantFirst := getBinaryName() + " " + Version + " (" + CommitID + ")"
+	if lines[0] != wantFirst {
+		t.Fatalf("first version line = %q, want %q", lines[0], wantFirst)
+	}
+	if !strings.HasPrefix(lines[1], "Built: ") || !strings.HasPrefix(lines[2], "Go: ") || !strings.HasPrefix(lines[3], "OS/Arch: ") {
+		t.Fatalf("build metadata lines are not in canonical order: %q", lines[:4])
+	}
+	if strings.Contains(versionString(), "Build Info:") || strings.Contains(versionString(), "Server: not configured") {
+		t.Fatal("version output contains non-canonical labels when no server is configured")
+	}
+}
+
+func TestHeadlessWithoutCommandReturnsUsageError(t *testing.T) {
+	clicfg.Reset()
+	clicfg.SetCLIConfigValue("display.mode", "auto")
+	t.Setenv("TERM", "dumb")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("SSH_CLIENT", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("MOSH", "")
+	t.Setenv("MOSH_CONNECTION", "")
+	t.Cleanup(clicfg.Reset)
+	if env := display.DetectDisplayEnv(); env.HasDisplay || env.IsTerminal {
+		t.Skip("test requires a headless, non-interactive environment")
+	}
+
+	err := runInteractive()
+	if err == nil || ExitCodeForError(err) != 2 {
+		t.Fatalf("runInteractive() error = %v, exit code = %d; want usage error (2)", err, ExitCodeForError(err))
+	}
+}
+
+func TestSetBuildInfo(t *testing.T) {
+	previous := [5]string{Version, CommitID, BuildEpoch, BuildDate, OfficialSite}
+	previousAPIName, previousAPIVersion := api.ProjectName, api.Version
+	t.Cleanup(func() {
+		Version, CommitID, BuildEpoch, BuildDate, OfficialSite = previous[0], previous[1], previous[2], previous[3], previous[4]
+		api.ProjectName, api.Version = previousAPIName, previousAPIVersion
+	})
+
+	SetBuildInfo("1.2.3", "abc1234", "1765112713", "2025-12-07T09:05:13Z", "https://scour.li")
+	if Version != "1.2.3" || CommitID != "abc1234" || BuildEpoch != "1765112713" || BuildDate != "2025-12-07T09:05:13Z" || OfficialSite != "https://scour.li" {
+		t.Fatalf("SetBuildInfo() did not update CLI build metadata")
+	}
+	if api.ProjectName != ProjectName || api.Version != Version {
+		t.Fatalf("SetBuildInfo() did not synchronize API metadata")
 	}
 }
 
@@ -87,7 +224,7 @@ func TestResolveServerAddressFromFlag(t *testing.T) {
 
 func TestResolveServerAddressFromFlagWithExistingConfig(t *testing.T) {
 	clicfg.Reset()
-	clicfg.Set("server.primary", "https://existing.example.com")
+	clicfg.SetCLIConfigValue("server.primary", "https://existing.example.com")
 	server = "https://flag.example.com"
 
 	addr, shouldSave := resolveServerAddress()
@@ -105,7 +242,7 @@ func TestResolveServerAddressFromFlagWithExistingConfig(t *testing.T) {
 func TestResolveServerAddressFromPrimary(t *testing.T) {
 	clicfg.Reset()
 	server = ""
-	clicfg.Set("server.primary", "https://primary.example.com")
+	clicfg.SetCLIConfigValue("server.primary", "https://primary.example.com")
 
 	addr, shouldSave := resolveServerAddress()
 
@@ -120,7 +257,7 @@ func TestResolveServerAddressFromPrimary(t *testing.T) {
 func TestResolveServerAddressFromLegacy(t *testing.T) {
 	clicfg.Reset()
 	server = ""
-	clicfg.Set("server.address", "https://legacy.example.com")
+	clicfg.SetCLIConfigValue("server.address", "https://legacy.example.com")
 
 	addr, shouldSave := resolveServerAddress()
 
@@ -162,7 +299,10 @@ func TestGetTokenFromFlag(t *testing.T) {
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if result != "flag-token" {
 		t.Errorf("getToken() = %q, want 'flag-token'", result)
@@ -184,13 +324,79 @@ func TestGetTokenFromFile(t *testing.T) {
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if result != "file-token" {
 		t.Errorf("getToken() = %q, want 'file-token'", result)
 	}
 
 	tokenFile = ""
+}
+
+func TestGetTokenFromConfiguredFile(t *testing.T) {
+	clicfg.Reset()
+	token, tokenFile = "", ""
+	t.Setenv("SEARCH_TOKEN", "")
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("configured-file-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clicfg.SetCLIConfigValue("auth.token_file", file)
+	clicfg.SetCLIConfigValue("auth.token", "config-token")
+
+	got, err := getToken()
+	if err != nil {
+		t.Fatalf("getToken() error = %v", err)
+	}
+	if got != "configured-file-token" {
+		t.Fatalf("getToken() = %q, want configured file token", got)
+	}
+}
+
+func TestGetTokenDoesNotIgnoreConfiguredFileReadFailure(t *testing.T) {
+	clicfg.Reset()
+	token, tokenFile = "", ""
+	t.Setenv("SEARCH_TOKEN", "")
+	clicfg.SetCLIConfigValue("auth.token_file", filepath.Join(t.TempDir(), "missing-token"))
+	clicfg.SetCLIConfigValue("auth.token", "must-not-fallback")
+
+	if _, err := getToken(); err == nil {
+		t.Fatal("getToken() ignored a configured token-file read failure")
+	}
+}
+
+func TestSaveTokenFlagPersistsOnlyWhenNoConfigTokenSourceExists(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "cli.yml")
+	oldToken, oldTokenFile := token, tokenFile
+	t.Cleanup(func() {
+		token, tokenFile = oldToken, oldTokenFile
+		clicfg.Reset()
+	})
+	token, tokenFile = "flag-token", ""
+	clicfg.Reset()
+	clicfg.SetConfigFile(configFile)
+	if err := saveTokenFlagIfUnset(); err != nil {
+		t.Fatalf("saveTokenFlagIfUnset() error = %v", err)
+	}
+	clicfg.Reset()
+	clicfg.SetConfigFile(configFile)
+	if err := clicfg.ReadInConfig(); err != nil {
+		t.Fatalf("ReadInConfig() error = %v", err)
+	}
+	if got := clicfg.GetString("auth.token"); got != "flag-token" {
+		t.Fatalf("saved auth.token = %q, want flag token", got)
+	}
+
+	clicfg.SetCLIConfigValue("auth.token", "existing-token")
+	if err := saveTokenFlagIfUnset(); err != nil {
+		t.Fatalf("saveTokenFlagIfUnset(existing) error = %v", err)
+	}
+	if got := clicfg.GetString("auth.token"); got != "existing-token" {
+		t.Fatalf("existing auth.token = %q, want it preserved", got)
+	}
 }
 
 func TestGetTokenFromEnv(t *testing.T) {
@@ -205,7 +411,10 @@ func TestGetTokenFromEnv(t *testing.T) {
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if result != "env-token" {
 		t.Errorf("getToken() = %q, want 'env-token'", result)
@@ -217,14 +426,17 @@ func TestGetTokenFromConfig(t *testing.T) {
 	token = ""
 	tokenFile = ""
 	os.Unsetenv("SEARCH_TOKEN")
-	clicfg.Set("server.token", "config-token")
+	clicfg.SetCLIConfigValue("server.token", "config-token")
 
 	// Set HOME to temp directory per AI.md PART 13 (test data goes to temp dirs)
 	tempDir := t.TempDir()
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if result != "config-token" {
 		t.Errorf("getToken() = %q, want 'config-token'", result)
@@ -244,7 +456,10 @@ func TestGetTokenFromDefaultFile(t *testing.T) {
 
 	// Test default token file path
 	// This test may not find the file, which is expected
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 	// May be empty if no token file exists
 	_ = result
 }
@@ -253,7 +468,7 @@ func TestGetTokenPriority(t *testing.T) {
 	clicfg.Reset()
 	token = "flag-token"
 	os.Setenv("SEARCH_TOKEN", "env-token")
-	clicfg.Set("server.token", "config-token")
+	clicfg.SetCLIConfigValue("server.token", "config-token")
 	defer os.Unsetenv("SEARCH_TOKEN")
 
 	// Set HOME to temp directory per AI.md PART 13 (test data goes to temp dirs)
@@ -261,7 +476,10 @@ func TestGetTokenPriority(t *testing.T) {
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	result := getToken()
+	result, err := getToken()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Flag should have highest priority
 	if result != "flag-token" {
@@ -285,6 +503,8 @@ func TestGetBinaryName(t *testing.T) {
 
 func TestGetOutputFormatFromFlag(t *testing.T) {
 	clicfg.Reset()
+	t.Setenv("SEARCH_OUTPUT_FORMAT", "plain")
+	clicfg.SetCLIConfigValue("output.format", "plain")
 	output = "json"
 
 	result := getOutputFormat()
@@ -298,8 +518,9 @@ func TestGetOutputFormatFromFlag(t *testing.T) {
 
 func TestGetOutputFormatFromConfig(t *testing.T) {
 	clicfg.Reset()
+	t.Setenv("SEARCH_OUTPUT_FORMAT", "")
 	output = ""
-	clicfg.Set("output.format", "plain")
+	clicfg.SetCLIConfigValue("output.format", "plain")
 
 	result := getOutputFormat()
 
@@ -308,14 +529,26 @@ func TestGetOutputFormatFromConfig(t *testing.T) {
 	}
 }
 
+func TestGetOutputFormatFromEnvironment(t *testing.T) {
+	clicfg.Reset()
+	t.Setenv("SEARCH_OUTPUT_FORMAT", "json")
+	clicfg.SetCLIConfigValue("output.format", "plain")
+	output = ""
+
+	if result := getOutputFormat(); result != "json" {
+		t.Errorf("getOutputFormat() = %q, want 'json'", result)
+	}
+}
+
 func TestGetOutputFormatDefault(t *testing.T) {
 	clicfg.Reset()
+	t.Setenv("SEARCH_OUTPUT_FORMAT", "")
 	output = ""
 
 	result := getOutputFormat()
-
-	// Default is empty string or whatever viper returns
-	_ = result
+	if result != "table" {
+		t.Errorf("getOutputFormat() = %q, want 'table'", result)
+	}
 }
 
 // Tests for saveServerToConfig
@@ -329,9 +562,11 @@ func TestSaveServerToConfig(t *testing.T) {
 	// HOME restored by TestMain
 
 	// Set config path
-	clicfg.Set("server.primary", "")
+	clicfg.SetCLIConfigValue("server.primary", "")
 
-	saveServerToConfig("https://saved.example.com")
+	if err := saveServerToConfig("https://saved.example.com"); err != nil {
+		t.Fatalf("saveServerToConfig() error = %v", err)
+	}
 
 	if clicfg.GetString("server.primary") != "https://saved.example.com" {
 		t.Error("saveServerToConfig() should set server.primary")
@@ -462,6 +697,27 @@ func TestBackgroundAutodiscoverWithResponse(t *testing.T) {
 	apiClient = api.NewClient(testServer.URL, "", 30)
 
 	backgroundAutodiscover()
+}
+
+func TestCompatibilityVerdictUsesLocalizedLabels(t *testing.T) {
+	tests := []struct {
+		name   string
+		local  string
+		remote string
+		want   string
+	}{
+		{name: "matching versions", local: "1.2.3", remote: "1.2.3", want: "compatible"},
+		{name: "patch drift", local: "1.2.3", remote: "1.2.4", want: "compatible"},
+		{name: "major minor drift", local: "1.2.3", remote: "2.0.0", want: "incompatible"},
+		{name: "development version", local: "dev", remote: "1.2.3", want: "unverified"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := compatibilityVerdict(test.local, test.remote); got != localizedCLIText(test.want) {
+				t.Errorf("compatibilityVerdict(%q, %q) = %q, want localized %q", test.local, test.remote, got, test.want)
+			}
+		})
+	}
 }
 
 // Tests for runSearch
@@ -656,6 +912,43 @@ func TestInitConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestInitConfigCreatesDefaultFileWithPrivateMode(t *testing.T) {
+	oldConfig := cfgFile
+	t.Cleanup(func() {
+		cfgFile = oldConfig
+		clicfg.Reset()
+	})
+	cfgFile = ""
+	clicfg.Reset()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configRoot := filepath.Join(home, ".config", "apimgr", "search")
+	if runtime.GOOS == "windows" {
+		appData := t.TempDir()
+		t.Setenv("APPDATA", appData)
+		configRoot = filepath.Join(appData, "apimgr", "search")
+	}
+
+	if err := initConfig(); err != nil {
+		t.Fatalf("initConfig() error = %v", err)
+	}
+	configPath := filepath.Join(configRoot, "cli.yml")
+	info, err := os.Stat(configPath)
+	if err != nil {
+		t.Fatalf("default config was not created: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("config mode = %04o, want 0600", info.Mode().Perm())
+	}
+	contents, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read created config: %v", err)
+	}
+	if !strings.Contains(string(contents), "server:") || !strings.Contains(string(contents), "format: table") {
+		t.Fatalf("created config does not contain sane defaults: %s", contents)
+	}
+}
+
 // Tests for Execute
 
 func TestExecuteHelp(t *testing.T) {
@@ -666,6 +959,117 @@ func TestExecuteHelp(t *testing.T) {
 
 	// Execute with help flag shouldn't error
 	// Note: This will print help output
+}
+
+func TestExecuteArgsInitializesRuntimeAfterFlagsAndConfig(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "client.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  primary: https://configured.example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldInitializer := runtimeInitializer
+	oldConfig := cfgFile
+	oldCommand, hadCommand := rootCmd.subcommands["startup-order-test"]
+	t.Cleanup(func() {
+		runtimeInitializer = oldInitializer
+		cfgFile = oldConfig
+		if hadCommand {
+			rootCmd.subcommands["startup-order-test"] = oldCommand
+		} else {
+			delete(rootCmd.subcommands, "startup-order-test")
+		}
+		clicfg.Reset()
+	})
+
+	initializerCalled := false
+	runtimeInitializer = func() error {
+		initializerCalled = true
+		if got := clicfg.GetString("server.primary"); got != "https://configured.example" {
+			t.Fatalf("runtime initialized before config load: server.primary = %q", got)
+		}
+		return nil
+	}
+	rootCmd.subcommands["startup-order-test"] = &command{run: func([]string) error {
+		if !initializerCalled {
+			t.Fatal("command executed before runtime initialization")
+		}
+		return nil
+	}}
+
+	if err := executeArgs([]string{"--config", configPath, "startup-order-test"}); err != nil {
+		t.Fatalf("executeArgs() error = %v", err)
+	}
+}
+
+func TestInitConfigRejectsMalformedConfigWithoutExposingDetails(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "broken.yml")
+	if err := os.WriteFile(configPath, []byte("server: [\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldConfig := cfgFile
+	t.Cleanup(func() {
+		cfgFile = oldConfig
+		clicfg.Reset()
+	})
+	cfgFile = configPath
+	clicfg.Reset()
+	err := initConfig()
+	if !errors.Is(err, ErrConfiguration) {
+		t.Fatalf("initConfig() error = %v, want ErrConfiguration", err)
+	}
+	if got := ExitCodeForError(err); got != 78 {
+		t.Fatalf("configuration exit code = %d, want 78", got)
+	}
+	if strings.Contains(err.Error(), configPath) || strings.Contains(err.Error(), "yaml") {
+		t.Fatalf("configuration error exposed internal details: %v", err)
+	}
+}
+
+func TestUpdateCompletionEventIsRecordedOnlyByNewVersion(t *testing.T) {
+	oldVersion := Version
+	oldRecorder := auditRecorder
+	t.Cleanup(func() {
+		Version = oldVersion
+		auditRecorder = oldRecorder
+	})
+	markerPath, err := writeUpdateCompletionMarker("1.2.2", "1.2.3", "linux-amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	Version = "1.2.2"
+	called := false
+	auditRecorder = func(string, map[string]string) error {
+		called = true
+		return nil
+	}
+	if err := consumeUpdateCompletionMarker(); err != nil {
+		t.Fatal(err)
+	}
+	if called {
+		t.Fatal("old process recorded update completion before restart")
+	}
+	if _, err := os.Stat(markerPath); err != nil {
+		t.Fatalf("pending update marker was removed before new process: %v", err)
+	}
+
+	Version = "1.2.3"
+	var gotEvent string
+	var gotFields map[string]string
+	auditRecorder = func(event string, fields map[string]string) error {
+		gotEvent, gotFields = event, fields
+		return nil
+	}
+	if err := consumeUpdateCompletionMarker(); err != nil {
+		t.Fatal(err)
+	}
+	if gotEvent != "cli.update_completed" {
+		t.Fatalf("event = %q, want cli.update_completed", gotEvent)
+	}
+	if gotFields["old_version"] != "1.2.2" || gotFields["new_version"] != "1.2.3" || gotFields["os_arch"] != "linux-amd64" {
+		t.Fatalf("event fields = %#v, want old/new version and os_arch", gotFields)
+	}
+	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
+		t.Fatalf("pending marker remains after event recording: %v", err)
+	}
 }
 
 // Tests for rootCmd

@@ -13,7 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SafeHandler performs basic URL safety checks
@@ -126,11 +126,11 @@ func (h *SafeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	}
 
 	fmt.Fprintf(&content, "<div class=\"safety-result %s\">", statusClass)
-	fmt.Fprintf(&content, "<strong>%s</strong> - Safety Score: %d/100<br><br>", statusIcon, result.Score)
-	fmt.Fprintf(&content, "<strong>URL:</strong> %s<br><br>", result.URL)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong> - Safety Score: %d/100<br><br>", statusIcon, result.Score)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">URL:</strong> %s<br><br>", result.URL)
 
 	// Individual checks
-	content.WriteString("<strong>Security Checks:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Security Checks:</strong><br>")
 	for _, check := range result.Checks {
 		icon := "[ ]"
 		switch check.Status {
@@ -148,7 +148,7 @@ func (h *SafeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	// Certificate info
 	if result.Certificate != nil {
-		content.WriteString("<br><strong>SSL Certificate:</strong><br>")
+		content.WriteString("<br><strong class=\"instant-answer-emphasis\">SSL Certificate:</strong><br>")
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Subject: %s<br>", result.Certificate.Subject)
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Issuer: %s<br>", result.Certificate.Issuer)
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Valid Until: %s (%d days left)<br>",
@@ -158,7 +158,7 @@ func (h *SafeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	content.WriteString("</div>")
 
-	content.WriteString("<br><em>Note: This is a basic check. For comprehensive security analysis, use dedicated security tools.</em>")
+	content.WriteString("<br><em class=\"instant-answer-emphasis-muted\">Note: This is a basic check. For comprehensive security analysis, use dedicated security tools.</em>")
 
 	return &Answer{
 		Type:    AnswerTypeSafe,

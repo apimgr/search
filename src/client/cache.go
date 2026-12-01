@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/apimgr/search/src/client/clicfg"
 	"github.com/apimgr/search/src/client/path"
+	"github.com/apimgr/search/src/config"
 )
 
 // CacheConfig holds cache configuration
@@ -30,9 +33,40 @@ type CacheConfig struct {
 func GetCacheConfig() CacheConfig {
 	return CacheConfig{
 		Enabled: clicfg.GetBool("cache.enabled"),
-		TTL:     clicfg.GetInt("cache.ttl"),
-		MaxSize: clicfg.GetInt("cache.max_size"),
+		TTL:     cacheTTLSeconds(clicfg.GetString("cache.ttl")),
+		MaxSize: cacheSizeMB(clicfg.GetString("cache.max_size")),
 	}
+}
+
+func cacheTTLSeconds(value string) int {
+	if value == "" {
+		return clicfg.GetInt("cache.ttl")
+	}
+	seconds, err := config.ParseDuration(value)
+	if err != nil || seconds < 0 {
+		return 0
+	}
+	return seconds
+}
+
+func cacheSizeMB(value string) int {
+	if value == "" {
+		return clicfg.GetInt("cache.max_size")
+	}
+	value = strings.TrimSpace(strings.ToUpper(value))
+	unit := int64(1)
+	for suffix, multiplier := range map[string]int64{"MB": 1, "GB": 1024} {
+		if strings.HasSuffix(value, suffix) {
+			value = strings.TrimSpace(strings.TrimSuffix(value, suffix))
+			unit = multiplier
+			break
+		}
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || n < 0 || n > int64(^uint(0)>>1)/unit {
+		return 0
+	}
+	return int(n * unit)
 }
 
 // CacheEntry represents a cached item
@@ -116,7 +150,7 @@ func Cache() *CLICache {
 }
 
 // Get retrieves a cached value
-func (c *CLICache) Get(key string) ([]byte, bool) {
+func (c *CLICache) GetCLIResponseCache(key string) ([]byte, bool) {
 	if !c.enabled {
 		return nil, false
 	}
@@ -137,7 +171,7 @@ func (c *CLICache) Get(key string) ([]byte, bool) {
 }
 
 // Set stores a value in cache
-func (c *CLICache) Set(key string, data []byte) {
+func (c *CLICache) StoreCLIResponseCache(key string, data []byte) {
 	if !c.enabled {
 		return
 	}
@@ -168,7 +202,7 @@ func (c *CLICache) Set(key string, data []byte) {
 }
 
 // Delete removes a cached value
-func (c *CLICache) Delete(key string) {
+func (c *CLICache) DeleteCLIResponseCache(key string) {
 	if !c.enabled {
 		return
 	}

@@ -46,12 +46,12 @@ func (h *TimeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	utc := now.UTC()
 
 	content := fmt.Sprintf(`<div class="time-result">
-<strong>Local Time:</strong> %s<br>
-<strong>UTC Time:</strong> %s<br>
-<strong>Unix Timestamp:</strong> %d<br>
-<strong>ISO 8601:</strong> %s<br>
-<strong>Day of Year:</strong> %d<br>
-<strong>Week of Year:</strong> %d
+<strong class="instant-answer-emphasis">Local Time:</strong> %s<br>
+<strong class="instant-answer-emphasis">UTC Time:</strong> %s<br>
+<strong class="instant-answer-emphasis">Unix Timestamp:</strong> %d<br>
+<strong class="instant-answer-emphasis">ISO 8601:</strong> %s<br>
+<strong class="instant-answer-emphasis">Day of Year:</strong> %d<br>
+<strong class="instant-answer-emphasis">Week of Year:</strong> %d
 </div>`,
 		now.Format("Monday, January 2, 2006 3:04:05 PM MST"),
 		utc.Format("Monday, January 2, 2006 15:04:05 UTC"),

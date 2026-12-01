@@ -3,6 +3,9 @@
 
 set -eo pipefail
 
+PROJECT_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$PROJECT_ROOT"
+
 echo "Checking for incompatible licenses..."
 
 # Require go-licenses — it is pre-installed in casjaysdev/go:latest; never install inline.
@@ -23,7 +26,7 @@ INTERNAL_NAME=$(sed -n '/^internal_name:[[:space:]]*/ { s/^internal_name:[[:spac
 echo "Scanning dependencies..."
 LICENSE_IGNORE_ARGS=()
 LICENSE_OVERRIDE_ROWS=()
-while read -r module spdx reviewer_note; do
+while read -r module spdx _; do
     [ -n "$module" ] || continue
     [[ "$module" != \#* ]] || continue
     LICENSE_IGNORE_ARGS+=(--ignore "$module")
@@ -43,9 +46,10 @@ echo "✓ All licenses are compatible"
 
 # Keep dependency license reports in the scoped temp directory, never the repository.
 echo "Generating license report..."
-mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-LICDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
-trap 'rm -rf -- "$LICDIR"' EXIT
+LICENSE_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+mkdir -p "$LICENSE_TMP_ROOT"
+LICDIR=$(mktemp -d "$LICENSE_TMP_ROOT/${INTERNAL_NAME}-XXXXXX")
+trap 'rm -r -- "$LICDIR"' EXIT
 go-licenses csv ./src/... "${LICENSE_IGNORE_ARGS[@]}" > "$LICDIR/licenses.csv"
 go-licenses save ./src/... "${LICENSE_IGNORE_ARGS[@]}" --save_path="$LICDIR/third_party_licenses"
 

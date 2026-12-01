@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -90,6 +91,25 @@ func TestStageUpdateVerifiesAndStoresRelease(t *testing.T) {
 	}
 	if stagedRelease.Version != "1.1.0" || !stagedRelease.PublishedAt.Equal(published) {
 		t.Fatalf("staged metadata = %+v, want version 1.1.0 published at %s", stagedRelease, published)
+	}
+}
+
+func TestDiscardStagedUpdateRemovesBinaryAndMetadata(t *testing.T) {
+	manager := newTestManager(t, "1.0.0")
+	updateDir := filepath.Join(manager.dataDir, "update")
+	if err := os.MkdirAll(updateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"search.new", "search.sha256", "search.json"} {
+		if err := os.WriteFile(filepath.Join(updateDir, name), []byte("staged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manager.DiscardStagedUpdate(); err != nil {
+		t.Fatalf("DiscardStagedUpdate(): %v", err)
+	}
+	if _, err := os.Stat(updateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged update directory stat error = %v, want not-exist", err)
 	}
 }
 
@@ -568,9 +588,43 @@ func TestGetCurrentVersion(t *testing.T) {
 	}
 }
 
+func TestCheckBinaryWritableRejectsDirectoryTarget(t *testing.T) {
+	target := t.TempDir()
+	err := checkBinaryWritable(target)
+	if err == nil || !strings.Contains(err.Error(), "not writable") || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("checkBinaryWritable(directory) error = %v, want not-writable error", err)
+	}
+}
+
+func TestCheckBinaryWritableAllowsMissingTargetForClearBackupError(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "missing", config.ProjectName)
+	if err := checkBinaryWritable(target); err != nil {
+		t.Fatalf("checkBinaryWritable(missing target) = %v, want nil", err)
+	}
+}
+
 func TestServiceHelpersDoNotPanic(t *testing.T) {
 	// ServiceManaged and ServiceInstalled probe the host; they must always
 	// answer rather than fail, whatever the environment
 	_ = ServiceManaged()
 	_ = ServiceInstalled()
+}
+
+func TestRestartUsesServiceManagerWhenServiceInstalled(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		managed   bool
+		installed bool
+		want      bool
+	}{
+		{name: "managed process", managed: true, want: true},
+		{name: "installed service invoked from CLI", installed: true, want: true},
+		{name: "standalone process", want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldRestartService(tt.managed, tt.installed); got != tt.want {
+				t.Errorf("shouldRestartService(%t, %t) = %v, want %v", tt.managed, tt.installed, got, tt.want)
+			}
+		})
+	}
 }

@@ -89,10 +89,10 @@ func TestQueryValidateCorrectsPagination(t *testing.T) {
 
 	// Test per_page upper bound
 	query = NewQuery("test")
-	query.PerPage = 200
+	query.PerPage = 300
 	_ = query.ValidateSearchQuery()
-	if query.PerPage != 100 {
-		t.Errorf("Expected per_page to be corrected to 100, got %d", query.PerPage)
+	if query.PerPage != 250 {
+		t.Errorf("Expected per_page to be corrected to 250, got %d", query.PerPage)
 	}
 
 	// Test safe_search correction

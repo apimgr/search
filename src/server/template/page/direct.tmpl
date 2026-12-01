@@ -1,56 +1,56 @@
 {{define "content"}}
 <div class="container container-md" data-type="{{.Answer.Type}}" data-term="{{.Answer.Term}}">
-    {{/* Header with answer type badge and title */}}
-    <header class="page-header">
-        <div class="badge direct-type-badge">{{.Answer.Type}}</div>
-        <h1 class="page-title">{{.Answer.Title}}</h1>
-        {{if .Answer.Description}}
-        <p class="page-lead">{{.Answer.Description}}</p>
-        {{end}}
-    </header>
-
-    {{/* Main content area */}}
-    <section class="section-card direct-content{{if .Answer.Error}} has-error{{end}}" aria-labelledby="direct-content-heading">
-        <h2 id="direct-content-heading">{{t "common.details"}}</h2>
-        {{if .Answer.Error}}
-        <div class="alert alert-danger direct-error" role="alert">
-            <span class="error-icon">!</span>
-            <span class="error-message">{{.Answer.Error}}</span>
-        </div>
-        {{end}}
-        {{/* Content is pre-formatted HTML from handlers */}}
-        {{.Answer.Content | safeHTML}}
-    </section>
-
-    {{/* Source attribution */}}
-    {{if or .Answer.Source .Answer.SourceURL}}
-    <footer class="direct-source">
-        <span class="source-label">{{t "direct.source_label"}}</span>
-        {{if .Answer.SourceURL}}
-        <a href="{{.Answer.SourceURL}}" class="source-link" target="_blank" rel="noopener noreferrer">
-            {{if .Answer.Source}}{{.Answer.Source}}{{else}}{{.Answer.SourceURL}}{{end}}
-        </a>
-        {{else}}
-        <span class="source-text">{{.Answer.Source}}</span>
-        {{end}}
-    </footer>
+  {{/* Header with answer type badge and title */}}
+  <header class="page-header">
+    <div class="badge direct-type-badge">{{.Answer.Type}}</div>
+    <h1 class="page-title">{{.Answer.Title}}</h1>
+    {{if .Answer.Description}}
+    <p class="page-lead">{{.Answer.Description}}</p>
     {{end}}
+  </header>
 
-    {{/* Navigation back to home - links to home since direct answer queries
-         would redirect back to this page (wiki:Python → /direct/wiki/Python) */}}
-    <nav class="direct-nav">
-        <a href="/" class="btn btn-secondary back-to-search">
-            <span class="back-icon">&larr;</span> {{t "direct.back_to_search"}}
-        </a>
-        {{/* Quick reference to other direct answer types */}}
-        <div class="direct-types-hint">
-            {{t "direct.try_examples_label"}}
-            <code>tldr:git</code>,
-            <code>dns:example.com</code>,
-            <code>wiki:Python</code>,
-            <code>http:404</code>
-        </div>
-    </nav>
+  {{/* Main content area */}}
+  <section class="section-card direct-content{{if .Answer.Error}} has-error{{end}}" aria-labelledby="direct-content-heading">
+    <h2 class="section-card-title" id="direct-content-heading">{{t "common.details"}}</h2>
+    {{if .Answer.Error}}
+    <div class="alert alert-danger direct-error" role="alert">
+      <span class="error-icon">!</span>
+      <span class="error-message">{{.Answer.Error}}</span>
+    </div>
+    {{end}}
+    {{/* Content is pre-formatted HTML from handlers */}}
+    {{.Answer.Content | safeHTML}}
+  </section>
+
+  {{/* Source attribution */}}
+  {{if or .Answer.Source .Answer.SourceURL}}
+  <footer class="direct-source">
+    <span class="source-label">{{t "direct.source_label"}}</span>
+    {{if .Answer.SourceURL}}
+    <a href="{{.Answer.SourceURL}}" class="source-link" target="_blank" rel="noopener noreferrer">
+      {{if .Answer.Source}}{{.Answer.Source}}{{else}}{{.Answer.SourceURL}}{{end}}
+    </a>
+    {{else}}
+    <span class="source-text">{{.Answer.Source}}</span>
+    {{end}}
+  </footer>
+  {{end}}
+
+  {{/* Navigation back to home - links to home since direct answer queries
+  would redirect back to this page (wiki:Python → /direct/wiki/Python) */}}
+  <nav class="direct-nav">
+    <a href="/" class="btn btn-secondary back-to-search">
+      <span class="back-icon">&larr;</span> {{t "direct.back_to_search"}}
+    </a>
+    {{/* Quick reference to other direct answer types */}}
+    <div class="direct-types-hint">
+      {{t "direct.try_examples_label"}}
+      <code>tldr:git</code>,
+      <code>dns:example.com</code>,
+      <code>wiki:Python</code>,
+      <code>http:404</code>
+    </div>
+  </nav>
 </div>
 {{/* Per AI.md PART 16: NO inline CSS - all styles in main.css */}}
 {{end}}

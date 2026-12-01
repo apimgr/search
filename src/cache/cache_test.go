@@ -8,9 +8,9 @@ import (
 )
 
 func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultCacheConfig()
 	if cfg == nil {
-		t.Fatal("DefaultConfig() returned nil")
+		t.Fatal("DefaultCacheConfig() returned nil")
 	}
 	if cfg.Type != "memory" {
 		t.Errorf("Type = %q, want %q", cfg.Type, "memory")
@@ -79,13 +79,13 @@ func TestMemoryCacheSetGet(t *testing.T) {
 	value := []byte("test-value")
 
 	// Set
-	err := c.Set(ctx, key, value, time.Minute)
+	err := c.SetCacheValue(ctx, key, value, time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
 	// Get
-	got, err := c.Get(ctx, key)
+	got, err := c.GetCacheValue(ctx, key)
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestMemoryCacheGetNotFound(t *testing.T) {
 	defer c.Close()
 
 	ctx := context.Background()
-	_, err := c.Get(ctx, "nonexistent")
+	_, err := c.GetCacheValue(ctx, "nonexistent")
 	if err == nil {
 		t.Error("Get() should return error for nonexistent key")
 	}
@@ -113,14 +113,14 @@ func TestMemoryCacheDelete(t *testing.T) {
 	key := "delete-key"
 	value := []byte("value")
 
-	c.Set(ctx, key, value, time.Minute)
+	c.SetCacheValue(ctx, key, value, time.Minute)
 
-	err := c.Delete(ctx, key)
+	err := c.DeleteCacheValue(ctx, key)
 	if err != nil {
 		t.Fatalf("Delete() error: %v", err)
 	}
 
-	_, err = c.Get(ctx, key)
+	_, err = c.GetCacheValue(ctx, key)
 	if err == nil {
 		t.Error("Get() should return error after Delete()")
 	}
@@ -132,7 +132,7 @@ func TestMemoryCacheDeleteNonexistent(t *testing.T) {
 
 	ctx := context.Background()
 	// Deleting a nonexistent key should not error
-	err := c.Delete(ctx, "nonexistent-key")
+	err := c.DeleteCacheValue(ctx, "nonexistent-key")
 	if err != nil {
 		t.Errorf("Delete() should not error for nonexistent key: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestMemoryCacheExists(t *testing.T) {
 	}
 
 	// After set
-	c.Set(ctx, key, []byte("value"), time.Minute)
+	c.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 	exists, err = c.Exists(ctx, key)
 	if err != nil {
 		t.Fatalf("Exists() error: %v", err)
@@ -173,7 +173,7 @@ func TestMemoryCacheExistsExpired(t *testing.T) {
 	key := "expire-exists-key"
 
 	// Set with very short TTL
-	err := c.Set(ctx, key, []byte("value"), 10*time.Millisecond)
+	err := c.SetCacheValue(ctx, key, []byte("value"), 10*time.Millisecond)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
@@ -204,9 +204,9 @@ func TestMemoryCacheClear(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "key1", []byte("v1"), time.Minute)
-	c.Set(ctx, "key2", []byte("v2"), time.Minute)
-	c.Set(ctx, "other", []byte("v3"), time.Minute)
+	c.SetCacheValue(ctx, "key1", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "key2", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "other", []byte("v3"), time.Minute)
 
 	// Clear all
 	err := c.Clear(ctx, "*")
@@ -227,9 +227,9 @@ func TestMemoryCacheClearPattern(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "prefix:key1", []byte("v1"), time.Minute)
-	c.Set(ctx, "prefix:key2", []byte("v2"), time.Minute)
-	c.Set(ctx, "other:key3", []byte("v3"), time.Minute)
+	c.SetCacheValue(ctx, "prefix:key1", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "prefix:key2", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "other:key3", []byte("v3"), time.Minute)
 
 	// Clear by prefix
 	err := c.Clear(ctx, "prefix:*")
@@ -257,9 +257,9 @@ func TestMemoryCacheClearSuffixPattern(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "user:123:data", []byte("v1"), time.Minute)
-	c.Set(ctx, "session:456:data", []byte("v2"), time.Minute)
-	c.Set(ctx, "user:789:cache", []byte("v3"), time.Minute)
+	c.SetCacheValue(ctx, "user:123:data", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "session:456:data", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "user:789:cache", []byte("v3"), time.Minute)
 
 	// Clear by suffix pattern
 	err := c.Clear(ctx, "*:data")
@@ -292,8 +292,8 @@ func TestMemoryCacheClearEmptyPattern(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "key1", []byte("v1"), time.Minute)
-	c.Set(ctx, "key2", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "key1", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "key2", []byte("v2"), time.Minute)
 
 	// Clear with empty pattern - should not match anything
 	err := c.Clear(ctx, "")
@@ -315,8 +315,8 @@ func TestMemoryCacheClearNoWildcard(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "exact-key", []byte("v1"), time.Minute)
-	c.Set(ctx, "other-key", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "exact-key", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "other-key", []byte("v2"), time.Minute)
 
 	// Clear with pattern that has no wildcard - won't match via prefix/suffix logic
 	err := c.Clear(ctx, "exact-key")
@@ -349,14 +349,14 @@ func TestMemoryCacheStats(t *testing.T) {
 	ctx := context.Background()
 
 	// Add some keys
-	c.Set(ctx, "key1", []byte("value1"), time.Minute)
-	c.Set(ctx, "key2", []byte("value2"), time.Minute)
+	c.SetCacheValue(ctx, "key1", []byte("value1"), time.Minute)
+	c.SetCacheValue(ctx, "key2", []byte("value2"), time.Minute)
 
 	// Get one key (hit)
-	c.Get(ctx, "key1")
+	c.GetCacheValue(ctx, "key1")
 
 	// Get nonexistent key (miss)
-	c.Get(ctx, "nonexistent")
+	c.GetCacheValue(ctx, "nonexistent")
 
 	stats, err := c.Stats(ctx)
 	if err != nil {
@@ -388,9 +388,9 @@ func TestMemoryCacheStatsMemoryUsage(t *testing.T) {
 
 	// Add keys with known sizes
 	// 20 bytes
-	c.Set(ctx, "key1", []byte("12345678901234567890"), time.Minute)
+	c.SetCacheValue(ctx, "key1", []byte("12345678901234567890"), time.Minute)
 	// 10 bytes
-	c.Set(ctx, "key2", []byte("abcdefghij"), time.Minute)
+	c.SetCacheValue(ctx, "key2", []byte("abcdefghij"), time.Minute)
 
 	stats, err := c.Stats(ctx)
 	if err != nil {
@@ -412,7 +412,7 @@ func TestMemoryCacheClose(t *testing.T) {
 	c := NewMemoryCache(100, time.Minute)
 
 	ctx := context.Background()
-	c.Set(ctx, "key", []byte("value"), time.Minute)
+	c.SetCacheValue(ctx, "key", []byte("value"), time.Minute)
 
 	err := c.Close()
 	if err != nil {
@@ -436,7 +436,7 @@ func TestMemoryCacheExpiration(t *testing.T) {
 	key := "expire-key"
 
 	// Set with very short TTL
-	err := c.Set(ctx, key, []byte("value"), 10*time.Millisecond)
+	err := c.SetCacheValue(ctx, key, []byte("value"), 10*time.Millisecond)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestMemoryCacheExpiration(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	// Should be expired now
-	_, err = c.Get(ctx, key)
+	_, err = c.GetCacheValue(ctx, key)
 	if err == nil {
 		t.Error("Get() should return error for expired key")
 	}
@@ -467,7 +467,7 @@ func TestMemoryCacheEviction(t *testing.T) {
 	// Fill beyond capacity
 	for i := 0; i < 10; i++ {
 		key := "key-" + string(rune('a'+i))
-		c.Set(ctx, key, []byte("value"), time.Minute)
+		c.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 	}
 
 	// Should have evicted some items
@@ -485,14 +485,17 @@ func TestMemoryCacheEvictionWithSingleItem(t *testing.T) {
 	ctx := context.Background()
 
 	// Add first item
-	c.Set(ctx, "first", []byte("value1"), time.Minute)
+	c.SetCacheValue(ctx, "first", []byte("value1"), time.Minute)
 
 	// Add second item - should evict first
-	c.Set(ctx, "second", []byte("value2"), time.Minute)
+	c.SetCacheValue(ctx, "second", []byte("value2"), time.Minute)
 
 	stats, _ := c.Stats(ctx)
 	if stats.Keys > 1 {
 		t.Errorf("Keys = %d, should be <= 1 after eviction", stats.Keys)
+	}
+	if stats.Evictions != 1 {
+		t.Errorf("Evictions = %d, want 1", stats.Evictions)
 	}
 }
 
@@ -504,15 +507,15 @@ func TestMemoryCacheEvictionPreservesNewest(t *testing.T) {
 	ctx := context.Background()
 
 	// Add items with different TTLs to simulate different ages
-	c.Set(ctx, "old1", []byte("v"), time.Minute)
+	c.SetCacheValue(ctx, "old1", []byte("v"), time.Minute)
 	time.Sleep(5 * time.Millisecond)
-	c.Set(ctx, "old2", []byte("v"), time.Minute)
+	c.SetCacheValue(ctx, "old2", []byte("v"), time.Minute)
 	time.Sleep(5 * time.Millisecond)
-	c.Set(ctx, "new1", []byte("v"), time.Hour)
+	c.SetCacheValue(ctx, "new1", []byte("v"), time.Hour)
 
 	// Trigger eviction by adding more
-	c.Set(ctx, "new2", []byte("v"), time.Hour)
-	c.Set(ctx, "new3", []byte("v"), time.Hour)
+	c.SetCacheValue(ctx, "new2", []byte("v"), time.Hour)
+	c.SetCacheValue(ctx, "new3", []byte("v"), time.Hour)
 
 	// Cache should now have items
 	stats, _ := c.Stats(ctx)
@@ -524,7 +527,7 @@ func TestMemoryCacheEvictionPreservesNewest(t *testing.T) {
 func TestNewCacheWithConfig(t *testing.T) {
 	tests := []struct {
 		name    string
-		cfg     *Config
+		cfg     *CacheConfig
 		wantErr bool
 	}{
 		{
@@ -534,32 +537,32 @@ func TestNewCacheWithConfig(t *testing.T) {
 		},
 		{
 			name:    "memory type",
-			cfg:     &Config{Type: "memory", MaxSize: 100, TTL: 60},
+			cfg:     &CacheConfig{Type: "memory", MaxSize: 100, TTL: 60},
 			wantErr: false,
 		},
 		{
 			name:    "empty type defaults to memory",
-			cfg:     &Config{Type: ""},
+			cfg:     &CacheConfig{Type: ""},
 			wantErr: false,
 		},
 		{
 			name:    "none type",
-			cfg:     &Config{Type: "none"},
+			cfg:     &CacheConfig{Type: "none"},
 			wantErr: false,
 		},
 		{
 			name:    "unknown type defaults to memory",
-			cfg:     &Config{Type: "unknown"},
+			cfg:     &CacheConfig{Type: "unknown"},
 			wantErr: false,
 		},
 		{
 			name:    "zero TTL uses default",
-			cfg:     &Config{Type: "memory", TTL: 0, MaxSize: 100},
+			cfg:     &CacheConfig{Type: "memory", TTL: 0, MaxSize: 100},
 			wantErr: false,
 		},
 		{
 			name:    "negative values handled",
-			cfg:     &Config{Type: "memory", TTL: -1, MaxSize: -1},
+			cfg:     &CacheConfig{Type: "memory", TTL: -1, MaxSize: -1},
 			wantErr: false,
 		},
 	}
@@ -584,7 +587,7 @@ func TestNewCacheWithConfig(t *testing.T) {
 
 func TestNewCacheRedisTypeFails(t *testing.T) {
 	// Redis type should fail without a running Redis server
-	cfg := &Config{
+	cfg := &CacheConfig{
 		Type: "redis",
 		Host: "localhost",
 		// Use non-standard port to ensure failure
@@ -606,7 +609,7 @@ func TestNewCacheRedisTypeFails(t *testing.T) {
 
 func TestNewCacheValkeyTypeFails(t *testing.T) {
 	// Valkey type should fail without a running Valkey server
-	cfg := &Config{
+	cfg := &CacheConfig{
 		Type: "valkey",
 		Host: "localhost",
 		// Use non-standard port to ensure failure
@@ -624,7 +627,7 @@ func TestNewCacheValkeyTypeFails(t *testing.T) {
 	}
 }
 
-func TestGetJSON(t *testing.T) {
+func TestReadCacheJSON(t *testing.T) {
 	c := NewMemoryCache(100, time.Minute)
 	defer c.Close()
 
@@ -637,16 +640,16 @@ func TestGetJSON(t *testing.T) {
 
 	// Set JSON value
 	original := TestStruct{Name: "test", Value: 42}
-	err := SetJSON(ctx, c, "json-key", original, time.Minute)
+	err := WriteCacheJSON(ctx, c, "json-key", original, time.Minute)
 	if err != nil {
-		t.Fatalf("SetJSON() error: %v", err)
+		t.Fatalf("WriteCacheJSON() error: %v", err)
 	}
 
 	// Get JSON value
 	var retrieved TestStruct
-	err = GetJSON(ctx, c, "json-key", &retrieved)
+	err = ReadCacheJSON(ctx, c, "json-key", &retrieved)
 	if err != nil {
-		t.Fatalf("GetJSON() error: %v", err)
+		t.Fatalf("ReadCacheJSON() error: %v", err)
 	}
 
 	if retrieved.Name != original.Name {
@@ -664,9 +667,9 @@ func TestGetJSONNotFound(t *testing.T) {
 	ctx := context.Background()
 
 	var result map[string]interface{}
-	err := GetJSON(ctx, c, "nonexistent", &result)
+	err := ReadCacheJSON(ctx, c, "nonexistent", &result)
 	if err == nil {
-		t.Error("GetJSON() should return error for nonexistent key")
+		t.Error("ReadCacheJSON() should return error for nonexistent key")
 	}
 }
 
@@ -677,16 +680,16 @@ func TestGetJSONInvalidData(t *testing.T) {
 	ctx := context.Background()
 
 	// Store invalid JSON data
-	err := c.Set(ctx, "invalid-json", []byte("not valid json {{{"), time.Minute)
+	err := c.SetCacheValue(ctx, "invalid-json", []byte("not valid json {{{"), time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
 	// Try to unmarshal
 	var result map[string]interface{}
-	err = GetJSON(ctx, c, "invalid-json", &result)
+	err = ReadCacheJSON(ctx, c, "invalid-json", &result)
 	if err == nil {
-		t.Error("GetJSON() should return error for invalid JSON data")
+		t.Error("ReadCacheJSON() should return error for invalid JSON data")
 	}
 }
 
@@ -698,9 +701,9 @@ func TestSetJSONInvalidValue(t *testing.T) {
 
 	// Channels cannot be marshaled to JSON
 	ch := make(chan int)
-	err := SetJSON(ctx, c, "invalid", ch, time.Minute)
+	err := WriteCacheJSON(ctx, c, "invalid", ch, time.Minute)
 	if err == nil {
-		t.Error("SetJSON() should return error for invalid value")
+		t.Error("WriteCacheJSON() should return error for invalid value")
 	}
 }
 
@@ -726,9 +729,9 @@ func TestSetJSONVariousTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := SetJSON(ctx, c, tt.key, tt.value, time.Minute)
+			err := WriteCacheJSON(ctx, c, tt.key, tt.value, time.Minute)
 			if err != nil {
-				t.Errorf("SetJSON() error: %v", err)
+				t.Errorf("WriteCacheJSON() error: %v", err)
 			}
 		})
 	}
@@ -782,7 +785,7 @@ func TestStatsStructJSON(t *testing.T) {
 }
 
 func TestConfigStruct(t *testing.T) {
-	cfg := Config{
+	cfg := CacheConfig{
 		Type:     "redis",
 		URL:      "redis://localhost:6379",
 		Host:     "localhost",
@@ -809,7 +812,7 @@ func TestMemoryCacheDefaultTTL(t *testing.T) {
 	ctx := context.Background()
 
 	// Set with zero TTL (should use default)
-	err := c.Set(ctx, "default-ttl", []byte("value"), 0)
+	err := c.SetCacheValue(ctx, "default-ttl", []byte("value"), 0)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
@@ -828,7 +831,7 @@ func TestMemoryCacheNegativeTTL(t *testing.T) {
 	ctx := context.Background()
 
 	// Set with negative TTL (should use default)
-	err := c.Set(ctx, "neg-ttl", []byte("value"), -5*time.Second)
+	err := c.SetCacheValue(ctx, "neg-ttl", []byte("value"), -5*time.Second)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
@@ -848,7 +851,7 @@ func TestMemoryCacheMultipleGetMisses(t *testing.T) {
 
 	// Multiple misses to track stats
 	for i := 0; i < 5; i++ {
-		c.Get(ctx, "nonexistent-"+string(rune('a'+i)))
+		c.GetCacheValue(ctx, "nonexistent-"+string(rune('a'+i)))
 	}
 
 	stats, _ := c.Stats(ctx)
@@ -864,11 +867,11 @@ func TestMemoryCacheMultipleGetHits(t *testing.T) {
 	ctx := context.Background()
 
 	// Set a key
-	c.Set(ctx, "hit-key", []byte("value"), time.Minute)
+	c.SetCacheValue(ctx, "hit-key", []byte("value"), time.Minute)
 
 	// Multiple hits
 	for i := 0; i < 5; i++ {
-		c.Get(ctx, "hit-key")
+		c.GetCacheValue(ctx, "hit-key")
 	}
 
 	stats, _ := c.Stats(ctx)
@@ -886,12 +889,12 @@ func TestMemoryCacheContextCancellation(t *testing.T) {
 	cancel()
 
 	// Operations should still work (memory cache doesn't check context)
-	err := c.Set(ctx, "key", []byte("value"), time.Minute)
+	err := c.SetCacheValue(ctx, "key", []byte("value"), time.Minute)
 	if err != nil {
 		t.Errorf("Set() should work even with cancelled context: %v", err)
 	}
 
-	_, err = c.Get(ctx, "key")
+	_, err = c.GetCacheValue(ctx, "key")
 	if err != nil {
 		t.Errorf("Get() should work even with cancelled context: %v", err)
 	}
@@ -904,12 +907,12 @@ func TestMemoryCacheEmptyValue(t *testing.T) {
 	ctx := context.Background()
 
 	// Set empty value
-	err := c.Set(ctx, "empty", []byte{}, time.Minute)
+	err := c.SetCacheValue(ctx, "empty", []byte{}, time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
-	val, err := c.Get(ctx, "empty")
+	val, err := c.GetCacheValue(ctx, "empty")
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -925,12 +928,12 @@ func TestMemoryCacheNilValue(t *testing.T) {
 	ctx := context.Background()
 
 	// Set nil value
-	err := c.Set(ctx, "nil", nil, time.Minute)
+	err := c.SetCacheValue(ctx, "nil", nil, time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
-	val, err := c.Get(ctx, "nil")
+	val, err := c.GetCacheValue(ctx, "nil")
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -951,12 +954,12 @@ func TestMemoryCacheLargeValue(t *testing.T) {
 		largeValue[i] = byte(i % 256)
 	}
 
-	err := c.Set(ctx, "large", largeValue, time.Minute)
+	err := c.SetCacheValue(ctx, "large", largeValue, time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
-	val, err := c.Get(ctx, "large")
+	val, err := c.GetCacheValue(ctx, "large")
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -986,12 +989,12 @@ func TestMemoryCacheSpecialCharKeys(t *testing.T) {
 
 	for _, key := range keys {
 		t.Run("key:"+key, func(t *testing.T) {
-			err := c.Set(ctx, key, []byte("value"), time.Minute)
+			err := c.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 			if err != nil {
 				t.Fatalf("Set() error: %v", err)
 			}
 
-			val, err := c.Get(ctx, key)
+			val, err := c.GetCacheValue(ctx, key)
 			if err != nil {
 				t.Fatalf("Get() error: %v", err)
 			}
@@ -1009,12 +1012,12 @@ func TestMemoryCacheOverwrite(t *testing.T) {
 	ctx := context.Background()
 
 	// Set initial value
-	c.Set(ctx, "key", []byte("initial"), time.Minute)
+	c.SetCacheValue(ctx, "key", []byte("initial"), time.Minute)
 
 	// Overwrite
-	c.Set(ctx, "key", []byte("updated"), time.Minute)
+	c.SetCacheValue(ctx, "key", []byte("updated"), time.Minute)
 
-	val, err := c.Get(ctx, "key")
+	val, err := c.GetCacheValue(ctx, "key")
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -1043,12 +1046,12 @@ func TestNewCacheNilReturnsDefault(t *testing.T) {
 
 	// Should be a working memory cache
 	ctx := context.Background()
-	err = cache.Set(ctx, "test", []byte("value"), time.Minute)
+	err = cache.SetCacheValue(ctx, "test", []byte("value"), time.Minute)
 	if err != nil {
 		t.Errorf("Set() error: %v", err)
 	}
 
-	val, err := cache.Get(ctx, "test")
+	val, err := cache.GetCacheValue(ctx, "test")
 	if err != nil {
 		t.Errorf("Get() error: %v", err)
 	}
@@ -1069,8 +1072,8 @@ func TestMemoryCacheConcurrency(t *testing.T) {
 		go func(id int) {
 			for j := 0; j < 100; j++ {
 				key := "key-" + string(rune('a'+id)) + "-" + string(rune('0'+j%10))
-				c.Set(ctx, key, []byte("value"), time.Minute)
-				c.Get(ctx, key)
+				c.SetCacheValue(ctx, key, []byte("value"), time.Minute)
+				c.GetCacheValue(ctx, key)
 				c.Exists(ctx, key)
 			}
 			done <- true
@@ -1197,10 +1200,10 @@ func TestMemoryCacheClearShortKeyPrefix(t *testing.T) {
 	ctx := context.Background()
 
 	// Add keys shorter than potential prefix
-	c.Set(ctx, "a", []byte("v1"), time.Minute)
-	c.Set(ctx, "ab", []byte("v2"), time.Minute)
-	c.Set(ctx, "abc", []byte("v3"), time.Minute)
-	c.Set(ctx, "abcdefgh:key", []byte("v4"), time.Minute)
+	c.SetCacheValue(ctx, "a", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "ab", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "abc", []byte("v3"), time.Minute)
+	c.SetCacheValue(ctx, "abcdefgh:key", []byte("v4"), time.Minute)
 
 	// Clear with long prefix
 	err := c.Clear(ctx, "abcdefgh:*")
@@ -1234,9 +1237,9 @@ func TestMemoryCacheClearShortKeySuffix(t *testing.T) {
 	ctx := context.Background()
 
 	// Add keys shorter than potential suffix
-	c.Set(ctx, "a", []byte("v1"), time.Minute)
-	c.Set(ctx, "suffix", []byte("v2"), time.Minute)
-	c.Set(ctx, "key:longsuffix", []byte("v3"), time.Minute)
+	c.SetCacheValue(ctx, "a", []byte("v1"), time.Minute)
+	c.SetCacheValue(ctx, "suffix", []byte("v2"), time.Minute)
+	c.SetCacheValue(ctx, "key:longsuffix", []byte("v3"), time.Minute)
 
 	// Clear with long suffix
 	err := c.Clear(ctx, "*:longsuffix")
@@ -1273,7 +1276,7 @@ func TestMemoryCacheEvictionMultipleBatches(t *testing.T) {
 	// Add many items to trigger multiple evictions
 	for i := 0; i < 50; i++ {
 		key := "batch-key-" + string(rune('a'+i%26)) + string(rune('0'+i/26))
-		c.Set(ctx, key, []byte("value"), time.Minute)
+		c.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 	}
 
 	// Should have evicted to stay at or below max
@@ -1296,18 +1299,18 @@ func TestMemoryCacheStatsAfterOperations(t *testing.T) {
 	initialMisses := stats.Misses
 
 	// Add keys
-	c.Set(ctx, "stat-key1", []byte("value1"), time.Minute)
-	c.Set(ctx, "stat-key2", []byte("value2"), time.Minute)
-	c.Set(ctx, "stat-key3", []byte("value3"), time.Minute)
+	c.SetCacheValue(ctx, "stat-key1", []byte("value1"), time.Minute)
+	c.SetCacheValue(ctx, "stat-key2", []byte("value2"), time.Minute)
+	c.SetCacheValue(ctx, "stat-key3", []byte("value3"), time.Minute)
 
 	// Multiple gets for hits
 	for i := 0; i < 10; i++ {
-		c.Get(ctx, "stat-key1")
+		c.GetCacheValue(ctx, "stat-key1")
 	}
 
 	// Multiple gets for misses
 	for i := 0; i < 5; i++ {
-		c.Get(ctx, "nonexistent")
+		c.GetCacheValue(ctx, "nonexistent")
 	}
 
 	// Check stats
@@ -1334,7 +1337,7 @@ func TestMemoryCacheGetExpiredUpdatesStats(t *testing.T) {
 	ctx := context.Background()
 
 	// Set with short TTL
-	c.Set(ctx, "expire-stats-key", []byte("value"), 5*time.Millisecond)
+	c.SetCacheValue(ctx, "expire-stats-key", []byte("value"), 5*time.Millisecond)
 
 	// Wait for expiration
 	time.Sleep(10 * time.Millisecond)
@@ -1344,7 +1347,7 @@ func TestMemoryCacheGetExpiredUpdatesStats(t *testing.T) {
 	initialMisses := stats.Misses
 
 	// Get expired key
-	_, err := c.Get(ctx, "expire-stats-key")
+	_, err := c.GetCacheValue(ctx, "expire-stats-key")
 	if err == nil {
 		t.Error("Get() should return error for expired key")
 	}
@@ -1364,7 +1367,7 @@ func TestMemoryCacheExistsExpiredRemovesKey(t *testing.T) {
 	ctx := context.Background()
 
 	// Set with short TTL
-	c.Set(ctx, "exist-expire-key", []byte("value"), 5*time.Millisecond)
+	c.SetCacheValue(ctx, "exist-expire-key", []byte("value"), 5*time.Millisecond)
 
 	// Initial key count
 	stats, _ := c.Stats(ctx)
@@ -1383,5 +1386,35 @@ func TestMemoryCacheExistsExpiredRemovesKey(t *testing.T) {
 	stats, _ = c.Stats(ctx)
 	if stats.Keys != initialKeys-1 {
 		t.Errorf("Keys = %d, want %d", stats.Keys, initialKeys-1)
+	}
+}
+
+func TestMemoryCacheDiagnosticObserverReportsOperationsAndEvictions(t *testing.T) {
+	cacheStore := NewMemoryCache(1, time.Minute)
+	defer cacheStore.Close()
+	type event struct {
+		operation string
+		outcome   string
+		evictions int64
+	}
+	var events []event
+	cacheStore.SetDiagnosticObserver(func(operation, outcome string, _ time.Duration, evictions int64) {
+		events = append(events, event{operation: operation, outcome: outcome, evictions: evictions})
+	})
+	ctx := context.Background()
+	if err := cacheStore.SetCacheValue(ctx, "private-key", []byte("private-value"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := cacheStore.SetCacheValue(ctx, "second", []byte("value"), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cacheStore.GetCacheValue(ctx, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cacheStore.GetCacheValue(ctx, "missing"); err == nil {
+		t.Fatal("GetCacheValue(missing) error = nil, want miss")
+	}
+	if len(events) != 4 || events[1].evictions != 1 || events[2].outcome != "hit" || events[3].outcome != "miss" {
+		t.Fatalf("diagnostic events = %#v, want set, evicting set, hit, miss", events)
 	}
 }

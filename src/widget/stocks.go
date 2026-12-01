@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // StocksFetcher fetches stock prices

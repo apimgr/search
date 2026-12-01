@@ -3,27 +3,27 @@
 {{/* Forms POST to /server/consent — works with zero JS; app.js intercepts to skip the reload */}}
 {{ define "cookie_consent" }}
 {{ if and .CookieConsent .CookieConsent.Enabled }}
-{{ if not .HasConsentCookie }}
+{{ if and (not .HasConsentCookie) (ne .Page "preferences") }}
 <div id="cookie-consent" class="cookie-banner" data-sold="{{ if .CookieConsent.DataSold }}true{{ else }}false{{ end }}">
   <div class="cookie-banner-content">
     <span class="cookie-message">
       {{ if .CookieConsent.Message }}
-        {{ .CookieConsent.Message }}
+      {{ .CookieConsent.Message }}
       {{ else }}
-        {{t "cookie_consent.default_message"}}
+      {{t "cookie_consent.default_message"}}
       {{ end }}
       {{ if .CookieConsent.PolicyURL }}
       — <a href="{{ .CookieConsent.PolicyURL }}" class="policy-link">{{t "cookie_consent.learn_more"}}</a>
       {{ end }}
     </span>
     <div class="cookie-buttons">
-      <form method="post" action="/server/consent">
+      <form class="cookie-consent-form" method="post" action="/server/consent">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="decline">
         <button type="submit" class="btn-decline">{{t "common.decline"}}</button>
       </form>
-      <form method="post" action="/server/consent">
+      <form class="cookie-consent-form" method="post" action="/server/consent">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="accept">
@@ -36,7 +36,7 @@
   </div>
 </div>
 {{ end }}
-<dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
+{{if ne .Page "preferences"}}<dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
   <div class="modal-content">
     <header class="modal-header">
       <h2 id="cookie-preferences-title" class="modal-title">{{t "privacy.cookies_heading"}}</h2>
@@ -53,7 +53,7 @@
             <span class="toggle-track"><span class="toggle-thumb"></span></span>
             <span class="toggle-label">{{t "privacy.session_cookie_label"}} ({{t "common.enabled"}})</span>
           </label>
-          <p>{{t "privacy.session_cookie_description"}}</p>
+          <p class="modal-body-text">{{t "privacy.session_cookie_description"}}</p>
         </div>
         <div class="form-group toggle-group">
           <label class="toggle">
@@ -61,7 +61,7 @@
             <span class="toggle-track"><span class="toggle-thumb"></span></span>
             <span class="toggle-label">{{t "privacy.preference_cookie_label"}}</span>
           </label>
-          <p>{{t "privacy.preference_cookie_description"}}</p>
+          <p class="modal-body-text">{{t "privacy.preference_cookie_description"}}</p>
         </div>
         <div class="form-group toggle-group">
           <label class="toggle">
@@ -69,7 +69,7 @@
             <span class="toggle-track"><span class="toggle-thumb"></span></span>
             <span class="toggle-label">{{t "privacy.analytics_heading"}}</span>
           </label>
-          <p>{{if .Config.Server.Tracking.Type}}{{tf "privacy.analytics_provider" "provider" .Config.Server.Tracking.Type}}{{else}}{{t "privacy.analytics_none"}}{{end}}</p>
+          <p class="modal-body-text">{{if .Config.Server.Tracking.Type}}{{tf "privacy.analytics_provider" "provider" .Config.Server.Tracking.Type}}{{else}}{{t "privacy.analytics_none"}}{{end}}</p>
         </div>
       </div>
       <footer class="modal-footer">
@@ -79,5 +79,6 @@
     </form>
   </div>
 </dialog>
+{{end}}
 {{ end }}
 {{ end }}

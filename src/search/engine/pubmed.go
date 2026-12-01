@@ -94,7 +94,7 @@ type abstractText struct {
 }
 
 // Search performs a PubMed search
-func (e *PubMed) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *PubMed) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// Step 1: Search for article IDs using esearch
 	ids, err := e.searchIDs(ctx, query)
 	if err != nil {
@@ -102,7 +102,7 @@ func (e *PubMed) Search(ctx context.Context, query *model.Query) ([]model.Result
 	}
 
 	if len(ids) == 0 {
-		return []model.Result{}, nil
+		return []model.SearchResult{}, nil
 	}
 
 	// Step 2: Fetch article details using efetch
@@ -112,7 +112,7 @@ func (e *PubMed) Search(ctx context.Context, query *model.Query) ([]model.Result
 	}
 
 	// Step 3: Convert to search results
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 	for i, article := range articles {
 		if i >= e.GetConfig().GetMaxResults() {
 			break
@@ -256,7 +256,7 @@ func (e *PubMed) fetchArticles(ctx context.Context, ids []string) ([]pubmedArtic
 }
 
 // articleToResult converts a PubMed article to a search result
-func (e *PubMed) articleToResult(article pubmedArticle, position int) model.Result {
+func (e *PubMed) articleToResult(article pubmedArticle, position int) model.SearchResult {
 	citation := article.MedlineCitation
 	pmid := citation.PMID.Value
 	title := citation.Article.ArticleTitle
@@ -283,7 +283,7 @@ func (e *PubMed) articleToResult(article pubmedArticle, position int) model.Resu
 	// PubMed URL
 	pubmedURL := fmt.Sprintf("https://pubmed.ncbi.nlm.nih.gov/%s/", pmid)
 
-	return model.Result{
+	return model.SearchResult{
 		Title:       cleanPubMedText(title),
 		URL:         pubmedURL,
 		Content:     cleanPubMedText(content),

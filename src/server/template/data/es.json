@@ -127,8 +127,9 @@
   "preferences.open_links.new": "Nueva ventana",
   "preferences.default_category": "Categoría predeterminada",
   "preferences.engines": "Motores de búsqueda",
-  "preferences.engines.enable_all": "Activar todos",
-  "preferences.engines.disable_all": "Desactivar todos",
+  "preferences.engines.select_all": "Seleccionar todos",
+  "preferences.engines.clear_selection": "Quitar selección",
+  "preferences.engine_unavailable": "No disponible en este servidor",
   "preferences.saved": "Preferencias guardadas",
   "preferences.reset": "Restablecer valores predeterminados",
 

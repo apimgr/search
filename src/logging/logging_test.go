@@ -1487,6 +1487,30 @@ func TestSecurityLoggerLogEntryDirectly(t *testing.T) {
 	}
 }
 
+func TestSecurityLoggerBrowserReportContainsOnlyMetadata(t *testing.T) {
+	tmpDir := t.TempDir()
+	path := filepath.Join(tmpDir, "security-browser-report.log")
+	logger := NewSecurityLogger(path)
+	closeLoggerOnCleanup(t, logger.Close)
+	logger.LogBrowserReport("203.0.113.7", "default", "application/reports+json", 3)
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read security log: %v", err)
+	}
+	logContent := string(content)
+	for _, expected := range []string{"security.browser_report", "203.0.113.7", "/server/reports/default", "media_type=application/reports+json", "report_count=3"} {
+		if !strings.Contains(logContent, expected) {
+			t.Errorf("browser report log missing %q: %s", expected, logContent)
+		}
+	}
+	for _, forbidden := range []string{"token=", "blocked-uri", "report body"} {
+		if strings.Contains(logContent, forbidden) {
+			t.Errorf("browser report log unexpectedly includes %q: %s", forbidden, logContent)
+		}
+	}
+}
+
 func TestAuditLoggerLogWithPresetIDAndTime(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "audit-preset.log")
@@ -2141,6 +2165,7 @@ func TestMoreAuditActions(t *testing.T) {
 		{AuditActionServerStopped, "server.stopped"},
 		{AuditActionMaintenanceEntered, "server.maintenance_entered"},
 		{AuditActionMaintenanceExited, "server.maintenance_exited"},
+		{AuditActionSelfHealingExhausted, "server.self_healing_exhausted"},
 		{AuditActionServerUpdated, "server.updated"},
 		{AuditActionSchedulerTaskFail, "scheduler.task_failed"},
 		{AuditActionSchedulerTaskRun, "scheduler.task_manual_run"},
@@ -3238,7 +3263,7 @@ func TestLogInvalidToken(t *testing.T) {
 	logger := NewAuditLogger(path)
 	closeLoggerOnCleanup(t, logger.Close)
 
-	logger.LogInvalidToken("1.2.3.4", "/server/status", "bearer")
+	logger.LogInvalidToken("1.2.3.4", "/server/healthz", "bearer")
 
 	result, err := logger.QueryAuditLogs(AuditQueryOptions{})
 	if err != nil {

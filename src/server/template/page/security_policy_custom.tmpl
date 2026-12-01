@@ -1,10 +1,10 @@
 {{define "content"}}
 <div class="container container-md">
-    <header class="page-header">
-        <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="/server/security">← {{t "security.overview_title"}}</a></nav>
-        <h1 class="page-title">{{t "security.policy_title"}}</h1>
-    </header>
+  <header class="page-header">
+    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="/server/security">← {{t "security.overview_title"}}</a></nav>
+    <h1 class="page-title">{{t "security.policy_title"}}</h1>
+  </header>
 
-    <section class="section-card markdown" aria-labelledby="security-policy-content-heading"><h2 id="security-policy-content-heading">{{t "common.details"}}</h2>{{.PolicyMarkdown | markdownToHTML}}</section>
+  <section class="section-card markdown" aria-labelledby="security-policy-content-heading"><h2 class="section-card-title" id="security-policy-content-heading">{{t "common.details"}}</h2>{{.PolicyMarkdown | markdownToHTML}}</section>
 </div>
 {{end}}

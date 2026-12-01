@@ -44,7 +44,7 @@ func TestQRShortlinkEncryptsDestinationAtRest(t *testing.T) {
 	if encrypted == target {
 		t.Fatal("QR target was stored in plaintext")
 	}
-	decrypted, err := security.DecryptAESGCM(server.config.Get().Security.EncryptionKey, encrypted)
+	decrypted, err := security.DecryptAESGCM(server.config.GetServerSettingsSnapshot().Security.EncryptionKey, encrypted)
 	if err != nil {
 		t.Fatalf("decrypt stored QR target: %v", err)
 	}

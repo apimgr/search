@@ -95,7 +95,7 @@ func (e *OpenStreetMap) userAgent() string {
 }
 
 // Search performs an OpenStreetMap/Nominatim search
-func (e *OpenStreetMap) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *OpenStreetMap) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// Nominatim's usage policy caps traffic at 1 request/second application-wide.
 	if err := nominatimLimiter.Wait(ctx); err != nil {
 		return nil, err
@@ -149,8 +149,8 @@ func (e *OpenStreetMap) Search(ctx context.Context, query *model.Query) ([]model
 }
 
 // parseResults converts Nominatim results to search results
-func (e *OpenStreetMap) parseResults(nominatimResults []nominatimResult, query *model.Query) []model.Result {
-	results := make([]model.Result, 0, len(nominatimResults))
+func (e *OpenStreetMap) parseResults(nominatimResults []nominatimResult, query *model.Query) []model.SearchResult {
+	results := make([]model.SearchResult, 0, len(nominatimResults))
 
 	for i, nr := range nominatimResults {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -184,7 +184,7 @@ func (e *OpenStreetMap) parseResults(nominatimResults []nominatimResult, query *
 			metadata["bbox"] = nr.BoundingBox
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:     title,
 			URL:       osmURL,
 			Content:   content,

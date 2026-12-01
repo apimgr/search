@@ -69,7 +69,7 @@ func (c Category) String() string {
 }
 
 // IsValid checks if the category is valid
-func (c Category) IsValid() bool {
+func (c Category) IsCategoryValid() bool {
 	for _, cat := range AllCategories() {
 		if cat == c {
 			return true

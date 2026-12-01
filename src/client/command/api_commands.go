@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/config"
@@ -32,9 +30,6 @@ func registerAPICommands() {
 	rootCmd.addCommand("preferences", newPreferencesCommand())
 	rootCmd.addCommand("alerts", newAlertsCommand())
 	rootCmd.addCommand("metrics", newMetricsCommand())
-	rootCmd.addCommand("server-config", newServerConfigCommand())
-	rootCmd.addCommand("scheduler", newSchedulerCommand())
-	rootCmd.addCommand("autodiscover", newAutodiscoverCommand())
 }
 
 func init() {
@@ -55,7 +50,7 @@ func withClient(fn func(c *api.Client) error) error {
 func requireArg(args []string, what string) (string, error) {
 	joined := strings.TrimSpace(strings.Join(args, " "))
 	if joined == "" {
-		return "", fmt.Errorf("%w: %s is required", ErrUsage, what)
+		return "", fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("{argument} is required", "argument", what))
 	}
 	return joined, nil
 }
@@ -137,24 +132,22 @@ func newInfoCommand() *command {
 	return &command{
 		Use:   "info",
 		Short: "Show server information",
-		Long:  `Show the server name, version, mode, uptime, engine counts and feature flags.`,
+		Long:  `Show the server name, version, health, mode, uptime and feature state.`,
 		run: func(args []string) error {
 			return withClient(func(c *api.Client) error {
-				info, err := c.GetInfo()
+				info, err := c.Health()
 				if err != nil {
 					return err
 				}
 				rows := [][]string{
-					{"name", info.Name},
+					{"name", info.Project.Name},
 					{"version", info.Version},
-					{"description", info.Description},
+					{"status", info.Status},
 					{"mode", info.Mode},
 					{"uptime", info.Uptime},
-					{"engines_total", strconv.Itoa(info.Engines.Total)},
-					{"engines_enabled", strconv.Itoa(info.Engines.Enabled)},
 				}
-				for name, enabled := range info.Features {
-					rows = append(rows, []string{"feature." + name, boolCell(enabled)})
+				for name, value := range info.Features {
+					rows = append(rows, []string{"feature." + name, fmt.Sprint(value)})
 				}
 				plain := make([]string, 0, len(rows))
 				for _, r := range rows {
@@ -179,7 +172,7 @@ func newEnginesCommand() *command {
 
 Examples:
   ` + getBinaryName() + ` engines
-  ` + getBinaryName() + ` engines duckduckgo --output yaml`,
+  ` + getBinaryName() + ` engines duckduckgo --output json`,
 		run: func(args []string) error {
 			return withClient(func(c *api.Client) error {
 				if len(args) > 0 && args[0] != "" {
@@ -226,7 +219,7 @@ Examples:
 					Headers: []string{"ID", "NAME", "ENABLED", "PRIORITY", "CATEGORIES"},
 					Rows:    rows,
 					Plain:   plain,
-					Footer:  fmt.Sprintf("Total: %d engines", len(engines)),
+					Footer:  localizedCLITextf("Total: {count} engines", "count", len(engines)),
 				})
 			})
 		},
@@ -255,7 +248,7 @@ func newCategoriesCommand() *command {
 					Headers: []string{"ID", "NAME", "DESCRIPTION"},
 					Rows:    rows,
 					Plain:   plain,
-					Footer:  fmt.Sprintf("Total: %d categories", len(cats)),
+					Footer:  localizedCLITextf("Total: {count} categories", "count", len(cats)),
 				})
 			})
 		},
@@ -296,7 +289,7 @@ the shortcut, name or category.`,
 					Headers: []string{"SHORTCUT", "NAME", "CATEGORY", "URL"},
 					Rows:    rows,
 					Plain:   plain,
-					Footer:  fmt.Sprintf("Total: %d bangs", len(matched)),
+					Footer:  localizedCLITextf("Total: {count} bangs", "count", len(matched)),
 				})
 			})
 		},
@@ -325,7 +318,7 @@ func newWidgetsCommand() *command {
 					Headers: []string{"TYPE", "NAME", "CATEGORY", "ORDER"},
 					Rows:    rows,
 					Plain:   plain,
-					Footer:  fmt.Sprintf("Total: %d widgets", len(widgets)),
+					Footer:  localizedCLITextf("Total: {count} widgets", "count", len(widgets)),
 				})
 			})
 		},
@@ -343,14 +336,14 @@ Examples:
   ` + getBinaryName() + ` widget weather location=Boston`,
 		run: func(args []string) error {
 			if len(args) == 0 || args[0] == "" {
-				return fmt.Errorf("%w: a widget name is required", ErrUsage)
+				return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("a widget name is required"))
 			}
 			name := args[0]
 			params := url.Values{}
 			for _, arg := range args[1:] {
 				key, value, found := strings.Cut(arg, "=")
 				if !found {
-					return fmt.Errorf("%w: widget parameter %q must be key=value", ErrUsage, arg)
+					return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("widget parameter {argument} must be key=value", "argument", strconv.Quote(arg)))
 				}
 				params.Set(key, value)
 			}
@@ -508,7 +501,7 @@ Examples:
 				return runPreferencesSet(args[1:])
 			}
 			if len(args) > 0 {
-				return fmt.Errorf("%w: unknown preferences action %q", ErrUsage, args[0])
+				return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("unknown preferences action {action}", "action", strconv.Quote(args[0])))
 			}
 			return withClient(func(c *api.Client) error {
 				prefs, err := c.GetPreferences()
@@ -537,13 +530,13 @@ Examples:
 // runPreferencesSet applies key=value pairs to the server-side preferences.
 func runPreferencesSet(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: at least one key=value pair is required", ErrUsage)
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("at least one key=value pair is required"))
 	}
 	prefs := &api.Preferences{}
 	for _, arg := range args {
 		key, value, found := strings.Cut(arg, "=")
 		if !found {
-			return fmt.Errorf("%w: preference %q must be key=value", ErrUsage, arg)
+			return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("preference {argument} must be key=value", "argument", strconv.Quote(arg)))
 		}
 		switch key {
 		case "storage":
@@ -551,7 +544,7 @@ func runPreferencesSet(args []string) error {
 		case "fields":
 			prefs.Fields = strings.Split(value, ",")
 		default:
-			return fmt.Errorf("%w: unknown preference key %q", ErrUsage, key)
+			return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("unknown preference key {key}", "key", strconv.Quote(key)))
 		}
 	}
 	return withClient(func(c *api.Client) error {
@@ -576,7 +569,7 @@ Examples:
   ` + getBinaryName() + ` alerts delete {manage_token}`,
 		run: func(args []string) error {
 			if len(args) == 0 {
-				return fmt.Errorf("%w: alerts requires an action (create, get, update, delete)", ErrUsage)
+				return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("alerts requires an action (create, get, update, delete)"))
 			}
 			switch args[0] {
 			case "create":
@@ -588,7 +581,7 @@ Examples:
 			case "delete":
 				return runAlertDelete(args[1:])
 			default:
-				return fmt.Errorf("%w: unknown alerts action %q", ErrUsage, args[0])
+				return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("unknown alerts action {action}", "action", strconv.Quote(args[0])))
 			}
 		},
 	}
@@ -618,7 +611,7 @@ func parseAlertFields(args []string) (*alertFields, error) {
 	for _, arg := range args {
 		key, value, found := strings.Cut(arg, "=")
 		if !found {
-			return nil, fmt.Errorf("%w: alert field %q must be key=value", ErrUsage, arg)
+			return nil, fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("alert field {argument} must be key=value", "argument", strconv.Quote(arg)))
 		}
 		switch key {
 		case "query":
@@ -640,13 +633,13 @@ func parseAlertFields(args []string) (*alertFields, error) {
 		case "safe_search":
 			n, err := strconv.Atoi(value)
 			if err != nil {
-				return nil, fmt.Errorf("%w: safe_search must be a number", ErrUsage)
+				return nil, fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("safe_search must be a number"))
 			}
 			f.SafeSearch = n
 		case "deliver_email", "deliver_rss", "deliver_webhook":
 			b, err := config.ParseBool(value, false)
 			if err != nil {
-				return nil, fmt.Errorf("%w: %s must be a boolean", ErrUsage, key)
+				return nil, fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("{field} must be a boolean", "field", key))
 			}
 			switch key {
 			case "deliver_email":
@@ -660,7 +653,7 @@ func parseAlertFields(args []string) (*alertFields, error) {
 				f.DeliverWebhook = b
 			}
 		default:
-			return nil, fmt.Errorf("%w: unknown alert field %q", ErrUsage, key)
+			return nil, fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("unknown alert field {field}", "field", strconv.Quote(key)))
 		}
 	}
 	return f, nil
@@ -701,7 +694,7 @@ func runAlertCreate(args []string) error {
 		return err
 	}
 	if f.Query == "" {
-		return fmt.Errorf("%w: query= is required to create an alert", ErrUsage)
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("query= is required to create an alert"))
 	}
 	f.applyCreateDefaults()
 	return withClient(func(c *api.Client) error {
@@ -714,9 +707,9 @@ func runAlertCreate(args []string) error {
 			SafeSearch:     f.SafeSearch,
 			Frequency:      f.Frequency,
 			Email:          f.Email,
-			DeliverEmail:   f.DeliverEmail,
-			DeliverRSS:     f.DeliverRSS,
-			DeliverWebhook: f.DeliverWebhook,
+			DeliverEmail:   strconv.FormatBool(f.DeliverEmail),
+			DeliverRSS:     strconv.FormatBool(f.DeliverRSS),
+			DeliverWebhook: strconv.FormatBool(f.DeliverWebhook),
 			WebhookURL:     f.WebhookURL,
 		})
 		if err != nil {
@@ -728,7 +721,7 @@ func runAlertCreate(args []string) error {
 
 func runAlertGet(args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		return fmt.Errorf("%w: a manage token is required", ErrUsage)
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("a manage token is required"))
 	}
 	return withClient(func(c *api.Client) error {
 		alert, err := c.GetAlert(args[0])
@@ -741,7 +734,7 @@ func runAlertGet(args []string) error {
 
 func runAlertUpdate(args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		return fmt.Errorf("%w: a manage token is required", ErrUsage)
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("a manage token is required"))
 	}
 	f, err := parseAlertFields(args[1:])
 	if err != nil {
@@ -756,9 +749,9 @@ func runAlertUpdate(args []string) error {
 			Engines:        f.Engines,
 			Frequency:      f.Frequency,
 			SafeSearch:     f.SafeSearch,
-			DeliverEmail:   f.DeliverEmail,
-			DeliverRSS:     f.DeliverRSS,
-			DeliverWebhook: f.DeliverWebhook,
+			DeliverEmail:   strconv.FormatBool(f.DeliverEmail),
+			DeliverRSS:     strconv.FormatBool(f.DeliverRSS),
+			DeliverWebhook: strconv.FormatBool(f.DeliverWebhook),
 			WebhookURL:     f.WebhookURL,
 		})
 		if err != nil {
@@ -770,7 +763,7 @@ func runAlertUpdate(args []string) error {
 
 func runAlertDelete(args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		return fmt.Errorf("%w: a manage token is required", ErrUsage)
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("a manage token is required"))
 	}
 	return withClient(func(c *api.Client) error {
 		if err := c.DeleteAlert(args[0]); err != nil {
@@ -795,150 +788,6 @@ Requires a token with metrics access.`,
 				}
 				_, werr := os.Stdout.WriteString(body)
 				return werr
-			})
-		},
-	}
-}
-
-func newServerConfigCommand() *command {
-	return &command{
-		Use:   "server-config",
-		Short: "Show the server's effective configuration",
-		Long: `Show the effective server configuration exposed by the API.
-This reads the server settings; the client's own settings live in cli.yml.`,
-		run: func(args []string) error {
-			return withClient(func(c *api.Client) error {
-				cfg, err := c.GetServerConfig()
-				if err != nil {
-					return err
-				}
-				keys := make([]string, 0, len(cfg.Config))
-				for k := range cfg.Config {
-					keys = append(keys, k)
-				}
-				sort.Strings(keys)
-				rows := make([][]string, 0, len(keys))
-				plain := make([]string, 0, len(keys))
-				for _, k := range keys {
-					value := fmt.Sprintf("%v", cfg.Config[k])
-					rows = append(rows, []string{k, value})
-					plain = append(plain, k+"="+value)
-				}
-				return render(getOutputFormat(), view{
-					Data:    cfg,
-					Headers: []string{"KEY", "VALUE"},
-					Rows:    rows,
-					Plain:   plain,
-				})
-			})
-		},
-	}
-}
-
-func newAutodiscoverCommand() *command {
-	return &command{
-		Use:   "autodiscover",
-		Short: "Show the server autodiscover document",
-		Long: `Show the /api/autodiscover document, including the API version and
-the CLI binary versions published for each platform.`,
-		run: func(args []string) error {
-			return withClient(func(c *api.Client) error {
-				info, err := c.Autodiscover()
-				if err != nil {
-					return err
-				}
-				rows := [][]string{
-					{"name", info.Name},
-					{"version", info.Version},
-					{"api.current_version", info.API.CurrentVersion},
-					{"cli_min_version", info.CLIMinVersion},
-				}
-				for i, publicURL := range info.URLs {
-					rows = append(rows, []string{fmt.Sprintf("urls.%d", i), publicURL})
-				}
-				if info.Onion != "" {
-					rows = append(rows, []string{"onion", info.Onion})
-				}
-				if info.I2P != "" {
-					rows = append(rows, []string{"i2p", info.I2P})
-				}
-				platforms := make([]string, 0, len(info.CLIVersions))
-				for k := range info.CLIVersions {
-					platforms = append(platforms, k)
-				}
-				sort.Strings(platforms)
-				for _, p := range platforms {
-					rows = append(rows, []string{"cli_versions." + p, info.CLIVersions[p].Version})
-				}
-				plain := make([]string, 0, len(rows))
-				for _, r := range rows {
-					plain = append(plain, r[0]+"="+r[1])
-				}
-				return render(getOutputFormat(), view{
-					Data:    info,
-					Headers: []string{"FIELD", "VALUE"},
-					Rows:    rows,
-					Plain:   plain,
-				})
-			})
-		},
-	}
-}
-
-func newSchedulerCommand() *command {
-	return &command{
-		Use:   "scheduler <list|show|run|history> [task]",
-		Short: "Inspect scheduled tasks and trigger runs",
-		Long:  "List scheduler tasks, inspect history, and trigger a task run. Requires an operator token.",
-		run: func(args []string) error {
-			if len(args) == 0 {
-				return fmt.Errorf("%w: scheduler action is required", ErrUsage)
-			}
-			action := args[0]
-			if action != "list" && len(args) < 2 {
-				return fmt.Errorf("%w: scheduler task id is required", ErrUsage)
-			}
-			taskID := ""
-			if len(args) > 1 {
-				taskID = args[1]
-			}
-			return withClient(func(c *api.Client) error {
-				switch action {
-				case "list":
-					tasks, err := c.GetSchedulerTasks()
-					if err != nil {
-						return err
-					}
-					rows := make([][]string, 0, len(tasks))
-					for _, task := range tasks {
-						rows = append(rows, []string{task.ID, task.Schedule, task.LastStatus, task.NextRun.Format(time.RFC3339), boolCell(task.Enabled)})
-					}
-					return render(getOutputFormat(), view{Data: tasks, Headers: []string{"TASK", "SCHEDULE", "STATUS", "NEXT RUN", "ENABLED"}, Rows: rows})
-				case "show":
-					task, err := c.GetSchedulerTask(taskID)
-					if err != nil {
-						return err
-					}
-					rows := [][]string{{"id", task.ID}, {"name", task.Name}, {"schedule", task.Schedule}, {"last_status", task.LastStatus}, {"last_run", task.LastRun.Format(time.RFC3339)}, {"next_run", task.NextRun.Format(time.RFC3339)}, {"enabled", boolCell(task.Enabled)}, {"run_count", strconv.FormatInt(task.RunCount, 10)}, {"fail_count", strconv.FormatInt(task.FailCount, 10)}}
-					return render(getOutputFormat(), view{Data: task, Headers: []string{"FIELD", "VALUE"}, Rows: rows})
-				case "history":
-					history, err := c.GetSchedulerHistory(taskID)
-					if err != nil {
-						return err
-					}
-					rows := make([][]string, 0, len(history))
-					for _, item := range history {
-						rows = append(rows, []string{item.StartedAt.Format(time.RFC3339), item.Status, item.Duration.String(), item.Error})
-					}
-					return render(getOutputFormat(), view{Data: history, Headers: []string{"STARTED", "STATUS", "DURATION", "ERROR"}, Rows: rows})
-				case "run":
-					if err := c.RunSchedulerTask(taskID); err != nil {
-						return err
-					}
-					return render(getOutputFormat(), view{Data: map[string]interface{}{"task": taskID, "triggered": true}, Rows: [][]string{{"task", taskID}, {"triggered", "true"}}, Headers: []string{"FIELD", "VALUE"}})
-				default:
-					return fmt.Errorf("%w: unknown scheduler action %q", ErrUsage, action)
-				}
 			})
 		},
 	}

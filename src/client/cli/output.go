@@ -26,7 +26,7 @@ type Output struct {
 func NewOutput(themeName string) *Output {
 	return &Output{
 		palette: theme.GetTerminalPalette(themeName),
-		colors:  display.ColorEnabled(),
+		colors:  display.IsColorOutputEnabled(),
 		out:     os.Stdout,
 		errOut:  os.Stderr,
 	}
@@ -100,6 +100,6 @@ func (o *Output) PrintHeading(msg string) {
 }
 
 // Print writes an uncolored line to stdout.
-func (o *Output) Print(msg string) {
+func (o *Output) PrintCLIOutput(msg string) {
 	o.writeLine(o.out, msg)
 }

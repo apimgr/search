@@ -60,7 +60,7 @@ func NewBaidu() *Baidu {
 }
 
 // Search performs a Baidu search
-func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	searchURL := "https://www.baidu.com/s"
 	params := url.Values{}
 	params.Set("wd", query.Text)
@@ -122,14 +122,14 @@ func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.Result,
 // Each organic result container has a mu="real-url" attribute. We locate each
 // container by mu= position, then search the following 3 KB for the h3 title
 // and c-abstract snippet. This avoids following Baidu's /link?url= redirects.
-func (e *Baidu) parseResults(html string, category model.Category) ([]model.Result, error) {
+func (e *Baidu) parseResults(html string, category model.Category) ([]model.SearchResult, error) {
 	muMatches := baiduMuRe.FindAllStringSubmatchIndex(html, -1)
 	if len(muMatches) == 0 {
 		return nil, nil
 	}
 
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0, len(muMatches))
+	results := make([]model.SearchResult, 0, len(muMatches))
 
 	for i, m := range muMatches {
 		rawURL := html[m[2]:m[3]]
@@ -160,7 +160,7 @@ func (e *Baidu) parseResults(html string, category model.Category) ([]model.Resu
 			content = strings.TrimSpace(unescapeHTML(baiduTagRe.ReplaceAllString(sm[1], " ")))
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      rawURL,
 			Content:  content,

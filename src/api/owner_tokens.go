@@ -8,39 +8,50 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/owner"
-	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
 func (h *Handler) ownerIdentity(w http.ResponseWriter, r *http.Request) (owner.Identity, bool) {
-	if h.ownerManager == nil {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if h.currentOwnerManager() == nil {
 		h.errorResponse(w, http.StatusServiceUnavailable, "OWNER_TOKENS_UNAVAILABLE", "owner token management is unavailable", r)
 		return owner.Identity{}, false
 	}
 	value := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(value, "Bearer ") {
-		h.errorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "primary owner token required", r)
+		h.recordAuthAttempt("owner_token", "failure", r)
+		h.errorResponseWithDebug(w, http.StatusUnauthorized, "UNAUTHORIZED", "primary owner token required", r, map[string]any{"check": "authentication", "reason": "bearer_token_missing_or_malformed"})
 		return owner.Identity{}, false
 	}
-	identity, err := h.ownerManager.Resolve(r.Context(), strings.TrimSpace(strings.TrimPrefix(value, "Bearer ")))
+	identity, err := h.currentOwnerManager().Resolve(r.Context(), strings.TrimSpace(strings.TrimPrefix(value, "Bearer ")))
 	if err != nil {
-		h.errorResponse(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid owner token", r)
+		if errors.Is(err, owner.ErrInvalidToken) {
+			h.recordAuthAttempt("owner_token", "failure", r)
+		}
+		reason := "invalid_owner_token"
+		if !errors.Is(err, owner.ErrInvalidToken) {
+			reason = "owner_token_validation_unavailable"
+		}
+		h.errorResponseWithDebug(w, http.StatusUnauthorized, "UNAUTHORIZED", "invalid owner token", r, map[string]any{"check": "authentication", "reason": reason})
 		return owner.Identity{}, false
 	}
-	if identity.Kind != "primary" {
-		h.errorResponse(w, http.StatusForbidden, "FORBIDDEN", "primary owner token required", r)
+	if !owner.ScopeAllows(identity.Scope, owner.ScopeGlobal) {
+		h.recordAuthAttempt("owner_token", "failure", r)
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		h.errorResponseWithDebug(w, http.StatusForbidden, "FORBIDDEN", "owner token scope is insufficient", r, map[string]any{"check": "authentication", "reason": "insufficient_scope"})
 		return owner.Identity{}, false
 	}
+	h.recordAuthAttempt("owner_token", "success")
 	return identity, true
 }
 
 func (h *Handler) ownerPrimaryIssue(w http.ResponseWriter, r *http.Request) {
-	if h.ownerManager == nil {
+	if h.currentOwnerManager() == nil {
 		h.errorResponse(w, http.StatusServiceUnavailable, "OWNER_TOKENS_UNAVAILABLE", "owner token management is unavailable", r)
 		return
 	}
 	if bearer := bearerToken(r); bearer != "" {
-		if _, err := h.ownerManager.Resolve(r.Context(), bearer); err == nil {
+		if _, err := h.currentOwnerManager().Resolve(r.Context(), bearer); err == nil {
 			h.errorResponse(w, http.StatusConflict, "CONFLICT", "a valid owner token already exists for this caller", r)
 			return
 		} else if !errors.Is(err, owner.ErrInvalidToken) {
@@ -48,13 +59,13 @@ func (h *Handler) ownerPrimaryIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, token, err := h.ownerManager.IssueWithSource(r.Context(), "issue")
+	_, token, err := h.currentOwnerManager().IssueWithSource(r.Context(), "issue")
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	h.jsonResponse(w, http.StatusCreated, &APIResponse{OK: true, Data: map[string]string{"owner_token": token}})
+	h.jsonResponse(w, http.StatusCreated, &routeAPIResponse[ownerTokenSecretResponse]{OK: true, Data: ownerTokenSecretResponse{OwnerToken: token}})
 }
 
 func (h *Handler) ownerPrimaryRevoke(w http.ResponseWriter, r *http.Request) {
@@ -62,21 +73,19 @@ func (h *Handler) ownerPrimaryRevoke(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Confirm string `json:"confirm"`
-	}
+	var input ownerTokenRevokeRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 		return
 	}
-	counts, err := h.ownerManager.RevokeOwner(r.Context(), identity, input.Confirm, "api")
+	_, err := h.currentOwnerManager().RevokeOwner(r.Context(), identity, input.Confirm, "api")
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]int64{"tokens": counts.Tokens, "resources": counts.Resources}})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) ownerTokensList(w http.ResponseWriter, r *http.Request) {
@@ -84,13 +93,13 @@ func (h *Handler) ownerTokensList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tokens, err := h.ownerManager.List(r.Context(), identity)
+	tokens, err := h.currentOwnerManager().List(r.Context(), identity)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
-	var primary interface{}
-	linked := make([]interface{}, 0, len(tokens))
+	var primary *ownerTokenResponse
+	linked := make([]ownerTokenResponse, 0, len(tokens))
 	for _, token := range tokens {
 		object, err := h.ownerTokenObject(identity, token)
 		if err != nil {
@@ -98,12 +107,12 @@ func (h *Handler) ownerTokensList(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if token.Kind == "primary" {
-			primary = object
+			primary = &object
 		} else {
 			linked = append(linked, object)
 		}
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]interface{}{"primary": primary, "linked": linked, "max_linked": h.ownerManager.MaxLinked()}})
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokensResponse]{OK: true, Data: ownerTokensResponse{Primary: primary, Linked: linked, MaxLinked: h.currentOwnerManager().MaxLinked()}})
 }
 
 func (h *Handler) ownerPrimaryReveal(w http.ResponseWriter, r *http.Request) {
@@ -111,13 +120,13 @@ func (h *Handler) ownerPrimaryReveal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	token, err := h.ownerManager.Reveal(r.Context(), identity, identity.TokenID)
+	token, err := h.currentOwnerManager().Reveal(r.Context(), identity, identity.TokenID)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"owner_token": token}})
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenSecretResponse]{OK: true, Data: ownerTokenSecretResponse{OwnerToken: token}})
 }
 
 func (h *Handler) ownerPrimaryRotate(w http.ResponseWriter, r *http.Request) {
@@ -125,13 +134,13 @@ func (h *Handler) ownerPrimaryRotate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	token, err := h.ownerManager.Rotate(r.Context(), identity, identity.TokenID)
+	token, err := h.currentOwnerManager().Rotate(r.Context(), identity, identity.TokenID)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"owner_token": token}})
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenSecretResponse]{OK: true, Data: ownerTokenSecretResponse{OwnerToken: token}})
 }
 
 func (h *Handler) ownerLinkedCreate(w http.ResponseWriter, r *http.Request) {
@@ -139,11 +148,7 @@ func (h *Handler) ownerLinkedCreate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		Name      string  `json:"name"`
-		Expires   *string `json:"expires"`
-		ExpiresOn *string `json:"expires_on"`
-	}
+	var input ownerTokenCreateRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
@@ -155,7 +160,14 @@ func (h *Handler) ownerLinkedCreate(w http.ResponseWriter, r *http.Request) {
 		h.errorResponse(w, http.StatusBadRequest, "VALIDATION_FAILED", err.Error(), r)
 		return
 	}
-	id, token, err := h.ownerManager.CreateLinked(r.Context(), identity, input.Name, expiry)
+	if input.Scope == "" {
+		input.Scope = owner.ScopeReadWrite
+	}
+	if input.Scope != owner.ScopeRead && input.Scope != owner.ScopeReadWrite {
+		h.errorResponse(w, http.StatusBadRequest, "VALIDATION_FAILED", "scope must be read or read-write", r)
+		return
+	}
+	id, token, err := h.currentOwnerManager().CreateLinkedWithScope(r.Context(), identity, input.Name, input.Scope, expiry)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
@@ -171,9 +183,8 @@ func (h *Handler) ownerLinkedCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	data := object
-	data["linked_token"] = token
-	h.jsonResponse(w, http.StatusCreated, &APIResponse{OK: true, Data: data})
+	object.LinkedToken = token
+	h.jsonResponse(w, http.StatusCreated, &routeAPIResponse[ownerTokenResponse]{OK: true, Data: object})
 }
 
 func (h *Handler) ownerLinkedReveal(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +196,7 @@ func (h *Handler) ownerLinkedReveal(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	token, err := h.ownerManager.Reveal(r.Context(), identity, id)
+	token, err := h.currentOwnerManager().Reveal(r.Context(), identity, id)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
@@ -201,8 +212,8 @@ func (h *Handler) ownerLinkedReveal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	data["linked_token"] = token
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data})
+	data.LinkedToken = token
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenResponse]{OK: true, Data: data})
 }
 
 func (h *Handler) ownerLinkedRotate(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +225,7 @@ func (h *Handler) ownerLinkedRotate(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	token, err := h.ownerManager.Rotate(r.Context(), identity, id)
+	token, err := h.currentOwnerManager().Rotate(r.Context(), identity, id)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
@@ -230,8 +241,8 @@ func (h *Handler) ownerLinkedRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	data["linked_token"] = token
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data})
+	data.LinkedToken = token
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenResponse]{OK: true, Data: data})
 }
 
 func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
@@ -243,18 +254,14 @@ func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	var input struct {
-		Name      *string `json:"name"`
-		Expires   *string `json:"expires"`
-		ExpiresOn *string `json:"expires_on"`
-	}
+	var input ownerTokenUpdateRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		h.errorResponse(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body", r)
 		return
 	}
-	tokens, err := h.ownerManager.List(r.Context(), identity)
+	tokens, err := h.currentOwnerManager().List(r.Context(), identity)
 	if err != nil {
 		h.ownerTokenError(w, r, err)
 		return
@@ -282,7 +289,7 @@ func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
 		h.errorResponse(w, http.StatusBadRequest, "VALIDATION_FAILED", err.Error(), r)
 		return
 	}
-	if err := h.ownerManager.UpdateLinked(r.Context(), identity, id, name, expiry); err != nil {
+	if err := h.currentOwnerManager().UpdateLinked(r.Context(), identity, id, name, expiry); err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
@@ -296,7 +303,7 @@ func (h *Handler) ownerLinkedUpdate(w http.ResponseWriter, r *http.Request) {
 		h.ownerTokenError(w, r, err)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: data})
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[ownerTokenResponse]{OK: true, Data: data})
 }
 
 func (h *Handler) ownerLinkedRevoke(w http.ResponseWriter, r *http.Request) {
@@ -308,15 +315,15 @@ func (h *Handler) ownerLinkedRevoke(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		return
 	}
-	if err := h.ownerManager.RevokeLinked(r.Context(), identity, id); err != nil {
+	if err := h.currentOwnerManager().RevokeLinked(r.Context(), identity, id); err != nil {
 		h.ownerTokenError(w, r, err)
 		return
 	}
-	h.jsonResponse(w, http.StatusOK, &APIResponse{OK: true, Data: map[string]string{"id": id, "status": "revoked"}})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) ownerTokenByID(r *http.Request, identity owner.Identity, id string) (owner.Token, error) {
-	tokens, err := h.ownerManager.List(r.Context(), identity)
+	tokens, err := h.currentOwnerManager().List(r.Context(), identity)
 	if err != nil {
 		return owner.Token{}, err
 	}
@@ -328,9 +335,9 @@ func (h *Handler) ownerTokenByID(r *http.Request, identity owner.Identity, id st
 	return owner.Token{}, owner.ErrNotFound
 }
 
-func (h *Handler) ownerTokenObject(identity owner.Identity, token owner.Token) (map[string]interface{}, error) {
+func (h *Handler) ownerTokenObject(identity owner.Identity, token owner.Token) (ownerTokenResponse, error) {
 	if len(token.Last4) != 4 || !strings.HasPrefix(token.Prefix, "own_") {
-		return nil, errors.New("owner token display metadata is unavailable")
+		return ownerTokenResponse{}, errors.New("owner token display metadata is unavailable")
 	}
 	masked := "own_••••••••••••••••••••••••••••" + token.Last4
 	status := "active"
@@ -339,23 +346,23 @@ func (h *Handler) ownerTokenObject(identity owner.Identity, token owner.Token) (
 	} else if token.ExpiresAt != nil && !token.ExpiresAt.After(time.Now().UTC()) {
 		status = "expired"
 	}
-	return map[string]interface{}{
-		"id": token.ID, "name": token.Name, "kind": token.Kind,
-		"token_masked": masked, "created_at": token.CreatedAt.UTC().Format(time.RFC3339),
-		"last_used_at": formatOwnerTime(token.LastUsedAt), "expires_at": formatOwnerTime(token.ExpiresAt),
-		"status": status,
+	return ownerTokenResponse{
+		ID: token.ID, Name: token.Name, Kind: token.Kind, Scope: token.Scope,
+		TokenMasked: masked, CreatedAt: token.CreatedAt.UTC().Format(time.RFC3339),
+		LastUsedAt: formatOwnerTime(token.LastUsedAt), ExpiresAt: formatOwnerTime(token.ExpiresAt), Status: status,
 	}, nil
 }
 
-func formatOwnerTime(value *time.Time) interface{} {
+func formatOwnerTime(value *time.Time) *string {
 	if value == nil {
 		return nil
 	}
-	return value.UTC().Format(time.RFC3339)
+	formatted := value.UTC().Format(time.RFC3339)
+	return &formatted
 }
 
 func (h *Handler) ownerTokenID(w http.ResponseWriter, r *http.Request) (string, bool) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	id := strings.TrimSpace(routePathParam(r, "id"))
 	parsed, err := uuid.Parse(id)
 	if err != nil || parsed.Version() != 7 {
 		h.errorResponse(w, http.StatusNotFound, "NOT_FOUND", "token not found", r)
@@ -406,6 +413,9 @@ func parseOwnerExpiryFields(expires, expiresOn *string) (*time.Time, error) {
 
 func (h *Handler) ownerTokenError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, owner.ErrInsufficientScope):
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		h.errorResponse(w, http.StatusForbidden, "FORBIDDEN", "owner token scope is insufficient", r)
 	case errors.Is(err, owner.ErrForbidden):
 		h.errorResponse(w, http.StatusForbidden, "FORBIDDEN", "primary owner token required", r)
 	case errors.Is(err, owner.ErrNotFound), errors.Is(err, owner.ErrInvalidToken):

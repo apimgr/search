@@ -24,13 +24,9 @@ const widgetFetchTimeout = 10 * time.Second
 func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 	if h.widgetManager == nil {
 		// Return basic widgets even without manager
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widgetsResponse]{
 			OK: true,
-			Data: map[string]interface{}{
-				"enabled":  true,
-				"widgets":  []interface{}{},
-				"defaults": []string{"clock", "calculator", "quicklinks", "notes"},
-			},
+			Data: widgetsResponse{Enabled: true, Widgets: []*widget.Widget{}, Defaults: []string{"clock", "calculator", "quicklinks", "notes"}},
 			Meta: &APIMeta{Version: APIVersion},
 		})
 		return
@@ -40,7 +36,9 @@ func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 	defaults := h.widgetManager.GetDefaultWidgets()
 
 	// Filter by category if requested
-	category := r.URL.Query().Get("category")
+	var query widgetListQueryModel
+	decodeQueryModel(r, &query)
+	category := query.Category
 	if category != "" {
 		var filtered []*widget.Widget
 		for _, w := range allWidgets {
@@ -51,13 +49,9 @@ func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 		allWidgets = filtered
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widgetsResponse]{
 		OK: true,
-		Data: map[string]interface{}{
-			"enabled":  h.widgetManager.IsEnabled(),
-			"widgets":  allWidgets,
-			"defaults": defaults,
-		},
+		Data: widgetsResponse{Enabled: h.widgetManager.IsEnabled(), Widgets: allWidgets, Defaults: defaults},
 		Meta: &APIMeta{Version: APIVersion},
 	})
 }
@@ -66,9 +60,9 @@ func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	if h.widgetManager == nil {
 		// Return empty data - tool widgets work client-side, data widgets need manager
-		h.jsonResponse(w, http.StatusOK, &APIResponse{
+		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widget.WidgetData]{
 			OK: true,
-			Data: &widget.WidgetData{
+			Data: widget.WidgetData{
 				Error: "Widget data not available - configure in widget settings",
 			},
 			Meta: &APIMeta{Version: APIVersion},
@@ -77,8 +71,12 @@ func (h *Handler) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Extract widget type from path: /api/{api_version}/widgets/{type}
-	path := strings.TrimPrefix(r.URL.Path, APIPrefix+"/widgets/")
-	widgetType := widget.WidgetType(strings.Split(path, "/")[0])
+	widgetID := strings.TrimSpace(routePathParam(r, "widget_id"))
+	if widgetID == "" {
+		path := strings.TrimPrefix(r.URL.Path, APIPrefix+"/widgets/")
+		widgetID = strings.TrimSpace(strings.Split(path, "/")[0])
+	}
+	widgetType := widget.WidgetType(widgetID)
 
 	if widgetType == "" {
 		h.errorResponse(w, http.StatusBadRequest, "Widget type required", "", r)
@@ -120,9 +118,12 @@ func (h *Handler) handleWidgetData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.jsonResponse(w, http.StatusOK, &APIResponse{
+	if data == nil {
+		data = &widget.WidgetData{}
+	}
+	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widget.WidgetData]{
 		OK:   true,
-		Data: data,
+		Data: *data,
 		Meta: &APIMeta{Version: APIVersion},
 	})
 }

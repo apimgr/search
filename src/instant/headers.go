@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeHeaders is the answer type for HTTP headers analysis
@@ -85,7 +85,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 			Type:    AnswerTypeHeaders,
 			Query:   query,
 			Title:   fmt.Sprintf("HTTP Headers: %s", urlStr),
-			Content: fmt.Sprintf("<strong>Error:</strong> Invalid URL<br><br>%s", escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Invalid URL<br><br>%s", escapeHTML(err.Error())),
 		}, nil
 	}
 
@@ -97,7 +97,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 			Type:    AnswerTypeHeaders,
 			Query:   query,
 			Title:   fmt.Sprintf("HTTP Headers: %s", urlStr),
-			Content: fmt.Sprintf("<strong>Error:</strong> Could not fetch headers<br><br>%s", escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Could not fetch headers<br><br>%s", escapeHTML(err.Error())),
 			Data: map[string]interface{}{
 				"url":   urlStr,
 				"error": err.Error(),
@@ -111,12 +111,12 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 	content.WriteString("<div class=\"headers-result\">")
 
 	// Status line
-	fmt.Fprintf(&content, "<strong>Status:</strong> %s<br><br>", escapeHTML(resp.Status))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> %s<br><br>", escapeHTML(resp.Status))
 
 	// Analyze security headers
 	securityAnalysis := analyzeSecurityHeaders(resp.Header)
 	if len(securityAnalysis) > 0 {
-		content.WriteString("<strong>Security Analysis:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Security Analysis:</strong><br>")
 		for _, analysis := range securityAnalysis {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;%s<br>", analysis)
 		}
@@ -124,7 +124,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 	}
 
 	// Response headers sorted alphabetically
-	content.WriteString("<strong>Response Headers:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Response Headers:</strong><br>")
 	content.WriteString("<table style=\"font-family: monospace; font-size: 0.9em;\">")
 
 	// Sort header names
@@ -137,7 +137,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 	for _, name := range headerNames {
 		values := resp.Header[name]
 		for _, value := range values {
-			fmt.Fprintf(&content, "<tr><td style=\"vertical-align: top; padding-right: 10px;\"><strong>%s:</strong></td><td>%s</td></tr>",
+			fmt.Fprintf(&content, "<tr><td style=\"vertical-align: top; padding-right: 10px;\"><strong class=\"instant-answer-emphasis\">%s:</strong></td><td>%s</td></tr>",
 				escapeHTML(name), escapeHTML(value))
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,32 +102,26 @@ func parseMacOSAccountIDs(usersOutput, groupsOutput string) map[int]bool {
 // Per AI.md PART 23: the account uses the frozen internal name and is hidden from login.
 func createMacOSServiceAccount(name string) (*SystemUser, error) {
 	svcName := name
+	if account, err := user.Lookup(svcName); err == nil {
+		attributes, err := exec.Command("dscl", ".", "-read", "/Users/"+svcName, "UniqueID", "PrimaryGroupID", "UserShell").Output()
+		if err != nil {
+			return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify its UID, primary GID, or shell: %w", svcName, err)
+		}
+		uid, gid, shell, err := parseMacOSServiceAccountAttributes(string(attributes))
+		if err != nil {
+			return nil, fmt.Errorf("existing account %q conflicts with the required service account: %w", svcName, err)
+		}
+		return validateMacOSExistingServiceAccount(svcName, uid, gid, account.HomeDir, shell)
+	} else if _, unknown := err.(user.UnknownUserError); !unknown {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify account identity: %w", svcName, err)
+	}
+
 	homeDir := config.GetDataDir()
 	if homeDir == "" {
 		return nil, fmt.Errorf("data directory is unavailable for the macOS service account home")
 	}
 	if err := os.MkdirAll(homeDir, 0755); err != nil {
 		return nil, fmt.Errorf("create macOS service account home %s: %w", homeDir, err)
-	}
-
-	cmd := exec.Command("dscl", ".", "-read", "/Users/"+svcName)
-	if err := cmd.Run(); err == nil {
-		uidCmd := exec.Command("dscl", ".", "-read", "/Users/"+svcName, "UniqueID")
-		output, _ := uidCmd.Output()
-		uid := 0
-		if len(output) > 0 {
-			parts := strings.Fields(string(output))
-			if len(parts) >= 2 {
-				uid, _ = strconv.Atoi(parts[1])
-			}
-		}
-		return &SystemUser{
-			Name:  svcName,
-			UID:   uid,
-			GID:   uid,
-			Home:  homeDir,
-			Shell: "/usr/bin/false",
-		}, nil
 	}
 
 	id, err := FindAvailableSystemID()
@@ -170,6 +165,35 @@ func createMacOSServiceAccount(name string) (*SystemUser, error) {
 		Shell:   "/usr/bin/false",
 		Created: true,
 	}, nil
+}
+
+func parseMacOSServiceAccountAttributes(output string) (uid, gid int, shell string, err error) {
+	values := make(map[string]string, 3)
+	for _, line := range strings.Split(output, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if ok {
+			values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	uid, uidErr := strconv.Atoi(values["UniqueID"])
+	gid, gidErr := strconv.Atoi(values["PrimaryGroupID"])
+	shell = values["UserShell"]
+	if uidErr != nil || gidErr != nil || shell == "" {
+		return 0, 0, "", fmt.Errorf("could not parse account UID, primary GID, or shell")
+	}
+	return uid, gid, shell, nil
+}
+
+func validateMacOSExistingServiceAccount(name string, uid, gid int, home, shell string) (*SystemUser, error) {
+	switch filepath.Clean(shell) {
+	case "/sbin/nologin", "/usr/sbin/nologin", "/bin/false", "/usr/bin/false":
+	default:
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	if uid < 1 || uid > 999 || gid < 1 || gid > 999 {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	return &SystemUser{Name: name, UID: uid, GID: gid, Home: home, Shell: shell}, nil
 }
 
 // DeleteSystemUser removes the macOS service account and group created by the

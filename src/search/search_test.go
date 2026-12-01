@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,11 +11,41 @@ import (
 	"github.com/apimgr/search/src/model"
 )
 
+type searchMetricCall struct {
+	kind     string
+	engine   string
+	category string
+	duration time.Duration
+}
+
+type searchMetricsRecorder struct {
+	mu    sync.Mutex
+	calls []searchMetricCall
+}
+
+func (r *searchMetricsRecorder) RecordEngineRequest(engine string) {
+	r.add(searchMetricCall{kind: "request", engine: engine})
+}
+
+func (r *searchMetricsRecorder) RecordSearch(category string, duration time.Duration) {
+	r.add(searchMetricCall{kind: "search", category: category, duration: duration})
+}
+
+func (r *searchMetricsRecorder) RecordEngineError(engine string) {
+	r.add(searchMetricCall{kind: "error", engine: engine})
+}
+
+func (r *searchMetricsRecorder) add(call searchMetricCall) {
+	r.mu.Lock()
+	r.calls = append(r.calls, call)
+	r.mu.Unlock()
+}
+
 // Mock engine for testing
 type mockEngine struct {
 	*BaseEngine
 	mu            sync.RWMutex
-	searchResults []model.Result
+	searchResults []model.SearchResult
 	searchError   error
 	searchCalls   int64
 	searchDelay   time.Duration
@@ -34,7 +65,7 @@ func newMockEngine(name string, category model.Category, enabled bool) *mockEngi
 	}
 }
 
-func (m *mockEngine) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (m *mockEngine) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	atomic.AddInt64(&m.searchCalls, 1)
 
 	m.mu.Lock()
@@ -58,7 +89,7 @@ func (m *mockEngine) Search(ctx context.Context, query *model.Query) ([]model.Re
 	return results, nil
 }
 
-func (m *mockEngine) SetResults(results []model.Result) {
+func (m *mockEngine) SetResults(results []model.SearchResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.searchResults = results
@@ -203,6 +234,38 @@ func TestNewAggregator(t *testing.T) {
 	}
 }
 
+func TestAggregatorRecordsEngineOutcomes(t *testing.T) {
+	engine := newMockEngine("test_engine", model.CategoryGeneral, true)
+	engine.SetError(errors.New("engine unavailable"))
+	metrics := &searchMetricsRecorder{}
+	agg := NewAggregatorSimple([]Engine{engine}, time.Second)
+	agg.SetMetrics(metrics)
+
+	_, _ = agg.Search(context.Background(), model.NewQuery("metrics probe"))
+
+	metrics.mu.Lock()
+	calls := append([]searchMetricCall(nil), metrics.calls...)
+	metrics.mu.Unlock()
+	if len(calls) != 3 {
+		t.Fatalf("recorded %d metric calls, want search duration, request, and error", len(calls))
+	}
+	seen := map[string]bool{}
+	for _, call := range calls {
+		if call.engine != "" && call.engine != "test_engine" {
+			t.Errorf("engine label = %q, want test_engine", call.engine)
+		}
+		seen[call.kind] = true
+		if call.kind == "search" && (call.duration <= 0 || call.category != string(model.CategoryGeneral)) {
+			t.Errorf("search metric = category %q, duration %v; want general and positive duration", call.category, call.duration)
+		}
+	}
+	for _, kind := range []string{"search", "request", "error"} {
+		if !seen[kind] {
+			t.Errorf("missing %s metric call", kind)
+		}
+	}
+}
+
 func TestNewAggregatorDefaults(t *testing.T) {
 	engines := []Engine{newMockEngine("test", model.CategoryGeneral, true)}
 	// All defaults
@@ -247,7 +310,7 @@ func TestAggregatorSearchNoEngines(t *testing.T) {
 
 func TestAggregatorSearchWithResults(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result 1"},
 		{URL: "https://example.com/2", Title: "Result 2"},
 	})
@@ -268,6 +331,26 @@ func TestAggregatorSearchWithResults(t *testing.T) {
 	}
 }
 
+func TestAggregatorSearchDropsBrokenResultDestinations(t *testing.T) {
+	engine := newMockEngine("fixture", model.CategoryGeneral, true)
+	engine.SetResults([]model.SearchResult{
+		{URL: "/go/v1/encrypted-token", Title: "Broken local redirect"},
+		{URL: "javascript:alert(1)", Title: "Unsafe destination"},
+		{URL: "https://example.com/valid", Title: "Valid result"},
+	})
+	agg := NewAggregatorSimple([]Engine{engine}, 10*time.Second)
+	results, err := agg.Search(context.Background(), &model.Query{Text: "fixture", Category: model.CategoryGeneral})
+	if err != nil {
+		t.Fatalf("Search(): %v", err)
+	}
+	if len(results.Results) != 1 || results.Results[0].URL != "https://example.com/valid" {
+		t.Fatalf("results = %#v, want only the valid absolute URL", results.Results)
+	}
+	if results.TotalResults != 1 {
+		t.Fatalf("total results = %d, want 1", results.TotalResults)
+	}
+}
+
 func TestAggregatorSearchValidationError(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
 	agg := NewAggregatorSimple([]Engine{engine}, 10*time.Second)
@@ -283,7 +366,7 @@ func TestAggregatorSearchValidationError(t *testing.T) {
 
 func TestAggregatorSearchCaching(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result 1"},
 	})
 
@@ -314,7 +397,7 @@ func TestAggregatorSearchCaching(t *testing.T) {
 
 func TestAggregatorSearchFiltersBlockedDomainsAcrossCacheHits(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://allowed.example/1", Title: "Allowed", Language: "en"},
 		{URL: "https://sub.blocked.example/2", Title: "Blocked", Language: "fr"},
 	})
@@ -433,7 +516,7 @@ func TestAggregatorFilterEnginesExclusion(t *testing.T) {
 func TestAggregatorApplyFilters(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Keep this"},
 		{URL: "https://excluded.com/2", Title: "Exclude this"},
 		{URL: "https://example.com/3", Title: "Also keep"},
@@ -454,7 +537,7 @@ func TestAggregatorApplyFilters(t *testing.T) {
 func TestAggregatorApplyFiltersExcludeTerms(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Good result", Content: "Some content"},
 		{URL: "https://example.com/2", Title: "Bad result", Content: "Contains spam"},
 	}
@@ -475,7 +558,7 @@ func TestAggregatorApplyFiltersDateRange(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Recent", PublishedAt: now.AddDate(0, 0, -1)},
 		{URL: "https://example.com/2", Title: "Old", PublishedAt: now.AddDate(-1, 0, 0)},
 		{URL: "https://example.com/3", Title: "No date"},
@@ -533,7 +616,7 @@ func TestAggregatorApplyOperatorsDateRangeSkippedWhenSet(t *testing.T) {
 }
 
 func TestDeduplicateResults(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "First", Engine: "google"},
 		{URL: "https://example.com/1", Title: "First Duplicate", Engine: "bing", Thumbnail: "thumb.jpg"},
 		{URL: "https://example.com/2", Title: "Second", Engine: "google"},
@@ -560,11 +643,11 @@ func TestDeduplicateResults(t *testing.T) {
 
 func TestSearchSanitizesAndDeduplicatesTrackingURLs(t *testing.T) {
 	google := newMockEngine("google", model.CategoryGeneral, true)
-	google.SetResults([]model.Result{
+	google.SetResults([]model.SearchResult{
 		{URL: "https://example.com/post?utm_source=google&id=7", Title: "Tracked", Engine: "google"},
 	})
 	bing := newMockEngine("bing", model.CategoryGeneral, true)
-	bing.SetResults([]model.Result{
+	bing.SetResults([]model.SearchResult{
 		{URL: "https://example.com/post?id=7", Title: "Clean", Engine: "bing"},
 	})
 
@@ -590,7 +673,7 @@ func TestSearchSanitizesAndDeduplicatesTrackingURLs(t *testing.T) {
 }
 
 func TestDeduplicateResultsMergesContent(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Content: "Short"},
 		{URL: "https://example.com/1", Title: "Result", Content: "Much longer content here"},
 	}
@@ -606,7 +689,7 @@ func TestDeduplicateResultsMergesContent(t *testing.T) {
 }
 
 func TestSortResultsRelevance(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1", Score: 50},
 		{URL: "2", Score: 100},
 		{URL: "3", Score: 75},
@@ -624,7 +707,7 @@ func TestSortResultsRelevance(t *testing.T) {
 
 func TestSortResultsDate(t *testing.T) {
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		// 1 month ago
 		{URL: "1", PublishedAt: now.AddDate(0, -1, 0)},
 		// Now
@@ -642,7 +725,7 @@ func TestSortResultsDate(t *testing.T) {
 
 func TestSortResultsDateAsc(t *testing.T) {
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		// 1 month ago
 		{URL: "1", PublishedAt: now.AddDate(0, -1, 0)},
 		// Now
@@ -659,7 +742,7 @@ func TestSortResultsDateAsc(t *testing.T) {
 }
 
 func TestSortResultsPopularity(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1", Popularity: 10, ViewCount: 100},
 		{URL: "2", Popularity: 50, ViewCount: 200},
 		{URL: "3", Popularity: 30, ViewCount: 150},
@@ -673,7 +756,7 @@ func TestSortResultsPopularity(t *testing.T) {
 }
 
 func TestSortResultsRandom(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1"}, {URL: "2"}, {URL: "3"}, {URL: "4"}, {URL: "5"},
 	}
 
@@ -693,7 +776,7 @@ func TestSortResultsRandom(t *testing.T) {
 }
 
 func TestRankResults(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1", Score: 25},
 		{URL: "2", Score: 100},
 		{URL: "3", Score: 50},
@@ -883,7 +966,7 @@ func TestAggregatorApplyFiltersDateBefore(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Old", PublishedAt: now.AddDate(-1, 0, 0)},
 		{URL: "https://example.com/2", Title: "Recent", PublishedAt: now.AddDate(0, 0, -1)},
 		{URL: "https://example.com/3", Title: "No date"},
@@ -907,7 +990,7 @@ func TestAggregatorApplyFiltersInvalidDateFormat(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", PublishedAt: now},
 	}
 
@@ -929,7 +1012,7 @@ func TestAggregatorApplyFiltersInvalidDateFormat(t *testing.T) {
 func TestAggregatorApplyFiltersEmptyResults(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
-	results := []model.Result{}
+	results := []model.SearchResult{}
 	query := &model.Query{
 		Text:        "test",
 		ExcludeSite: "example.com",
@@ -943,7 +1026,7 @@ func TestAggregatorApplyFiltersEmptyResults(t *testing.T) {
 }
 
 func TestDeduplicateResultsMergesAuthor(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Author: ""},
 		{URL: "https://example.com/1", Title: "Result", Author: "John Doe"},
 	}
@@ -962,7 +1045,7 @@ func TestDeduplicateResultsMergesPublishedAt(t *testing.T) {
 	now := time.Now()
 	earlier := now.Add(-24 * time.Hour)
 
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", PublishedAt: now},
 		{URL: "https://example.com/1", Title: "Result", PublishedAt: earlier},
 	}
@@ -981,7 +1064,7 @@ func TestDeduplicateResultsMergesPublishedAt(t *testing.T) {
 func TestDeduplicateResultsMergesPublishedAtFromZero(t *testing.T) {
 	now := time.Now()
 
-	results := []model.Result{
+	results := []model.SearchResult{
 		// Zero PublishedAt
 		{URL: "https://example.com/1", Title: "Result"},
 		{URL: "https://example.com/1", Title: "Result", PublishedAt: now},
@@ -998,7 +1081,7 @@ func TestDeduplicateResultsMergesPublishedAtFromZero(t *testing.T) {
 }
 
 func TestDeduplicateResultsMergesRelevance(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Relevance: 0.8},
 		{URL: "https://example.com/1", Title: "Result", Relevance: 0.6},
 	}
@@ -1016,7 +1099,7 @@ func TestDeduplicateResultsMergesRelevance(t *testing.T) {
 }
 
 func TestDeduplicateResultsAccumulatesPopularity(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Popularity: 100},
 		{URL: "https://example.com/1", Title: "Result", Popularity: 50},
 	}
@@ -1032,7 +1115,7 @@ func TestDeduplicateResultsAccumulatesPopularity(t *testing.T) {
 }
 
 func TestSortResultsDateBothZero(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		// No date
 		{URL: "1", Score: 50},
 		// No date
@@ -1048,7 +1131,7 @@ func TestSortResultsDateBothZero(t *testing.T) {
 }
 
 func TestSortResultsDateAscBothZero(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		// No date
 		{URL: "1", Score: 50},
 		// No date
@@ -1064,7 +1147,7 @@ func TestSortResultsDateAscBothZero(t *testing.T) {
 }
 
 func TestSortResultsPopularityEqualFallbackToScore(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1", Popularity: 100, ViewCount: 1000, Score: 50},
 		{URL: "2", Popularity: 100, ViewCount: 1000, Score: 100},
 	}
@@ -1079,7 +1162,7 @@ func TestSortResultsPopularityEqualFallbackToScore(t *testing.T) {
 
 func TestSortResultsDateMixed(t *testing.T) {
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		// No date, lower score
 		{URL: "1"},
 		// Has date
@@ -1098,7 +1181,7 @@ func TestSortResultsDateMixed(t *testing.T) {
 
 func TestSortResultsDateAscMixed(t *testing.T) {
 	now := time.Now()
-	results := []model.Result{
+	results := []model.SearchResult{
 		// No date
 		{URL: "1"},
 		// Has date
@@ -1118,7 +1201,7 @@ func TestSortResultsDateAscMixed(t *testing.T) {
 func TestAggregatorSearchNoResultsFromEngines(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
 	// Empty results
-	engine.SetResults([]model.Result{})
+	engine.SetResults([]model.SearchResult{})
 
 	agg := NewAggregatorSimple([]Engine{engine}, 10*time.Second)
 
@@ -1148,7 +1231,7 @@ func TestAggregatorSearchEngineError(t *testing.T) {
 
 func TestAggregatorSearchFilteredEnginesNoMatch(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{{URL: "https://example.com"}})
+	engine.SetResults([]model.SearchResult{{URL: "https://example.com"}})
 
 	agg := NewAggregatorSimple([]Engine{engine}, 10*time.Second)
 
@@ -1167,12 +1250,12 @@ func TestAggregatorSearchFilteredEnginesNoMatch(t *testing.T) {
 
 func TestAggregatorSearchMultipleEngines(t *testing.T) {
 	engine1 := newMockEngine("engine1", model.CategoryGeneral, true)
-	engine1.SetResults([]model.Result{
+	engine1.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result 1", Engine: "engine1"},
 	})
 
 	engine2 := newMockEngine("engine2", model.CategoryGeneral, true)
-	engine2.SetResults([]model.Result{
+	engine2.SetResults([]model.SearchResult{
 		{URL: "https://example.com/2", Title: "Result 2", Engine: "engine2"},
 	})
 
@@ -1194,7 +1277,7 @@ func TestAggregatorSearchMultipleEngines(t *testing.T) {
 
 func TestAggregatorSearchWithOperators(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result 1"},
 	})
 
@@ -1258,7 +1341,7 @@ func TestAggregatorFilterEnginesExclusionCaseInsensitive(t *testing.T) {
 
 func TestDeduplicateResultsEngineCountBonus(t *testing.T) {
 	// Same URL from 3 different engines
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Engine: "google", Score: 100},
 		{URL: "https://example.com/1", Title: "Result", Engine: "bing", Score: 100},
 		{URL: "https://example.com/1", Title: "Result", Engine: "duckduckgo", Score: 100},
@@ -1278,7 +1361,7 @@ func TestDeduplicateResultsEngineCountBonus(t *testing.T) {
 
 func TestDeduplicateResultsNoEngineCountBonus(t *testing.T) {
 	// Single URL from single engine
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Engine: "google", Score: 100},
 	}
 
@@ -1323,7 +1406,7 @@ func TestNewAggregatorCacheCreated(t *testing.T) {
 func TestAggregatorSearchNoCacheForEmptyResults(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
 	// Empty results
-	engine.SetResults([]model.Result{})
+	engine.SetResults([]model.SearchResult{})
 
 	config := AggregatorConfig{
 		Timeout:      10 * time.Second,
@@ -1337,14 +1420,14 @@ func TestAggregatorSearchNoCacheForEmptyResults(t *testing.T) {
 
 	// Cache should not store empty results
 	cacheKey := agg.generateCacheKey(query)
-	if agg.cache.Get(cacheKey) != nil {
+	if agg.cache.GetCachedSearchResults(cacheKey) != nil {
 		t.Error("Cache should not store empty results")
 	}
 }
 
 func TestAggregatorSearchFallsBackToStaleCache(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Cached result"},
 	})
 
@@ -1433,7 +1516,7 @@ func TestAggregatorRefreshEngineHealthRecoversEngine(t *testing.T) {
 	engine.RecordFailure(model.ErrEngineUnavailable)
 	engine.RecordFailure(model.ErrEngineUnavailable)
 	engine.RecordFailure(model.ErrEngineUnavailable)
-	engine.SetResults([]model.Result{{URL: "https://example.com", Title: "Recovered"}})
+	engine.SetResults([]model.SearchResult{{URL: "https://example.com", Title: "Recovered"}})
 
 	agg := NewAggregator([]Engine{engine}, AggregatorConfig{
 		Timeout:       10 * time.Second,
@@ -1494,7 +1577,7 @@ func TestAggregatorApplyOperatorsLanguageNonDefault(t *testing.T) {
 }
 
 func TestDeduplicateResultsZeroRelevance(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result", Relevance: 0.5},
 		// Zero relevance
 		{URL: "https://example.com/1", Title: "Result", Relevance: 0},
@@ -1513,7 +1596,7 @@ func TestDeduplicateResultsZeroRelevance(t *testing.T) {
 
 func TestAggregatorSearchSetsQueryFields(t *testing.T) {
 	engine := newMockEngine("test", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{
+	engine.SetResults([]model.SearchResult{
 		{URL: "https://example.com/1", Title: "Result 1"},
 	})
 
@@ -1551,7 +1634,7 @@ func TestAggregatorSearchSetsQueryFields(t *testing.T) {
 func TestAggregatorApplyFiltersExcludeTermsNoMatch(t *testing.T) {
 	agg := NewAggregatorSimple([]Engine{}, 10*time.Second)
 
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "https://example.com/1", Title: "Good result", Content: "No excluded terms here"},
 	}
 
@@ -1568,7 +1651,7 @@ func TestAggregatorApplyFiltersExcludeTermsNoMatch(t *testing.T) {
 }
 
 func TestSortResultsDefault(t *testing.T) {
-	results := []model.Result{
+	results := []model.SearchResult{
 		{URL: "1", Score: 50},
 		{URL: "2", Score: 100},
 		{URL: "3", Score: 75},
@@ -1623,7 +1706,7 @@ func TestAggregatorApplyOperatorsFileTypeNotOverwritten(t *testing.T) {
 }
 
 func TestDeduplicateResultsEmpty(t *testing.T) {
-	results := []model.Result{}
+	results := []model.SearchResult{}
 
 	deduped := deduplicateResults(results)
 
@@ -1633,7 +1716,7 @@ func TestDeduplicateResultsEmpty(t *testing.T) {
 }
 
 func TestSortResultsEmpty(t *testing.T) {
-	results := []model.Result{}
+	results := []model.SearchResult{}
 
 	// Should not panic on empty slice
 	sortResults(results, model.SortRelevance)
@@ -1648,7 +1731,7 @@ func TestSortResultsEmpty(t *testing.T) {
 }
 
 func TestSortResultsSingle(t *testing.T) {
-	results := []model.Result{{URL: "1", Score: 100}}
+	results := []model.SearchResult{{URL: "1", Score: 100}}
 
 	// Should not panic on single element
 	sortResults(results, model.SortRelevance)

@@ -59,13 +59,13 @@ func (h *RegexHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 
 	// Build explanation
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>Pattern:</strong> <code>%s</code><br><br>", escapeHTML(pattern))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Pattern:</strong> <code>%s</code><br><br>", escapeHTML(pattern))
 
 	if !isValid {
-		fmt.Fprintf(&content, "<span class=\"error\"><strong>Invalid Regex:</strong> %s</span><br>", escapeHTML(err.Error()))
+		fmt.Fprintf(&content, "<span class=\"error\"><strong class=\"instant-answer-emphasis\">Invalid Regex:</strong> %s</span><br>", escapeHTML(err.Error()))
 	} else {
-		content.WriteString("<strong>Status:</strong> <span class=\"success\">Valid</span><br><br>")
-		content.WriteString("<strong>Explanation:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span class=\"success\">Valid</span><br><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Explanation:</strong><br>")
 		explanation := explainRegex(pattern)
 		for _, line := range explanation {
 			fmt.Fprintf(&content, "&bull; %s<br>", line)
@@ -73,7 +73,7 @@ func (h *RegexHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	}
 
 	// Add common regex reference
-	content.WriteString("<br><strong>Quick Reference:</strong><br>")
+	content.WriteString("<br><strong class=\"instant-answer-emphasis\">Quick Reference:</strong><br>")
 	content.WriteString("<code>.</code> - Any character<br>")
 	content.WriteString("<code>*</code> - Zero or more<br>")
 	content.WriteString("<code>+</code> - One or more<br>")

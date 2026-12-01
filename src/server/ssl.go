@@ -11,15 +11,16 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	sslresolver "github.com/apimgr/search/src/ssl"
 )
 
 // SSLManager handles SSL/TLS configuration
 type SSLManager struct {
-	config *config.Config
+	config *config.ServerConfig
 }
 
 // NewSSLManager creates a new SSL manager
-func NewSSLManager(cfg *config.Config) *SSLManager {
+func NewSSLManager(cfg *config.ServerConfig) *SSLManager {
 	return &SSLManager{config: cfg}
 }
 
@@ -73,7 +74,7 @@ type certOwnership int
 const (
 	// certOwnerSystem means the system (certbot) manages renewal; the app must not renew
 	certOwnerSystem certOwnership = iota
-	// certOwnerApp means the app auto-renews 7 days before expiry via the scheduler
+	// certOwnerApp means the app renews when 30 days or fewer remain via the scheduler
 	certOwnerApp
 	// certOwnerUser means the user manages renewal manually; the app must not renew
 	certOwnerUser
@@ -86,17 +87,9 @@ type certLookupResult struct {
 	ownership certOwnership
 }
 
-// getFQDN returns the best FQDN for certificate lookup.
-// Priority: DOMAIN env var → os.Hostname() → "localhost".
+// getFQDN returns the resolved public host for certificate lookup.
 func (m *SSLManager) getFQDN() string {
-	if domain := config.GetDomain(); domain != "" {
-		return domain
-	}
-	hostname, err := os.Hostname()
-	if err == nil && hostname != "" {
-		return hostname
-	}
-	return "localhost"
+	return sslresolver.GetFQDN(config.ProjectName)
 }
 
 // certFileMatchesFQDN parses the PEM certificate at certFile and returns true when it
@@ -142,10 +135,13 @@ func certPairReadable(certFile, keyFile string) bool {
 //
 //  1. /etc/letsencrypt/live/domain/          → system-managed (certbot)
 //  2. /etc/letsencrypt/live/{fqdn}/          → system-managed (certbot)
-//  3. {config_dir}/ssl/letsencrypt/{fqdn}/   → app-managed (auto-renew 7d before expiry)
+//  3. {config_dir}/ssl/letsencrypt/{fqdn}/   → app-managed (auto-renew at 30 days or fewer)
 //  4. {config_dir}/ssl/local/{fqdn}/         → user-managed (no auto-renewal)
 func (m *SSLManager) findCertificatePaths() *certLookupResult {
 	fqdn := m.getFQDN()
+	if fqdn == "" {
+		return nil
+	}
 	configDir := config.GetConfigDir()
 
 	// Candidate directories in priority order; letsencrypt layout uses fullchain.pem + privkey.pem,

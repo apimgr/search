@@ -79,8 +79,8 @@ func SanitizeURL(raw string) string {
 	return parsed.String()
 }
 
-// Result represents a single search result from an engine
-type Result struct {
+// SearchResult represents a single search result from an engine
+type SearchResult struct {
 	// Core fields
 	Title    string   `json:"title" xml:"title"`
 	URL      string   `json:"url" xml:"link"`
@@ -132,13 +132,16 @@ type Result struct {
 // Sanitize strips leading and trailing whitespace from all text fields,
 // removes HTML tags, and decodes HTML entities from content fields.
 // Per AI.md: All search results must have whitespace trimmed
-func (r *Result) Sanitize() {
+func (r *SearchResult) Sanitize() {
 	// Strip HTML tags and decode entities from content fields, then trim whitespace
 	r.Title = strings.TrimSpace(StripHTML(r.Title))
 	r.Content = strings.TrimSpace(StripHTML(r.Content))
 
 	// URL should not have HTML stripped (preserve URL encoding)
 	r.URL = SanitizeURL(r.URL)
+	if !validResultURL(r.URL) {
+		r.URL = ""
+	}
 	r.Engine = strings.TrimSpace(r.Engine)
 	r.Thumbnail = SanitizeURL(r.Thumbnail)
 	r.ImageURL = SanitizeURL(r.ImageURL)
@@ -149,8 +152,16 @@ func (r *Result) Sanitize() {
 	r.Language = strings.TrimSpace(r.Language)
 }
 
+func validResultURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Hostname() == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")
+}
+
 // ExtractDomain extracts the domain from the URL
-func (r *Result) ExtractDomain() string {
+func (r *SearchResult) ExtractDomain() string {
 	if r.Domain != "" {
 		return r.Domain
 	}
@@ -173,7 +184,7 @@ func (r *Result) ExtractDomain() string {
 }
 
 // Age returns how old the result is
-func (r *Result) Age() time.Duration {
+func (r *SearchResult) Age() time.Duration {
 	if r.PublishedAt.IsZero() {
 		return 0
 	}
@@ -181,7 +192,7 @@ func (r *Result) Age() time.Duration {
 }
 
 // IsRecent checks if the result is from the last n hours
-func (r *Result) IsRecent(hours int) bool {
+func (r *SearchResult) IsRecent(hours int) bool {
 	if r.PublishedAt.IsZero() {
 		return false
 	}
@@ -190,20 +201,20 @@ func (r *Result) IsRecent(hours int) bool {
 
 // SearchResults represents aggregated search results
 type SearchResults struct {
-	Query        string    `json:"query" xml:"query"`
-	Category     Category  `json:"category" xml:"category"`
-	Results      []Result  `json:"results" xml:"item"`
-	TotalResults int       `json:"total_results" xml:"totalResults"`
-	Page         int       `json:"page" xml:"page"`
-	PerPage      int       `json:"per_page" xml:"perPage"`
-	TotalPages   int       `json:"total_pages" xml:"totalPages"`
-	SearchTime   float64   `json:"search_time" xml:"searchTime"`
-	Engines      []string  `json:"engines" xml:"engines"`
-	Suggestions  []string  `json:"suggestions,omitempty" xml:"suggestions,omitempty"`
-	SortedBy     SortOrder `json:"sorted_by,omitempty" xml:"sortedBy,omitempty"`
-	FromCache    bool      `json:"from_cache,omitempty" xml:"fromCache,omitempty"`
-	Stale        bool      `json:"stale,omitempty" xml:"stale,omitempty"`
-	CacheAgeSec  int64     `json:"cache_age_sec,omitempty" xml:"cacheAgeSec,omitempty"`
+	Query        string         `json:"query" xml:"query"`
+	Category     Category       `json:"category" xml:"category"`
+	Results      []SearchResult `json:"results" xml:"item"`
+	TotalResults int            `json:"total_results" xml:"totalResults"`
+	Page         int            `json:"page" xml:"page"`
+	PerPage      int            `json:"per_page" xml:"perPage"`
+	TotalPages   int            `json:"total_pages" xml:"totalPages"`
+	SearchTime   float64        `json:"search_time" xml:"searchTime"`
+	Engines      []string       `json:"engines" xml:"engines"`
+	Suggestions  []string       `json:"suggestions,omitempty" xml:"suggestions,omitempty"`
+	SortedBy     SortOrder      `json:"sorted_by,omitempty" xml:"sortedBy,omitempty"`
+	FromCache    bool           `json:"from_cache,omitempty" xml:"fromCache,omitempty"`
+	Stale        bool           `json:"stale,omitempty" xml:"stale,omitempty"`
+	CacheAgeSec  int64          `json:"cache_age_sec,omitempty" xml:"cacheAgeSec,omitempty"`
 
 	// Facets for filtering - populated by aggregator when results contain domain/language metadata
 	Domains   map[string]int `json:"domains,omitempty" xml:"-"`
@@ -215,7 +226,7 @@ func NewSearchResults(query string, category Category) *SearchResults {
 	return &SearchResults{
 		Query:     query,
 		Category:  category,
-		Results:   make([]Result, 0),
+		Results:   make([]SearchResult, 0),
 		Engines:   make([]string, 0),
 		Page:      1,
 		PerPage:   20,
@@ -226,7 +237,7 @@ func NewSearchResults(query string, category Category) *SearchResults {
 }
 
 // AddResult adds a result to the collection (sanitizes whitespace automatically)
-func (sr *SearchResults) AddResult(result Result) {
+func (sr *SearchResults) AddResult(result SearchResult) {
 	result.Sanitize()
 	sr.Results = append(sr.Results, result)
 	sr.TotalResults = len(sr.Results)
@@ -234,7 +245,7 @@ func (sr *SearchResults) AddResult(result Result) {
 }
 
 // AddResults adds multiple results to the collection (sanitizes whitespace automatically)
-func (sr *SearchResults) AddResults(results []Result) {
+func (sr *SearchResults) AddResults(results []SearchResult) {
 	for i := range results {
 		results[i].Sanitize()
 	}
@@ -245,8 +256,30 @@ func (sr *SearchResults) AddResults(results []Result) {
 	}
 }
 
+// SanitizeResults revalidates cached result destinations and rebuilds facets.
+func (sr *SearchResults) SanitizeResults() {
+	validResults := sr.Results[:0]
+	removed := 0
+	sr.Domains = make(map[string]int)
+	sr.Languages = make(map[string]int)
+	for i := range sr.Results {
+		sr.Results[i].Sanitize()
+		if sr.Results[i].URL == "" {
+			removed++
+			continue
+		}
+		validResults = append(validResults, sr.Results[i])
+		sr.updateFacets(sr.Results[i])
+	}
+	sr.Results = validResults
+	sr.TotalResults -= removed
+	if sr.TotalResults < len(sr.Results) {
+		sr.TotalResults = len(sr.Results)
+	}
+}
+
 // updateFacets updates domain and language facet counts
-func (sr *SearchResults) updateFacets(r Result) {
+func (sr *SearchResults) updateFacets(r SearchResult) {
 	domain := r.ExtractDomain()
 	if domain != "" {
 		sr.Domains[domain]++
@@ -264,12 +297,12 @@ func (sr *SearchResults) CalculateTotalPages() {
 }
 
 // GetPage returns results for a specific page
-func (sr *SearchResults) GetPage(page int) []Result {
+func (sr *SearchResults) GetPage(page int) []SearchResult {
 	start := (page - 1) * sr.PerPage
 	end := start + sr.PerPage
 
 	if start >= len(sr.Results) {
-		return []Result{}
+		return []SearchResult{}
 	}
 
 	if end > len(sr.Results) {

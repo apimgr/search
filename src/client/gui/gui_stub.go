@@ -12,7 +12,7 @@ import (
 var errUnavailable = errors.New(surface.Text("client.surface.gui_unavailable"))
 
 // Available reports whether this build includes native GUI support.
-func Available() bool { return false }
+func IsGUIAvailable() bool { return false }
 
 // Screens returns the registered command screens for mapping and help tools.
 func Screens() []surface.Command { return surface.Commands() }

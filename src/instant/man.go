@@ -12,7 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/net/html"
 )
 
@@ -112,18 +112,18 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 
 	// Build HTML content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s", escapeHTML(command))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s", escapeHTML(command))
 	if section != "" {
 		fmt.Fprintf(&content, "(%s)", section)
 	}
 	content.WriteString("</strong><br><br>")
 
 	if manInfo.Name != "" {
-		fmt.Fprintf(&content, "<strong>NAME</strong><br>%s<br><br>", escapeHTML(manInfo.Name))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">NAME</strong><br>%s<br><br>", escapeHTML(manInfo.Name))
 	}
 
 	if manInfo.Synopsis != "" {
-		fmt.Fprintf(&content, "<strong>SYNOPSIS</strong><br><code>%s</code><br><br>", escapeHTML(manInfo.Synopsis))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">SYNOPSIS</strong><br><code>%s</code><br><br>", escapeHTML(manInfo.Synopsis))
 	}
 
 	if manInfo.Description != "" {
@@ -132,12 +132,12 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		if len(desc) > 800 {
 			desc = desc[:800] + "..."
 		}
-		fmt.Fprintf(&content, "<strong>DESCRIPTION</strong><br>%s<br><br>", escapeHTML(desc))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">DESCRIPTION</strong><br>%s<br><br>", escapeHTML(desc))
 	}
 
 	// Show a few common options if available
 	if len(manInfo.Options) > 0 {
-		content.WriteString("<strong>COMMON OPTIONS</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">COMMON OPTIONS</strong><br>")
 		maxOptions := 5
 		if len(manInfo.Options) < maxOptions {
 			maxOptions = len(manInfo.Options)
@@ -147,18 +147,18 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 			fmt.Fprintf(&content, "<code>%s</code> - %s<br>", escapeHTML(opt.Flag), escapeHTML(opt.Description))
 		}
 		if len(manInfo.Options) > 5 {
-			fmt.Fprintf(&content, "<em>... and %d more options</em><br>", len(manInfo.Options)-5)
+			fmt.Fprintf(&content, "<em class=\"instant-answer-emphasis-muted\">... and %d more options</em><br>", len(manInfo.Options)-5)
 		}
 		content.WriteString("<br>")
 	}
 
 	// See also
 	if len(manInfo.SeeAlso) > 0 {
-		fmt.Fprintf(&content, "<strong>SEE ALSO</strong><br>%s<br><br>", escapeHTML(strings.Join(manInfo.SeeAlso, ", ")))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">SEE ALSO</strong><br>%s<br><br>", escapeHTML(strings.Join(manInfo.SeeAlso, ", ")))
 	}
 
 	// Links
-	content.WriteString("<strong>Links:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Links:</strong><br>")
 	fmt.Fprintf(&content, "&bull; <a href=\"%s\" target=\"_blank\">View Full Man Page (man.cx)</a><br>", manURL)
 	fmt.Fprintf(&content, "&bull; <a href=\"https://linux.die.net/man/1/%s\" target=\"_blank\">linux.die.net</a><br>", url.PathEscape(command))
 

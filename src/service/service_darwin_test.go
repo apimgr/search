@@ -10,7 +10,7 @@ import (
 )
 
 func TestServiceManagerGetLaunchdPath(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	path := sm.getLaunchdPath()
@@ -28,8 +28,8 @@ func TestLaunchdTemplate(t *testing.T) {
 	required := []string{
 		"<?xml",
 		"<plist",
-		"apimgr.search",
-		"/usr/local/bin/search",
+		"{{.Label}}",
+		"{{.Binary}}",
 		"RunAtLoad",
 		"KeepAlive",
 	}
@@ -37,6 +37,21 @@ func TestLaunchdTemplate(t *testing.T) {
 	for _, req := range required {
 		if !contains(launchdTemplate, req) {
 			t.Errorf("launchdTemplate missing required element: %q", req)
+		}
+	}
+}
+
+func TestPopulateLaunchdLogPaths(t *testing.T) {
+	plist := populateLaunchdLogPaths(launchdTemplate, "/Library/Logs/search")
+	if strings.Contains(plist, "{stdout_path}") || strings.Contains(plist, "{stderr_path}") {
+		t.Fatal("launchd plist retained an unresolved log path")
+	}
+	for _, path := range []string{
+		"/Library/Logs/search/stdout.log",
+		"/Library/Logs/search/stderr.log",
+	} {
+		if !strings.Contains(plist, path) {
+			t.Errorf("launchd plist missing log path %q", path)
 		}
 	}
 }
@@ -72,8 +87,29 @@ func TestLaunchdUserArgs(t *testing.T) {
 	}
 }
 
+func TestLaunchdEnabledState(t *testing.T) {
+	if enabled, known := launchdEnabledState(`"io.github.apimgr.search" => enabled`, launchdLabel()); !known || !enabled {
+		t.Fatalf("launchdEnabledState(enabled) = %v, %v, want true, true", enabled, known)
+	}
+	if enabled, known := launchdEnabledState(`"io.github.apimgr.search" => disabled`, launchdLabel()); !known || enabled {
+		t.Fatalf("launchdEnabledState(disabled) = %v, %v, want false, true", enabled, known)
+	}
+	if _, known := launchdEnabledState(`"io.github.other" => enabled`, launchdLabel()); known {
+		t.Fatal("launchdEnabledState must not infer state from another label")
+	}
+}
+
+func TestLaunchdJobNotLoaded(t *testing.T) {
+	if !launchdJobNotLoaded("Could not find service \"io.github.apimgr.search\"") {
+		t.Fatal("expected explicit absent launchd job response")
+	}
+	if launchdJobNotLoaded("Operation not permitted") {
+		t.Fatal("permission failure must remain unknown")
+	}
+}
+
 func TestServiceManagerStatusLaunchd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.statusLaunchd()
@@ -82,7 +118,7 @@ func TestServiceManagerStatusLaunchd(t *testing.T) {
 }
 
 func TestServiceManagerInstallLaunchdError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.installLaunchd()
@@ -90,7 +126,7 @@ func TestServiceManagerInstallLaunchdError(t *testing.T) {
 }
 
 func TestServiceManagerUninstallLaunchd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.uninstallLaunchd()

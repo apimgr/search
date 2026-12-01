@@ -68,14 +68,15 @@ type redditListing struct {
 func (e *Reddit) userAgent() string {
 	contact := e.GetConfig().GetSetting("contact_username")
 	if contact != "" {
-		return fmt.Sprintf("web:search:1.0 (by u/%s)", strings.TrimPrefix(contact, "u/"))
+		contact = strings.TrimPrefix(contact, "/u/")
+		contact = strings.TrimPrefix(contact, "u/")
+		return fmt.Sprintf("web:search:1.0 (by /u/%s)", contact)
 	}
 	return "web:search:1.0 (contact not configured)"
 }
 
 // getAccessToken obtains (and caches) an OAuth2 client-credentials access
-// token from Reddit's app-only API, per Reddit's official free "app-only"
-// API mode.
+// token from Reddit's OAuth app-only API flow.
 func (e *Reddit) getAccessToken(ctx context.Context, clientID, clientSecret string) (string, error) {
 	e.tokenMu.Lock()
 	defer e.tokenMu.Unlock()
@@ -126,11 +127,11 @@ func (e *Reddit) getAccessToken(ctx context.Context, clientID, clientSecret stri
 }
 
 // Search performs a Reddit search
-func (e *Reddit) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Reddit) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	clientID := e.GetConfig().GetSetting("client_id")
 	clientSecret := e.GetConfig().GetSetting("client_secret")
 	if clientID == "" || clientSecret == "" || e.GetConfig().GetSetting("contact_username") == "" {
-		return nil, fmt.Errorf("Reddit search requires client_id, client_secret, and contact_username in server.yml")
+		return nil, fmt.Errorf("Reddit search requires client_id, client_secret, and contact_username")
 	}
 	listing, err := e.searchAuthenticated(ctx, query, clientID, clientSecret)
 	if err != nil {
@@ -187,8 +188,8 @@ func (e *Reddit) searchAuthenticated(ctx context.Context, query *model.Query, cl
 }
 
 // listingToResults converts a Reddit "Listing" JSON payload into search results.
-func (e *Reddit) listingToResults(data *redditListing, category model.Category) []model.Result {
-	results := make([]model.Result, 0)
+func (e *Reddit) listingToResults(data *redditListing, category model.Category) []model.SearchResult {
+	results := make([]model.SearchResult, 0)
 
 	for i, child := range data.Data.Children {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -213,7 +214,7 @@ func (e *Reddit) listingToResults(data *redditListing, category model.Category) 
 			content += " | " + snippet
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    item.Title,
 			URL:      postURL,
 			Content:  content,

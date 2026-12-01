@@ -12,7 +12,7 @@ import (
 )
 
 func TestServiceManagerHasRunit(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// hasRunit should not panic
@@ -42,17 +42,69 @@ func TestUpdateNeedsManualRestart(t *testing.T) {
 	}
 }
 
-func TestIsSysVinitEligibleRequiresSystemctlAbsent(t *testing.T) {
-	if !isSysVinitEligible(false, false, false, true, true) {
-		t.Fatal("expected a legacy init host without systemctl to qualify for SysVinit")
+func TestLinuxStartCommandUsesDetectedManager(t *testing.T) {
+	tests := []struct {
+		name   string
+		system initSystem
+		path   string
+		want   string
+	}{
+		{name: "systemd", system: initSystemd, want: "'systemctl' 'start' 'search'"},
+		{name: "openrc", system: initOpenRC, want: "'rc-service' 'search' 'start'"},
+		{name: "runit", system: initRunit, want: "'sv' 'start' 'search'"},
+		{name: "s6", system: initS6, path: "/etc/s6/search service", want: "'s6-svc' '-u' '/etc/s6/search service'"},
+		{name: "sysvinit", system: initSysVinit, want: "'" + sysVInitScriptPath + "' 'start'"},
 	}
-	if isSysVinitEligible(false, false, true, true, true) {
-		t.Fatal("a host with systemctl must not be classified as SysVinit")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := linuxStartCommand(test.system, test.path)
+			if err != nil {
+				t.Fatalf("linuxStartCommand() error = %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("linuxStartCommand() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestLinuxStartCommandRejectsUndetectedManager(t *testing.T) {
+	if _, err := linuxStartCommand(initNone, ""); err != ErrNoServiceManager {
+		t.Fatalf("linuxStartCommand(no manager) error = %v, want %v", err, ErrNoServiceManager)
+	}
+}
+
+func TestIsSysVinitEligibleUsesRunningInit(t *testing.T) {
+	if !isSysVinitEligible(false, false, true, true) {
+		t.Fatal("expected a legacy init host to qualify for SysVinit even when systemctl is installed")
+	}
+	if isSysVinitEligible(false, true, true, true) {
+		t.Fatal("a running systemd host must not be classified as SysVinit")
+	}
+	if isSysVinitEligible(true, false, true, true) {
+		t.Fatal("a running OpenRC host must not be classified as SysVinit")
+	}
+}
+
+func TestServiceNameInListingMatchesWholeField(t *testing.T) {
+	listing := "boot | default\nsearch | default\nsearch-worker | default\n"
+	if !serviceNameInListing(listing, "search") {
+		t.Fatal("expected exact service name to be found")
+	}
+	if serviceNameInListing(listing, "search-extra") {
+		t.Fatal("service name must not match a longer service identifier")
+	}
+}
+
+func TestSystemdUserUnitFile(t *testing.T) {
+	want := filepath.Join("/home/operator", ".config", "systemd", "user", "search.service")
+	if got := systemdUserUnitFile("/home/operator", "search"); got != want {
+		t.Fatalf("systemdUserUnitFile() = %q, want %q", got, want)
 	}
 }
 
 func TestServiceManagerGetRunitServiceDir(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	dir := sm.getRunitServiceDir()
@@ -68,7 +120,7 @@ func TestServiceManagerGetRunitServiceDir(t *testing.T) {
 }
 
 func TestServiceManagerGetRunitActiveDir(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	dir := sm.getRunitActiveDir()
@@ -84,30 +136,55 @@ func TestServiceManagerGetRunitActiveDir(t *testing.T) {
 }
 
 func TestSystemdTemplate(t *testing.T) {
-	// Verify systemd template preserves the writable paths needed by startup
-	// account creation and privilege dropping per AI.md PART 24.
 	if systemdTemplate == "" {
 		t.Fatal("systemdTemplate is empty")
+	}
+	unit, err := systemdUnitContents("/opt/search/bin/search", []string{
+		"/etc/apimgr/search",
+		"/var/lib/apimgr/search",
+		"/var/lib/search/database-custom",
+		"/mnt/Backups/apimgr/search-custom",
+		"/var/lib/search/data with spaces",
+	})
+	if err != nil {
+		t.Fatalf("systemdUnitContents() error = %v", err)
 	}
 
 	required := []string{
 		"[Unit]",
 		"[Service]",
 		"[Install]",
-		"ExecStart=/usr/local/bin/search",
+		`ExecStart="/opt/search/bin/search"`,
 		"Restart=on-failure",
 		"ProtectSystem=true",
 		"ProtectHome=yes",
 		"PrivateTmp=yes",
+		"ReadWritePaths=-/etc/apimgr/search",
+		"ReadWritePaths=-/var/lib/search/database-custom",
+		"ReadWritePaths=-/mnt/Backups/apimgr/search-custom",
+		"ReadWritePaths=-/opt/search/bin",
+		`ReadWritePaths=-/var/lib/search/data\x20with\x20spaces`,
+		`ExecStartPre=+/usr/bin/install -d -m 0755 "/etc/apimgr/search" "/var/lib/apimgr/search" "/var/lib/search/database-custom" "/mnt/Backups/apimgr/search-custom" "/var/lib/search/data with spaces" "/opt/search/bin"`,
 	}
 
 	for _, req := range required {
-		if !contains(systemdTemplate, req) {
-			t.Errorf("systemdTemplate missing required element: %q", req)
+		if !contains(unit, req) {
+			t.Errorf("rendered systemd unit missing required element: %q", req)
 		}
 	}
-	if contains(systemdTemplate, "ProtectSystem=strict") || contains(systemdTemplate, "NoNewPrivileges=true") {
+	if contains(unit, "ProtectSystem=strict") || contains(unit, "NoNewPrivileges=true") {
 		t.Fatal("systemd sandbox prevents privileged startup from creating accounts or dropping privileges")
+	}
+}
+
+func TestSystemdWritableDirectoriesOmitRootWhenPIDFileDisabled(t *testing.T) {
+	directories := normalizedSystemdWritableDirectories([]string{"/etc/apimgr/search"}, "")
+	if len(directories) != 1 || directories[0] != "/etc/apimgr/search" {
+		t.Fatalf("writable directories with PID disabled = %v, want only /etc/apimgr/search", directories)
+	}
+	directories = normalizedSystemdWritableDirectories([]string{"/etc/apimgr/search"}, "/run/apimgr/search.pid")
+	if len(directories) != 2 || directories[1] != "/run/apimgr" {
+		t.Fatalf("writable directories with PID enabled = %v, want PID directory included", directories)
 	}
 }
 
@@ -127,14 +204,26 @@ func TestSystemdUserArgs(t *testing.T) {
 }
 
 func TestSysVInitTemplateUsesSupervisorPIDAndPrivilegeDrop(t *testing.T) {
+	sm := NewServiceManager(config.DefaultServerConfig())
+	rendered, err := sm.renderTemplate(sysVInitTemplate, map[string]string{
+		"Name":        "test-service",
+		"ProjectName": "test-project",
+		"Binary":      "'/opt/test-project'",
+		"PIDFile":     "/var/run/test-org-test-service.pid",
+		"LogFile":     "/var/log/test-org/test-service/server.log",
+	})
+	if err != nil {
+		t.Fatalf("render SysVinit template: %v", err)
+	}
 	for _, required := range []string{
-		"PIDFILE=/var/run/apimgr-search.pid",
+		"DAEMON_USER=test-service",
+		"PIDFILE=/var/run/test-org-test-service.pid",
 		"start-stop-daemon --start --quiet --background --make-pidfile",
 		"--pidfile $PIDFILE --exec $DAEMON",
-		"chown -R search:search $(dirname $LOGFILE)",
+		"chown -R $DAEMON_USER:$DAEMON_USER $(dirname $LOGFILE)",
 		"exit 2",
 	} {
-		if !strings.Contains(sysVInitTemplate, required) {
+		if !strings.Contains(rendered, required) {
 			t.Errorf("SysVinit template is missing %q", required)
 		}
 	}
@@ -143,9 +232,20 @@ func TestSysVInitTemplateUsesSupervisorPIDAndPrivilegeDrop(t *testing.T) {
 		"--chuid",
 		"$(dirname $PIDFILE)",
 	} {
-		if strings.Contains(sysVInitTemplate, forbidden) {
+		if strings.Contains(rendered, forbidden) {
 			t.Errorf("SysVinit template must not contain %q", forbidden)
 		}
+	}
+}
+
+func TestOpenRCTemplateUsesSeparateSupervisorPIDFile(t *testing.T) {
+	template := openrcTemplate()
+	want := `pidfile="` + filepath.Join("/var/run", config.InternalOrg+"-"+config.InternalName+".pid") + `"`
+	if !strings.Contains(template, want) {
+		t.Fatalf("OpenRC template missing supervisor PID file %q", want)
+	}
+	if strings.Contains(template, `pidfile="`+filepath.Join("/var/run", config.InternalOrg, config.InternalName, config.InternalName+".pid")+`"`) {
+		t.Fatal("OpenRC supervisor PID file must not overlap the server PID file")
 	}
 }
 
@@ -176,7 +276,7 @@ func TestRunitLogRunTemplate(t *testing.T) {
 }
 
 func TestServiceManagerStatusSystemd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.statusSystemd()
@@ -188,7 +288,7 @@ func TestServiceManagerStatusSystemd(t *testing.T) {
 }
 
 func TestServiceManagerStatusRunit(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.statusRunit()
@@ -199,7 +299,7 @@ func TestServiceManagerStatusRunit(t *testing.T) {
 
 // Test service installation methods (error paths)
 func TestServiceManagerInstallSystemdError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// This will fail without root, but exercises the code path
@@ -210,7 +310,7 @@ func TestServiceManagerInstallSystemdError(t *testing.T) {
 }
 
 func TestServiceManagerInstallRunitError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.installRunit()
@@ -219,7 +319,7 @@ func TestServiceManagerInstallRunitError(t *testing.T) {
 }
 
 func TestServiceManagerUninstallSystemd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Should not error even if service doesn't exist
@@ -228,7 +328,7 @@ func TestServiceManagerUninstallSystemd(t *testing.T) {
 }
 
 func TestServiceManagerUninstallRunit(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.uninstallRunit()
@@ -237,7 +337,7 @@ func TestServiceManagerUninstallRunit(t *testing.T) {
 
 // Test ensureSystemUser on Linux
 func TestServiceManagerEnsureSystemUser(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// This may fail without root, but exercises the code
@@ -245,21 +345,19 @@ func TestServiceManagerEnsureSystemUser(t *testing.T) {
 	_ = err
 }
 
-// TestInstallUserServiceLinuxCreatesUnitFile verifies that on Linux, InstallUserService
-// creates the systemd user unit directory and file, then errors at the systemctl step
-// (expected in a container that may lack systemctl --user support).
-func TestInstallUserServiceLinuxCreatesUnitFile(t *testing.T) {
+// TestInstallSystemdUserServiceWritesTemplate verifies the systemd user-unit renderer.
+func TestInstallSystemdUserServiceWritesUnitFile(t *testing.T) {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatalf("os.UserHomeDir() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
-	// Call InstallUserService — it will fail at systemctl daemon-reload in a
-	// container that has no systemd, but the directory and file must be created first.
-	_ = sm.InstallUserService()
+	// Invoke the systemd-specific renderer directly; public eligibility is tested
+	// separately through init-system detection and can reject application containers.
+	_ = sm.installSystemdUserService()
 
 	unitDir := filepath.Join(homeDir, ".config", "systemd", "user")
 	unitPath := filepath.Join(unitDir, "search.service")
@@ -299,19 +397,19 @@ func TestParseOpenRCStatus(t *testing.T) {
 	}
 }
 
-// TestStatusOpenRCNotInstalled verifies that statusOpenRC returns "inactive" when
-// the service is not registered (rc-service returns a non-zero exit code).
+// TestStatusOpenRCNotInstalled verifies that an unavailable OpenRC command
+// produces an unknown status without making service inspection fail.
 func TestStatusOpenRCNotInstalled(t *testing.T) {
-	cfg := config.DefaultConfig()
+	t.Setenv("PATH", t.TempDir())
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.statusOpenRC()
 	if err != nil {
 		t.Errorf("statusOpenRC() unexpected error = %v", err)
 	}
-	// In a Docker container with no "search" service registered, expect "inactive"
-	if status != "inactive" && status != "unknown" {
-		t.Errorf("statusOpenRC() = %q, want %q or %q", status, "inactive", "unknown")
+	if status != "unknown" {
+		t.Errorf("statusOpenRC() = %q, want %q", status, "unknown")
 	}
 }
 
@@ -323,7 +421,7 @@ func TestInstallSystemdUserServiceWritesTemplate(t *testing.T) {
 		t.Fatalf("os.UserHomeDir() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// installSystemdUserService errors at systemctl but still writes the file
@@ -336,7 +434,7 @@ func TestInstallSystemdUserServiceWritesTemplate(t *testing.T) {
 	}
 
 	// The template must contain the ExecStart line
-	if !strings.Contains(string(content), "ExecStart=/usr/local/bin/search") {
+	if !strings.Contains(string(content), "ExecStart="+systemdEscapeExecArgument(config.GetBinaryPath())) {
 		t.Errorf("unit file missing ExecStart line; content:\n%s", content)
 	}
 
@@ -372,7 +470,7 @@ func TestHasOpenRCFalseWhenNoInitSystem(t *testing.T) {
 	os.Setenv("PATH", "/usr/bin:/bin")
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 	result := sm.hasOpenRC()
 	if result {
@@ -401,16 +499,15 @@ func TestHasOpenRCAtRequiresRunningOpenRC(t *testing.T) {
 	}
 }
 
-// TestDispatchSystemdFallback verifies that all dispatch methods fall through to
-// the systemd/generic path when no init-system tools are in PATH.
-// In a Docker container without systemd this exercises the code path but errors are expected.
+// TestDispatchSystemdFallback verifies that no detected manager is not treated
+// as systemd.
 func TestDispatchSystemdFallback(t *testing.T) {
 	orig := os.Getenv("PATH")
 	// Restrict PATH so sv/runsv/openrc-run/rc-service are not found
 	os.Setenv("PATH", "/usr/bin:/bin")
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	// Confirm init system detection is now false
@@ -421,34 +518,109 @@ func TestDispatchSystemdFallback(t *testing.T) {
 		t.Skip("openrc tools found in /usr/bin or /bin — cannot test systemd fallback")
 	}
 
-	// All dispatch methods reach the systemd branch; errors are fine (no systemd in Docker)
-	_ = sm.Install()
-	_ = sm.Uninstall()
-	_, _ = sm.Status()
-	_ = sm.StartAllServices()
-	_ = sm.StopAllServices()
-	_ = sm.RestartAllServices()
-	_ = sm.Reload()
-	_ = sm.Enable()
-	_ = sm.Disable()
+	if hasExplicitApplicationContainerMarker() || hasContainerSupervisorParent() || sm.hasSysVinit() {
+		t.Skip("host has another init or container marker")
+	}
+	if detected := sm.detectInitSystem(); detected != initNone {
+		t.Skipf("host manager detected as %q", detected)
+	}
+	if err := sm.Install(); err != ErrNoServiceManager {
+		t.Errorf("Install() error = %v, want ErrNoServiceManager", err)
+	}
 }
 
-// TestHasRunitFalseWithoutMarkerOrSV verifies runit is not detected when the
-// host marker and the sv command are both absent.
-func TestHasRunitFalseWithoutMarkerOrSV(t *testing.T) {
-	if _, err := os.Stat("/etc/runit"); err == nil {
-		t.Skip("/etc/runit exists — runit is installed")
+func TestHasRunitEvidenceMatchesAISpec(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		runitDir  bool
+		svCommand bool
+		want      bool
+	}{
+		{name: "neither host indicator", want: false},
+		{name: "runit directory", runitDir: true, want: true},
+		{name: "sv command on path", svCommand: true, want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := hasRunitEvidence(test.runitDir, test.svCommand); got != test.want {
+				t.Fatalf("hasRunitEvidence() = %v, want %v", got, test.want)
+			}
+		})
 	}
+}
 
-	tmpDir := t.TempDir()
-	t.Setenv("PATH", tmpDir)
+func TestHasS6EvidenceMatchesAISpec(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		s6Command      bool
+		scannerRunning bool
+		want           bool
+	}{
+		{name: "both required", s6Command: true, scannerRunning: true, want: true},
+		{name: "command missing", scannerRunning: true, want: false},
+		{name: "scanner missing", s6Command: true, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := hasS6Evidence(test.s6Command, test.scannerRunning); got != test.want {
+				t.Fatalf("hasS6Evidence() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
 
-	cfg := config.DefaultConfig()
-	sm := NewServiceManager(cfg)
+func TestHasSystemdEvidenceMatchesAISpec(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		directory    bool
+		pid1Name     string
+		pid1Readable bool
+		want         bool
+	}{
+		{name: "systemd directory and PID 1", directory: true, pid1Name: "systemd", pid1Readable: true, want: true},
+		{name: "directory without systemd PID 1", directory: true, pid1Name: "init", pid1Readable: true, want: false},
+		{name: "PID 1 without systemd directory", pid1Name: "systemd", pid1Readable: true, want: false},
+		{name: "unreadable PID 1", directory: true, pid1Name: "systemd", want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := hasSystemdEvidence(test.directory, test.pid1Name, test.pid1Readable)
+			if got != test.want {
+				t.Fatalf("hasSystemdEvidence() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
 
-	// runsv is found but neither service directory exists → hasRunit must return false
-	if sm.hasRunit() {
-		t.Error("hasRunit() = true, want false when service directories do not exist")
+func TestLinuxServiceManagerDetectionHonorsAISpecPrecedence(t *testing.T) {
+	tests := []struct {
+		name                                            string
+		systemd, openRC, runit, s6, container, sysVinit bool
+		want                                            initSystem
+	}{
+		{name: "none", want: initNone},
+		{name: "systemd takes precedence", systemd: true, openRC: true, want: initSystemd},
+		{name: "OpenRC precedes runit", openRC: true, runit: true, want: initOpenRC},
+		{name: "runit precedes s6", runit: true, s6: true, want: initRunit},
+		{name: "s6 precedes application container", s6: true, container: true, want: initS6},
+		{name: "application container", container: true, sysVinit: true, want: initContainer},
+		{name: "SysVinit", sysVinit: true, want: initSysVinit},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := selectLinuxInitSystem(test.systemd, test.openRC, test.runit, test.s6, test.container, test.sysVinit)
+			if got != test.want {
+				t.Fatalf("selectLinuxInitSystem() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestContainerSupervisorNamesMatchAISpec(t *testing.T) {
+	for _, name := range []string{"tini", "dumb-init", "s6-svscan", "runsv", "runsvdir", "catatonit", config.ProjectName} {
+		if !isContainerSupervisorName(name) {
+			t.Errorf("isContainerSupervisorName(%q) = false", name)
+		}
+	}
+	if isContainerSupervisorName("bash") {
+		t.Error("isContainerSupervisorName(bash) = true")
 	}
 }
 
@@ -462,12 +634,12 @@ func TestEnableOpenRCBranch(t *testing.T) {
 		t.Fatalf("write fake rc-service: %v", err)
 	}
 
-	// Restrict PATH: fake rc-service present, runsv absent, rc-update absent
+	// Restrict PATH: fake rc-service present, rc-update absent
 	orig := os.Getenv("PATH")
 	os.Setenv("PATH", tmpDir)
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	if sm.hasRunit() {
@@ -495,7 +667,7 @@ func TestDisableOpenRCBranch(t *testing.T) {
 	os.Setenv("PATH", tmpDir)
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	if sm.hasRunit() {
@@ -527,16 +699,23 @@ func TestEnableRunitBranch(t *testing.T) {
 	if err := os.WriteFile(fakeRunsv, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 		t.Fatalf("write fake runsv: %v", err)
 	}
+	fakeSV := filepath.Join(tmpDir, "sv")
+	if err := os.WriteFile(fakeSV, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatalf("write fake sv: %v", err)
+	}
 
 	orig := os.Getenv("PATH")
 	os.Setenv("PATH", tmpDir+":/usr/bin:/bin")
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
+	if sm.hasSystemd() || sm.hasOpenRC() {
+		t.Skip("a higher-precedence init system is active")
+	}
 
 	if !sm.hasRunit() {
-		t.Skip("runit not detected (fake runsv + /var/service)")
+		t.Fatal("runit host indicators were not detected")
 	}
 
 	// Enters the runit branch: getRunitServiceDir, getRunitActiveDir, Remove, Symlink
@@ -562,16 +741,23 @@ func TestDisableRunitBranch(t *testing.T) {
 	if err := os.WriteFile(fakeRunsv, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 		t.Fatalf("write fake runsv: %v", err)
 	}
+	fakeSV := filepath.Join(tmpDir, "sv")
+	if err := os.WriteFile(fakeSV, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatalf("write fake sv: %v", err)
+	}
 
 	orig := os.Getenv("PATH")
 	os.Setenv("PATH", tmpDir+":/usr/bin:/bin")
 	defer os.Setenv("PATH", orig)
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
+	if sm.hasSystemd() || sm.hasOpenRC() {
+		t.Skip("a higher-precedence init system is active")
+	}
 
 	if !sm.hasRunit() {
-		t.Skip("runit not detected")
+		t.Fatal("runit host indicators were not detected")
 	}
 
 	// Disable removes /var/service/search symlink — it may not exist, os.Remove returns error
@@ -589,7 +775,7 @@ func TestGetRunitActiveDirNoServiceDirs(t *testing.T) {
 		t.Skip("/service exists")
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	dir := sm.getRunitActiveDir()
@@ -614,7 +800,7 @@ func TestGetRunitServiceDirEtcSv(t *testing.T) {
 		defer os.Remove("/etc/sv")
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	dir := sm.getRunitServiceDir()
@@ -635,7 +821,7 @@ func TestInstallRunitSuccessPath(t *testing.T) {
 		varServiceCreated = true
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	serviceDir := sm.getRunitServiceDir()

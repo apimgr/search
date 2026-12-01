@@ -4,11 +4,11 @@ import "testing"
 
 func TestThemePaletteMatchesSpecification(t *testing.T) {
 	dark := ThemePaletteDark
-	if dark.Background != "#282a36" || dark.Foreground != "#f8f8f2" || dark.Primary != "#bd93f9" || dark.Secondary != "#50fa7b" || dark.Accent != "#ff79c6" || dark.Success != "#50fa7b" || dark.Warning != "#ffb86c" || dark.Error != "#ff5555" || dark.Info != "#8be9fd" || dark.Surface != "#2b2d3a" || dark.SurfaceAlt != "#21222c" || dark.Border != "#44475a" || dark.Muted != "#6272a4" {
+	if dark.Background != "#282a36" || dark.Foreground != "#f8f8f2" || dark.Primary != "#e0c7ff" || dark.Secondary != "#50fa7b" || dark.Accent != "#ffb3d9" || dark.Success != "#50fa7b" || dark.Warning != "#ffb86c" || dark.Error != "#ffb3b3" || dark.Info != "#8be9fd" || dark.Surface != "#2b2d3a" || dark.SurfaceAlt != "#21222c" || dark.Border != "#959bad" || dark.Muted != "#b8c0e0" {
 		t.Fatalf("dark theme palette does not match AI.md: %#v", dark)
 	}
 	light := ThemePaletteLight
-	if light.Background != "#ffffff" || light.Foreground != "#1f2328" || light.Primary != "#0969da" || light.Secondary != "#1a7f37" || light.Accent != "#8250df" || light.Success != "#1a7f37" || light.Warning != "#9a6700" || light.Error != "#d1242f" || light.Info != "#0969da" || light.Surface != "#f6f8fa" || light.SurfaceAlt != "#eff2f5" || light.Border != "#d1d9e0" || light.Muted != "#59636e" {
+	if light.Background != "#ffffff" || light.Foreground != "#1f2328" || light.Primary != "#0969da" || light.Secondary != "#1a7f37" || light.Accent != "#8250df" || light.Success != "#1a7f37" || light.Warning != "#7d4e00" || light.Error != "#d1242f" || light.Info != "#0969da" || light.Surface != "#ffffff" || light.SurfaceAlt != "#f6f8fa" || light.Border != "#818b98" || light.Muted != "#59636e" {
 		t.Fatalf("light theme palette does not match AI.md: %#v", light)
 	}
 }
@@ -33,7 +33,7 @@ func TestTerminalPalettesUseSpecANSIIndices(t *testing.T) {
 
 func TestCSSPaletteVariables(t *testing.T) {
 	css := CSSPaletteVariables(":root", ThemePaletteDark)
-	for _, expected := range []string{"--palette-background: #282a36", "--palette-accent: #ff79c6", "--palette-surface-alt: #21222c"} {
+	for _, expected := range []string{"--palette-background: #282a36", "--palette-accent: #ffb3d9", "--palette-surface-alt: #21222c"} {
 		if !contains(css, expected) {
 			t.Errorf("CSS palette is missing %q", expected)
 		}

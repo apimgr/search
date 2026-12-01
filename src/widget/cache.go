@@ -38,7 +38,7 @@ func (c *Cache) Close() {
 }
 
 // Get retrieves an item from the cache
-func (c *Cache) Get(key string) (*WidgetData, bool) {
+func (c *Cache) GetCachedWidgetData(key string) (*WidgetData, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -62,7 +62,7 @@ func (c *Cache) Get(key string) (*WidgetData, bool) {
 const maxCacheItems = 10000
 
 // Set stores an item in the cache with TTL
-func (c *Cache) Set(key string, data *WidgetData, ttl time.Duration) {
+func (c *Cache) StoreWidgetData(key string, data *WidgetData, ttl time.Duration) {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
@@ -92,7 +92,7 @@ func (c *Cache) Set(key string, data *WidgetData, ttl time.Duration) {
 }
 
 // Delete removes an item from the cache
-func (c *Cache) Delete(key string) {
+func (c *Cache) DeleteCachedWidgetData(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

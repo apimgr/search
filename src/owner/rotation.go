@@ -2,7 +2,6 @@ package owner
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -35,7 +34,7 @@ func ReencryptTokenCopies(ctx context.Context, db *database.DB, prefix, oldKey, 
 			id        string
 			encrypted string
 		}
-		err := db.Write(ctx, func(tx *sql.Tx) error {
+		err := db.Write(ctx, func(tx database.Tx) error {
 			rows, err := database.QueryContext(ctx, tx, database.TimeoutBulk, fmt.Sprintf("SELECT id,token_enc FROM %s WHERE id>? AND token_enc<>'' ORDER BY id LIMIT 500", table), cursor)
 			if err != nil {
 				return err
@@ -61,7 +60,7 @@ func ReencryptTokenCopies(ctx context.Context, db *database.DB, prefix, oldKey, 
 		if len(rowsRead) == 0 {
 			return total, nil
 		}
-		err = db.Write(ctx, func(tx *sql.Tx) error {
+		err = db.Write(ctx, func(tx database.Tx) error {
 			for _, row := range rowsRead {
 				cursor = row.id
 				_, currentErr := newManager.decrypt(row.encrypted)

@@ -67,11 +67,14 @@ func GetSize() Size {
 		rows = 24
 	}
 
-	return Size{
-		Cols: cols,
-		Rows: rows,
-		Mode: calculateMode(cols, rows),
-	}
+	return SizeFor(cols, rows)
+}
+
+// SizeFor returns the responsive size classification for explicit dimensions.
+// It is used by terminal resize handlers so layout follows the dimensions in
+// the resize event instead of a potentially stale descriptor probe.
+func SizeFor(cols, rows int) Size {
+	return Size{Cols: cols, Rows: rows, Mode: calculateMode(cols, rows)}
 }
 
 // calculateMode determines the size mode based on dimensions

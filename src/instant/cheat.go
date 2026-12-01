@@ -114,9 +114,9 @@ func (h *CheatHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	webURL := fmt.Sprintf("https://cheat.sh/%s", url.PathEscape(topic))
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong><br><br>", escapeHTML(topic))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong><br><br>", escapeHTML(topic))
 	content.WriteString(formattedContent)
-	content.WriteString("<br><strong>Links:</strong><br>")
+	content.WriteString("<br><strong class=\"instant-answer-emphasis\">Links:</strong><br>")
 	fmt.Fprintf(&content, "&bull; <a href=\"%s\" target=\"_blank\">View on cheat.sh</a><br>", webURL)
 
 	// Add related topics if it's a command
@@ -152,7 +152,7 @@ func (h *CheatHandler) formatCheatsheet(content, topic string) string {
 	lineCount := 0
 	for _, line := range lines {
 		if lineCount >= maxLines {
-			result.WriteString("<em>... (truncated, see full cheatsheet on cheat.sh)</em><br>")
+			result.WriteString("<em class=\"instant-answer-emphasis-muted\">... (truncated, see full cheatsheet on cheat.sh)</em><br>")
 			break
 		}
 
@@ -176,7 +176,7 @@ func (h *CheatHandler) formatCheatsheet(content, topic string) string {
 			comment := strings.TrimPrefix(strings.TrimSpace(line), "#")
 			comment = strings.TrimSpace(comment)
 			if comment != "" {
-				fmt.Fprintf(&result, "<strong>%s</strong><br>", escapeHTML(comment))
+				fmt.Fprintf(&result, "<strong class=\"instant-answer-emphasis\">%s</strong><br>", escapeHTML(comment))
 			}
 		} else if strings.TrimSpace(line) != "" {
 			// Code line
@@ -207,7 +207,7 @@ func (h *CheatHandler) formatCheatsheet(content, topic string) string {
 func (h *CheatHandler) errorAnswer(query, topic, message string) *Answer {
 	var content strings.Builder
 	fmt.Fprintf(&content, "<span class=\"error\">%s</span><br><br>", message)
-	content.WriteString("<strong>Suggestions:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Suggestions:</strong><br>")
 	content.WriteString("&bull; Check the spelling of the command/topic<br>")
 	content.WriteString("&bull; Try a more general topic (e.g., 'git' instead of 'git-specific-command')<br>")
 	content.WriteString("&bull; Browse available topics at <a href=\"https://cheat.sh/:list\" target=\"_blank\">cheat.sh/:list</a><br>")

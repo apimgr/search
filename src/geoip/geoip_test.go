@@ -1,9 +1,9 @@
 package geoip
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +21,47 @@ func (geoIPRejectTransport) RoundTrip(request *http.Request) (*http.Response, er
 	return nil, fmt.Errorf("unexpected outbound GeoIP request to %s", request.URL.Host)
 }
 
-// Tests cover the public Lookup/Config/Result/Country API. Internal MMDB
+type geoIPDownloadTransport struct {
+	data      []byte
+	downloads int
+}
+
+type geoIPSelectiveTransport struct {
+	data      map[string][]byte
+	fail      map[string]bool
+	downloads int
+}
+
+func (transport *geoIPSelectiveTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.downloads++
+	name := filepath.Base(request.URL.Path)
+	if transport.fail[name] {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("unavailable")),
+			Request:    request,
+		}, nil
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(string(transport.data[name]))),
+		Request:    request,
+	}, nil
+}
+
+func (transport *geoIPDownloadTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.downloads++
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(string(transport.data))),
+		Request:    request,
+	}, nil
+}
+
+// Tests cover the public Lookup/GeoIPConfig/GeoIPResult/Country API. Internal MMDB
 // decoding is delegated to github.com/oschwald/maxminddb-golang (PART 19)
 // so we do not duplicate its parser tests here.
 
@@ -67,11 +107,11 @@ func TestDatabaseHealthUsesGeoIPLastUpdatedMarker(t *testing.T) {
 			defer database.Close()
 			if tc.writeStamp {
 				stamp := time.Now().UTC().Add(-tc.age).Format(time.RFC3339)
-				if err := os.WriteFile(filepath.Join(dir, ".last_updated"), []byte(stamp+"\n"), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "iptoasn-country.last_updated"), []byte(stamp+"\n"), 0600); err != nil {
 					t.Fatalf("write freshness marker: %v", err)
 				}
 			}
-			lookup := &Lookup{dbDir: dir, config: &Config{Country: true}, countryDB: database, loaded: true}
+			lookup := &Lookup{dbDir: dir, config: &GeoIPConfig{Country: true}, countryDB: database, loaded: true}
 			if got := lookup.DatabaseHealth()["country"]; got != tc.want {
 				t.Errorf("country health = %q, want %q", got, tc.want)
 			}
@@ -80,6 +120,82 @@ func TestDatabaseHealthUsesGeoIPLastUpdatedMarker(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDatabaseHealthUsesIndependentDatabaseMarkers(t *testing.T) {
+	dir := t.TempDir()
+	countryPath := writeTempMMDB(t, dir, countryFile)
+	asnPath := writeTempMMDB(t, dir, asnFile)
+	countryDB, err := openMMDB(countryPath)
+	if err != nil {
+		t.Fatalf("open country fixture: %v", err)
+	}
+	defer countryDB.Close()
+	asnDB, err := openMMDB(asnPath)
+	if err != nil {
+		t.Fatalf("open ASN fixture: %v", err)
+	}
+	defer asnDB.Close()
+	if err := writeLastUpdated(filepath.Join(dir, "iptoasn-country.last_updated"), time.Now().UTC()); err != nil {
+		t.Fatalf("write current country marker: %v", err)
+	}
+	if err := writeLastUpdated(filepath.Join(dir, "iptoasn-asn.last_updated"), time.Now().UTC().Add(-22*24*time.Hour)); err != nil {
+		t.Fatalf("write stale ASN marker: %v", err)
+	}
+
+	lookup := &Lookup{
+		dbDir:     dir,
+		config:    &GeoIPConfig{Country: true, ASN: true},
+		countryDB: countryDB,
+		asnDB:     asnDB,
+		degraded:  make(map[string]bool),
+	}
+	status := lookup.DatabaseHealth()
+	if status["country"] != "ok" {
+		t.Errorf("country health = %q, want ok", status["country"])
+	}
+	if status["asn"] != "degraded" {
+		t.Errorf("ASN health = %q, want degraded", status["asn"])
+	}
+}
+
+func TestUpdateDatabasesKeepsFreshnessPerSuccessfulSource(t *testing.T) {
+	dir := t.TempDir()
+	writeTempMMDB(t, dir, countryFile)
+	writeTempMMDB(t, dir, asnFile)
+	oldMarker := time.Now().UTC().Add(-22 * 24 * time.Hour).Format(time.RFC3339) + "\n"
+	for _, marker := range []string{"iptoasn-country.last_updated", "iptoasn-asn.last_updated"} {
+		if err := os.WriteFile(filepath.Join(dir, marker), []byte(oldMarker), 0600); err != nil {
+			t.Fatalf("write stale %s: %v", marker, err)
+		}
+	}
+
+	lookup := NewLookup(&GeoIPConfig{Dir: dir, Country: true, ASN: true})
+	if err := lookup.LoadDatabases(); err != nil {
+		t.Fatalf("load existing databases: %v", err)
+	}
+	transport := &geoIPSelectiveTransport{
+		data: map[string][]byte{
+			countryFile: buildMMDBWithRecord("country", map[string]string{"country_code": "US"}),
+			asnFile:     buildMMDBWithRecord("asn", map[string]string{"autonomous_system_number": "1"}),
+		},
+		fail: map[string]bool{asnFile: true},
+	}
+	lookup.httpClient = &http.Client{Transport: transport}
+	if err := lookup.UpdateDatabases(); err == nil {
+		t.Fatal("UpdateDatabases succeeded despite the ASN source failure")
+	}
+	if got := lookup.DatabaseHealth(); got["country"] != "ok" || got["asn"] != "degraded" {
+		t.Fatalf("per-source health after partial update = %#v, want country=ok and asn=degraded", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "iptoasn-asn.last_updated")); err != nil || string(got) != oldMarker {
+		t.Fatalf("failed ASN source changed its marker: value=%q error=%v", got, err)
+	}
+	countryStamp, err := readLastUpdated(filepath.Join(dir, "iptoasn-country.last_updated"))
+	if err != nil || time.Since(countryStamp) > time.Minute {
+		t.Fatalf("successful country source marker = %s, error=%v", countryStamp, err)
+	}
+	lookup.Close()
 }
 
 func TestInstallValidatedDatabasePreservesPreviousFileOnInvalidStage(t *testing.T) {
@@ -116,28 +232,25 @@ func TestCountryStruct(t *testing.T) {
 }
 
 func TestResultStruct(t *testing.T) {
-	r := Result{IP: "8.8.8.8", CountryCode: "US", Found: true}
+	r := GeoIPResult{IP: "8.8.8.8", CountryCode: "US", Found: true}
 	if r.IP != "8.8.8.8" || r.CountryCode != "US" || !r.Found {
-		t.Errorf("Result struct field mismatch: %+v", r)
+		t.Errorf("GeoIPResult struct field mismatch: %+v", r)
 	}
 }
 
 func TestConfigStruct(t *testing.T) {
-	cfg := &Config{Enabled: true, Dir: "/tmp/geoip", Country: true}
-	if !cfg.Enabled || cfg.Dir != "/tmp/geoip" || !cfg.Country {
-		t.Errorf("Config struct field mismatch: %+v", cfg)
+	cfg := &GeoIPConfig{Dir: "/tmp/geoip", Country: true}
+	if cfg.Dir != "/tmp/geoip" || !cfg.Country {
+		t.Errorf("GeoIPConfig struct field mismatch: %+v", cfg)
 	}
 }
 
 func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultGeoIPConfig()
 	if cfg == nil {
-		t.Fatal("DefaultConfig returned nil")
+		t.Fatal("DefaultGeoIPConfig returned nil")
 	}
-	// Per AI.md PART 19: GeoIP is enabled by default
-	if !cfg.Enabled {
-		t.Error("default config should be enabled per AI.md PART 19")
-	}
+	// GeoIP has no operator enable setting and the lookup config is active by default.
 	if !cfg.Country {
 		t.Error("default config should enable country DB")
 	}
@@ -151,7 +264,7 @@ func TestDefaultConfig(t *testing.T) {
 }
 
 func TestNewLookup(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultGeoIPConfig()
 	l := NewLookup(cfg)
 	if l == nil {
 		t.Fatal("NewLookup returned nil")
@@ -390,8 +503,12 @@ func (mmdbEnc) uint32(v uint32) []byte {
 	return append([]byte{byte(6<<5) | byte(4-i)}, b[i:]...)
 }
 
-func (mmdbEnc) uint64Zero() []byte {
-	return []byte{0x00, 0x02}
+func (mmdbEnc) uint64(value uint64) []byte {
+	encoded := make([]byte, 10)
+	encoded[0] = 8
+	encoded[1] = 2
+	binary.BigEndian.PutUint64(encoded[2:], value)
+	return encoded
 }
 
 func (mmdbEnc) emptySlice() []byte {
@@ -416,7 +533,7 @@ func buildMMDBMeta(e mmdbEnc, dbType string, nodeCount uint32) []byte {
 	return e.mapOf(
 		e.str("binary_format_major_version"), e.uint16(2),
 		e.str("binary_format_minor_version"), e.uint16(0),
-		e.str("build_epoch"), e.uint64Zero(),
+		e.str("build_epoch"), e.uint64(uint64(time.Now().Unix())),
 		e.str("database_type"), e.str(dbType),
 		e.str("description"), e.emptyMap(),
 		e.str("ip_version"), e.uint16(4),
@@ -695,7 +812,7 @@ func TestLookupWithKnownCountryCode(t *testing.T) {
 	dir := t.TempDir()
 	writeRecordMMDB(t, dir, "iptoasn-country.mmdb", "country", map[string]string{"country_code": "US"})
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true, ASN: false}
+	cfg := &GeoIPConfig{Dir: dir, Country: true, ASN: false}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -726,7 +843,7 @@ func TestLookupWithASNLoaded(t *testing.T) {
 	writeRecordMMDB(t, dir, "iptoasn-country.mmdb", "country", map[string]string{"country_code": "US"})
 	writeRecordMMDB(t, dir, "iptoasn-asn.mmdb", "asn", map[string]string{"autonomous_system_organization": "Test ISP"})
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true, ASN: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true, ASN: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -749,7 +866,7 @@ func TestIsBlockedMatchesCountry(t *testing.T) {
 	dir := t.TempDir()
 	writeRecordMMDB(t, dir, "iptoasn-country.mmdb", "country", map[string]string{"country_code": "CN"})
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -770,7 +887,7 @@ func TestIsAllowedMatchesCountry(t *testing.T) {
 	dir := t.TempDir()
 	writeRecordMMDB(t, dir, "iptoasn-country.mmdb", "country", map[string]string{"country_code": "US"})
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -797,7 +914,7 @@ func TestLookupWithCityLoaded(t *testing.T) {
 	// and sends the loader off to download the real database over the network.
 	writeRecordMMDB(t, dir, "dbip-city-ipv4.mmdb", "city ipv4", map[string]string{"city": "New York"})
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true, ASN: false, City: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true, ASN: false, City: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -849,12 +966,8 @@ func TestAsFloatFloat32(t *testing.T) {
 // TestDownloadDatabaseSuccess verifies that downloadDatabase fetches a URL
 // and writes it to disk correctly.
 func TestDownloadDatabaseSuccess(t *testing.T) {
-	want := []byte("fake mmdb content")
+	want := buildMMDBWithRecord("country", map[string]string{"country_code": "US"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			fmt.Fprintf(w, "%x  iptoasn-country.mmdb\n", sha256.Sum256(want))
-			return
-		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(want)
 	}))
@@ -865,7 +978,6 @@ func TestDownloadDatabaseSuccess(t *testing.T) {
 
 	l := NewLookup(nil)
 	l.httpClient = srv.Client()
-	l.checksumURL = srv.URL + "/checksum/"
 	if err := l.downloadDatabase(srv.URL+"/latest/iptoasn-country.mmdb", destPath); err != nil {
 		t.Fatalf("downloadDatabase returned error: %v", err)
 	}
@@ -877,6 +989,81 @@ func TestDownloadDatabaseSuccess(t *testing.T) {
 	if string(got) != string(want) {
 		t.Errorf("downloaded content = %q, want %q", got, want)
 	}
+}
+
+func TestUpdateDatabasesInvalidMMDBKeepsLiveDatabaseDegraded(t *testing.T) {
+	dir := t.TempDir()
+	livePath := writeTempMMDB(t, dir, countryFile)
+	if err := writeLastUpdated(filepath.Join(dir, "iptoasn-country.last_updated"), time.Now().UTC()); err != nil {
+		t.Fatalf("write freshness marker: %v", err)
+	}
+	original, err := os.ReadFile(livePath)
+	if err != nil {
+		t.Fatalf("read live database: %v", err)
+	}
+
+	lookup := NewLookup(&GeoIPConfig{Dir: dir, Country: true})
+	if err := lookup.LoadDatabases(); err != nil {
+		t.Fatalf("load existing database: %v", err)
+	}
+	if got := lookup.DatabaseHealth()["country"]; got != "ok" {
+		t.Fatalf("initial database health = %q, want ok", got)
+	}
+	transport := &geoIPDownloadTransport{data: []byte("invalid update")}
+	lookup.httpClient = &http.Client{Transport: transport}
+
+	if err := lookup.UpdateDatabases(); err == nil {
+		t.Fatal("UpdateDatabases succeeded despite invalid MMDB")
+	}
+	if transport.downloads != 1 {
+		t.Fatalf("database download requests = %d, want one", transport.downloads)
+	}
+	got, err := os.ReadFile(livePath)
+	if err != nil {
+		t.Fatalf("read preserved live database: %v", err)
+	}
+	if string(got) != string(original) {
+		t.Fatal("invalid MMDB replaced the live database")
+	}
+	if got := lookup.DatabaseHealth()["country"]; got != "degraded" {
+		t.Fatalf("database health after invalid MMDB = %q, want degraded", got)
+	}
+	lookup.Close()
+}
+
+func TestLoadDatabasesInstallsValidatedFileAndRetriesOnUpdate(t *testing.T) {
+	dir := t.TempDir()
+	data := buildMMDBWithRecord("country", map[string]string{"country_code": "US"})
+	transport := &geoIPDownloadTransport{data: data}
+	lookup := NewLookup(&GeoIPConfig{Dir: dir, Country: true})
+	lookup.httpClient = &http.Client{Transport: transport}
+
+	if err := lookup.LoadDatabases(); err != nil {
+		t.Fatalf("valid first-run MMDB should load without failing startup: %v", err)
+	}
+	if transport.downloads != 1 {
+		t.Fatalf("first-run database download requests = %d, want one", transport.downloads)
+	}
+	if !lookup.IsLoaded() {
+		t.Fatal("valid unverified country database was not loaded")
+	}
+	if got := lookup.DatabaseHealth()["country"]; got != "ok" {
+		t.Fatalf("validated database health = %q, want ok", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, countryFile)); err != nil {
+		t.Fatalf("valid unverified database was not installed: %v", err)
+	}
+
+	if err := lookup.UpdateDatabases(); err != nil {
+		t.Fatalf("scheduled update should download and validate the database: %v", err)
+	}
+	if transport.downloads != 2 {
+		t.Fatalf("database download requests after update = %d, want two", transport.downloads)
+	}
+	if got := lookup.DatabaseHealth()["country"]; got != "ok" {
+		t.Fatalf("database health after verified update = %q, want ok", got)
+	}
+	lookup.Close()
 }
 
 // TestDownloadDatabaseHTTPError verifies that downloadDatabase returns an error
@@ -892,7 +1079,6 @@ func TestDownloadDatabaseHTTPError(t *testing.T) {
 
 	l := NewLookup(nil)
 	l.httpClient = srv.Client()
-	l.checksumURL = srv.URL + "/checksum/"
 	err := l.downloadDatabase(srv.URL+"/latest/iptoasn-country.mmdb", destPath)
 	if err == nil {
 		t.Error("downloadDatabase should fail on 404 response")
@@ -910,7 +1096,6 @@ func TestDownloadDatabaseNetworkError(t *testing.T) {
 	closedURL := closedServer.URL
 	closedServer.Close()
 	l.httpClient = &http.Client{Timeout: time.Second}
-	l.checksumURL = closedURL + "/checksum/"
 	err := l.downloadDatabase(closedURL+"/latest/iptoasn-country.mmdb", filepath.Join(t.TempDir(), "should-not-exist.mmdb"))
 	if err == nil {
 		t.Error("downloadDatabase should fail on unreachable URL")
@@ -920,12 +1105,8 @@ func TestDownloadDatabaseNetworkError(t *testing.T) {
 // TestDownloadDatabaseUnwritableDest verifies that downloadDatabase returns an
 // error when the destination directory does not exist.
 func TestDownloadDatabaseUnwritableDest(t *testing.T) {
-	want := []byte("data")
+	want := buildMMDBWithRecord("country", map[string]string{"country_code": "US"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			fmt.Fprintf(w, "%x  test.mmdb\n", sha256.Sum256(want))
-			return
-		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(want)
 	}))
@@ -933,7 +1114,6 @@ func TestDownloadDatabaseUnwritableDest(t *testing.T) {
 
 	l := NewLookup(nil)
 	l.httpClient = srv.Client()
-	l.checksumURL = srv.URL + "/checksum/"
 	// Path to a non-existent directory — os.Create will fail
 	err := l.downloadDatabase(srv.URL+"/latest/test.mmdb", filepath.Join(t.TempDir(), "missing", "file.mmdb"))
 	if err == nil {
@@ -945,8 +1125,7 @@ func TestDownloadDatabaseUnwritableDest(t *testing.T) {
 // database toggles are false (no files downloaded, no errors).
 func TestLoadDatabasesAllDisabled(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: false,
 		ASN:     false,
@@ -968,8 +1147,7 @@ func TestLoadDatabasesWithExistingFiles(t *testing.T) {
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 	writeTempMMDB(t, dir, "iptoasn-asn.mmdb")
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     true,
@@ -991,8 +1169,7 @@ func TestLoadDatabasesAllExisting(t *testing.T) {
 	writeTempMMDB(t, dir, "dbip-city-ipv4.mmdb")
 	writeTempMMDB(t, dir, "dbip-city-ipv6.mmdb")
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     true,
@@ -1005,9 +1182,8 @@ func TestLoadDatabasesAllExisting(t *testing.T) {
 	defer l.Close()
 }
 
-// TestLoadDatabasesMissingFileWithBadData verifies that when a file is present
-// but contains corrupt data, LoadDatabases fails to load the country DB and
-// returns an error.
+// TestLoadDatabasesMissingFileWithBadData verifies corrupt optional data degrades
+// GeoIP health without preventing the server from starting.
 func TestLoadDatabasesMissingFileWithBadData(t *testing.T) {
 	dir := t.TempDir()
 	// Write corrupt data for iptoasn-country.mmdb so openMMDB fails without a download
@@ -1016,8 +1192,7 @@ func TestLoadDatabasesMissingFileWithBadData(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     false,
@@ -1026,11 +1201,14 @@ func TestLoadDatabasesMissingFileWithBadData(t *testing.T) {
 	l := NewLookup(cfg)
 	err := l.LoadDatabases()
 	// The corrupt file makes openMMDB fail; country DB won't load
-	if err == nil {
-		t.Error("LoadDatabases with corrupt country MMDB should return error")
+	if err != nil {
+		t.Errorf("LoadDatabases with corrupt country MMDB should not stop startup: %v", err)
 	}
 	if l.IsLoaded() {
 		t.Error("Lookup should not be loaded when country MMDB is corrupt")
+	}
+	if got := l.DatabaseHealth()["country"]; got != "degraded" {
+		t.Errorf("corrupt country database health = %q, want degraded", got)
 	}
 }
 
@@ -1044,8 +1222,7 @@ func TestLoadDatabasesInvalidMMDB(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     false,
@@ -1053,11 +1230,14 @@ func TestLoadDatabasesInvalidMMDB(t *testing.T) {
 	}
 	l := NewLookup(cfg)
 	err := l.LoadDatabases()
-	if err == nil {
-		t.Error("LoadDatabases with invalid MMDB should return error")
+	if err != nil {
+		t.Errorf("LoadDatabases with invalid MMDB should not stop startup: %v", err)
 	}
 	if l.IsLoaded() {
 		t.Error("Lookup should not be loaded when MMDB is corrupt")
+	}
+	if got := l.DatabaseHealth()["country"]; got != "degraded" {
+		t.Errorf("invalid country database health = %q, want degraded", got)
 	}
 }
 
@@ -1071,8 +1251,7 @@ func TestLoadDatabasesInvalidASN(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     true,
@@ -1093,7 +1272,7 @@ func TestLoadDatabasesInvalidASN(t *testing.T) {
 // LoadDatabases completes (even with errors).
 func TestLoadDatabasesLastUpdateSet(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &Config{Enabled: true, Dir: dir}
+	cfg := &GeoIPConfig{Dir: dir}
 	l := NewLookup(cfg)
 	before := time.Now()
 	_ = l.LoadDatabases()
@@ -1109,8 +1288,7 @@ func TestUpdateDatabasesDownloadFails(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     false,
@@ -1125,8 +1303,8 @@ func TestUpdateDatabasesDownloadFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read initial database: %v", err)
 	}
-	oldMarker := time.Now().UTC().Add(-30 * 24 * time.Hour).Format(time.RFC3339) + "\n"
-	if err := os.WriteFile(filepath.Join(dir, ".last_updated"), []byte(oldMarker), 0600); err != nil {
+	oldMarker := time.Now().UTC().Add(-30*24*time.Hour).Format(time.RFC3339) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "iptoasn-country.last_updated"), []byte(oldMarker), 0600); err != nil {
 		t.Fatalf("write old freshness marker: %v", err)
 	}
 
@@ -1137,7 +1315,7 @@ func TestUpdateDatabasesDownloadFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("UpdateDatabases should fail when all download requests are rejected")
 	}
-	if got, readErr := os.ReadFile(filepath.Join(dir, ".last_updated")); readErr != nil || string(got) != oldMarker {
+	if got, readErr := os.ReadFile(filepath.Join(dir, "iptoasn-country.last_updated")); readErr != nil || string(got) != oldMarker {
 		t.Errorf("failed update changed last-good freshness marker: got %q, err %v", got, readErr)
 	}
 	if got, readErr := os.ReadFile(filepath.Join(dir, countryFile)); readErr != nil || string(got) != string(originalDatabase) {
@@ -1148,12 +1326,8 @@ func TestUpdateDatabasesDownloadFails(t *testing.T) {
 // TestUpdateDatabasesWithMockServer verifies UpdateDatabases success path using
 // a mock HTTP server serving a valid MMDB file.
 func TestUpdateDatabasesWithMockServer(t *testing.T) {
-	mmdbBytes := buildMinimalMMDB()
+	mmdbBytes := buildMMDBWithRecord("country", map[string]string{"country_code": "US"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			fmt.Fprintf(w, "%x  test.mmdb\n", sha256.Sum256(mmdbBytes))
-			return
-		}
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(mmdbBytes)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(mmdbBytes)
@@ -1161,8 +1335,7 @@ func TestUpdateDatabasesWithMockServer(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: false,
 		ASN:     false,
@@ -1170,11 +1343,10 @@ func TestUpdateDatabasesWithMockServer(t *testing.T) {
 	}
 	l := NewLookup(cfg)
 	l.httpClient = srv.Client()
-	l.checksumURL = srv.URL + "/checksum/"
 
 	// Directly test downloadDatabase with our mock (UpdateDatabases uses
 	// hardcoded URLs, so we exercise downloadDatabase success path directly)
-	destPath := filepath.Join(dir, "test.mmdb")
+	destPath := filepath.Join(dir, countryFile)
 	if err := l.downloadDatabase(srv.URL, destPath); err != nil {
 		t.Fatalf("downloadDatabase via mock server: %v", err)
 	}
@@ -1202,8 +1374,7 @@ func TestUpdateDatabasesAllBranchesWithFailure(t *testing.T) {
 	writeTempMMDB(t, dir, "dbip-city-ipv4.mmdb")
 	writeTempMMDB(t, dir, "dbip-city-ipv6.mmdb")
 
-	cfg := &Config{
-		Enabled: true,
+	cfg := &GeoIPConfig{
 		Dir:     dir,
 		Country: true,
 		ASN:     true,
@@ -1226,7 +1397,7 @@ func TestLoadDatabaseCallsLoadDatabases(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	// LoadDatabase(path) delegates to LoadDatabases(), which uses cfg.Dir
 	err := l.LoadDatabase("/ignored/path")
@@ -1245,7 +1416,7 @@ func TestCloseWithLoadedDBs(t *testing.T) {
 	writeTempMMDB(t, dir, "dbip-city-ipv4.mmdb")
 	writeTempMMDB(t, dir, "dbip-city-ipv6.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true, ASN: true, City: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true, ASN: true, City: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -1267,7 +1438,7 @@ func TestLookupWithLoadedCountryDB(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true, ASN: false}
+	cfg := &GeoIPConfig{Dir: dir, Country: true, ASN: false}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -1303,7 +1474,7 @@ func TestIsBlockedWithLoadedDB(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -1325,7 +1496,7 @@ func TestIsAllowedWithLoadedDB(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -1344,14 +1515,13 @@ func TestIsAllowedWithLoadedDB(t *testing.T) {
 
 // TestDefaultConfigValues verifies all default config field values explicitly.
 func TestDefaultConfigValues(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultGeoIPConfig()
 	tests := []struct {
 		name string
 		got  interface{}
 		want interface{}
 	}{
-		// Per AI.md PART 19: GeoIP enabled by default; all three databases on; dir resolved at runtime.
-		{"Enabled", cfg.Enabled, true},
+		// Per AI.md PART 19: GeoIP is always active; all three databases on; dir resolved at runtime.
 		{"Dir", cfg.Dir, ""},
 		{"ASN", cfg.ASN, true},
 		{"Country", cfg.Country, true},
@@ -1360,7 +1530,7 @@ func TestDefaultConfigValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.got != tt.want {
-				t.Errorf("DefaultConfig.%s = %v, want %v", tt.name, tt.got, tt.want)
+				t.Errorf("DefaultGeoIPConfig.%s = %v, want %v", tt.name, tt.got, tt.want)
 			}
 		})
 	}
@@ -1393,7 +1563,7 @@ func TestLookupConcurrencyWithDB(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, "iptoasn-country.mmdb")
 
-	cfg := &Config{Enabled: true, Dir: dir, Country: true}
+	cfg := &GeoIPConfig{Dir: dir, Country: true}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Fatalf("LoadDatabases: %v", err)
@@ -1439,10 +1609,6 @@ func TestMmdbReaderCloseReleasesReader(t *testing.T) {
 // causes a copy error (server closes mid-stream).
 func TestDownloadDatabaseServerCloseMidStream(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			fmt.Fprintf(w, "%x  partial.mmdb\n", sha256.Sum256([]byte("partial")))
-			return
-		}
 		// Force close the connection mid-write by hijacking and closing
 		w.Header().Set("Content-Length", "1000")
 		w.WriteHeader(http.StatusOK)
@@ -1457,7 +1623,6 @@ func TestDownloadDatabaseServerCloseMidStream(t *testing.T) {
 	destPath := filepath.Join(dir, "partial.mmdb")
 	l := NewLookup(nil)
 	l.httpClient = srv.Client()
-	l.checksumURL = srv.URL + "/checksum/"
 	// This may succeed or fail depending on TCP behavior — we just verify no panic
 	_ = l.downloadDatabase(srv.URL, destPath)
 }
@@ -1467,7 +1632,7 @@ func TestDownloadDatabaseServerCloseMidStream(t *testing.T) {
 func TestLoadDatabasesMissingDirCreation(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "subdir", "geoip")
-	cfg := &Config{Enabled: true, Dir: dir, Country: false, ASN: false}
+	cfg := &GeoIPConfig{Dir: dir, Country: false, ASN: false}
 	l := NewLookup(cfg)
 	if err := l.LoadDatabases(); err != nil {
 		t.Errorf("LoadDatabases should create missing dir: %v", err)

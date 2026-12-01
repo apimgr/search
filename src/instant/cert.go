@@ -100,7 +100,7 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Type:    AnswerTypeCert,
 			Query:   query,
 			Title:   fmt.Sprintf("SSL Certificate: %s", domain),
-			Content: fmt.Sprintf("<strong>Error:</strong> Could not connect to %s<br><br>%s", domain, escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Could not connect to %s<br><br>%s", domain, escapeHTML(err.Error())),
 			Data: map[string]interface{}{
 				"domain": domain,
 				"error":  err.Error(),
@@ -114,7 +114,7 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Type:    AnswerTypeCert,
 			Query:   query,
 			Title:   fmt.Sprintf("SSL Certificate: %s", domain),
-			Content: fmt.Sprintf("<strong>Error:</strong> Unexpected connection type for %s", domain),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> Unexpected connection type for %s", domain),
 		}, nil
 	}
 	defer closeutil.Close(conn)
@@ -126,7 +126,7 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Type:    AnswerTypeCert,
 			Query:   query,
 			Title:   fmt.Sprintf("SSL Certificate: %s", domain),
-			Content: fmt.Sprintf("<strong>Error:</strong> No certificates found for %s", domain),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Error:</strong> No certificates found for %s", domain),
 		}, nil
 	}
 
@@ -145,18 +145,18 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	// Status indicator
 	if isValid {
 		if daysRemaining < 30 {
-			fmt.Fprintf(&content, "<strong>Status:</strong> <span style=\"color: orange;\">Valid (expires in %d days)</span><br><br>", daysRemaining)
+			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: orange;\">Valid (expires in %d days)</span><br><br>", daysRemaining)
 		} else {
-			fmt.Fprintf(&content, "<strong>Status:</strong> <span style=\"color: green;\">Valid (%d days remaining)</span><br><br>", daysRemaining)
+			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: green;\">Valid (%d days remaining)</span><br><br>", daysRemaining)
 		}
 	} else if now.Before(cert.NotBefore) {
-		content.WriteString("<strong>Status:</strong> <span style=\"color: red;\">Not yet valid</span><br><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: red;\">Not yet valid</span><br><br>")
 	} else {
-		content.WriteString("<strong>Status:</strong> <span style=\"color: red;\">Expired</span><br><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: red;\">Expired</span><br><br>")
 	}
 
 	// Subject information
-	content.WriteString("<strong>Subject:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Subject:</strong><br>")
 	if cert.Subject.CommonName != "" {
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Common Name: %s<br>", escapeHTML(cert.Subject.CommonName))
 	}
@@ -169,7 +169,7 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	content.WriteString("<br>")
 
 	// Issuer information
-	content.WriteString("<strong>Issuer:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Issuer:</strong><br>")
 	if cert.Issuer.CommonName != "" {
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Common Name: %s<br>", escapeHTML(cert.Issuer.CommonName))
 	}
@@ -179,13 +179,13 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	content.WriteString("<br>")
 
 	// Validity period
-	content.WriteString("<strong>Validity:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Validity:</strong><br>")
 	fmt.Fprintf(&content, "&nbsp;&nbsp;Not Before: %s<br>", cert.NotBefore.Format("2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&content, "&nbsp;&nbsp;Not After: %s<br><br>", cert.NotAfter.Format("2006-01-02 15:04:05 MST"))
 
 	// SANs (Subject Alternative Names)
 	if len(cert.DNSNames) > 0 {
-		content.WriteString("<strong>Subject Alternative Names:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Subject Alternative Names:</strong><br>")
 		for _, name := range cert.DNSNames {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;%s<br>", escapeHTML(name))
 		}
@@ -193,16 +193,16 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	}
 
 	// Signature algorithm
-	fmt.Fprintf(&content, "<strong>Signature Algorithm:</strong> %s<br>", cert.SignatureAlgorithm.String())
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Signature Algorithm:</strong> %s<br>", cert.SignatureAlgorithm.String())
 
 	// Public key info
-	fmt.Fprintf(&content, "<strong>Public Key Algorithm:</strong> %s<br>", cert.PublicKeyAlgorithm.String())
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Public Key Algorithm:</strong> %s<br>", cert.PublicKeyAlgorithm.String())
 
 	// Serial number
-	fmt.Fprintf(&content, "<strong>Serial Number:</strong> %s<br>", formatSerialNumber(cert.SerialNumber.Bytes()))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Serial Number:</strong> %s<br>", formatSerialNumber(cert.SerialNumber.Bytes()))
 
 	// Certificate chain length
-	fmt.Fprintf(&content, "<strong>Certificate Chain:</strong> %d certificate(s)<br>", len(certs))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Certificate Chain:</strong> %d certificate(s)<br>", len(certs))
 
 	content.WriteString("</div>")
 

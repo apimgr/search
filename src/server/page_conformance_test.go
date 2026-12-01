@@ -6,6 +6,7 @@ import (
 	"fmt"
 	stdhtml "html"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,7 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/direct"
@@ -21,24 +24,20 @@ import (
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/security"
-	"github.com/apimgr/search/src/version"
 	xhtml "golang.org/x/net/html"
 )
 
 func newHTMLPageRequest(method, target string, body io.Reader) *http.Request {
-	request := httptest.NewRequest(method, target, body)
+	request := contentNegotiationRequest(method, target, body)
 	request.Header.Set("Accept", "text/html")
 	return request
 }
 
 func TestServerPageConformance(t *testing.T) {
 	s := newTestServer(t)
-	previousCookieConsent := s.config.Server.Web.CookieConsent
 	previousConsent := s.config.Server.Privacy.Consent
-	s.config.Server.Web.CookieConsent.Enabled = true
 	s.config.Server.Privacy.Consent.ShowPreferences = true
 	t.Cleanup(func() {
-		s.config.Server.Web.CookieConsent = previousCookieConsent
 		s.config.Server.Privacy.Consent = previousConsent
 	})
 	previousAggregator := s.aggregator
@@ -107,6 +106,19 @@ func TestServerPageConformance(t *testing.T) {
 				} {
 					if !strings.Contains(response.Body.String(), required) {
 						t.Errorf("owner tokens page without an identity is missing %q", required)
+					}
+				}
+			}
+			if path == "/server/help/mcp" {
+				for _, required := range []string{
+					`<table class="data-table">`,
+					`scope="col">Tool</th>`,
+					`scope="col">Description</th>`,
+					`id="mcp-alias-0"`,
+					`data-copy-target="mcp-alias-0"`,
+				} {
+					if !strings.Contains(response.Body.String(), required) {
+						t.Errorf("MCP help page is missing required tool table or URL copy control %q", required)
 					}
 				}
 			}
@@ -179,9 +191,9 @@ func TestServerPageConformance(t *testing.T) {
 		if s.config.Server.Security.CSRF.FieldName == "" {
 			form.Set("csrf_token", csrfToken)
 		}
-		createRequest := httptest.NewRequest(http.MethodPost, "/alerts", strings.NewReader(form.Encode()))
+		createRequest := contentNegotiationRequest(http.MethodPost, "/alerts", strings.NewReader(form.Encode()))
 		createRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		createRequest.RemoteAddr = "203.0.113.221:1234"
+		createRequest.RemoteAddr = csrfRequest.RemoteAddr
 		createRequest.AddCookie(csrfCookie)
 		createResponse := httptest.NewRecorder()
 		router.ServeHTTP(createResponse, createRequest)
@@ -223,7 +235,7 @@ func TestServerPageConformance(t *testing.T) {
 			t.Fatal("created alert page has an empty manage token")
 		}
 		t.Cleanup(func() {
-			if err := s.alertManager.Delete(context.Background(), manageToken); err != nil {
+			if err := s.alertManager.DeleteAlert(context.Background(), manageToken); err != nil {
 				t.Errorf("delete conformance alert fixture: %v", err)
 			}
 		})
@@ -379,7 +391,7 @@ func TestServerPageConformance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		baselineHeader := findHTMLNode(baselineDocument, "header", "class", "header")
+		baselineHeader := findHTMLNode(baselineDocument, "header", "class", "site-header")
 		if baselineHeader == nil {
 			t.Fatal("public header not rendered without configured content")
 		}
@@ -399,7 +411,7 @@ func TestServerPageConformance(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertHeaderConformance(t, "configured header page", document, true)
-		header := findHTMLNode(document, "header", "class", "header")
+		header := findHTMLNode(document, "header", "class", "site-header")
 		if header == nil {
 			t.Fatal("public header not rendered")
 		}
@@ -415,7 +427,7 @@ func TestServerPageConformance(t *testing.T) {
 		if lastElement == nil || !hasHTMLAttribute(lastElement, "id", "configured-header-fragment") {
 			t.Fatalf("last header element is not the configured fragment: %#v", lastElement)
 		}
-		if findHTMLNode(header, "a", "class", "site-brand") == nil || findHTMLNode(header, "nav", "class", "nav-links") == nil || findHTMLNode(header, "div", "class", "header-actions") == nil {
+		if findHTMLNode(header, "a", "class", "site-brand") == nil || findHTMLNode(header, "nav", "class", "nav-links") == nil || findHTMLNode(header, "div", "class", "site-header-actions") == nil {
 			t.Fatal("configured header replaced required shared header elements")
 		}
 	})
@@ -441,7 +453,7 @@ func TestServerPageConformance(t *testing.T) {
 				}
 			}
 			if hub.path == "/server/help" {
-				request := httptest.NewRequest(http.MethodGet, "/api/"+version.APIVersion+"/server/help", nil)
+				request := contentNegotiationRequest(http.MethodGet, "/api/"+version.APIVersion+"/server/help", nil)
 				request.Header.Set("Accept", "application/json")
 				apiResponse := httptest.NewRecorder()
 				router.ServeHTTP(apiResponse, request)
@@ -505,6 +517,25 @@ func TestServerPageConformance(t *testing.T) {
 		})
 	}
 
+	t.Run("development error omits token-bearing path", func(t *testing.T) {
+		previousMode := s.config.Server.Mode
+		s.config.Server.Mode = "development"
+		t.Cleanup(func() { s.config.Server.Mode = previousMode })
+		request := newHTMLPageRequest(http.MethodGet, "/alerts/manage/secret-path-token", nil)
+		request.Header.Set("Accept", "text/html")
+		response := httptest.NewRecorder()
+		s.handleError(response, request, http.StatusInternalServerError, "Error", "A safe message.")
+		if strings.Contains(response.Body.String(), "secret-path-token") {
+			safeBody := strings.ReplaceAll(response.Body.String(), "secret-path-token", "[redacted]")
+			t.Fatalf("development error page exposed a token-bearing request path: %q", safeBody)
+		}
+		response = httptest.NewRecorder()
+		s.renderAlertError(response, request, http.StatusNotFound, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
+		if strings.Contains(response.Body.String(), "secret-path-token") {
+			t.Fatal("development alert error page exposed a token-bearing request path")
+		}
+	})
+
 	t.Run("valid security report status page", func(t *testing.T) {
 		if s.dbManager == nil || s.dbManager.ServerDB() == nil {
 			t.Fatal("server database is unavailable")
@@ -524,7 +555,20 @@ func TestServerPageConformance(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = s.dbManager.ServerDB().Exec(context.Background(), fmt.Sprintf("DELETE FROM %s WHERE tracking_id = ?", table), trackingID)
 		})
-		request := newHTMLPageRequest(http.MethodGet, "/server/security/report/"+trackingID+"?token="+url.QueryEscape(rawToken), nil)
+		statusURL := "/server/security/report/" + trackingID + "?token=" + url.QueryEscape(rawToken)
+		headRequest := newHTMLPageRequest(http.MethodHead, statusURL, nil)
+		headResponse := httptest.NewRecorder()
+		router.ServeHTTP(headResponse, headRequest)
+		if headResponse.Code != http.StatusOK {
+			t.Fatalf("valid security report HEAD status = %d, want %d; body=%q", headResponse.Code, http.StatusOK, headResponse.Body.String())
+		}
+		if headResponse.Body.Len() != 0 {
+			t.Errorf("security report HEAD returned %d body bytes", headResponse.Body.Len())
+		}
+		if cookies := headResponse.Header().Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("security report HEAD set cookies: %#v", cookies)
+		}
+		request := newHTMLPageRequest(http.MethodGet, statusURL, nil)
 		request.Header.Set("Accept", "text/html")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
@@ -541,6 +585,25 @@ func TestServerPageConformance(t *testing.T) {
 				t.Errorf("security report status omitted researcher-facing field %q", required)
 			}
 		}
+		usedStatus, err := security.LookupReportStatus(context.Background(), s.dbManager.ServerDB(), trackingID)
+		if err != nil {
+			t.Fatalf("read security report after status page access: %v", err)
+		}
+		if want := time.Now().UTC().Format("2006-01-02"); usedStatus.LastAccessDate != want {
+			t.Fatalf("security report access date = %q, want %q", usedStatus.LastAccessDate, want)
+		}
+		usedTokenHead := newHTMLPageRequest(http.MethodHead, statusURL, nil)
+		usedTokenResponse := httptest.NewRecorder()
+		router.ServeHTTP(usedTokenResponse, usedTokenHead)
+		if usedTokenResponse.Code != http.StatusNotFound {
+			t.Errorf("used security report token HEAD status = %d, want %d", usedTokenResponse.Code, http.StatusNotFound)
+		}
+		reusedTokenRequest := newHTMLPageRequest(http.MethodGet, statusURL, nil)
+		reusedTokenResponse := httptest.NewRecorder()
+		router.ServeHTTP(reusedTokenResponse, reusedTokenRequest)
+		if reusedTokenResponse.Code != http.StatusNotFound {
+			t.Errorf("same-day security report token reuse status = %d, want %d", reusedTokenResponse.Code, http.StatusNotFound)
+		}
 	})
 
 	t.Run("security report status page rejects invalid one-shot token", func(t *testing.T) {
@@ -553,6 +616,149 @@ func TestServerPageConformance(t *testing.T) {
 		}
 		assertServerPageConformance(t, "security report status denial", response.Body.String(), false)
 	})
+}
+
+// assertHTMLTagIndentation enforces the PART 14 two-space indentation rule on
+// rendered page markup while leaving literal pre/code and script/style content
+// untouched. It checks tag depth rather than applying a whitespace rewrite.
+func assertHTMLTagIndentation(t *testing.T, source string) {
+	t.Helper()
+	tagPattern := regexp.MustCompile(`<\s*(/)?\s*([A-Za-z][A-Za-z0-9:-]*)\b[^>]*>`)
+	voidElements := map[string]bool{
+		"area": true, "base": true, "br": true, "col": true, "embed": true,
+		"hr": true, "img": true, "input": true, "link": true, "meta": true,
+		"param": true, "source": true, "track": true, "wbr": true,
+	}
+	var stack []string
+	var rawElement string
+	inComment := false
+	inTemplateAction := false
+	for lineNumber, line := range strings.Split(source, "\n") {
+		line = stripTemplateActions(line, &inTemplateAction)
+		if inComment {
+			if strings.Contains(line, "-->") {
+				inComment = false
+			}
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "<!--") {
+			if !strings.Contains(trimmed, "-->") {
+				inComment = true
+			}
+			continue
+		}
+		if rawElement != "" {
+			lowerLine := strings.ToLower(line)
+			if closeOffset := strings.Index(lowerLine, "</"+rawElement); closeOffset >= 0 {
+				closingTail := line[closeOffset:]
+				closingTags := tagPattern.FindAllStringSubmatch(closingTail, -1)
+				for _, match := range closingTags {
+					name := strings.ToLower(match[2])
+					for index := len(stack) - 1; index >= 0; index-- {
+						if stack[index] == name {
+							stack = stack[:index]
+							break
+						}
+					}
+				}
+				for index := len(stack) - 1; index >= 0; index-- {
+					if stack[index] == rawElement {
+						stack = stack[:index]
+						break
+					}
+				}
+				rawElement = ""
+			}
+			continue
+		}
+		matches := tagPattern.FindAllStringSubmatch(line, -1)
+		if len(matches) == 0 {
+			continue
+		}
+		first := matches[0]
+		firstIsClosing := first[1] == "/"
+		expectedDepth := len(stack)
+		if firstIsClosing && expectedDepth > 0 {
+			expectedDepth--
+		}
+		prefixLength := len(line) - len(strings.TrimLeft(line, " \t"))
+		prefix := line[:prefixLength]
+		indent := len(prefix)
+		if strings.Contains(prefix, "\t") || indent != expectedDepth*2 {
+			t.Errorf("HTML line %d indentation = %d spaces, want %d for tag depth %d: %s", lineNumber+1, indent, expectedDepth*2, expectedDepth, trimmed)
+		}
+		for _, match := range matches {
+			closing := match[1] == "/"
+			name := strings.ToLower(match[2])
+			tag := match[0]
+			if closing {
+				for index := len(stack) - 1; index >= 0; index-- {
+					if stack[index] == name {
+						stack = stack[:index]
+						break
+					}
+				}
+				if rawElement == name {
+					rawElement = ""
+				}
+				continue
+			}
+			if voidElements[name] || strings.HasSuffix(strings.TrimSpace(tag), "/>") {
+				continue
+			}
+			stack = append(stack, name)
+			if name == "pre" || name == "code" || name == "script" || name == "style" {
+				rawElement = name
+			}
+		}
+	}
+}
+
+func stripTemplateActions(line string, inAction *bool) string {
+	var result strings.Builder
+	for len(line) > 0 {
+		if *inAction {
+			end := strings.Index(line, "}}")
+			if end < 0 {
+				return result.String()
+			}
+			line = line[end+2:]
+			*inAction = false
+			continue
+		}
+		start := strings.Index(line, "{{")
+		if start < 0 {
+			result.WriteString(line)
+			return result.String()
+		}
+		result.WriteString(line[:start])
+		line = line[start+2:]
+		*inAction = true
+	}
+	return result.String()
+}
+
+func TestEmbeddedTemplatesUseTwoSpaceHTMLIndentation(t *testing.T) {
+	err := fs.WalkDir(EmbeddedFS, "template", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".tmpl") {
+			return nil
+		}
+		source, err := EmbeddedFS.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		t.Run(strings.TrimPrefix(path, "template/"), func(t *testing.T) {
+			assertHTMLTagIndentation(t, string(source))
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded templates: %v", err)
+	}
 }
 
 func TestSearchEmptyStatePageConformance(t *testing.T) {
@@ -597,7 +803,7 @@ func TestSearchResultCategoryRendering(t *testing.T) {
 			t.Cleanup(func() { s.aggregator = previousAggregator })
 			engineConfig := model.NewEngineConfig("category-page-conformance")
 			engineConfig.Categories = categories
-			result := model.Result{Title: "Fixture result", URL: "https://example.test/result", Content: "Safe fixture snippet", Engine: "fixture", Category: model.ParseCategory(category), Thumbnail: "https://example.test/image.png", ImageURL: "https://example.test/image.png", EmbedURL: "https://example.test/embed", PreviewURL: "/media/fixture.webm"}
+			result := model.SearchResult{Title: "Fixture result", URL: "https://example.test/result?full=destination", Content: "Safe fixture snippet", Engine: "fixture", Category: model.ParseCategory(category), Thumbnail: "https://example.test/image.png", ImageURL: "https://example.test/image.png", Author: "Fixture author", PublishedAt: time.Date(2026, time.April, 23, 0, 0, 0, 0, time.UTC), Domain: "example.test", ImageWidth: 640, ImageHeight: 480, ImageFormat: "webp", Duration: 75, ViewCount: 1200, FileSize: 1536, FileType: "webp", DuplicateCount: 2, Language: "en", EmbedURL: "https://example.test/embed", PreviewURL: "/media/fixture.webm"}
 			s.aggregator = search.NewAggregator([]search.Engine{fixedPageConformanceEngine{BaseEngine: search.NewBaseEngine(engineConfig), result: result}}, search.AggregatorConfig{})
 			response := httptest.NewRecorder()
 			s.setupRoutes().ServeHTTP(response, newHTMLPageRequest(http.MethodGet, "/search?q=fixture&category="+category, nil))
@@ -615,6 +821,11 @@ func TestSearchResultCategoryRendering(t *testing.T) {
 			if !strings.Contains(body, want) || !strings.Contains(body, "Fixture result") {
 				t.Fatalf("search category %s omitted its result layout %q: %s", category, want, body)
 			}
+			for _, detail := range []string{"class=\"result-details\"", "Fixture author", "example.test", "https://example.test/result?full=destination", "1.5 KB"} {
+				if !strings.Contains(body, detail) {
+					t.Errorf("search category %s omitted result detail %q", category, detail)
+				}
+			}
 			assertServerPageConformance(t, "/search?category="+category, body, false)
 		})
 	}
@@ -630,13 +841,65 @@ func TestInstantAnswerRenderingUsesStandardSearchShell(t *testing.T) {
 	s.instantManager = instant.NewManager(nil)
 	engineConfig := model.NewEngineConfig("instant-page-conformance")
 	engineConfig.Categories = []string{"general"}
-	s.aggregator = search.NewAggregator([]search.Engine{fixedPageConformanceEngine{BaseEngine: search.NewBaseEngine(engineConfig), result: model.Result{Title: "Fixture result", URL: "https://example.test/result", Engine: "fixture", Category: model.CategoryGeneral}}}, search.AggregatorConfig{})
+	s.aggregator = search.NewAggregator([]search.Engine{fixedPageConformanceEngine{BaseEngine: search.NewBaseEngine(engineConfig), result: model.SearchResult{Title: "Fixture result", URL: "https://example.test/result", Engine: "fixture", Category: model.CategoryGeneral}}}, search.AggregatorConfig{})
 	response := httptest.NewRecorder()
 	s.setupRoutes().ServeHTTP(response, newHTMLPageRequest(http.MethodGet, "/search?q=2+%2B+2", nil))
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `class="instant-answer-box"`) {
 		t.Fatalf("instant answer did not render in the search page shell: status=%d body=%s", response.Code, response.Body.String())
 	}
 	assertServerPageConformance(t, "/search instant answer", response.Body.String(), false)
+}
+
+func TestSearchPageSanitizesInstantAnswerMarkupAndKeepsSafeControls(t *testing.T) {
+	s := newTestServer(t)
+	results := model.NewSearchResults("fixture", model.CategoryGeneral)
+	results.PerPage = 10
+	answer := &instant.Answer{
+		Type: instant.AnswerTypeQR, Title: "Fixture QR",
+		Content: `<div data-copy="safe" data-js-admin-action="delete"><p>Safe answer</p><a href="/search?token=fixture-secret">Private query</a><script>alert(1)</script><img src="data:image/png;base64,AAAA" onerror="alert(1)"><form action="/direct/qr" method="post"><input type="hidden" name="csrf_token" value="fixture"><button type="submit">Apply</button></form><svg viewBox="0 0 100 40"><polyline points="1,2 3,4" fill="none"></polyline><script>alert(2)</script></svg></div>`,
+	}
+	request := newHTMLPageRequest(http.MethodGet, "/search?q=fixture", nil)
+	response := httptest.NewRecorder()
+	s.renderSearchResultsWithInstant(response, request, "fixture", results, "general", answer)
+	body := response.Body.String()
+	for _, forbidden := range []string{"<script>alert(1)", "<script>alert(2)", "onerror=", "data:image/png;base64,AAAA", "fixture-secret", "data-js-admin-action"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("search page retained unsafe answer markup %q", forbidden)
+		}
+	}
+	if !strings.Contains(response.Body.String(), `data-copy="safe"`) {
+		t.Error("search answer removed an allowed generated data-copy control")
+	}
+	for _, required := range []string{`<form action="/direct/qr" method="post">`, `<button type="submit">Apply</button>`, `<svg`, `<polyline`} {
+		if !strings.Contains(body, required) {
+			t.Errorf("search page removed safe answer control %q", required)
+		}
+	}
+}
+
+func TestDirectAnswerPageSanitizesMarkupAndKeepsSafeControls(t *testing.T) {
+	s := newTestServer(t)
+	answer := &direct.Answer{
+		Type: direct.AnswerTypeQR, Term: "fixture", Title: "Fixture QR",
+		Content: `<div data-copy="safe" data-js-admin-action="delete"><p>Safe answer</p><a href="/search?secret=fixture-secret">Private query</a><script>alert(1)</script><img src="data:image/svg+xml;base64,AAAA" onerror="alert(1)"><form action="/direct/qr" method="post"><input type="hidden" name="csrf_token" value="fixture"><button type="submit">Apply</button></form><svg viewBox="0 0 100 40"><polyline points="1,2 3,4" fill="none"></polyline><script>alert(2)</script></svg></div>`,
+	}
+	request := newHTMLPageRequest(http.MethodGet, "/direct/qr/fixture", nil)
+	response := httptest.NewRecorder()
+	s.renderDirectAnswer(response, request, answer)
+	body := response.Body.String()
+	for _, forbidden := range []string{"<script>alert(1)", "<script>alert(2)", "onerror=", "data:image/svg+xml", "fixture-secret", "data-js-admin-action"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("direct page retained unsafe answer markup %q", forbidden)
+		}
+	}
+	if !strings.Contains(response.Body.String(), `data-copy="safe"`) {
+		t.Error("direct answer removed an allowed generated data-copy control")
+	}
+	for _, required := range []string{`<form action="/direct/qr" method="post">`, `<button type="submit">Apply</button>`, `<svg`, `<polyline`} {
+		if !strings.Contains(body, required) {
+			t.Errorf("direct page removed safe answer control %q", required)
+		}
+	}
 }
 
 func TestDirectAnswerTypesRenderStandardShellAndHeadingHierarchy(t *testing.T) {
@@ -646,7 +909,7 @@ func TestDirectAnswerTypesRenderStandardShellAndHeadingHierarchy(t *testing.T) {
 			s := newTestServer(t)
 			answer := &direct.Answer{
 				Type: answerType, Term: "fixture", Title: "Fixture " + string(answerType),
-				Content: string(sanitizeOperatorHTML(`<h1>Fixture `+string(answerType)+`</h1><h3>Section</h3><h5>Nested section</h5><p><a href="https://example.test" rel="noopener noreferrer">Safe link</a></p><script>alert(1)</script>`, false)),
+				Content: `<h1>Fixture ` + string(answerType) + `</h1><h3>Section</h3><h5>Nested section</h5><p><a href="https://example.test" rel="noopener noreferrer">Safe link</a></p><script>alert(1)</script>`,
 			}
 			request := newHTMLPageRequest(http.MethodGet, "/direct/"+string(answerType)+"/fixture", nil)
 			response := httptest.NewRecorder()
@@ -673,18 +936,18 @@ func TestDirectAnswerTypesRenderStandardShellAndHeadingHierarchy(t *testing.T) {
 
 type fixedPageConformanceEngine struct {
 	*search.BaseEngine
-	result model.Result
+	result model.SearchResult
 }
 
-func (e fixedPageConformanceEngine) Search(context.Context, *model.Query) ([]model.Result, error) {
-	return []model.Result{e.result}, nil
+func (e fixedPageConformanceEngine) Search(context.Context, *model.Query) ([]model.SearchResult, error) {
+	return []model.SearchResult{e.result}, nil
 }
 
 func TestCustomSecurityPolicyPageUsesSanitizedMarkdown(t *testing.T) {
 	s := newTestServer(t)
-	previousPolicy := s.config.Server.Web.Security.Policy
-	defer func() { s.config.Server.Web.Security.Policy = previousPolicy }()
-	s.config.Server.Web.Security.Policy = "Custom disclosure policy.\n\n<script>alert(1)</script>\n\n[Safe link](https://policy.example.test)"
+	previousPolicy := s.config.Web.Security.Policy
+	defer func() { s.config.Web.Security.Policy = previousPolicy }()
+	s.config.Web.Security.Policy = "Custom disclosure policy.\n\n<script>alert(1)</script>\n\n[Safe link](https://policy.example.test)"
 	router := s.setupRoutes()
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, newHTMLPageRequest(http.MethodGet, "/server/security/policy", nil))
@@ -725,7 +988,7 @@ type emptyPageConformanceEngine struct {
 	*queryCaptureEngine
 }
 
-func (emptyPageConformanceEngine) Search(context.Context, *model.Query) ([]model.Result, error) {
+func (emptyPageConformanceEngine) Search(context.Context, *model.Query) ([]model.SearchResult, error) {
 	return nil, nil
 }
 
@@ -830,6 +1093,110 @@ func TestAboutPageKeepsTaglineAndDescriptionDistinct(t *testing.T) {
 	}
 	if strings.Contains(body, `tagline">Long-form product description.`) || strings.Contains(body, `<p class="page-lead">Fallback server description.</p>`) {
 		t.Fatal("about page reused or replaced the distinct configured branding fields")
+	}
+	if !strings.Contains(body, `Country and ASN data are licensed under CC BY 4.0 by <a href="https://www.nro.net/">Number Resource Organization (NRO)</a>`) {
+		t.Fatal("about page omitted the NRO CC BY 4.0 attribution for country and ASN data")
+	}
+}
+
+func TestSEOVerificationTagsRenderValidatedMetadata(t *testing.T) {
+	s := newTestServer(t)
+	previous := s.config.Server.SEO.Verification
+	previousDescription := s.config.Server.Branding.Description
+	t.Cleanup(func() {
+		s.config.Server.SEO.Verification = previous
+		s.config.Server.Branding.Description = previousDescription
+	})
+	s.config.Server.Branding.Description = `safe</script><script>alert(1)</script>`
+	s.config.Server.SEO.Verification = config.SEOVerificationConfig{
+		Google:    "google-code",
+		Bing:      "BING123",
+		Yandex:    "yandex123",
+		Baidu:     "baidu123",
+		Pinterest: "abc123",
+		Facebook:  "facebook123",
+		Custom: []config.SEOCustomVerificationTag{
+			{Name: "norton-safeweb-site-verification", Content: `quoted<&"value`},
+			{Property: "fb:app_id", Content: "123456789"},
+		},
+	}
+	response := httptest.NewRecorder()
+	s.setupRoutes().ServeHTTP(response, newHTMLPageRequest(http.MethodGet, "/server/about", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /server/about status = %d, want %d", response.Code, http.StatusOK)
+	}
+	body := response.Body.String()
+	for _, want := range []string{
+		`<meta name="google-site-verification" content="google-code">`,
+		`<meta name="msvalidate.01" content="BING123">`,
+		`<meta name="yandex-verification" content="yandex123">`,
+		`<meta name="baidu-site-verification" content="baidu123">`,
+		`<meta name="p:domain_verify" content="abc123">`,
+		`<meta property="fb:domain_verification" content="facebook123">`,
+		`<meta name="norton-safeweb-site-verification"`,
+		`<meta property="fb:app_id" content="123456789">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("SEO verification metadata missing %q", want)
+		}
+	}
+	if strings.Contains(body, `content="quoted<&"value"`) {
+		t.Fatal("custom verification content was not escaped in HTML attributes")
+	}
+	if strings.Contains(body, `</script><script>alert(1)</script>`) {
+		t.Fatal("structured data allowed a description to terminate its script element")
+	}
+	start := strings.Index(body, `<script type="application/ld+json">`)
+	if start < 0 {
+		t.Fatal("page has no JSON-LD structured data")
+	}
+	start += len(`<script type="application/ld+json">`)
+	end := strings.Index(body[start:], `</script>`)
+	if end < 0 {
+		t.Fatal("JSON-LD script element is not closed")
+	}
+	var structured map[string]string
+	if err := json.Unmarshal([]byte(body[start:start+end]), &structured); err != nil {
+		t.Fatalf("JSON-LD is invalid JSON: %v", err)
+	}
+	if structured["@context"] != "https://schema.org" || structured["@type"] != "WebSite" || structured["description"] != s.config.Server.Branding.Description || structured["url"] == "" {
+		t.Fatalf("JSON-LD fields = %#v", structured)
+	}
+}
+
+func TestSEOIndexingFailsClosedOutsidePublicPages(t *testing.T) {
+	s := newTestServer(t)
+	router := s.setupRoutes()
+	for _, test := range []struct {
+		path      string
+		wantIndex bool
+	}{
+		{path: "/server/about", wantIndex: true},
+		{path: "/server/contact?type=privacy"},
+		{path: "/server/preferences"},
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, newHTMLPageRequest(http.MethodGet, test.path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want %d", test.path, response.Code, http.StatusOK)
+		}
+		body := response.Body.String()
+		if test.wantIndex {
+			if !strings.Contains(body, `<meta name="robots" content="index,follow">`) || response.Header().Get("X-Robots-Tag") != "" {
+				t.Errorf("public page %s is not indexable", test.path)
+			}
+			continue
+		}
+		if !strings.Contains(body, `<meta name="robots" content="noindex,nofollow">`) || response.Header().Get("X-Robots-Tag") != "noindex, nofollow" {
+			t.Errorf("non-public page %s is missing noindex directives", test.path)
+		}
+	}
+
+	s.config.Server.SEO.NoIndex = true
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, newHTMLPageRequest(http.MethodGet, "/server/about", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `<meta name="robots" content="noindex,nofollow">`) || response.Header().Get("X-Robots-Tag") != "noindex, nofollow" {
+		t.Error("site-wide noindex setting did not mark public pages as non-indexable")
 	}
 }
 
@@ -952,8 +1319,9 @@ func TestOwnerTokenPageHasPrimaryRevokeConfirmation(t *testing.T) {
 func TestOwnerTokenCreationUsesOneUseViewCookie(t *testing.T) {
 	s := newTestServer(t)
 	router := s.setupRoutes()
+	initialRequest := newHTMLPageRequest(http.MethodGet, "/server/preferences/tokens", nil)
 	initial := httptest.NewRecorder()
-	router.ServeHTTP(initial, newHTMLPageRequest(http.MethodGet, "/server/preferences/tokens", nil))
+	router.ServeHTTP(initial, initialRequest)
 	if initial.Code != http.StatusOK {
 		t.Fatalf("GET /server/preferences/tokens status = %d, want %d", initial.Code, http.StatusOK)
 	}
@@ -978,8 +1346,9 @@ func TestOwnerTokenCreationUsesOneUseViewCookie(t *testing.T) {
 		csrfField = "csrf_token"
 	}
 	form.Set(csrfField, csrfToken)
-	request := httptest.NewRequest(http.MethodPost, "/server/preferences/token/create", strings.NewReader(form.Encode()))
+	request := contentNegotiationRequest(http.MethodPost, "/server/preferences/token/create", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.RemoteAddr = initialRequest.RemoteAddr
 	request.AddCookie(csrfCookie)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
@@ -1120,7 +1489,7 @@ func TestContactPageTypeSpecificForms(t *testing.T) {
 	}
 }
 
-func TestContactExternalCaptchaHasNoJavaScriptFallback(t *testing.T) {
+func TestContactExternalCaptchaHasNoJSFallbackChallenge(t *testing.T) {
 	s := newTestServer(t)
 	previousCaptcha := s.config.Server.Pages.Contact.Captcha
 	previousSiteKey := s.config.Server.Pages.Contact.CaptchaSiteKey
@@ -1238,12 +1607,12 @@ func TestContactTypeSurvivesReviewEdit(t *testing.T) {
 		"message":              {"The reported page contains this work."},
 	}
 	post := func(values url.Values) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "http://example.com/server/contact", strings.NewReader(values.Encode()))
+		req := contentNegotiationRequest(http.MethodPost, "http://example.com/server/contact", strings.NewReader(values.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "http://example.com")
 		req.Header.Set("Accept", "text/html")
 		req.AddCookie(csrfCookie)
-		req.RemoteAddr = "203.0.113.223:1234"
+		req.RemoteAddr = request.RemoteAddr
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, req)
 		return recorder
@@ -1283,6 +1652,9 @@ func assertContactPageFormFields(t *testing.T, body string, want, forbid, requir
 	forms := 0
 	var walk func(*xhtml.Node)
 	walk = func(node *xhtml.Node) {
+		if node.Type == xhtml.ElementNode && node.Data == "dialog" {
+			return
+		}
 		if node.Type == xhtml.ElementNode {
 			if node.Data == "form" {
 				forms++
@@ -1344,6 +1716,9 @@ func findHTMLTag(root *xhtml.Node, tag string) *xhtml.Node {
 
 func assertHealthPageStructure(t *testing.T, html string) {
 	t.Helper()
+	if !strings.Contains(html, "<title>"+config.ProjectName+" - Health Status</title>") {
+		t.Error("health page is missing its page-specific document title")
+	}
 	if got := strings.Count(html, `class="info-list"`); got != 3 {
 		t.Errorf("health page has %d info-list blocks, want 3 for version, runtime and stats", got)
 	}
@@ -1352,6 +1727,12 @@ func assertHealthPageStructure(t *testing.T, html string) {
 	}
 	if !strings.Contains(html, `class="table-wrapper"`) || !strings.Contains(html, `class="data-table"`) {
 		t.Error("health checks must use the shared wrapped data table")
+	}
+	if !strings.Contains(html, `data-js-health-countdown`) || strings.Contains(html, `id="countdown"`) {
+		t.Error("health refresh countdown must use its data-js hook instead of an ID")
+	}
+	if got := strings.Count(html, `class="section-card-title"`); got < 5 || got > 7 {
+		t.Errorf("health page has %d section-card title hooks, want 5 base sections and at most 2 conditional sections", got)
 	}
 	for _, forbidden := range []string{`class="component-list"`, `class="health-info"`, `class="info-row"`} {
 		if strings.Contains(html, forbidden) {
@@ -1549,6 +1930,139 @@ func TestAppJSDoesNotHardcodeAPIVersion(t *testing.T) {
 	}
 }
 
+func TestPWARecoveryContractsArePresentInEmbeddedAssets(t *testing.T) {
+	layout, err := EmbeddedFS.ReadFile("template/layout/public.tmpl")
+	if err != nil {
+		t.Fatalf("read public layout: %v", err)
+	}
+	if !strings.Contains(string(layout), `data-build="{{buildStamp}}"`) {
+		t.Fatal("public page layout does not expose its rendered build stamp")
+	}
+	head, err := EmbeddedFS.ReadFile("template/partial/head.tmpl")
+	if err != nil {
+		t.Fatalf("read public head partial: %v", err)
+	}
+	if !strings.Contains(string(head), `name="offline-reload"`) {
+		t.Fatal("public head partial does not expose the offline reload label")
+	}
+	app, err := EmbeddedFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	worker, err := EmbeddedFS.ReadFile("static/sw.js")
+	if err != nil {
+		t.Fatalf("read embedded service worker: %v", err)
+	}
+	for _, marker := range []string{"FETCH_TIMEOUT_MS = 30000", "BOOT_RECOVERY_TIMEOUT_MS = 10000", "X-Build", "search_recovered", "hasDirtyForm", "Retry-After", "pwa.reconnecting", "getRegistrations()", "window.caches.keys()", "renderBootFailure", "var retryDelay = 1000", "Math.min(30000, retryDelay * 2)", "window.setTimeout(refresh, jitteredDelay)"} {
+		if !strings.Contains(string(app), marker) {
+			t.Errorf("app.js is missing restart recovery marker %q", marker)
+		}
+	}
+	for _, marker := range []string{"NAV_TIMEOUT_MS = 8000", "FETCH_TIMEOUT_MS = 30000", "fetchWithTimeout(request, NAV_TIMEOUT_MS)", "new AbortController()", "offlineFallbackResponse(request)", "strings.reload", "MAX_CACHE_BYTES = 50 * 1024 * 1024", "STATIC_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000", "navigator.storage.estimate()", "X-Offline-Expires-At", "putBoundedCacheResponse", "API_PATH_ALIASES = new Set(['/graphql', '/api/graphql', '/mcp', '/api/mcp'])"} {
+		if !strings.Contains(string(worker), marker) {
+			t.Errorf("service worker is missing bounded-fetch marker %q", marker)
+		}
+	}
+	if strings.Contains(string(app), "fetch(") {
+		t.Error("app.js contains a direct fetch call outside fetchWithTimeout")
+	}
+	if strings.Contains(string(worker), "withTimeout(fetch(") {
+		t.Error("service worker has a non-aborting navigation timeout")
+	}
+}
+
+func TestConsentAndCCPACookiesAreServerOwned(t *testing.T) {
+	app, err := EmbeddedFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	for _, forbidden := range []string{"document.cookie = 'cookie_consent=", "document.cookie = 'ccpa_opt_out=", "writeConsentCookie", "saveAndApplyConsent"} {
+		if strings.Contains(string(app), forbidden) {
+			t.Errorf("app.js contains a client-side consent write path: %q", forbidden)
+		}
+	}
+	consentTemplate, err := EmbeddedFS.ReadFile("template/partial/cookie_consent.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded cookie consent template: %v", err)
+	}
+	if !strings.Contains(string(consentTemplate), `method="post" action="/server/consent"`) {
+		t.Fatal("cookie consent choices must use the server-owned POST form")
+	}
+	privacyTemplate, err := EmbeddedFS.ReadFile("template/page/privacy.tmpl")
+	if err != nil {
+		t.Fatalf("read embedded privacy template: %v", err)
+	}
+	if !strings.Contains(string(privacyTemplate), `method="post" action="/server/ccpa"`) {
+		t.Fatal("CCPA choices must use the server-owned POST form")
+	}
+}
+
+func TestWeatherGeolocationIsOneShotAndNotRetained(t *testing.T) {
+	app, err := EmbeddedFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	for _, marker := range []string{
+		"delete settings.lat;",
+		"delete settings.lon;",
+		"id=\"setting-fetch-location\"",
+		"fetchWidgetData('weather', {",
+		"settings.useGeolocation) {",
+	} {
+		if !strings.Contains(string(app), marker) {
+			t.Errorf("app.js is missing one-time geolocation contract %q", marker)
+		}
+	}
+	for _, forbidden := range []string{
+		"settings.lat =",
+		"settings.lon =",
+		"setting-lat",
+		"setting-lon",
+		"position.coords.latitude.toFixed",
+		"position.coords.longitude.toFixed",
+	} {
+		if strings.Contains(string(app), forbidden) {
+			t.Errorf("app.js retains or displays precise coordinates through %q", forbidden)
+		}
+	}
+	privacy, err := EmbeddedFS.ReadFile("template/page/privacy.tmpl")
+	if err != nil {
+		t.Fatalf("read privacy template: %v", err)
+	}
+	if !strings.Contains(string(privacy), `{{t "privacy.weather_geolocation_notice"}}`) {
+		t.Fatal("privacy page omits the localized weather geolocation disclosure")
+	}
+}
+
+func TestNotesUseIndexedDBForOfflineStorage(t *testing.T) {
+	app, err := EmbeddedFS.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatalf("read embedded app.js: %v", err)
+	}
+	for _, marker := range []string{
+		"indexedDB.open('search-offline-data', 1)",
+		"createObjectStore('widgets')",
+		"objectStore('widgets').put(value, 'notes')",
+		"settings.notes = await loadNotes()",
+	} {
+		if !strings.Contains(string(app), marker) {
+			t.Errorf("app.js is missing IndexedDB notes-storage contract %q", marker)
+		}
+	}
+	source := string(app)
+	start := strings.Index(source, "saveNotes: function(value)")
+	if start < 0 {
+		t.Fatal("app.js has no notes save handler")
+	}
+	end := strings.Index(source[start:], "// Converter")
+	if end < 0 {
+		t.Fatal("app.js notes save handler has no closing boundary")
+	}
+	if strings.Contains(source[start:start+end], "saveWidgetSettings('notes'") {
+		t.Fatal("notes save handler persists note content in localStorage")
+	}
+}
+
 func TestContactAndSecurityPagesUseTranslations(t *testing.T) {
 	s := newTestServer(t)
 	router := s.setupRoutes()
@@ -1597,7 +2111,6 @@ func assertInternalLinksResolve(t *testing.T, router http.Handler, sourcePath, b
 	if err != nil {
 		t.Fatalf("parse links from %s: %v", sourcePath, err)
 	}
-	requestIndex := 0
 	var walk func(*xhtml.Node)
 	walk = func(node *xhtml.Node) {
 		if node.Type == xhtml.ElementNode && node.Data == "a" {
@@ -1610,8 +2123,6 @@ func assertInternalLinksResolve(t *testing.T, router http.Handler, sourcePath, b
 					continue
 				}
 				request := newHTMLPageRequest(http.MethodGet, target.RequestURI(), nil)
-				request.RemoteAddr = fmt.Sprintf("203.0.%d.%d:1234", requestIndex/256, requestIndex%256)
-				requestIndex++
 				request.Header.Set("Accept", "text/html")
 				response := httptest.NewRecorder()
 				router.ServeHTTP(response, request)
@@ -1653,6 +2164,10 @@ func hasHTMLAttribute(node *xhtml.Node, name, value string) bool {
 
 func assertServerPageConformance(t *testing.T, path, body string, subpage bool) {
 	t.Helper()
+	assertHTMLTagIndentation(t, body)
+	if !strings.HasPrefix(strings.TrimSpace(body), "<!DOCTYPE html>") {
+		t.Errorf("%s does not begin with the HTML5 doctype", path)
+	}
 	document, err := xhtml.Parse(strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("parse %s HTML: %v", path, err)
@@ -1861,8 +2376,25 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 		}
 	}
 	for _, card := range cards {
-		if countDescendants(card, "h2") != 1 {
-			t.Errorf("%s section card has %d h2 headings, want exactly one", path, countDescendants(card, "h2"))
+		headingCount := 0
+		var countCardHeadings func(*xhtml.Node)
+		countCardHeadings = func(node *xhtml.Node) {
+			if node.Type == xhtml.ElementNode && node.Data == "dialog" {
+				return
+			}
+			if node != card && node.Type == xhtml.ElementNode && hasClass(htmlNodeAttribute(node, "class"), "section-card") {
+				return
+			}
+			if node.Type == xhtml.ElementNode && node.Data == "h2" {
+				headingCount++
+			}
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				countCardHeadings(child)
+			}
+		}
+		countCardHeadings(card)
+		if headingCount != 1 {
+			t.Errorf("%s section card has %d card-local h2 headings, want exactly one", path, headingCount)
 		}
 	}
 	if strings.HasPrefix(path, "/alerts") {
@@ -1903,7 +2435,7 @@ func findHTMLClassNode(root *xhtml.Node, class string) *xhtml.Node {
 
 func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, hasConfiguredFragment bool) {
 	t.Helper()
-	header := findHTMLNode(document, "header", "class", "header")
+	header := findHTMLNode(document, "header", "class", "site-header")
 	if header == nil {
 		t.Errorf("%s has no shared public header", path)
 		return
@@ -1933,7 +2465,7 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 	if children[2].Data != "label" || !hasHTMLAttribute(children[2], "class", "nav-toggle") {
 		t.Errorf("%s header child 3 is not the navigation toggle label", path)
 	}
-	if children[3].Data != "div" || !hasHTMLAttribute(children[3], "class", "header-actions") {
+	if children[3].Data != "div" || !hasHTMLAttribute(children[3], "class", "site-header-actions") {
 		t.Errorf("%s header child 4 is not the header actions group", path)
 	}
 	actions := make([]*xhtml.Node, 0, 2)
@@ -1942,7 +2474,7 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 			actions = append(actions, child)
 		}
 	}
-	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", "/server/preferences") || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "header-theme-form") || !hasHTMLAttribute(actions[1], "action", "/theme") {
+	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", "/server/preferences") || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "theme-toggle-form") || !hasHTMLAttribute(actions[1], "action", "/theme") {
 		t.Errorf("%s header actions must contain only the preferences link followed by the theme form", path)
 	}
 	if hasConfiguredFragment && len(children) >= 5 && !hasHTMLAttribute(children[4], "id", "configured-header-fragment") {
@@ -2036,4 +2568,47 @@ func hasClassAncestor(node *xhtml.Node, class string) bool {
 		}
 	}
 	return false
+}
+
+func TestPublicShellRendersConfiguredToastDurations(t *testing.T) {
+	server := newTestServer(t)
+	server.config.Server.Notifications.WebUI.Duration = 7
+	server.config.Server.Notifications.WebUI.WarningDuration = 11
+	response := httptest.NewRecorder()
+	request := newHTMLPageRequest(http.MethodGet, "/", nil)
+	server.Handler().ServeHTTP(response, request)
+	body := response.Body.String()
+	if !strings.Contains(body, `data-toast-duration="7"`) || !strings.Contains(body, `data-toast-warning-duration="11"`) {
+		t.Fatalf("page did not expose configured toast durations")
+	}
+	if !strings.Contains(body, `href="/static/css/runtime.css?v=`) {
+		t.Fatalf("page did not load the config-driven runtime stylesheet")
+	}
+}
+
+func TestRuntimeCSSUsesConfiguredDurations(t *testing.T) {
+	server := newTestServer(t)
+	server.config.Web.UI.Accent = ""
+	server.config.Server.Notifications.WebUI.Duration = 7
+	server.config.Server.Notifications.WebUI.WarningDuration = 11
+	response := httptest.NewRecorder()
+	server.handleRuntimeCSS(response, httptest.NewRequest(http.MethodGet, "/static/css/runtime.css", nil))
+	if response.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("content type = %q", response.Header().Get("Content-Type"))
+	}
+	for _, token := range []string{"@layer tokens", "--toast-duration:7s", "--toast-duration-warning:11s"} {
+		if !strings.Contains(response.Body.String(), token) {
+			t.Errorf("runtime stylesheet missing %q: %q", token, response.Body.String())
+		}
+	}
+
+	server.config.Server.Notifications.WebUI.Duration = 0
+	server.config.Server.Notifications.WebUI.WarningDuration = 0
+	response = httptest.NewRecorder()
+	server.handleRuntimeCSS(response, httptest.NewRequest(http.MethodGet, "/static/css/runtime.css", nil))
+	for _, token := range []string{"--toast-duration:0s", "--toast-duration-warning:0s"} {
+		if !strings.Contains(response.Body.String(), token) {
+			t.Errorf("manual-dismiss stylesheet missing %q: %q", token, response.Body.String())
+		}
+	}
 }

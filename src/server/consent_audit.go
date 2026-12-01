@@ -18,9 +18,9 @@ func (s *Server) logConsentUpdated(r *http.Request, newValue map[string]bool) {
 	}
 
 	actor := logging.AuditActor{Type: "anonymous"}
-	if s.ownerManager != nil {
+	if s.currentOwnerManager() != nil {
 		if cookie, err := r.Cookie(ownerTokenCookie); err == nil {
-			if identity, err := s.ownerManager.Resolve(r.Context(), cookie.Value); err == nil {
+			if identity, err := s.currentOwnerManager().Resolve(r.Context(), cookie.Value); err == nil {
 				actor.Type = "owner"
 				actor.ID = identity.OwnerID
 			}

@@ -33,9 +33,8 @@ import (
 )
 
 // renewalThreshold is how long before expiry an app-managed certificate is
-// renewed. AI.md PART 15 (Renewal Rules) specifies 7 days before expiry for
-// {config_dir}/ssl/letsencrypt/{fqdn}/.
-const renewalThreshold = 7 * 24 * time.Hour
+// renewed. AI.md PART 15 specifies renewal when 30 days or fewer remain.
+const renewalThreshold = 30 * 24 * time.Hour
 
 // certOwner identifies who is responsible for renewing the active certificate.
 // AI.md PART 15 (Certificate Management Ownership) makes this decisive: the app
@@ -44,7 +43,7 @@ type certOwner int
 
 const (
 	// certOwnerApp means the app manages the certificate and auto-renews it
-	// 7 days before expiry. This is the zero value because every certificate
+	// when 30 days or fewer remain. This is the zero value because every certificate
 	// the app obtains itself is app-managed.
 	certOwnerApp certOwner = iota
 	// certOwnerSystem means /etc/letsencrypt/** — certbot renews, the app never does
@@ -670,7 +669,7 @@ func (m *Manager) loadOrCreateAccountKey() (crypto.PrivateKey, error) {
 		return nil, err
 	}
 	if err := os.WriteFile(keyPath, keyBytes, 0600); err != nil {
-		slog.Warn("Failed to save account key", "err", err)
+		return nil, fmt.Errorf("save ACME account key: %w", err)
 	}
 
 	return key, nil
@@ -1041,8 +1040,12 @@ func (m *Manager) GetCertInfo() (*CertInfo, error) {
 		NotBefore:  leaf.NotBefore,
 		NotAfter:   leaf.NotAfter,
 		DNSNames:   leaf.DNSNames,
-		IsExpiring: time.Until(leaf.NotAfter) < renewalThreshold,
+		IsExpiring: certificateWithinRenewalWindow(time.Now(), leaf.NotAfter),
 	}, nil
+}
+
+func certificateWithinRenewalWindow(now, notAfter time.Time) bool {
+	return !notAfter.After(now.Add(renewalThreshold))
 }
 
 // HealthStatus returns a public-safe state for the active TLS certificate.

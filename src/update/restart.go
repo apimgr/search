@@ -4,10 +4,14 @@ package update
 // Per AI.md PART 22 "Service-Aware Update": a supervised process is restarted
 // through its service manager, an unsupervised process re-executes itself.
 func Restart() error {
-	if ServiceManaged() {
+	if shouldRestartService(ServiceManaged(), ServiceInstalled()) {
 		return restartService()
 	}
 	return restartSelf()
+}
+
+func shouldRestartService(managed, installed bool) bool {
+	return managed || installed
 }
 
 // RestartService restarts the installed system service so it picks up the new

@@ -4,17 +4,24 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -26,15 +33,18 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/geoip"
 	"github.com/apimgr/search/src/logging"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/security"
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/rs/cors"
-	"golang.org/x/time/rate"
 )
 
 // contextKey is a package-local type for context keys to avoid collisions.
@@ -51,19 +61,33 @@ func isAllowlisted(ctx context.Context) bool {
 	return v
 }
 
+func requestLogPath(r *http.Request) string {
+	if r != nil {
+		if routeContext := chi.RouteContext(r.Context()); routeContext != nil {
+			if routePattern := routeContext.RoutePattern(); routePattern != "" {
+				return routePattern
+			}
+		}
+	}
+	return "/<unmatched>"
+}
+
 // Middleware wraps an http.Handler to add common functionality
 type Middleware struct {
-	config           *config.Config
+	config           *config.ServerConfig
 	renderer         *TemplateRenderer
 	logManager       *logging.Manager
 	blocklistManager *security.BlocklistManager
 	notifyManager    *notify.Manager
 	corsMu           sync.RWMutex
 	learnedCORS      map[string]struct{}
+	rateIdentity     func(*http.Request) string
+	isI2PRelay       func(*http.Request) bool
+	torAddress       func() string
 }
 
 // NewMiddleware creates a new middleware instance
-func NewMiddleware(cfg *config.Config, logMgr *logging.Manager) *Middleware {
+func NewMiddleware(cfg *config.ServerConfig, logMgr *logging.Manager) *Middleware {
 	return &Middleware{config: cfg, logManager: logMgr, learnedCORS: make(map[string]struct{})}
 }
 
@@ -77,6 +101,20 @@ func (m *Middleware) SetTemplateRenderer(renderer *TemplateRenderer) {
 
 func (m *Middleware) SetNotificationManager(manager *notify.Manager) {
 	m.notifyManager = manager
+}
+
+func (m *Middleware) SetRateIdentityResolver(resolve func(*http.Request) string) {
+	m.rateIdentity = resolve
+}
+
+func (m *Middleware) SetI2PRelayResolver(resolve func(*http.Request) bool) {
+	m.isI2PRelay = resolve
+}
+
+// SetTorAddressResolver supplies the active onion address used by PART 19
+// request-country policy without resolving the Tor client's loopback address.
+func (m *Middleware) SetTorAddressResolver(resolve func() string) {
+	m.torAddress = resolve
 }
 
 // MaxBodySize limits request bodies using the configured server limit.
@@ -105,24 +143,41 @@ func Chain(h http.Handler, middlewares ...func(http.Handler) http.Handler) http.
 // service. Per AI.md PART 31: the hidden service only maps .onion:{virtual_port}
 // to the plain HTTP server port — there is no HTTPS listener for .onion — so
 // headers that force an HTTPS upgrade must never be sent on these responses.
-func isOnionRequest(cfg *config.Config, r *http.Request) bool {
-	host := r.Host
-	if idx := strings.LastIndex(host, ":"); idx != -1 && !strings.Contains(host[idx:], "]") {
-		host = host[:idx]
+func isOnionRequest(_ *config.ServerConfig, r *http.Request) bool {
+	if overlay, ok := httputil.OverlayURLFromRequest(r); ok {
+		return overlay.Kind == "tor"
 	}
-	host = strings.ToLower(host)
-	if host == "" {
-		return false
+	return false
+}
+
+// projectPermissionsPolicy builds the fixed policy from PART 11's feature sets.
+// Geolocation is enabled for this origin because IDEA.md declares the opt-in
+// weather-widget location feature; all other locked features stay disabled.
+func projectPermissionsPolicy() string {
+	locked := []string{
+		"accelerometer", "camera", "display-capture", "geolocation", "gyroscope", "hid",
+		"idle-detection", "magnetometer", "microphone", "midi", "screen-wake-lock",
+		"serial", "usb", "xr-spatial-tracking",
 	}
-	if onion := strings.ToLower(cfg.Server.Tor.OnionAddress); onion != "" && host == onion {
-		return true
+	used := []string{"autoplay", "encrypted-media", "fullscreen", "payment", "picture-in-picture", "publickey-credentials-get", "storage-access"}
+	entries := make([]string, 0, len(locked)+len(used))
+	for _, feature := range locked {
+		value := "()"
+		if feature == "geolocation" {
+			value = "(self)"
+		}
+		entries = append(entries, feature+"="+value)
 	}
-	return strings.HasSuffix(host, ".onion")
+	for _, feature := range used {
+		entries = append(entries, feature+"=(self)")
+	}
+	return strings.Join(entries, ", ")
 }
 
 // SecurityHeaders adds security headers to all responses per AI.md PART 11.
 func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Build", buildAssetStamp())
 		if m.config.Server.SEO.NoIndex || !isPublicSEORoute(r.URL.Path) {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		}
@@ -164,7 +219,7 @@ func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 					csp = contactCaptchaCSP(csp, mode)
 				}
 			}
-			if consent := consentFromRequest(r); consent != nil && consent.Analytics && !isOnion && !isI2PRequest(r) {
+			if consent := consentFromRequest(r); consent != nil && consent.Analytics && !isOnion && !isConfiguredI2PRequest(m.config, r) {
 				csp = trackingCSP(csp, m.config.Server.Tracking)
 			}
 			if isOnion {
@@ -180,10 +235,8 @@ func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 			w.Header().Set(cspHeader, csp)
 		}
 
-		// Permissions-Policy controls browser features
-		if headers.PermissionsPolicy != "" {
-			w.Header().Set("Permissions-Policy", headers.PermissionsPolicy)
-		}
+		// Permissions-Policy is project-owned and fixed; operators cannot change it.
+		w.Header().Set("Permissions-Policy", projectPermissionsPolicy())
 
 		// X-Permitted-Cross-Domain-Policies blocks Flash/PDF cross-domain embedding
 		if headers.CrossDomainPolicies != "" {
@@ -230,26 +283,19 @@ func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 		// NEL + Reporting-Endpoints + Report-To per AI.md PART 11
 		nel := m.config.Server.Security.NEL
 		if nel.Enabled {
-			scheme := "https"
-			if !m.config.Server.SSL.Enabled {
-				scheme = "http"
-			}
-			host := r.Host
-			if host == "" {
-				host = m.config.Server.BaseURL
-			}
-			reportsURL := fmt.Sprintf("%s://%s%s/server/reports/default", scheme, host, api.APIBasePath())
-			w.Header().Set("Reporting-Endpoints", fmt.Sprintf(`default="%s"`, reportsURL))
+			defaultURL := httputil.BuildURL(r, api.APIBasePath()+"/server/reports/default")
+			nelURL := httputil.BuildURL(r, api.APIBasePath()+"/server/reports/nel")
+			w.Header().Set("Reporting-Endpoints", fmt.Sprintf(`default="%s", nel="%s"`, defaultURL, nelURL))
 			w.Header().Set("Report-To", fmt.Sprintf(
-				`{"group":"default","max_age":%d,"endpoints":[{"url":"%s"}]}`,
-				nel.MaxAgeSeconds, reportsURL,
+				`{"group":"default","max_age":%d,"endpoints":[{"url":"%s"}]}, {"group":"nel","max_age":%d,"endpoints":[{"url":"%s"}]}`,
+				nel.MaxAgeSeconds, defaultURL, nel.MaxAgeSeconds, nelURL,
 			))
 			nelSubdomains := "false"
 			if nel.IncludeSubDomains {
 				nelSubdomains = "true"
 			}
 			w.Header().Set("NEL", fmt.Sprintf(
-				`{"report_to":"default","max_age":%d,"include_subdomains":%s,"failure_fraction":%.1f}`,
+				`{"report_to":"nel","max_age":%d,"include_subdomains":%s,"failure_fraction":%.1f}`,
 				nel.MaxAgeSeconds, nelSubdomains, nel.SampleRate,
 			))
 		}
@@ -283,10 +329,10 @@ func appendCSPDirectiveSources(policy, directive, extra string) string {
 }
 
 // CORS handles Cross-Origin Resource Sharing via github.com/rs/cors per AI.md PART 16.
-// Config key: server.web.cors (string). Default: "*" (all origins, no credentials).
+// Config key: server.cors.allowed_origins. Default: "*" (all origins, no credentials).
 // - "*"        → AllowedOrigins: ["*"] (no credentials per CORS spec)
 // - "a,b,..."  → AllowedOrigins: listed origins; credentials allowed
-// - ""         → CORS middleware not applied (same-origin only)
+// - [""]       → CORS middleware not applied (same-origin only)
 func (m *Middleware) CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if host := trustedForwardedHost(r, m.config.Server.TrustedProxies.Additional); host != "" {
@@ -310,6 +356,25 @@ func (m *Middleware) CORS(next http.Handler) http.Handler {
 				break
 			}
 		}
+		requestOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+		if requestOrigin != "" {
+			originAllowed := corsOriginAllowed(requestOrigin, allowed)
+			resolutionTier := m.corsResolutionTier(requestOrigin, legacyPolicy, disabled)
+			credentialsMismatch := m.config.Server.CORS.AllowCredentials && containsString(allowed, "*")
+			debugValues := map[string]any{
+				"check":                "cors",
+				"origin":               safeDebugOrigin(requestOrigin),
+				"computed_allow_list":  safeDebugOriginList(allowed),
+				"resolution_tier":      resolutionTier,
+				"origin_allowed":       originAllowed,
+				"credentials_allowed":  allowCredentials,
+				"credentials_mismatch": credentialsMismatch,
+			}
+			if credentialsMismatch {
+				debugValues["credentials_mismatch_reason"] = "wildcard_origin_forces_credentials_off"
+			}
+			r = withErrorDebugContext(r, debugValues)
+		}
 		maxAge := m.config.Server.CORS.MaxAge
 		if maxAge <= 0 {
 			maxAge = 86400
@@ -326,11 +391,127 @@ func (m *Middleware) CORS(next http.Handler) http.Handler {
 		}
 		cors.New(cors.Options{
 			AllowedOrigins:   allowed,
-			AllowedMethods:   []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
-			AllowedHeaders:   []string{"Content-Type", "Accept", "X-Requested-With", "Authorization", "X-Api-Key", "X-CSRF-Token", "X-XSRF-Token", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"},
+			AllowedMethods:   []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+			AllowedHeaders:   []string{"Content-Type", "Accept", "X-Requested-With", "Authorization", "X-CSRF-Token", "X-XSRF-Token", "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"},
 			AllowCredentials: allowCredentials, MaxAge: maxAge, OptionsSuccessStatus: http.StatusNoContent,
 		}).Handler(next).ServeHTTP(w, r)
 	})
+}
+
+func (m *Middleware) corsResolutionTier(origin string, legacyPolicy, disabled bool) string {
+	if disabled {
+		return "disabled"
+	}
+	configured := m.config.Server.CORS.AllowedOrigins
+	if len(configured) > 0 && corsOriginAllowed(origin, configured) {
+		return "explicit_config"
+	}
+	if legacyPolicy {
+		legacyOrigins := make([]string, 0)
+		for _, candidate := range strings.Split(m.config.Web.CORS, ",") {
+			if candidate = strings.TrimSpace(candidate); candidate != "" {
+				legacyOrigins = append(legacyOrigins, candidate)
+			}
+		}
+		if corsOriginAllowed(origin, legacyOrigins) {
+			return "legacy_config"
+		}
+	}
+	domainValue := os.Getenv("DOMAIN")
+	if domainValue == "" && m.config.Server.FQDN != "" {
+		domainValue = m.config.Server.FQDN
+	}
+	domainOrigins := make([]string, 0)
+	for _, domain := range strings.Split(domainValue, ",") {
+		if domain = strings.TrimSpace(domain); domain != "" {
+			domainOrigins = append(domainOrigins, "https://"+domain)
+		}
+	}
+	if corsOriginAllowed(origin, domainOrigins) {
+		return "domain_env"
+	}
+	m.corsMu.RLock()
+	learnedOrigins := make([]string, 0, len(m.learnedCORS))
+	for learned := range m.learnedCORS {
+		learnedOrigins = append(learnedOrigins, learned)
+	}
+	m.corsMu.RUnlock()
+	if corsOriginAllowed(origin, learnedOrigins) {
+		return "reverse_proxy_learned"
+	}
+	if containsString(resolvedOriginStrings(configured, domainOrigins, learnedOrigins, legacyPolicy, m.config.Web.CORS), "*") {
+		return "default_wildcard"
+	}
+	return "no_match"
+}
+
+func resolvedOriginStrings(configured, domain, learned []string, legacy bool, legacyText string) []string {
+	origins := append([]string(nil), configured...)
+	if legacy {
+		for _, candidate := range strings.Split(legacyText, ",") {
+			if candidate = strings.TrimSpace(candidate); candidate != "" {
+				origins = append(origins, candidate)
+			}
+		}
+	}
+	origins = append(origins, domain...)
+	origins = append(origins, learned...)
+	if len(origins) == 0 {
+		origins = append(origins, "*")
+	}
+	return origins
+}
+
+func corsOriginAllowed(origin string, allowed []string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	for _, candidate := range allowed {
+		if candidate == "*" {
+			return true
+		}
+		allowedURL, parseErr := url.Parse(candidate)
+		if parseErr == nil && strings.EqualFold(parsed.Scheme, allowedURL.Scheme) && strings.EqualFold(parsed.Host, allowedURL.Host) {
+			return true
+		}
+	}
+	return false
+}
+
+func safeDebugOriginList(origins []string) []string {
+	safeOrigins := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		if len(safeOrigins) == 64 {
+			break
+		}
+		if origin == "*" {
+			safeOrigins = append(safeOrigins, origin)
+			continue
+		}
+		parsed, err := url.Parse(origin)
+		if err == nil && parsed.Scheme != "" && parsed.Host != "" && len(parsed.Host) <= 512 && parsed.User == nil {
+			safeOrigins = append(safeOrigins, parsed.Scheme+"://"+parsed.Host)
+		}
+	}
+	return safeOrigins
+}
+
+func safeDebugOrigin(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || len(parsed.Host) > 512 || parsed.User != nil {
+		return "<invalid>"
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func containsString(values []string, expected string) bool {
+	for _, value := range values {
+		if value == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Middleware) resolvedCORSOrigins() (origins []string, legacyPolicy bool, disabled bool) {
@@ -341,10 +522,7 @@ func (m *Middleware) resolvedCORSOrigins() (origins []string, legacyPolicy bool,
 	origins = append(origins, configured...)
 	legacyPolicy = len(origins) == 0
 	if legacyPolicy {
-		if m.config.Server.Web.CORS == "" {
-			return nil, true, true
-		}
-		for _, origin := range strings.Split(m.config.Server.Web.CORS, ",") {
+		for _, origin := range strings.Split(m.config.Web.CORS, ",") {
 			if origin = strings.TrimSpace(origin); origin != "" {
 				origins = append(origins, origin)
 			}
@@ -407,171 +585,6 @@ func trustedForwardedHost(r *http.Request, additional []string) string {
 	return host
 }
 
-// RateLimiter implements per-IP token bucket rate limiting via golang.org/x/time/rate.
-type RateLimiter struct {
-	mu       sync.Mutex
-	visitors map[string]*rate.Limiter
-	rate     int
-	burst    int
-	enabled  bool
-	metrics  *Metrics
-}
-
-// SetMetrics attaches a metrics collector so Allow() records
-// search_ratelimit_requests_total / search_ratelimit_blocked_total per
-// AI.md PART 20. Optional - a nil metrics collector is a no-op.
-func (rl *RateLimiter) SetMetrics(m *Metrics) {
-	rl.metrics = m
-}
-
-// NewRateLimiter creates a new rate limiter backed by golang.org/x/time/rate.
-// Uses read.requests as the default per-IP rate and global_burst as the burst size
-// per AI.md PART 12. The EndpointRateLimiter should be used for per-type enforcement.
-func NewRateLimiter(cfg *config.RateLimitConfig) *RateLimiter {
-	readRequests := cfg.Read.Requests
-	if readRequests <= 0 {
-		readRequests = 120
-	}
-	burst := cfg.GlobalBurst
-	if burst <= 0 {
-		burst = 240
-	}
-	rl := &RateLimiter{
-		visitors: make(map[string]*rate.Limiter),
-		rate:     readRequests,
-		burst:    burst,
-		enabled:  cfg.Enabled,
-	}
-	go rl.cleanup()
-	return rl
-}
-
-// cleanup replaces the visitors map periodically to evict stale per-IP limiters.
-func (rl *RateLimiter) cleanup() {
-	for {
-		time.Sleep(5 * time.Minute)
-		rl.mu.Lock()
-		rl.visitors = make(map[string]*rate.Limiter)
-		rl.mu.Unlock()
-	}
-}
-
-// Allow checks if a request from the given IP is permitted.
-func (rl *RateLimiter) Allow(ip string) bool {
-	if !rl.enabled {
-		return true
-	}
-
-	rl.mu.Lock()
-	lim, exists := rl.visitors[ip]
-	if !exists {
-		// rate.Every converts requests-per-minute to a per-second rate.Limit
-		lim = rate.NewLimiter(rate.Every(time.Minute/time.Duration(rl.rate)), rl.burst)
-		rl.visitors[ip] = lim
-	}
-	rl.mu.Unlock()
-
-	allowed := lim.Allow()
-	if rl.metrics != nil {
-		status := "allowed"
-		if !allowed {
-			status = "limited"
-		}
-		rl.metrics.RecordRateLimit("per_ip", status)
-	}
-	return allowed
-}
-
-// EndpointRateLimiter implements per-endpoint, per-IP rate limiting via golang.org/x/time/rate.
-// Per AI.md PART 11: login (5/15min), password reset (3/1hr), registration (5/1hr).
-type EndpointRateLimiter struct {
-	mu      sync.Mutex
-	entries map[string]*endpointEntry
-	limit   int
-	window  time.Duration
-	metrics *Metrics
-}
-
-// SetMetrics attaches a metrics collector so Allow() records
-// search_ratelimit_requests_total / search_ratelimit_blocked_total with the
-// "per_endpoint" limit label per AI.md PART 20. Optional - a nil metrics
-// collector is a no-op.
-func (erl *EndpointRateLimiter) SetMetrics(m *Metrics) {
-	erl.metrics = m
-}
-
-type endpointEntry struct {
-	limiter *rate.Limiter
-	firstAt time.Time
-}
-
-// NewEndpointRateLimiter creates a per-endpoint rate limiter backed by golang.org/x/time/rate.
-func NewEndpointRateLimiter(limit int, window time.Duration) *EndpointRateLimiter {
-	erl := &EndpointRateLimiter{
-		entries: make(map[string]*endpointEntry),
-		limit:   limit,
-		window:  window,
-	}
-	go erl.cleanup()
-	return erl
-}
-
-// cleanup removes expired entries periodically.
-func (erl *EndpointRateLimiter) cleanup() {
-	for {
-		time.Sleep(5 * time.Minute)
-		erl.mu.Lock()
-		for key, entry := range erl.entries {
-			if time.Since(entry.firstAt) > erl.window {
-				delete(erl.entries, key)
-			}
-		}
-		erl.mu.Unlock()
-	}
-}
-
-// Allow checks if a request from the given IP is permitted within the window.
-func (erl *EndpointRateLimiter) Allow(ip string) bool {
-	erl.mu.Lock()
-	defer erl.mu.Unlock()
-
-	var allowed bool
-	entry, exists := erl.entries[ip]
-	if !exists || time.Since(entry.firstAt) > erl.window {
-		lim := rate.NewLimiter(rate.Every(erl.window/time.Duration(erl.limit)), erl.limit)
-		erl.entries[ip] = &endpointEntry{limiter: lim, firstAt: time.Now()}
-		allowed = lim.Allow()
-	} else {
-		allowed = entry.limiter.Allow()
-	}
-
-	if erl.metrics != nil {
-		status := "allowed"
-		if !allowed {
-			status = "limited"
-		}
-		erl.metrics.RecordRateLimit("per_endpoint", status)
-	}
-	return allowed
-}
-
-// RemainingTime returns how long until the rate limit window resets for an IP.
-func (erl *EndpointRateLimiter) RemainingTime(ip string) time.Duration {
-	erl.mu.Lock()
-	defer erl.mu.Unlock()
-
-	entry, exists := erl.entries[ip]
-	if !exists {
-		return 0
-	}
-
-	remaining := erl.window - time.Since(entry.firstAt)
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
-}
-
 // Allowlist is middleware step 5 per AI.md PART 5.
 // Sets the allowlisted flag in the request context when the client IP is in
 // server.security.allowed_ips. Allowlisted requests bypass blocklist, rate-limit,
@@ -632,7 +645,7 @@ func (m *Middleware) Blocklist(next http.Handler) http.Handler {
 			if matchBlockedIP(ip, blocked) {
 				// Per AI.md PART 11: no IP logging — privacy is the product.
 				if m.logManager != nil {
-					m.logManager.Security().LogBlocked("-", r.URL.Path, "blocked")
+					m.logManager.Security().LogBlocked("-", requestLogPath(r), "blocked")
 				}
 				// Per AI.md PART 17 "Operator Notifications": IP block is a
 				// security_alert email event.
@@ -646,7 +659,7 @@ func (m *Middleware) Blocklist(next http.Handler) http.Handler {
 			blockedDomain := m.blocklistManager.IsBlockedDomain(r.Host)
 			if blockedIP || blockedDomain {
 				if m.logManager != nil {
-					m.logManager.Security().LogBlocked("-", r.URL.Path, "blocked")
+					m.logManager.Security().LogBlocked("-", requestLogPath(r), "blocked")
 				}
 				event := "domain_blocked"
 				details := "request host matched a downloaded domain blocklist"
@@ -695,23 +708,106 @@ func (m *Middleware) RateLimit(limiter *RateLimiter) func(http.Handler) http.Han
 				return
 			}
 			ip := m.clientIdentity(r)
-			if !limiter.Allow(ip) {
+			if isBrowserReportPath(r.URL.Path) {
+				ratePerMinute := m.config.Web.Reports.RateLimitPerMinute
+				burst := m.config.Web.Reports.RateLimitPerIPBurst
+				allowed, retry, debugValues := limiter.AllowBrowserReport("ip:"+ip, ratePerMinute, burst)
+				if !allowed {
+					setRateLimitRetryAfter(w, retry)
+					if m.logManager != nil {
+						m.logManager.Security().LogRateLimited("-", requestLogPath(r))
+					}
+					writeRateLimitResponse(w, withErrorDebugContext(r, debugValues))
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			if locked, retry := limiter.AuthLocked("ip:" + ip); locked {
+				setRateLimitRetryAfter(w, retry)
+				rateConfig := limiter.currentConfig()
+				if rateConfig == nil {
+					rateConfig = &m.config.Server.RateLimit
+				}
+				debugValues := limiter.debugContext("ip:"+ip, "auth_failures", rateConfig.AuthFailures.Requests, rateConfig.AuthFailures.Window, retry)
+				writeRateLimitResponse(w, withErrorDebugContext(r, debugValues))
+				return
+			}
+			identity := "ip:" + ip
+			if m.rateIdentity != nil {
+				if resolved := m.rateIdentity(r); resolved != "" {
+					identity = resolved
+				}
+			}
+			rateConfig := limiter.currentConfig()
+			if rateConfig == nil {
+				rateConfig = &m.config.Server.RateLimit
+			}
+			class, limit, window := m.rateClass(r, rateConfig)
+			allowed, retry := limiter.CheckClass(identity, class, limit, window)
+			globalAllowed, globalRetry := limiter.CheckClass(identity, "global_burst", rateConfig.GlobalBurst, 60)
+			if !allowed || !globalAllowed {
 				// Per AI.md PART 11: no IP logging — privacy is the product.
 				if m.logManager != nil {
-					m.logManager.Security().LogRateLimited("-", r.URL.Path)
+					m.logManager.Security().LogRateLimited("-", requestLogPath(r))
 				}
 				// Per AI.md PART 17 Operator Notifications matrix: "Rate limit
 				// exceeded" is a WARN log event with Email ✗ — a per-request 429
 				// never emails. (The emailed "Request Flood" path in PART 11's
 				// Abuse Detection table only applies when auto-blocking fires,
 				// which has no handler today.)
-				w.Header().Set("Retry-After", "60")
-				localizedHTTPError(w, r, http.StatusTooManyRequests, "errors.rate_limit")
+				if globalRetry > retry {
+					retry = globalRetry
+				}
+				setRateLimitRetryAfter(w, retry)
+				debugValues := limiter.debugContext(identity, class, limit, window, retry)
+				if !globalAllowed {
+					for key, value := range limiter.debugContext(identity, "global_burst", rateConfig.GlobalBurst, 60, globalRetry) {
+						debugValues["global_"+key] = value
+					}
+				}
+				writeRateLimitResponse(w, withErrorDebugContext(r, debugValues))
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isBrowserReportPath(path string) bool {
+	return strings.Contains(path, "/server/reports/")
+}
+
+func (m *Middleware) rateClass(r *http.Request, cfg *config.RateLimitConfig) (string, int, int) {
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	for _, suffix := range []string{"/healthz", "/server/healthz", "/api/healthz", "/api/v1/health", "/api/v1/healthz", "/api/v1/server/healthz"} {
+		if path == suffix || strings.HasSuffix(path, suffix) {
+			return "health", cfg.Health.Requests, cfg.Health.Window
+		}
+	}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return "read", cfg.Read.Requests, cfg.Read.Window
+	}
+	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+		return "write", cfg.Write.Requests, cfg.Write.Window
+	}
+	return "other", 0, 0
+}
+
+func setRateLimitRetryAfter(w http.ResponseWriter, delay time.Duration) {
+	seconds := int64(math.Ceil(delay.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
+func writeRateLimitResponse(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.URL.Path, api.APIPrefix+"/server/reports/") {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+	localizedHTTPError(w, r, http.StatusTooManyRequests, "errors.rate_limit")
 }
 
 // isTorRelay reports whether the request was relayed from the Tor hidden
@@ -750,6 +846,9 @@ func (m *Middleware) isTorRelay(r *http.Request) bool {
 func (m *Middleware) clientIdentity(r *http.Request) string {
 	if m.isTorRelay(r) {
 		return m.circuitIdentity(r)
+	}
+	if m.isI2PRelay != nil && m.isI2PRelay(r) {
+		return "i2p"
 	}
 	return getClientIP(r, m.config.Server.TrustedProxies.Additional)
 }
@@ -827,12 +926,15 @@ func isTrustedProxy(ipStr string, additional []string) bool {
 // compares the cookie value against the submitted header/form value in constant
 // time.
 type CSRFMiddleware struct {
-	config     *config.Config
+	config     *config.ServerConfig
 	logManager *logging.Manager
+	database   *database.DB
+	secretMu   sync.RWMutex
+	secretKey  []byte
 }
 
 // NewCSRFMiddleware creates a new CSRF middleware
-func NewCSRFMiddleware(cfg *config.Config) *CSRFMiddleware {
+func NewCSRFMiddleware(cfg *config.ServerConfig) *CSRFMiddleware {
 	return &CSRFMiddleware{config: cfg}
 }
 
@@ -841,22 +943,107 @@ func (c *CSRFMiddleware) SetLogManager(logMgr *logging.Manager) {
 	c.logManager = logMgr
 }
 
-// GenerateToken generates a new CSRF token of csrf.token_length bytes
-// (default 32) per AI.md PART 16.
+// SetDatabase supplies the persistent application-secret store used by CSRF.
+func (c *CSRFMiddleware) SetDatabase(db *database.DB) {
+	c.secretMu.Lock()
+	c.database = db
+	c.secretMu.Unlock()
+}
+
+// GenerateToken generates a signed double-submit token for an unauthenticated
+// request context. Page handlers use generateToken with the request's owner
+// cookie so the token cannot cross owner contexts.
 func (c *CSRFMiddleware) GenerateToken() string {
-	n := c.config.Server.Security.CSRF.TokenLength
-	if n <= 0 {
-		n = 32
+	key, err := c.csrfSecret(context.Background(), true)
+	if err != nil {
+		slog.Error("CSRF secret unavailable", "error", err)
+		return ""
 	}
-	b := make([]byte, n)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+	token, err := generateSignedCSRFToken(key, "")
+	if err != nil {
+		slog.Error("CSRF token generation failed", "error", err)
+		return ""
+	}
+	return token
+}
+
+func (c *CSRFMiddleware) csrfSecret(ctx context.Context, create bool) ([]byte, error) {
+	c.secretMu.RLock()
+	db := c.database
+	if len(c.secretKey) == 32 {
+		key := append([]byte(nil), c.secretKey...)
+		c.secretMu.RUnlock()
+		return key, nil
+	}
+	c.secretMu.RUnlock()
+	if db == nil {
+		return nil, fmt.Errorf("CSRF secret database is unavailable")
+	}
+	var secret *database.AppSecret
+	var err error
+	if create {
+		secret, err = database.EnsureCSRFSecret(ctx, db, time.Now().UTC(), false)
+	} else {
+		secret, err = database.GetSecret(ctx, db, database.SecretCSRFToken)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load CSRF secret: %w", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(secret.Value)
+	if err != nil || len(key) != sha256.Size {
+		return nil, fmt.Errorf("stored CSRF secret is invalid")
+	}
+	return key, nil
+}
+
+func generateSignedCSRFToken(key []byte, ownerToken string) (string, error) {
+	nonce := make([]byte, 32)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", fmt.Errorf("generate CSRF nonce: %w", err)
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("csrf-v1\x00"))
+	writeCSRFLengthPrefixed(mac, []byte(ownerToken))
+	writeCSRFLengthPrefixed(mac, nonce)
+	encoded := make([]byte, 64)
+	copy(encoded, nonce)
+	copy(encoded[32:], mac.Sum(nil))
+	return base64.RawURLEncoding.EncodeToString(encoded), nil
+}
+
+func writeCSRFLengthPrefixed(mac io.Writer, value []byte) {
+	var length [4]byte
+	binary.BigEndian.PutUint32(length[:], uint32(len(value)))
+	_, _ = mac.Write(length[:])
+	_, _ = mac.Write(value)
+}
+
+func validSignedCSRFToken(key []byte, token, ownerToken string) bool {
+	encoded, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(encoded) != 64 || base64.RawURLEncoding.EncodeToString(encoded) != token {
+		return false
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("csrf-v1\x00"))
+	writeCSRFLengthPrefixed(mac, []byte(ownerToken))
+	writeCSRFLengthPrefixed(mac, encoded[:32])
+	return subtle.ConstantTimeCompare(encoded[32:], mac.Sum(nil)) == 1
+}
+
+func ownerTokenForCSRF(r *http.Request) string {
+	if cookie, err := r.Cookie(ownerTokenCookie); err == nil {
+		return cookie.Value
+	}
+	return ""
 }
 
 // cookieSecure resolves the csrf.secure setting ("auto" | "true" | "false")
 // against the request per AI.md PART 16: "auto" sets Secure when the request is
 // served over HTTPS.
 func (c *CSRFMiddleware) cookieSecure(r *http.Request) bool {
+	if isConfiguredI2PRequest(c.config, r) {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(c.config.Server.Security.CSRF.Secure)) {
 	case "true":
 		return true
@@ -882,13 +1069,22 @@ func (c *CSRFMiddleware) IssueToken(w http.ResponseWriter, r *http.Request) stri
 		cookieName = "csrf_token"
 	}
 
-	// Reuse the existing cookie value so the token stays stable across a page's
-	// GET and its subsequent form POST (double-submit requires cookie == field).
-	if cookie, err := r.Cookie(cookieName); err == nil && cookie.Value != "" {
+	key, err := c.csrfSecret(r.Context(), true)
+	if err != nil {
+		slog.Error("CSRF secret unavailable", "error", err)
+		return ""
+	}
+	ownerToken := ownerTokenForCSRF(r)
+	if cookie, cookieErr := r.Cookie(cookieName); cookieErr == nil &&
+		validSignedCSRFToken(key, cookie.Value, ownerToken) {
 		return cookie.Value
 	}
 
-	token := c.GenerateToken()
+	token, err := generateSignedCSRFToken(key, ownerToken)
+	if err != nil {
+		slog.Error("CSRF token generation failed", "error", err)
+		return ""
+	}
 	cookie := &http.Cookie{
 		Name:     cookieName,
 		Value:    token,
@@ -900,6 +1096,13 @@ func (c *CSRFMiddleware) IssueToken(w http.ResponseWriter, r *http.Request) stri
 	http.SetCookie(w, cookie)
 	// Keep later IssueToken calls in the same handler response on this token.
 	// Some page renderers prepare a feature form before building shared page data.
+	requestCookies := r.Cookies()
+	r.Header.Del("Cookie")
+	for _, existing := range requestCookies {
+		if existing.Name != cookieName {
+			r.AddCookie(existing)
+		}
+	}
 	r.AddCookie(cookie)
 	return token
 }
@@ -960,13 +1163,21 @@ func (c *CSRFMiddleware) isExempt(path string) bool {
 // that bypass validation (safe methods, bearer auth, websockets, exempt paths)
 // return true. Returns false when the cookie is absent or the values mismatch.
 func (c *CSRFMiddleware) ValidateToken(r *http.Request) bool {
+	valid, _ := c.validateToken(r)
+	return valid
+}
+
+func (c *CSRFMiddleware) validateToken(r *http.Request) (bool, string) {
 	csrf := c.config.Server.Security.CSRF
 
 	if !csrf.Enabled {
-		return true
+		return true, ""
 	}
 	if !c.shouldValidate(r) {
-		return true
+		return true, ""
+	}
+	if !csrfOriginMatchesRequest(r) {
+		return false, "origin_mismatch"
 	}
 
 	cookieName := csrf.CookieName
@@ -984,23 +1195,54 @@ func (c *CSRFMiddleware) ValidateToken(r *http.Request) bool {
 
 	cookie, err := r.Cookie(cookieName)
 	if err != nil || cookie.Value == "" {
-		return false
+		return false, "token_absent"
 	}
 
 	token := r.Header.Get(headerName)
 	if token == "" {
 		if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
 			if err := r.ParseMultipartForm(2 << 20); err != nil {
-				return false
+				return false, "token_absent"
 			}
 		}
 		token = r.FormValue(fieldName)
 	}
 	if token == "" {
-		return false
+		return false, "token_absent"
 	}
 
-	return subtle.ConstantTimeCompare([]byte(token), []byte(cookie.Value)) == 1
+	if len(token) != len(cookie.Value) || subtle.ConstantTimeCompare([]byte(token), []byte(cookie.Value)) != 1 {
+		return false, "token_mismatch"
+	}
+	key, err := c.csrfSecret(r.Context(), false)
+	if err != nil {
+		return false, "secret_unavailable"
+	}
+	if !validSignedCSRFToken(key, cookie.Value, ownerTokenForCSRF(r)) {
+		return false, "token_invalid"
+	}
+	return true, ""
+}
+
+func csrfOriginMatchesRequest(r *http.Request) bool {
+	wantURL, err := url.Parse(httputil.BuildURL(r, "/"))
+	if err != nil || wantURL.Scheme == "" || wantURL.Host == "" {
+		return false
+	}
+	want := strings.ToLower(wantURL.Scheme + "://" + wantURL.Host)
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	referer := strings.TrimSpace(r.Header.Get("Referer"))
+	if strings.EqualFold(origin, "null") {
+		origin = ""
+	}
+	if origin != "" && !sameContactOrigin(origin, want) {
+		return false
+	}
+	if origin == "" && referer != "" && !sameContactOrigin(referer, want) {
+		return false
+	}
+	fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
+	return fetchSite == "" || strings.EqualFold(fetchSite, "same-origin")
 }
 
 // Protect applies CSRF protection to handlers. Safe/bypassed requests get a
@@ -1021,12 +1263,29 @@ func (c *CSRFMiddleware) Protect(next http.Handler) http.Handler {
 			return
 		}
 
-		if !c.ValidateToken(r) {
-			// Per AI.md PART 11: no IP logging — privacy is the product.
+		if valid, reason := c.validateToken(r); !valid {
 			if c.logManager != nil {
-				c.logManager.Security().LogCSRFViolation("-", r.URL.Path)
+				ip := getClientIP(r, c.config.Server.TrustedProxies.Additional)
+				details := reason
+				if reason == "origin_mismatch" && c.config.IsDebugEnabled() {
+					details = fmt.Sprintf("%s expected=%s got=%s referer=%s fetch_site=%s", reason,
+						safeDebugOrigin(httputil.BuildURL(r, "/")),
+						safeDebugOriginHeader(r.Header.Get("Origin")),
+						safeDebugRefererOrigin(r.Header.Get("Referer")),
+						safeDebugToken(r.Header.Get("Sec-Fetch-Site")),
+					)
+				}
+				c.logManager.Security().LogCSRFViolation(ip, requestLogPath(r), details)
 			}
-			writeCSRFError(w)
+			debugValues := map[string]any{
+				"check":           "csrf",
+				"reason":          reason,
+				"expected_origin": safeDebugOrigin(httputil.BuildURL(r, "/")),
+				"origin":          safeDebugOriginHeader(r.Header.Get("Origin")),
+				"referer_origin":  safeDebugRefererOrigin(r.Header.Get("Referer")),
+				"fetch_site":      safeDebugToken(r.Header.Get("Sec-Fetch-Site")),
+			}
+			writeCSRFError(w, debugValues)
 			return
 		}
 
@@ -1036,10 +1295,68 @@ func (c *CSRFMiddleware) Protect(next http.Handler) http.Handler {
 
 // writeCSRFError writes the canonical CSRF failure response per AI.md PART 16:
 // 403 with body {"ok":false,"error":"CSRF_FAILED","message":"CSRF token validation failed"}.
-func writeCSRFError(w http.ResponseWriter) {
+func writeCSRFError(w http.ResponseWriter, values map[string]any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	_, _ = w.Write([]byte(`{"ok":false,"error":"CSRF_FAILED","message":"CSRF token validation failed"}`))
+	body := struct {
+		OK      bool           `json:"ok"`
+		Error   string         `json:"error"`
+		Message string         `json:"message"`
+		Debug   map[string]any `json:"_debug,omitempty" dev_only:"true"`
+	}{OK: false, Error: "CSRF_FAILED", Message: "CSRF token validation failed"}
+	if mode.IsDebugEnabled() {
+		debugContext := map[string]any{"error_code": "CSRF_FAILED", "http_status": http.StatusForbidden}
+		for key, value := range values {
+			debugContext[key] = value
+		}
+		body.Debug = debugContext
+	}
+	encoded, err := json.Marshal(output.SanitizeJSON(body, mode.IsAppModeProd()))
+	if err != nil {
+		slog.Debug("failed to encode CSRF error response", "error", err)
+		return
+	}
+	if _, err := w.Write(encoded); err != nil {
+		slog.Debug("failed to write CSRF error response", "error", err)
+	}
+}
+
+func safeDebugOriginHeader(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "<absent>"
+	}
+	if strings.EqualFold(value, "null") {
+		return "null"
+	}
+	return safeDebugOrigin(value)
+}
+
+func safeDebugRefererOrigin(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "<absent>"
+	}
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || len(parsed.Host) > 512 || parsed.User != nil {
+		return "<invalid>"
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func safeDebugToken(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "<absent>"
+	}
+	if len(value) > 32 {
+		return "<invalid>"
+	}
+	for _, character := range value {
+		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && character != '-' {
+			return "<invalid>"
+		}
+	}
+	return value
 }
 
 // isCSRFExempt reports whether path is in the CSRF exempt_paths allow-list.
@@ -1120,9 +1437,23 @@ func isHealthPath(path string) bool {
 func (m *Middleware) Logger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		method := requestMethodForLog(r)
+		debugEnabled := mode.IsDebugEnabled()
+		logBodies := debugEnabled && m.config.Server.Debug.LogBodies
+		bodyLimit := m.config.Server.Debug.GetMaxBodyLogSizeBytes()
+		var requestBody []byte
+		requestBodyTruncated := false
+		if logBodies && r.Body != nil {
+			var consumed []byte
+			requestBody, consumed, requestBodyTruncated = readBodyPreview(r.Body, bodyLimit)
+			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(consumed), r.Body))
+		}
 
 		// Wrap response writer to capture status code
 		wrapped := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+		if logBodies {
+			wrapped.captureLimit = bodyLimit
+		}
 
 		next.ServeHTTP(wrapped, r)
 
@@ -1133,28 +1464,149 @@ func (m *Middleware) Logger(next http.Handler) http.Handler {
 
 		// Log to access log (Apache/Nginx combined format)
 		if m.logManager != nil && !suppressHealth {
-			m.logManager.Access().LogRequest(r, wrapped.statusCode, int64(wrapped.bytesWritten), duration)
+			loggedRequest := r.Clone(r.Context())
+			loggedRequest.Method = method
+			loggedURL := *r.URL
+			loggedURL.Path = requestLogPath(r)
+			loggedURL.RawPath = ""
+			loggedRequest.URL = &loggedURL
+			bytesSent := wrapped.bytesWritten
+			if isHEADOnlyRequest(r) {
+				bytesSent = 0
+			}
+			m.logManager.Access().LogRequest(loggedRequest, wrapped.statusCode, int64(bytesSent), duration)
 		}
 
 		// Debug-mode request log — never log client IP (privacy is the product)
-		if m.config.Server.Mode == "development" && !suppressHealth {
-			slog.Debug("request",
-				"method", r.Method,
-				"path", r.URL.Path,
+		if (m.config.Server.Mode == "development" || debugEnabled) && !suppressHealth {
+			fields := []any{
+				"method", method,
+				"path", requestLogPath(r),
 				"proto", r.Proto,
 				"status", wrapped.statusCode,
 				"bytes", wrapped.bytesWritten,
-				"duration_ms", float64(duration.Microseconds())/1000.0,
-			)
+				"duration_ms", float64(duration.Microseconds()) / 1000.0,
+				"request_headers", safeDebugHeaders(r.Header, false, bodyLimit),
+				"response_headers", safeDebugHeaders(wrapped.Header(), true, bodyLimit),
+			}
+			if logBodies {
+				fields = append(fields,
+					"request_body", safeDebugBody(requestBody, r.Header.Get("Content-Type")),
+					"request_body_truncated", requestBodyTruncated,
+					"response_body", safeDebugBody(wrapped.capturedBody, wrapped.Header().Get("Content-Type")),
+					"response_body_truncated", wrapped.bodyTruncated,
+				)
+			}
+			slog.Debug("request", fields...)
 		}
 	})
+}
+
+func readBodyPreview(body io.Reader, limit int) ([]byte, []byte, bool) {
+	consumed, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
+	if err != nil {
+		return []byte("[unavailable]"), consumed, false
+	}
+	truncated := len(consumed) > limit
+	preview := consumed
+	if truncated {
+		preview = preview[:limit]
+	}
+	return preview, consumed, truncated
+}
+
+func safeDebugHeaders(headers http.Header, _ bool, limit int) map[string][]string {
+	result := make(map[string][]string)
+	for name, values := range headers {
+		canonical := http.CanonicalHeaderKey(name)
+		lower := strings.ToLower(canonical)
+		if sensitiveDebugField(canonical) || strings.Contains(lower, "forwarded") ||
+			strings.Contains(lower, "real-ip") || strings.Contains(lower, "client-ip") ||
+			canonical == "Referer" || canonical == "Location" {
+			continue
+		}
+		for _, value := range values {
+			if len(value) > limit {
+				value = value[:limit] + "[truncated]"
+			}
+			result[canonical] = append(result[canonical], value)
+		}
+	}
+	return result
+}
+
+func safeDebugBody(body []byte, contentType string) string {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	var value any
+	switch mediaType {
+	case "application/json", "application/problem+json":
+		if json.Unmarshal(body, &value) != nil {
+			return "[invalid JSON omitted]"
+		}
+		redactDebugValue(value)
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return "[unavailable]"
+		}
+		return string(encoded)
+	case "application/x-www-form-urlencoded":
+		values, err := url.ParseQuery(string(body))
+		if err != nil {
+			return "[invalid form omitted]"
+		}
+		for key := range values {
+			if sensitiveDebugField(key) {
+				values[key] = []string{"[redacted]"}
+			}
+		}
+		return values.Encode()
+	default:
+		return "[unsupported content type omitted]"
+	}
+}
+
+func redactDebugValue(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if sensitiveDebugField(key) {
+				typed[key] = "[redacted]"
+			} else {
+				redactDebugValue(child)
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			redactDebugValue(child)
+		}
+	}
+}
+
+func sensitiveDebugField(key string) bool {
+	key = strings.ToLower(key)
+	for _, marker := range []string{"secret", "key", "password", "token", "credential", "authorization", "cookie"} {
+		if strings.Contains(key, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func requestMethodForLog(r *http.Request) string {
+	if isHEADOnlyRequest(r) {
+		return http.MethodHead
+	}
+	return r.Method
 }
 
 // responseWriter wraps http.ResponseWriter to capture status code
 type responseWriter struct {
 	http.ResponseWriter
-	statusCode   int
-	bytesWritten int
+	statusCode    int
+	bytesWritten  int
+	captureLimit  int
+	capturedBody  []byte
+	bodyTruncated bool
 }
 
 func (rw *responseWriter) WriteHeader(code int) {
@@ -1164,6 +1616,17 @@ func (rw *responseWriter) WriteHeader(code int) {
 
 func (rw *responseWriter) Write(b []byte) (int, error) {
 	n, err := rw.ResponseWriter.Write(b)
+	if rw.captureLimit > 0 && len(rw.capturedBody) < rw.captureLimit {
+		remaining := rw.captureLimit - len(rw.capturedBody)
+		if n > remaining {
+			rw.capturedBody = append(rw.capturedBody, b[:remaining]...)
+			rw.bodyTruncated = true
+		} else {
+			rw.capturedBody = append(rw.capturedBody, b[:n]...)
+		}
+	} else if rw.captureLimit > 0 && n > 0 {
+		rw.bodyTruncated = true
+	}
 	rw.bytesWritten += n
 	return n, err
 }
@@ -1198,14 +1661,14 @@ func (m *Middleware) Recovery(next http.Handler) http.Handler {
 				attrs := []slog.Attr{
 					slog.String("error", errMsg),
 					slog.String("method", r.Method),
-					slog.String("path", r.URL.Path),
+					slog.String("path", requestLogPath(r)),
 				}
 				if requestID != "" {
 					attrs = append(attrs, slog.String("request_id", requestID))
 				}
 
 				// Include stack trace and user-agent in development/debug mode only
-				if m.config.Server.Mode == "development" || m.config.IsDebug() {
+				if m.config.Server.Mode == "development" || m.config.IsDebugEnabled() {
 					attrs = append(attrs, slog.String("user_agent", r.UserAgent()))
 					attrs = append(attrs, slog.String("stack", string(debug.Stack())))
 				}
@@ -1230,15 +1693,18 @@ func writeRecoveryHTML(w http.ResponseWriter, r *http.Request) {
 
 func writeRecoveryHTMLStatus(w http.ResponseWriter, r *http.Request, status int) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Build", buildAssetStamp())
 	if acceptsJSONError(r) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = fmt.Fprintf(w, "{\"ok\":false,\"error\":\"SERVER_ERROR\",\"message\":%q}\n", http.StatusText(status))
+		respondJSON(w, status, map[string]any{
+			"ok":      false,
+			"error":   "SERVER_ERROR",
+			"message": http.StatusText(status),
+		})
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	page := fmt.Sprintf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>%d %s</title></head><body><main><h1>%d %s</h1><p><a href=\"/\">Home</a></p></main></body></html>", status, http.StatusText(status), status, http.StatusText(status))
+	page := fmt.Sprintf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>%d %s</title></head><body><main><h1>%d %s</h1><p><a href=\"/\">Home</a></p></main></body></html>\n", status, http.StatusText(status), status, http.StatusText(status))
 	if _, err := io.WriteString(w, page); err != nil {
 		slog.Warn("failed to write recovery response", "error", err)
 	}
@@ -1340,50 +1806,32 @@ func (m *Middleware) Compress(next http.Handler) http.Handler {
 func (m *Middleware) GeoBlock(lookup *geoip.Lookup) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Skip if GeoIP is not configured
-			if lookup == nil || !lookup.IsLoaded() {
+			if m.isTorHost(r) {
+				if m.config.Server.GeoIP.TorBehavior == "deny" {
+					m.logGeoIPBlock(r, "TOR")
+					localizedHTTPError(w, r, http.StatusForbidden, "errors.forbidden")
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
-			// Allowlisted IPs bypass GeoIP per AI.md PART 5
-			if isAllowlisted(r.Context()) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			// Per AI.md PART 12 line 16097: skip GeoIP entirely for Tor
-			// requests — onion routing hides the client, so the real IP and
-			// its country are unknowable by design; a loopback lookup would
-			// only resolve the local Tor daemon.
-			if m.isTorRelay(r) {
+			// Tor's backend listener exposes only the local daemon address. The
+			// public onion Host is classified separately above; never geolocate
+			// this loopback address.
+			if isAllowlisted(r.Context()) || lookup == nil || !lookup.IsLoaded() {
 				next.ServeHTTP(w, r)
 				return
 			}
 
 			// Get client IP
 			ip := getClientIP(r, m.config.Server.TrustedProxies.Additional)
-
-			// Get configured allowed/denied countries
-			allowedCountries := m.config.Server.GeoIP.AllowedCountries
-			denyCountries := m.config.Server.GeoIP.DenyCountries
-
-			// Check if country is blocked
-			if lookup.IsBlocked(ip, denyCountries) {
-				result := lookup.Lookup(ip)
-				// Per AI.md PART 11: no IP logging — log country code (non-PII) but not the IP.
-				if m.logManager != nil {
-					m.logManager.Security().LogBlocked("-", r.URL.Path, "country:"+result.CountryCode)
+			result := lookup.Lookup(ip)
+			if !result.Private && geoIPCountryDenied(result.CountryCode, result.Found, result.LookupFailed, m.config.Server.GeoIP) {
+				country := result.CountryCode
+				if country == "" {
+					country = "UNKNOWN"
 				}
-				localizedHTTPError(w, r, http.StatusForbidden, "errors.forbidden")
-				return
-			}
-
-			// Check if country is allowed (if allowlist is configured)
-			if !lookup.IsAllowed(ip, allowedCountries) {
-				result := lookup.Lookup(ip)
-				// Per AI.md PART 11: no IP logging — log country code (non-PII) but not the IP.
-				if m.logManager != nil {
-					m.logManager.Security().LogBlocked("-", r.URL.Path, "country:"+result.CountryCode)
-				}
+				m.logGeoIPBlock(r, country)
 				localizedHTTPError(w, r, http.StatusForbidden, "errors.forbidden")
 				return
 			}
@@ -1393,10 +1841,56 @@ func (m *Middleware) GeoBlock(lookup *geoip.Lookup) func(http.Handler) http.Hand
 	}
 }
 
+func (m *Middleware) isTorHost(r *http.Request) bool {
+	if m == nil || m.torAddress == nil {
+		return false
+	}
+	address := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(m.torAddress())), ".")
+	host := strings.TrimSpace(r.Host)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	return address != "" && host == address
+}
+
+func geoIPCountryDenied(country string, found, lookupFailed bool, cfg config.GeoIPConfig) bool {
+	if lookupFailed {
+		return false
+	}
+	if !found || country == "" {
+		return cfg.UnknownBehavior == "deny"
+	}
+	for _, denied := range cfg.DenyCountries {
+		if strings.EqualFold(country, denied) {
+			return true
+		}
+	}
+	if len(cfg.AllowedCountries) == 0 {
+		return false
+	}
+	for _, allowed := range cfg.AllowedCountries {
+		if strings.EqualFold(country, allowed) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Middleware) logGeoIPBlock(r *http.Request, country string) {
+	if m != nil && m.logManager != nil {
+		clientIP := getClientIP(r, m.config.Server.TrustedProxies.Additional)
+		if m.isTorHost(r) {
+			clientIP = m.circuitIdentity(r)
+		}
+		m.logManager.Security().LogBlocked(clientIP, requestLogPath(r), "country:"+country)
+	}
+}
+
 // MaintenanceHandler is a function that checks maintenance mode
 type MaintenanceHandler interface {
-	IsInMaintenance() bool
-	GetMode() int
+	IsMaintenanceModeActive() bool
+	GetMaintenanceMode() int
 	GetMessage() string
 }
 
@@ -1408,7 +1902,7 @@ func (m *Middleware) MaintenanceMode(handler MaintenanceHandler) func(http.Handl
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Skip if not in maintenance mode
-			if !handler.IsInMaintenance() {
+			if !handler.IsMaintenanceModeActive() {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -1468,7 +1962,7 @@ func (m *Middleware) MaintenanceMode(handler MaintenanceHandler) func(http.Handl
 				Message:    message,
 			}
 			var body bytes.Buffer
-			if err := m.renderer.Render(&body, "error", page); err != nil {
+			if err := m.renderer.RenderContext(r.Context(), &body, "error", page); err != nil {
 				slog.Error("failed to render maintenance page", "error", err)
 				server.renderTemplateFailure(w, r, http.StatusServiceUnavailable)
 				return
@@ -1489,7 +1983,7 @@ func (m *Middleware) DegradedMode(handler MaintenanceHandler) func(http.Handler)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Check if in degraded mode (mode == 1)
-			if handler.GetMode() == 1 {
+			if handler.GetMaintenanceMode() == 1 {
 				// Add header to indicate degraded state
 				w.Header().Set("X-System-Status", "degraded")
 			}
@@ -1500,11 +1994,19 @@ func (m *Middleware) DegradedMode(handler MaintenanceHandler) func(http.Handler)
 }
 
 // URLNormalizeMiddleware normalizes URLs for consistent routing
-// Per AI.md PART 16: Removes trailing slashes (except for root "/"), redirects to canonical URL
+// Per AI.md PART 16: collapses repeated slashes and removes trailing slashes
+// (except for root "/"), redirecting only for the trailing-slash change.
 // This middleware MUST be FIRST in the chain - before PathSecurityMiddleware
+var repeatedPathSlashes = regexp.MustCompile(`/{2,}`)
+
 func URLNormalizeMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := r.URL.Path
+		p := repeatedPathSlashes.ReplaceAllString(r.URL.Path, "/")
+		if p != r.URL.Path {
+			r.URL.Path = p
+			// The normalized path remains safely escaped by net/url.
+			r.URL.RawPath = ""
+		}
 
 		// Root path "/" stays as-is
 		if p == "/" {
@@ -1515,14 +2017,19 @@ func URLNormalizeMiddleware(next http.Handler) http.Handler {
 		// Remove trailing slash (canonical form: no trailing slash)
 		if strings.HasSuffix(p, "/") {
 			// Exception: explicit file requests (e.g., /dir/index.html)
-			lastSlash := strings.LastIndex(p, "/")
-			if lastSlash >= 0 && !strings.Contains(p[lastSlash:], ".") {
+			filePath := strings.TrimSuffix(p, "/")
+			lastSlash := strings.LastIndex(filePath, "/")
+			if lastSlash >= 0 && !strings.Contains(filePath[lastSlash+1:], ".") {
 				canonical := strings.TrimSuffix(p, "/")
 				// Preserve query string
 				if r.URL.RawQuery != "" {
 					canonical += "?" + r.URL.RawQuery
 				}
-				http.Redirect(w, r, canonical, http.StatusMovedPermanently)
+				status := http.StatusMovedPermanently
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					status = http.StatusPermanentRedirect
+				}
+				http.Redirect(w, r, canonical, status)
 				return
 			}
 		}
@@ -1647,16 +2154,47 @@ func PathSecurityMiddleware(next http.Handler) http.Handler {
 // personalization or behavioral analytics, so the flag is primarily a compliance hook.
 func (m *Middleware) SecGPC(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		signal := ""
 		if strings.TrimSpace(r.Header.Get("Sec-GPC")) == "1" {
-			// Set context flag so downstream handlers can respect the opt-out
+			signal = "gpc"
+		} else if m.config != nil && m.config.Web.Headers.HonorDNT && strings.TrimSpace(r.Header.Get("DNT")) == "1" {
+			signal = "dnt"
+		}
+		if signal != "" {
 			ctx := context.WithValue(r.Context(), contextKey("gpc_opt_out"), true)
+			ctx = context.WithValue(ctx, contextKey("privacy_signal"), signal)
 			r = r.WithContext(ctx)
-			// Log for compliance per spec ("Surface in the audit log")
-			slog.LogAttrs(r.Context(), slog.LevelInfo, "Sec-GPC opt-out honored",
-				slog.String("path", r.URL.Path),
-				slog.String("method", r.Method),
+			// Keep a structured diagnostic and a compliance audit record without user content.
+			slog.LogAttrs(r.Context(), slog.LevelInfo, "privacy signal opt-out honored",
+				slog.String("signal", signal),
 			)
+			if m.logManager != nil && m.logManager.Audit() != nil {
+				m.logManager.Audit().LogEvent(
+					logging.AuditAction("compliance.gpc_honored"),
+					logging.AuditCategoryCompliance,
+					logging.AuditSeverityInfo,
+					logging.AuditActor{Type: "anonymous"}, nil, "success",
+					map[string]interface{}{"signal": signal}, "",
+				)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func privacySignalFromRequest(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if signal, _ := r.Context().Value(contextKey("privacy_signal")).(string); signal != "" {
+		return signal
+	}
+	if strings.TrimSpace(r.Header.Get("Sec-GPC")) == "1" {
+		return "gpc"
+	}
+	return ""
+}
+
+func isPrivacyOptOut(r *http.Request) bool {
+	return privacySignalFromRequest(r) != "" || (r != nil && strings.TrimSpace(r.Header.Get("Sec-GPC")) == "1")
 }

@@ -31,7 +31,7 @@ func TestCVEManagerNVDFullSyncPersistsAndReloads(t *testing.T) {
 
 	manager := NewCVEManager(t.TempDir(), []CVESource{{Name: "nvd", URL: server.URL}})
 	manager.client = server.Client()
-	if err := manager.Update(context.Background()); err != nil {
+	if err := manager.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("initial NVD sync: %v", err)
 	}
 	if manager.Count() != 2 {
@@ -85,7 +85,7 @@ func TestCVEManagerNVDIncrementalSyncKeepsUnchangedRecords(t *testing.T) {
 		if i == 1 {
 			manager.lastSync = time.Now().UTC().Add(-time.Hour)
 		}
-		if err := manager.Update(context.Background()); err != nil {
+		if err := manager.UpdateCVEData(context.Background()); err != nil {
 			t.Fatalf("NVD sync %d: %v", i+1, err)
 		}
 	}
@@ -104,7 +104,7 @@ func TestCVEManagerNVDFailurePreservesLoadedCache(t *testing.T) {
 	manager.client = server.Client()
 	manager.entries["CVE-2020-0001"] = CVEEntry{ID: "CVE-2020-0001", Description: "cached"}
 	before := manager.LastSync()
-	if err := manager.Update(context.Background()); err == nil {
+	if err := manager.UpdateCVEData(context.Background()); err == nil {
 		t.Fatal("incomplete NVD pagination succeeded")
 	}
 	if manager.Count() != 1 {

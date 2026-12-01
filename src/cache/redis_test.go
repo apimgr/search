@@ -289,13 +289,13 @@ func TestRedisCacheIntegration_SetGet(t *testing.T) {
 	value := []byte("integration-test-value")
 
 	// Set
-	err := cache.Set(ctx, key, value, time.Minute)
+	err := cache.SetCacheValue(ctx, key, value, time.Minute)
 	if err != nil {
 		t.Fatalf("Set() error: %v", err)
 	}
 
 	// Get
-	got, err := cache.Get(ctx, key)
+	got, err := cache.GetCacheValue(ctx, key)
 	if err != nil {
 		t.Fatalf("Get() error: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestRedisCacheIntegration_SetGet(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_Delete(t *testing.T) {
@@ -318,16 +318,16 @@ func TestRedisCacheIntegration_Delete(t *testing.T) {
 	key := "integration-delete-key"
 
 	// Set first
-	cache.Set(ctx, key, []byte("value"), time.Minute)
+	cache.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 
 	// Delete
-	err := cache.Delete(ctx, key)
+	err := cache.DeleteCacheValue(ctx, key)
 	if err != nil {
 		t.Fatalf("Delete() error: %v", err)
 	}
 
 	// Verify deleted
-	_, err = cache.Get(ctx, key)
+	_, err = cache.GetCacheValue(ctx, key)
 	if err == nil {
 		t.Error("Get() should return error after Delete()")
 	}
@@ -350,11 +350,11 @@ func TestRedisCacheIntegration_Exists(t *testing.T) {
 	}
 	if exists {
 		// Clean up from previous run
-		cache.Delete(ctx, key)
+		cache.DeleteCacheValue(ctx, key)
 	}
 
 	// After set
-	cache.Set(ctx, key, []byte("value"), time.Minute)
+	cache.SetCacheValue(ctx, key, []byte("value"), time.Minute)
 	exists, err = cache.Exists(ctx, key)
 	if err != nil {
 		t.Fatalf("Exists() error: %v", err)
@@ -364,7 +364,7 @@ func TestRedisCacheIntegration_Exists(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_Clear(t *testing.T) {
@@ -377,9 +377,9 @@ func TestRedisCacheIntegration_Clear(t *testing.T) {
 	ctx := context.Background()
 
 	// Set multiple keys with pattern
-	cache.Set(ctx, "clear:key1", []byte("v1"), time.Minute)
-	cache.Set(ctx, "clear:key2", []byte("v2"), time.Minute)
-	cache.Set(ctx, "other:key3", []byte("v3"), time.Minute)
+	cache.SetCacheValue(ctx, "clear:key1", []byte("v1"), time.Minute)
+	cache.SetCacheValue(ctx, "clear:key2", []byte("v2"), time.Minute)
+	cache.SetCacheValue(ctx, "other:key3", []byte("v3"), time.Minute)
 
 	// Clear by pattern
 	err := cache.Clear(ctx, "clear:*")
@@ -394,7 +394,7 @@ func TestRedisCacheIntegration_Clear(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, "other:key3")
+	cache.DeleteCacheValue(ctx, "other:key3")
 }
 
 func TestRedisCacheIntegration_Ping(t *testing.T) {
@@ -440,7 +440,7 @@ func TestRedisCacheIntegration_SetNX(t *testing.T) {
 	key := "integration-setnx-key"
 
 	// Cleanup first
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 
 	// First SetNX should succeed
 	ok, err := cache.SetNX(ctx, key, []byte("value1"), time.Minute)
@@ -461,7 +461,7 @@ func TestRedisCacheIntegration_SetNX(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_Incr(t *testing.T) {
@@ -475,7 +475,7 @@ func TestRedisCacheIntegration_Incr(t *testing.T) {
 	key := "integration-incr-key"
 
 	// Cleanup first
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 
 	// First incr
 	val, err := cache.Incr(ctx, key)
@@ -496,7 +496,7 @@ func TestRedisCacheIntegration_Incr(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_Expire(t *testing.T) {
@@ -510,7 +510,7 @@ func TestRedisCacheIntegration_Expire(t *testing.T) {
 	key := "integration-expire-key"
 
 	// Set key first
-	cache.Set(ctx, key, []byte("value"), time.Hour)
+	cache.SetCacheValue(ctx, key, []byte("value"), time.Hour)
 
 	// Set new expiration
 	err := cache.Expire(ctx, key, time.Minute)
@@ -519,7 +519,7 @@ func TestRedisCacheIntegration_Expire(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_Hash(t *testing.T) {
@@ -533,7 +533,7 @@ func TestRedisCacheIntegration_Hash(t *testing.T) {
 	key := "integration-hash-key"
 
 	// Cleanup first
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 
 	// HSet
 	err := cache.HSet(ctx, key, "field1", []byte("value1"))
@@ -560,7 +560,7 @@ func TestRedisCacheIntegration_Hash(t *testing.T) {
 	}
 
 	// Cleanup
-	cache.Delete(ctx, key)
+	cache.DeleteCacheValue(ctx, key)
 }
 
 func TestRedisCacheIntegration_PubSub(t *testing.T) {

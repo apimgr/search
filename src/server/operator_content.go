@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	stdhtml "html"
 	"html/template"
@@ -14,7 +16,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -29,6 +31,17 @@ var operatorContentCache = struct {
 	sync.RWMutex
 	entries map[string]operatorContentCacheEntry
 }{entries: make(map[string]operatorContentCacheEntry)}
+
+var operatorContentPreviewLog = struct {
+	sync.Mutex
+	seen map[string]struct{}
+}{seen: make(map[string]struct{})}
+
+func resetOperatorContentPreviewLog() {
+	operatorContentPreviewLog.Lock()
+	operatorContentPreviewLog.seen = make(map[string]struct{})
+	operatorContentPreviewLog.Unlock()
+}
 
 func operatorHTMLExists(name, lang string, page PageData) bool {
 	if name != "header" && name != "about" && name != "privacy" && name != "terms" && name != "footer" {
@@ -70,6 +83,7 @@ func loadOperatorHTML(name, lang string, page PageData) template.HTML {
 		return ""
 	}
 	if entry, ok := configuredOperatorContent(name, lang, page); ok {
+		rawContents := entry.body
 		contents := expandOperatorVariables(entry.body, page)
 		switch entry.format {
 		case "md":
@@ -77,7 +91,9 @@ func loadOperatorHTML(name, lang string, page PageData) template.HTML {
 		case "txt":
 			contents = operatorTextHTML(contents)
 		}
-		return sanitizeOperatorHTMLWithHeadingFloor(contents, name == "header" || name == "footer", operatorContentHeadingFloor(name))
+		result := sanitizeOperatorHTMLWithHeadingFloor(contents, name == "header" || name == "footer", operatorContentHeadingFloor(name))
+		logOperatorContentPreview(name, rawContents, contents, string(result))
+		return result
 	}
 	root := filepath.Join(config.GetConfigDir(), "html")
 	info, err := os.Stat(root)
@@ -104,6 +120,7 @@ func loadOperatorHTML(name, lang string, page PageData) template.HTML {
 				}
 				continue
 			}
+			rawContents := contents
 			contents = expandOperatorVariables(contents, page)
 			switch extension {
 			case ".md":
@@ -112,6 +129,7 @@ func loadOperatorHTML(name, lang string, page PageData) template.HTML {
 				contents = operatorTextHTML(contents)
 			}
 			result := sanitizeOperatorHTMLWithHeadingFloor(contents, name == "header" || name == "footer", operatorContentHeadingFloor(name))
+			logOperatorContentPreview(name, rawContents, contents, string(result))
 			cacheOperatorContent(root, name, lang, operatorContentCacheEntry{found: true, content: result})
 			return result
 		}
@@ -122,6 +140,25 @@ func loadOperatorHTML(name, lang string, page PageData) template.HTML {
 		}
 	}
 	return ""
+}
+
+func logOperatorContentPreview(name, raw, processed, sanitized string) {
+	if name != "footer" {
+		return
+	}
+	digest := sha256.Sum256([]byte(raw))
+	key := name + ":" + hex.EncodeToString(digest[:])
+	operatorContentPreviewLog.Lock()
+	if _, ok := operatorContentPreviewLog.seen[key]; ok {
+		operatorContentPreviewLog.Unlock()
+		return
+	}
+	operatorContentPreviewLog.seen[key] = struct{}{}
+	operatorContentPreviewLog.Unlock()
+	slog.Info("operator footer sanitization preview", "raw_input", raw, "sanitized_output", sanitized)
+	if processed != sanitized {
+		slog.Warn("server.branding.content.footer was sanitized", "key", "server.branding.content.footer")
+	}
 }
 
 type resolvedOperatorContent struct {
@@ -318,7 +355,7 @@ func operatorAllowedElement(name string, strict bool) bool {
 		return map[string]bool{
 			"p": true, "br": true, "span": true, "div": true, "strong": true, "b": true,
 			"em": true, "i": true, "u": true, "s": true, "small": true,
-			"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+			"h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
 			"ul": true, "ol": true, "li": true, "a": true, "img": true,
 		}[name]
 	}
@@ -338,9 +375,9 @@ func operatorAllowedAttribute(element, name, value string, strict bool) (string,
 	case "alt", "width", "height":
 		return value, element == "img"
 	case "src":
-		return value, element == "img" && safeOperatorImageURL(value)
+		return value, element == "img" && safeOperatorImageURL(value, strict)
 	case "href":
-		if element != "a" || !safeOperatorLinkURL(value) || strings.Contains(strings.ToLower(value), "/server/contact") {
+		if element != "a" || !safeOperatorLinkURL(value, strict) || strings.Contains(strings.ToLower(value), "/server/contact") {
 			return "", false
 		}
 		return value, true
@@ -349,20 +386,26 @@ func operatorAllowedAttribute(element, name, value string, strict bool) (string,
 	}
 }
 
-func safeOperatorLinkURL(value string) bool {
+func safeOperatorLinkURL(value string, strict bool) bool {
 	parsed, err := url.Parse(strings.TrimSpace(value))
-	if err != nil || parsed.User != nil || parsed.Scheme == "javascript" || parsed.Scheme == "data" {
+	if err != nil || parsed.User != nil || strings.EqualFold(parsed.Scheme, "javascript") || strings.EqualFold(parsed.Scheme, "data") {
 		return false
 	}
-	return parsed.Scheme == "https" || parsed.Scheme == "http" || parsed.Scheme == "" && !strings.HasPrefix(value, "//") || strings.HasPrefix(value, "#")
+	if strict {
+		return strings.EqualFold(parsed.Scheme, "https") || parsed.Scheme == "" && !strings.HasPrefix(value, "//") || strings.HasPrefix(value, "#")
+	}
+	return strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "http") || parsed.Scheme == "" && !strings.HasPrefix(value, "//") || strings.HasPrefix(value, "#")
 }
 
-func safeOperatorImageURL(value string) bool {
+func safeOperatorImageURL(value string, strict bool) bool {
 	parsed, err := url.Parse(strings.TrimSpace(value))
 	if err != nil || parsed.User != nil {
 		return false
 	}
-	return parsed.Scheme == "https" || parsed.Scheme == "data" || parsed.Scheme == "" && !strings.HasPrefix(value, "//")
+	if strict {
+		return strings.EqualFold(parsed.Scheme, "https") || parsed.Scheme == "" && !strings.HasPrefix(value, "//")
+	}
+	return strings.EqualFold(parsed.Scheme, "https") || strings.EqualFold(parsed.Scheme, "data") || parsed.Scheme == "" && !strings.HasPrefix(value, "//")
 }
 
 func expandOperatorVariables(contents string, page PageData) string {

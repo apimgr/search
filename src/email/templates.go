@@ -3,6 +3,7 @@ package email
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,27 +33,32 @@ func loadDefaultTemplate(templateType TemplateType) (string, bool) {
 type TemplateType string
 
 const (
-	TemplateSecurityAlert    TemplateType = "security_alert"
-	TemplateBackupCompleted  TemplateType = "backup_complete"
-	TemplateBackupFailed     TemplateType = "backup_failed"
-	TemplateSSLExpiring      TemplateType = "ssl_expiring"
-	TemplateSSLRenewed       TemplateType = "ssl_renewed"
-	TemplateSSLRenewalFailed TemplateType = "ssl_renewal_failed"
-	TemplateSchedulerError   TemplateType = "scheduler_error"
-	TemplateStartup          TemplateType = "startup"
-	TemplateShutdown         TemplateType = "shutdown"
-	TemplateDiskLow          TemplateType = "disk_low"
-	TemplateDatabaseError    TemplateType = "database_error"
-	TemplateUpdateAvailable  TemplateType = "update_available"
-	TemplateUpdateInstalled  TemplateType = "update_installed"
-	TemplateUpdateFailed     TemplateType = "update_failed"
-	TemplateUpdateStaged     TemplateType = "update_staged"
-	TemplateTest             TemplateType = "test"
+	TemplateSecurityAlert        TemplateType = "security_alert"
+	TemplateSecurityReportAck     TemplateType = "security_report_ack"
+	TemplateSecurityReportStatus TemplateType = "security_report_status"
+	TemplateBackupCompleted      TemplateType = "backup_complete"
+	TemplateBackupFailed         TemplateType = "backup_failed"
+	TemplateSSLExpiring          TemplateType = "ssl_expiring"
+	TemplateSSLRenewed           TemplateType = "ssl_renewed"
+	TemplateSSLRenewalFailed     TemplateType = "ssl_renewal_failed"
+	TemplateSchedulerError       TemplateType = "scheduler_error"
+	TemplateStartup              TemplateType = "startup"
+	TemplateShutdown             TemplateType = "shutdown"
+	TemplateDiskLow              TemplateType = "disk_low"
+	TemplateDatabaseError        TemplateType = "database_error"
+	TemplateMaintenanceRecovered TemplateType = "maintenance_recovered"
+	TemplateUpdateAvailable      TemplateType = "update_available"
+	TemplateUpdateInstalled      TemplateType = "update_installed"
+	TemplateUpdateFailed         TemplateType = "update_failed"
+	TemplateUpdateStaged         TemplateType = "update_staged"
+	TemplateTest                 TemplateType = "test"
 )
 
 // AllTemplateTypes follows the AI.md PART 17 "Default Templates" table.
 var AllTemplateTypes = []TemplateType{
 	TemplateSecurityAlert,
+	TemplateSecurityReportAck,
+	TemplateSecurityReportStatus,
 	TemplateBackupCompleted,
 	TemplateBackupFailed,
 	TemplateSSLExpiring,
@@ -63,6 +69,7 @@ var AllTemplateTypes = []TemplateType{
 	TemplateShutdown,
 	TemplateDiskLow,
 	TemplateDatabaseError,
+	TemplateMaintenanceRecovered,
 	TemplateUpdateAvailable,
 	TemplateUpdateInstalled,
 	TemplateUpdateFailed,
@@ -102,12 +109,21 @@ func NewTemplateData(siteName, siteURL, supportEmail string) *TemplateData {
 // VarsMap returns the common variables as a map for template substitution
 func (td *TemplateData) VarsMap() map[string]string {
 	return map[string]string{
-		"app_name":  td.SiteName,
-		"app_url":   td.SiteURL,
-		"fqdn":      td.SiteURL,
-		"year":      fmt.Sprintf("%d", td.Year),
-		"timestamp": time.Now().Format("2006-01-02 15:04:05 UTC"),
+		"app_name":              td.SiteName,
+		"app_url":               td.SiteURL,
+		"fqdn":                  templateURLHostname(td.SiteURL),
+		"notification_reply_to": td.SupportEmail,
+		"year":                  fmt.Sprintf("%d", td.Year),
+		"timestamp":             time.Now().Format("2006-01-02 15:04:05 UTC"),
 	}
+}
+
+func templateURLHostname(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
 }
 
 // EmailTemplate manages email template rendering.
@@ -163,7 +179,21 @@ func (et *EmailTemplate) RenderLocalized(templateType TemplateType, lang string,
 }
 
 func localizedEmailString(lang string, templateType TemplateType, field string, vars map[string]string) string {
-	return ReplaceVars(i18n.T(lang, "email.templates."+string(templateType)+"."+field), vars)
+	key := "email.templates." + string(templateType) + "." + field
+	if templateType == TemplateSecurityReportAck {
+		if field == "subject" {
+			key = "email.security_report.ack_subject"
+		} else {
+			return fmt.Sprintf("%s\n\n%s %s\n%s %s\n",
+				i18n.T(lang, "email.security_report.ack_heading"),
+				i18n.T(lang, "email.security_report.label_tracking_id"), vars["tracking_id"],
+				i18n.T(lang, "email.security_report.label_status"), vars["status_url"])
+		}
+	}
+	if templateType == TemplateSecurityReportStatus {
+		key = "email.security_report_status." + field
+	}
+	return ReplaceVars(i18n.T(lang, key), vars)
 }
 
 // loadCustomTemplate returns an operator-provided template override from
@@ -267,7 +297,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 	vars := map[string]string{
 		"app_name":              siteName,
 		"app_url":               siteURL,
-		"fqdn":                  siteURL,
+		"fqdn":                  templateURLHostname(siteURL),
 		"timestamp":             time.Now().Format("2006-01-02 15:04:05 UTC"),
 		"year":                  fmt.Sprintf("%d", time.Now().Year()),
 		"event":                 "Rate limit exceeded",
@@ -285,7 +315,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"days_left":             "3",
 		"next_retry":            "2026-06-14 03:00:00 UTC",
 		"previous_version":      "1.0.0",
-		"domain":                siteURL,
+		"domain":                templateURLHostname(siteURL),
 		"task_name":             "geoip_update",
 		"hostname":              "search.example.com",
 		"mode":                  "production",
@@ -309,17 +339,21 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"update_url":            siteURL + "/update",
 		"scheduled_at":          "2026-06-14 02:00:00 UTC",
 		"duration":              "30 minutes",
+		"cause":                 "database connection recovered",
 		"reason":                "Database maintenance",
 		"affected_services":     "search, alerts",
 		"breach_description":    "Unusual API access pattern detected",
 		"affected_users":        "0",
 		"ip_addresses":          "10.0.0.1, 10.0.0.2",
 		"sent_at":               time.Now().Format("2006-01-02 15:04:05 UTC"),
-		"notification_reply_to": "admin@" + siteURL,
+		"notification_reply_to": "",
 		"onion_url":             "",
 		"onion_address":         "",
 		"i2p_url":               "",
 		"i2p_address":           "",
+		"tracking_id":           "sec_0123456789abcdef",
+		"status":                i18n.T(lang, "security.report_status_state_triaged"),
+		"status_url":            siteURL + "/server/security/report/sec_0123456789abcdef?token=sample-one-shot-token",
 	}
 	if templateType == TemplateSecurityAlert {
 		vars["subject_prefix"] = i18n.T(lang, "email.security_alert.subject_prefix")
@@ -438,7 +472,7 @@ func templateEditDistance(left, right string) int {
 
 func previewVariableNames(siteName, siteURL string) map[string]string {
 	return map[string]string{
-		"app_name": siteName, "app_url": siteURL, "fqdn": siteURL, "version": "1.0.0",
+		"app_name": siteName, "app_url": siteURL, "fqdn": templateURLHostname(siteURL), "version": "1.0.0",
 		"timestamp": time.Now().Format("2006-01-02 15:04:05 UTC"), "year": fmt.Sprint(time.Now().Year()),
 		"event": "Rate limit exceeded", "ip": "192.168.1.100", "details": "Sample details",
 		"severity": "warning", "action_required": "Review the activity", "filename": "sample.tar.gz",
@@ -451,7 +485,7 @@ func previewVariableNames(siteName, siteURL string) map[string]string {
 		"size": "12.5 MB", "error": "sample error", "since": "2026-06-14 02:00:00 UTC",
 		"expires_in": "14 days", "expiry_date": "2026-07-01", "valid_until": "2027-07-01",
 		"days_left": "3", "next_retry": "2026-06-14 03:00:00 UTC", "previous_version": "1.0.0",
-		"domain": siteURL, "task_name": "geoip_update", "hostname": "search.example.com",
+		"domain": templateURLHostname(siteURL), "task_name": "geoip_update", "hostname": "search.example.com",
 		"mode": "production", "path": "/var/lib/search", "used_percent": "91.4",
 		"free": "4.2 GB", "threshold_percent": "85", "next_run": "2026-06-14 03:00:00 UTC",
 		"alert_type": "System Warning", "alert_level": "warning", "message": "Sample message",
@@ -459,10 +493,11 @@ func previewVariableNames(siteName, siteURL string) map[string]string {
 		"error_count": "12", "current_version": "1.0.0", "new_version": "1.1.0",
 		"release_date": "2026-06-13", "release_notes": "Sample release notes",
 		"update_url": siteURL + "/update", "scheduled_at": "2026-06-14 02:00:00 UTC",
-		"duration": "30 minutes", "reason": "Database maintenance", "affected_services": "search",
+		"duration": "30 minutes", "reason": "Database maintenance", "cause": "database connection recovered", "affected_services": "search",
 		"breach_description": "Sample security event", "affected_users": "0", "ip_addresses": "192.168.1.100",
-		"sent_at": time.Now().Format("2006-01-02 15:04:05 UTC"), "notification_reply_to": "admin@" + siteURL,
+		"sent_at": time.Now().Format("2006-01-02 15:04:05 UTC"), "notification_reply_to": "",
 		"onion_url": "", "onion_address": "", "i2p_url": "", "i2p_address": "",
+		"tracking_id": "sec_0123456789abcdef", "status": "Triaged",
 	}
 }
 
@@ -478,6 +513,8 @@ type TemplateInfo struct {
 func GetAllTemplateTypes() []TemplateInfo {
 	return []TemplateInfo{
 		{TemplateSecurityAlert, "Security Alert", "Security-related notifications", false},
+		{TemplateSecurityReportAck, "Security Report Acknowledgment", "Receipt acknowledgment with tracking ID and one-shot status URL only", false},
+		{TemplateSecurityReportStatus, "Security Report Status", "Researcher status notice containing tracking ID and status only", false},
 		{TemplateBackupCompleted, "Backup Completed", "Backup completion notification", false},
 		{TemplateBackupFailed, "Backup Failed", "Backup failure notification", false},
 		{TemplateSSLExpiring, "SSL Expiring", "SSL certificate expiration warning", false},
@@ -488,6 +525,7 @@ func GetAllTemplateTypes() []TemplateInfo {
 		{TemplateShutdown, "Server Stopped", "Server shutdown notification", false},
 		{TemplateDiskLow, "Disk Space Low", "Low disk space notification", false},
 		{TemplateDatabaseError, "Database Connection Problem", "Database connection failure notification", false},
+		{TemplateMaintenanceRecovered, "Server Recovered", "Maintenance recovery notification", false},
 		{TemplateUpdateAvailable, "Update Available", "New version available notification", false},
 		{TemplateUpdateInstalled, "Update Installed", "Self-update completion notification", false},
 		{TemplateUpdateFailed, "Update Failed", "Self-update failure notification", false},

@@ -3,6 +3,9 @@
 # Verify the required runtime tools and Tor health contract for a built image.
 set -eo pipefail
 
+PROJECT_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$PROJECT_ROOT"
+
 PROJECT_NAME=$(sed -n '/^project_name:[[:space:]]*/ { s/^project_name:[[:space:]]*//; p; q; }' IDEA.md | tr -d '[:space:]')
 PROJECT_ORG=$(sed -n '/^project_org:[[:space:]]*/ { s/^project_org:[[:space:]]*//; p; q; }' IDEA.md | tr -d '[:space:]')
 INTERNAL_NAME=$(sed -n '/^internal_name:[[:space:]]*/ { s/^internal_name:[[:space:]]*//; p; q; }' IDEA.md | tr -d '[:space:]')
@@ -21,10 +24,10 @@ random_suffix() {
 
 command_check="${PROJECT_NAME}-$(random_suffix)"
 app_container="${PROJECT_NAME}-$(random_suffix)"
-tmp_base=${TMPDIR:-/tmp}
-tmp_root="$tmp_base/$PROJECT_ORG"
-mkdir -p "$tmp_root"
-runtime_dir=$(mktemp -d "$tmp_root/$INTERNAL_NAME-XXXXXX")
+TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+runtime_dir=$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")
 chmod 700 "$runtime_dir"
 mkdir -p "$runtime_dir/config" "$runtime_dir/data" "$runtime_dir/database"
 chmod 700 "$runtime_dir/config" "$runtime_dir/data"
@@ -36,7 +39,7 @@ cleanup() {
   trap - EXIT INT TERM
   docker rm -f "$app_container" >/dev/null 2>&1 || true
   case "$runtime_dir" in
-    "$tmp_root/$INTERNAL_NAME-"*)
+    "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-"*)
       cleanup_container="$PROJECT_NAME-$(random_suffix)"
       if docker run --rm --no-healthcheck --name "$cleanup_container" --user 0:0 --network none \
         --volume "$runtime_dir:/cleanup" --entrypoint chown "$IMAGE" \
@@ -47,7 +50,10 @@ cleanup() {
         status=1
       fi
       ;;
-    *) echo "Refusing to remove unexpected image-check directory: $runtime_dir" >&2; status=1 ;;
+    *)
+      echo "Refusing to remove unexpected image-check directory: $runtime_dir" >&2
+      status=1
+      ;;
   esac
   exit "$status"
 }
@@ -56,6 +62,8 @@ trap cleanup EXIT INT TERM
 docker run --rm --name "$command_check" --entrypoint sh "$IMAGE" -c \
   'for c in bash curl tor i2pd tini; do command -v "$c" || exit 1; done'
 
+bootstrap_wait=${TOR_WAIT:-180}
+bootstrap_started=$SECONDS
 docker run --rm --detach --name "$app_container" \
   --publish 127.0.0.1::80 \
   -v "$runtime_dir/config:/config/search" \
@@ -70,16 +78,16 @@ fi
 health_url="http://127.0.0.1:$health_port/api/v1/server/healthz"
 
 fetch_health() {
-  curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$health_url" 2>/dev/null
+  curl -q -LSs --max-time 10 -H 'Accept: application/json' "$health_url" 2>/dev/null
 }
 
 health=''
 status=''
-for _ in $(seq 1 "${HEALTH_WAIT:-30}"); do
+for _ in $(seq 1 "$bootstrap_wait"); do
   health=$(fetch_health || true)
   if [ -n "$health" ]; then
     compact_health=$(printf '%s' "$health" | tr -d '[:space:]')
-    status=$(printf '%s' "$compact_health" | sed -n 's/.*"tor":{[^}]*"status":"\([^"]*\)".*/\1/p')
+    status=$(printf '%s' "$compact_health" | sed -n 's/.*"features":{.*"tor":{[^}]*"status":"\([^"]*\)".*/\1/p')
     if [ -n "$status" ]; then
       break
     fi
@@ -93,13 +101,12 @@ for _ in $(seq 1 "${HEALTH_WAIT:-30}"); do
 done
 
 if [ -z "$status" ]; then
-  echo "FAILED: $IMAGE did not serve a Tor status at /api/v1/server/healthz within ${HEALTH_WAIT:-30}s" >&2
+  echo "FAILED: $IMAGE did not serve a Tor status at /api/v1/server/healthz within ${bootstrap_wait}s" >&2
   exit 1
 fi
 
-tor_wait=${TOR_WAIT:-180}
 case "$status" in
-  healthy|starting|unavailable) ;;
+  healthy | starting | unavailable) ;;
   *)
     echo "FAILED: $IMAGE reported invalid Tor status '$status'" >&2
     exit 1
@@ -107,14 +114,16 @@ case "$status" in
 esac
 
 if [ "$status" != healthy ]; then
-  for _ in $(seq 1 "$tor_wait"); do
+  elapsed=$((SECONDS - bootstrap_started))
+  remaining_wait=$((bootstrap_wait - elapsed))
+  for _ in $(seq 1 "$remaining_wait"); do
     sleep 1
     health=$(fetch_health || true)
     compact_health=$(printf '%s' "$health" | tr -d '[:space:]')
-    status=$(printf '%s' "$compact_health" | sed -n 's/.*"tor":{[^}]*"status":"\([^"]*\)".*/\1/p')
+    status=$(printf '%s' "$compact_health" | sed -n 's/.*"features":{.*"tor":{[^}]*"status":"\([^"]*\)".*/\1/p')
     case "$status" in
       healthy) break ;;
-      starting|unavailable) ;;
+      starting | unavailable) ;;
       *)
         echo "FAILED: $IMAGE reported invalid Tor status '${status:-missing}'" >&2
         exit 1
@@ -125,9 +134,14 @@ fi
 
 if [ "$status" = healthy ]; then
   echo "✓ $IMAGE Tor hidden service is healthy"
-elif [ "${REQUIRE_OVERLAY:-0}" = 1 ]; then
-  echo "FAILED: $IMAGE Tor did not become healthy within ${tor_wait}s (status: $status)" >&2
-  exit 1
 else
+  if curl -q -LSsf --connect-timeout 5 --max-time 10 https://github.com/ -o /dev/null; then
+    echo "FAILED: $IMAGE Tor did not become healthy within ${bootstrap_wait}s despite outbound network access (status: $status)" >&2
+    exit 1
+  fi
+  if [ "${REQUIRE_OVERLAY:-0}" = 1 ]; then
+    echo "FAILED: $IMAGE Tor did not become healthy within ${bootstrap_wait}s (status: $status)" >&2
+    exit 1
+  fi
   echo "SKIP: no outbound network; $IMAGE Tor status is $status" >&2
 fi

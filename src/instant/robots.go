@@ -12,7 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeRobots is the answer type for robots.txt analysis
@@ -105,7 +105,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong>%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_invalid_domain"), escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_invalid_domain"), escapeHTML(err.Error())),
 		}, nil
 	}
 
@@ -123,7 +123,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 				Type:    AnswerTypeRobots,
 				Query:   query,
 				Title:   fmt.Sprintf("robots.txt: %s", domain),
-				Content: fmt.Sprintf("<strong>%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_fetch_failed"), escapeHTML(err.Error())),
+				Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_fetch_failed"), escapeHTML(err.Error())),
 				Data: map[string]interface{}{
 					"domain": domain,
 					"error":  err.Error(),
@@ -138,7 +138,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong>%s</strong><br><br>%s", i18n.T(lang, "instant.robots_not_found_label"), i18n.T(lang, "instant.robots_not_found_detail", escapeHTML(domain))),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong><br><br>%s", i18n.T(lang, "instant.robots_not_found_label"), i18n.T(lang, "instant.robots_not_found_detail", escapeHTML(domain))),
 			Data: map[string]interface{}{
 				"domain":      domain,
 				"status_code": resp.StatusCode,
@@ -152,7 +152,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong>%s:</strong> %s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_bad_status", resp.StatusCode)),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_bad_status", resp.StatusCode)),
 			Data: map[string]interface{}{
 				"domain":      domain,
 				"status_code": resp.StatusCode,
@@ -168,7 +168,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong>%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_read_failed"), escapeHTML(err.Error())),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s<br><br>%s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_read_failed"), escapeHTML(err.Error())),
 		}, nil
 	}
 
@@ -178,16 +178,16 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	// Build content
 	var content strings.Builder
 	content.WriteString("<div class=\"robots-result\">")
-	fmt.Fprintf(&content, "<strong>URL:</strong> <a href=\"%s\" target=\"_blank\">%s</a><br><br>", escapeHTML(robotsURL), escapeHTML(robotsURL))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">URL:</strong> <a href=\"%s\" target=\"_blank\">%s</a><br><br>", escapeHTML(robotsURL), escapeHTML(robotsURL))
 
 	// Summary
-	content.WriteString("<strong>Summary:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Summary:</strong><br>")
 	fmt.Fprintf(&content, "&nbsp;&nbsp;User-Agent sections: %d<br>", len(parsed.UserAgents))
 	fmt.Fprintf(&content, "&nbsp;&nbsp;Sitemaps: %d<br><br>", len(parsed.Sitemaps))
 
 	// Show sitemaps first
 	if len(parsed.Sitemaps) > 0 {
-		content.WriteString("<strong>Sitemaps:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Sitemaps:</strong><br>")
 		for _, sitemap := range parsed.Sitemaps {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;<a href=\"%s\" target=\"_blank\">%s</a><br>", escapeHTML(sitemap), escapeHTML(sitemap))
 		}
@@ -196,9 +196,9 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 
 	// Show user agents and their rules
 	if len(parsed.UserAgents) > 0 {
-		content.WriteString("<strong>Rules by User-Agent:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Rules by User-Agent:</strong><br>")
 		for _, ua := range parsed.UserAgents {
-			fmt.Fprintf(&content, "<br><em>User-Agent: %s</em><br>", escapeHTML(ua.Agent))
+			fmt.Fprintf(&content, "<br><em class=\"instant-answer-emphasis-muted\">User-Agent: %s</em><br>", escapeHTML(ua.Agent))
 			for _, directive := range ua.Directives {
 				icon := ""
 				switch directive.Type {
@@ -217,7 +217,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	}
 
 	// Raw content (truncated)
-	content.WriteString("<br><strong>Raw Content:</strong><br>")
+	content.WriteString("<br><strong class=\"instant-answer-emphasis\">Raw Content:</strong><br>")
 	content.WriteString("<pre style=\"max-height: 300px; overflow-y: auto; background: #f5f5f5; padding: 10px; font-size: 0.85em;\">")
 	rawContent := robotsContent
 	if len(rawContent) > 5000 {

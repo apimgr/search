@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/mode"
+	"github.com/apimgr/search/src/swagger"
 )
 
 // ContentNegotiationMiddleware normalizes API .txt aliases and returns API
@@ -19,6 +24,18 @@ func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if isJSONProtocolRoute(stripTxtExtension(r.URL.Path)) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		route, hasRoute := h.findRegisteredRoute(r.Method, r.URL.Path)
+		if !hasRoute && strings.HasSuffix(r.URL.Path, ".txt") {
+			route, hasRoute = h.findRegisteredRoute(r.Method, stripTxtExtension(r.URL.Path))
+		}
+		if hasRoute && route.Binary != "" && strings.HasSuffix(r.URL.Path, ".txt") {
+			h.textResponse(w, http.StatusNotFound, "ERROR: NOT_FOUND: "+i18n.RequestString(r, apiErrorTranslationKey(http.StatusNotFound)))
+			return
+		}
+		if hasRoute && route.Binary != "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -42,6 +59,9 @@ func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
 
 		capture := newAPIResponseCapture()
 		next.ServeHTTP(capture, request)
+		if capture.statusCode() >= http.StatusBadRequest && capture.header.Get("Cache-Control") == "" {
+			capture.header.Set("Cache-Control", "no-store")
+		}
 		addAPIVaryHeaders(capture.header)
 		body, contentType := capture.body.Bytes(), capture.header.Get("Content-Type")
 		if !isJSONContentType(contentType) {
@@ -50,6 +70,9 @@ func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
 		}
 
 		textBody, err := apiResponseText(body)
+		if hasRoute {
+			textBody, err = apiResponseTextForRoute(body, route)
+		}
 		if err != nil {
 			copyAPIResponse(w, capture, body, contentType)
 			return
@@ -58,8 +81,19 @@ func (h *Handler) ContentNegotiationMiddleware(next http.Handler) http.Handler {
 		copyAPIResponseHeaders(w.Header(), capture.header, true)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(capture.statusCode())
-		_, _ = w.Write(textBody)
+		if _, err := w.Write(textBody); err != nil {
+			slog.Debug("failed to write negotiated API text response", "error", err)
+		}
 	})
+}
+
+func (h *Handler) findRegisteredRoute(method, path string) (swagger.Route, bool) {
+	for _, route := range h.RegisteredRoutes() {
+		if route.Method == method && route.Path == path {
+			return route, true
+		}
+	}
+	return swagger.Route{}, false
 }
 
 func isJSONProtocolRoute(path string) bool {
@@ -113,7 +147,9 @@ func copyAPIResponse(w http.ResponseWriter, capture *apiResponseCapture, body []
 		w.Header().Set("Content-Type", contentType)
 	}
 	w.WriteHeader(capture.statusCode())
-	_, _ = w.Write(body)
+	if _, err := w.Write(body); err != nil {
+		slog.Debug("failed to write API response", "error", err)
+	}
 }
 
 func copyAPIResponseHeaders(dst, src http.Header, transformed bool) {
@@ -171,6 +207,7 @@ func apiResponseText(body []byte) ([]byte, error) {
 	if value, ok := payload.(string); ok {
 		return []byte(value + "\n"), nil
 	}
+	payload = output.SanitizeJSON(payload, mode.IsAppModeProd())
 
 	encoded, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

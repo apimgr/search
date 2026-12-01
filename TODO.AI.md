@@ -1,8 +1,5 @@
 # AI.md alignment work
 
-- [ ] Get the coordinator's custom-bang no-JavaScript storage contract; document and implement its size and overflow behavior.
-- [ ] Complete asset provenance documentation once owner-directed content ownership is confirmed.
-- [ ] Implement remote Loki/syslog delivery, including redaction, bounded queues, retries, metrics, TLS paths and backup/restore support; update docs and tests. The obsolete Loki metrics endpoint has already been removed.
-- [ ] Finish and rerun the full browser E2E suite against current AI.md and IDEA.md.
-- [ ] Rerun `make test` after the latest edits, then run `make build`, Docker, lint, and strict documentation gates; complete the final AI.md checklist.
-- [ ] Review the complete diff, prepare `.git/COMMIT_MESS`, commit and push through `gitcommit`, then check and resolve CI results.
+- [ ] Implement remote Loki and syslog delivery with redaction, bounded asynchronous queues, drop-newest behavior, retry limits, dropped-event metrics, TLS transport and referenced-file backup/restore.
+- [ ] Confirm project ownership of the generated branding assets and record the required provenance on `/server/about` and in IDEA.md.
+- [ ] Finish the remaining current-AI.md crosswalk and final checklist after remote logging and asset provenance are resolved.

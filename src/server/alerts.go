@@ -52,10 +52,10 @@ type AlertCreatedPageData struct {
 const alertCreateResultCookie = "search_alert_created"
 
 type alertCreateResult struct {
-	Issued       int64  `json:"issued"`
-	OwnerToken   string `json:"owner_token,omitempty"`
-	ManageToken  string `json:"manage_token"`
-	RSSToken     string `json:"rss_token"`
+	Issued        int64  `json:"issued"`
+	OwnerToken    string `json:"owner_token,omitempty"`
+	ManageToken   string `json:"manage_token"`
+	RSSToken      string `json:"rss_token"`
 	WebhookSecret string `json:"webhook_secret,omitempty"`
 }
 
@@ -177,11 +177,11 @@ func (s *Server) handleAlertNew(w http.ResponseWriter, r *http.Request) {
 		localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
-	if s.ownerManager == nil {
+	if s.currentOwnerManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
@@ -208,7 +208,7 @@ func (s *Server) handleAlertNew(w http.ResponseWriter, r *http.Request) {
 		Error:            strings.TrimSpace(r.URL.Query().Get("error")),
 		Success:          strings.TrimSpace(r.URL.Query().Get("success")),
 	}
-	if !model.ParseCategory(data.Category).IsValid() {
+	if !model.ParseCategory(data.Category).IsCategoryValid() {
 		data.Category = model.CategoryGeneral.String()
 	}
 	if data.Language == "" {
@@ -217,7 +217,7 @@ func (s *Server) handleAlertNew(w http.ResponseWriter, r *http.Request) {
 	if data.Frequency == "" {
 		data.Frequency = string(alert.FrequencyDaily)
 	}
-	if err := s.renderer.Render(w, "alerts-new", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "alerts-new", data); err != nil {
 		slog.Error("template render error", "err", err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
@@ -247,7 +247,7 @@ func (s *Server) handleAlertCreated(w http.ResponseWriter, r *http.Request) {
 		OwnerToken:    result.OwnerToken,
 		WebhookSecret: result.WebhookSecret,
 	}
-	if err := s.renderer.Render(w, "alerts-created", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "alerts-created", data); err != nil {
 		slog.Error("template render error", "err", err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
@@ -258,16 +258,31 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
-	if s.ownerManager == nil {
+	if s.currentOwnerManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		alertRedirectWithMessage(w, r, "/alerts/new", "error", "alerts.invalid_form_data")
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverEmail, err := parseFormBoolean(r.PostForm, "deliver_email")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverRSS, err := parseFormBoolean(r.PostForm, "deliver_rss")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverWebhook, err := parseFormBoolean(r.PostForm, "deliver_webhook")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
 	safeSearch, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("safe_search")))
@@ -280,14 +295,14 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		SafeSearch:     safeSearch,
 		Frequency:      alert.Frequency(strings.TrimSpace(r.FormValue("frequency"))),
 		Email:          r.FormValue("email"),
-		DeliverEmail:   config.IsTruthy(r.FormValue("deliver_email")),
-		DeliverRSS:     config.IsTruthy(r.FormValue("deliver_rss")),
-		DeliverWebhook: config.IsTruthy(r.FormValue("deliver_webhook")),
+		DeliverEmail:   deliverEmail,
+		DeliverRSS:     deliverRSS,
+		DeliverWebhook: deliverWebhook,
 		WebhookURL:     r.FormValue("webhook_url"),
 		BaseURL:        s.getBaseURL(r),
 		CreatedFromIP:  getClientIPSimple(r),
 	}
-	if err := s.alertManager.ValidateCreate(createRequest); err != nil {
+	if err := s.currentAlertManager().ValidateCreate(createRequest); err != nil {
 		params := fmt.Sprintf("/alerts/new?q=%s&category=%s&language=%s&region=%s&safe_search=%s&error=%s%s",
 			urlQueryEscape(r.FormValue("query")),
 			urlQueryEscape(r.FormValue("category")),
@@ -304,13 +319,13 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(ownerTokenCookie); err == nil {
 		ownerToken = cookie.Value
 	}
-	identity, issuedToken, err := s.ownerManager.IssueOrResolve(r.Context(), ownerToken)
+	identity, issuedToken, err := s.currentOwnerManager().IssueOrResolve(r.Context(), ownerToken)
 	if err != nil {
 		s.renderAlertError(w, r, http.StatusInternalServerError, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
 	createRequest.OwnerID = identity.OwnerID
-	created, err := s.alertManager.Create(r.Context(), createRequest)
+	created, err := s.currentAlertManager().CreateAlert(r.Context(), createRequest)
 	if err != nil {
 		params := fmt.Sprintf("/alerts/new?q=%s&category=%s&language=%s&region=%s&safe_search=%s&error=%s%s",
 			urlQueryEscape(r.FormValue("query")),
@@ -326,7 +341,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	result := alertCreateResult{OwnerToken: issuedToken, ManageToken: created.ManageToken, RSSToken: created.RSSToken, WebhookSecret: created.WebhookSecret}
 	if err := s.setAlertCreateResultCookie(w, r, result); err != nil {
-		if cleanupErr := s.alertManager.Delete(r.Context(), created.ManageToken); cleanupErr != nil {
+		if cleanupErr := s.currentAlertManager().DeleteAlert(r.Context(), created.ManageToken); cleanupErr != nil {
 			slog.Error("failed to remove alert after result-cookie failure", "error", cleanupErr)
 		}
 		s.handleInternalError(w, r, "alert result cookie encryption", err)
@@ -340,15 +355,15 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAlertAction(w http.ResponseWriter, r *http.Request) {
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, "/alerts/")
+	path := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, "/alerts/"))
 	switch {
 	case strings.HasSuffix(path, ".rss"):
 		token := strings.TrimSuffix(path, ".rss")
-		xmlData, err := s.alertManager.FeedXML(r.Context(), token, 50)
+		xmlData, err := s.currentAlertManager().FeedXML(r.Context(), token, 50)
 		if err != nil {
 			s.renderAlertError(w, r, http.StatusNotFound, "alerts.error_not_found_title", "alerts.error_not_found")
 			return
@@ -378,7 +393,7 @@ func (s *Server) handleAlertAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) renderManageAlert(w http.ResponseWriter, r *http.Request, token string) {
-	alertInfo, err := s.alertManager.GetByManageToken(r.Context(), token)
+	alertInfo, err := s.currentAlertManager().GetByManageToken(r.Context(), token)
 	if err != nil {
 		s.renderAlertError(w, r, http.StatusNotFound, "alerts.error_not_found_title", "alerts.error_not_found")
 		return
@@ -387,7 +402,7 @@ func (s *Server) renderManageAlert(w http.ResponseWriter, r *http.Request, token
 	baseData.Title = s.getI18nManager().T(baseData.Lang, "alerts.manage_title")
 	feedURL := ""
 	if alertInfo.DeliverRSS {
-		rssToken, err := s.alertManager.RSSTokenForManageToken(r.Context(), token)
+		rssToken, err := s.currentAlertManager().RSSTokenForManageToken(r.Context(), token)
 		if err != nil {
 			s.renderAlertError(w, r, http.StatusInternalServerError, "alerts.error_unavailable_title", "alerts.error_unavailable")
 			return
@@ -396,7 +411,7 @@ func (s *Server) renderManageAlert(w http.ResponseWriter, r *http.Request, token
 			feedURL = s.getBaseURL(r) + "/alerts/" + rssToken + ".rss"
 		}
 	}
-	webhookSecret, err := s.alertManager.WebhookSecretForManageToken(r.Context(), token)
+	webhookSecret, err := s.currentAlertManager().WebhookSecretForManageToken(r.Context(), token)
 	if err != nil {
 		s.renderAlertError(w, r, http.StatusInternalServerError, "alerts.error_unavailable_title", "alerts.error_unavailable")
 		return
@@ -412,7 +427,7 @@ func (s *Server) renderManageAlert(w http.ResponseWriter, r *http.Request, token
 		Success:          strings.TrimSpace(r.URL.Query().Get("success")),
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.renderer.Render(w, "alerts-manage", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "alerts-manage", data); err != nil {
 		slog.Error("template render error", "err", err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
@@ -423,16 +438,31 @@ func (s *Server) handleAlertUpdate(w http.ResponseWriter, r *http.Request, token
 		localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		alertRedirectWithMessage(w, r, "/alerts/manage/"+token, "error", "alerts.invalid_form_data")
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverEmail, err := parseFormBoolean(r.PostForm, "deliver_email")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverRSS, err := parseFormBoolean(r.PostForm, "deliver_rss")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
+	deliverWebhook, err := parseFormBoolean(r.PostForm, "deliver_webhook")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
 	safeSearch, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("safe_search")))
-	if _, err := s.alertManager.Update(r.Context(), token, alert.UpdateRequest{
+	if _, err := s.currentAlertManager().UpdateAlert(r.Context(), token, alert.UpdateRequest{
 		Query:          r.FormValue("query"),
 		Category:       r.FormValue("category"),
 		Language:       r.FormValue("language"),
@@ -440,9 +470,9 @@ func (s *Server) handleAlertUpdate(w http.ResponseWriter, r *http.Request, token
 		Engines:        r.Form["engines"],
 		Frequency:      alert.Frequency(strings.TrimSpace(r.FormValue("frequency"))),
 		SafeSearch:     safeSearch,
-		DeliverEmail:   config.IsTruthy(r.FormValue("deliver_email")),
-		DeliverRSS:     config.IsTruthy(r.FormValue("deliver_rss")),
-		DeliverWebhook: config.IsTruthy(r.FormValue("deliver_webhook")),
+		DeliverEmail:   deliverEmail,
+		DeliverRSS:     deliverRSS,
+		DeliverWebhook: deliverWebhook,
 		WebhookURL:     r.FormValue("webhook_url"),
 	}); err != nil {
 		http.Redirect(w, r, "/alerts/manage/"+token+"?error="+urlQueryEscape(localizeAlertUserError(r, err)), http.StatusSeeOther)
@@ -456,7 +486,7 @@ func (s *Server) handleAlertPause(w http.ResponseWriter, r *http.Request, token 
 		localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
@@ -465,7 +495,7 @@ func (s *Server) handleAlertPause(w http.ResponseWriter, r *http.Request, token 
 		http.Redirect(w, r, "/alerts/manage/"+token+"?error="+urlQueryEscape(localizeAlertUserError(r, err)), http.StatusSeeOther)
 		return
 	}
-	if err := s.alertManager.SetPaused(r.Context(), token, pause); err != nil {
+	if err := s.currentAlertManager().SetPaused(r.Context(), token, pause); err != nil {
 		http.Redirect(w, r, "/alerts/manage/"+token+"?error="+urlQueryEscape(localizeAlertUserError(r, err)), http.StatusSeeOther)
 		return
 	}
@@ -481,11 +511,11 @@ func (s *Server) handleAlertDelete(w http.ResponseWriter, r *http.Request, token
 		localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	if s.alertManager == nil {
+	if s.currentAlertManager() == nil {
 		s.renderAlertError(w, r, http.StatusServiceUnavailable, "alerts.error_unavailable_title", "alerts.error_storage_unavailable")
 		return
 	}
-	if err := s.alertManager.Delete(r.Context(), token); err != nil {
+	if err := s.currentAlertManager().DeleteAlert(r.Context(), token); err != nil {
 		http.Redirect(w, r, "/alerts/manage/"+token+"?error="+urlQueryEscape(localizeAlertUserError(r, err)), http.StatusSeeOther)
 		return
 	}
@@ -575,14 +605,15 @@ func (s *Server) renderAlertError(w http.ResponseWriter, r *http.Request, status
 	title := i18n.RequestString(r, titleKey)
 	message := i18n.RequestString(r, messageKey, args...)
 	baseData := s.newPageData(w, r, title, "error")
+	baseData.RequestPath = ""
 	data := &ErrorPageData{
 		PageData:   *baseData,
 		StatusCode: status,
 		StatusText: title,
 		Message:    message,
 	}
-	if s.config.IsDevelopment() {
-		data.ErrorDetails = fmt.Sprintf("Request: %s %s", r.Method, r.URL.Path)
+	if s.config.IsAppModeDevelopment() {
+		data.ErrorDetails = fmt.Sprintf("Request: %s %s", r.Method, requestLogPath(r))
 	}
 	w.WriteHeader(status)
 	// Guard against nil renderer (e.g. during tests or early startup)
@@ -590,7 +621,7 @@ func (s *Server) renderAlertError(w http.ResponseWriter, r *http.Request, status
 		http.Error(w, message, status)
 		return
 	}
-	if err := s.renderer.Render(w, "error", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "error", data); err != nil {
 		http.Error(w, message, status)
 	}
 }

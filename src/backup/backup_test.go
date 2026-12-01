@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +28,7 @@ func TestBuildArchiveIncludesOnlineDatabaseSnapshot(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	dm, err := database.NewDatabaseManager(&database.Config{Driver: "sqlite", DataDir: databaseDir, MaxOpen: 1, MaxIdle: 1})
+	dm, err := database.NewDatabaseManager(&database.DatabaseConfig{Driver: "sqlite", DataDir: databaseDir, MaxOpen: 1, MaxIdle: 1})
 	if err != nil {
 		t.Fatalf("NewDatabaseManager: %v", err)
 	}
@@ -87,7 +89,7 @@ func TestBuildArchiveOptionalSSLAndDataContents(t *testing.T) {
 	}
 	for path, content := range map[string]string{
 		filepath.Join(configDir, "ssl", "optional.pem"): "optional ssl",
-		filepath.Join(dataDir, "payload.json"):            "optional data",
+		filepath.Join(dataDir, "payload.json"):          "optional data",
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -205,7 +207,7 @@ func TestExternalServerTLSFilesRestoreToConfigSSLPaths(t *testing.T) {
 	if keyInfo.Mode().Perm() != 0o600 {
 		t.Fatalf("restored key mode = %#o, want 0600", keyInfo.Mode().Perm())
 	}
-	restored, err := config.Load(filepath.Join(configDir, "server.yml"))
+	restored, err := config.LoadServerConfigFromFile(filepath.Join(configDir, "server.yml"))
 	if err != nil {
 		t.Fatalf("load restored config: %v", err)
 	}
@@ -238,7 +240,7 @@ func TestFileManifestUsesSnapshotForDatabaseInsideDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := manager.fileManifest([]string{archivePath}, map[string]string{archivePath: checksum}, snapshot, nil)
+	manifest, err := manager.fileManifest([]string{archivePath}, map[string]string{archivePath: checksum}, snapshot, nil, snapshotTime)
 	if err != nil {
 		t.Fatalf("fileManifest(): %v", err)
 	}
@@ -531,6 +533,41 @@ func TestPublishVerifiedBackupPairRestoresBothPreviousFilesOnFailure(t *testing.
 	}
 }
 
+func TestNewestFullBackupPathUsesFilenameDateAndModificationTimeTieBreak(t *testing.T) {
+	backupDir := t.TempDir()
+	manager := &Manager{backupDir: backupDir}
+	olderDate := filepath.Join(backupDir, config.InternalName+"_backup_2025-12-31.tar.gz")
+	dateOnly := filepath.Join(backupDir, config.InternalName+"_backup_2026-01-01.tar.gz")
+	timestamped := filepath.Join(backupDir, config.InternalName+"_backup_2026-01-01_010203.tar.gz.enc")
+	daily := filepath.Join(backupDir, config.InternalName+"-daily.tar.gz")
+	other := filepath.Join(backupDir, "other_backup_2027-01-01.tar.gz")
+	for _, path := range []string{olderDate, dateOnly, timestamped, daily, other} {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatalf("create backup candidate %s: %v", path, err)
+		}
+	}
+	future := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	earlier := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	later := earlier.Add(time.Minute)
+	for path, modTime := range map[string]time.Time{
+		olderDate:   future,
+		dateOnly:    earlier,
+		timestamped: later,
+	} {
+		if err := os.Chtimes(path, modTime, modTime); err != nil {
+			t.Fatalf("set mtime for %s: %v", path, err)
+		}
+	}
+
+	got, err := manager.NewestFullBackupPath()
+	if err != nil {
+		t.Fatalf("NewestFullBackupPath(): %v", err)
+	}
+	if got != timestamped {
+		t.Fatalf("NewestFullBackupPath() = %q, want %q", got, timestamped)
+	}
+}
+
 func TestRestoreLimitsFromConfig(t *testing.T) {
 	limits, err := RestoreLimitsFromConfig(config.RestoreConfig{})
 	if err != nil {
@@ -540,15 +577,98 @@ func TestRestoreLimitsFromConfig(t *testing.T) {
 	if limits != want {
 		t.Fatalf("default restore limits = %#v, want %#v", limits, want)
 	}
-	limits, err = RestoreLimitsFromConfig(config.RestoreConfig{MaxArchiveSize: "2G", MaxExpandedSize: "8G", MaxFiles: 42, MaxFileSize: "1M", MaxRatio: 25})
+	limits, err = RestoreLimitsFromConfig(config.RestoreConfig{MaxArchiveSize: "2G", MaxExpandedSize: "8G", MaxFiles: 42, MaxPathLength: 2048})
 	if err != nil {
 		t.Fatalf("RestoreLimitsFromConfig(custom): %v", err)
 	}
-	if limits.MaxArchiveSize != 2<<30 || limits.MaxExpandedSize != 8<<30 || limits.MaxFiles != 42 || limits.MaxFileSize != 1<<20 || limits.MaxRatio != 25 {
+	if limits.MaxArchiveSize != 2<<30 || limits.MaxExpandedSize != 8<<30 || limits.MaxFiles != 42 || limits.MaxPathLength != 2048 {
 		t.Fatalf("custom restore limits = %#v", limits)
 	}
 	if _, err := RestoreLimitsFromConfig(config.RestoreConfig{MaxArchiveSize: "nonsense"}); err == nil {
 		t.Fatal("invalid restore size accepted")
+	}
+}
+
+func TestRestoreLimitsEnforcePathLength(t *testing.T) {
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tarWriter := tar.NewWriter(gz)
+	name := strings.Repeat("a", 5)
+	if err := tarWriter.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: 1, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tarWriter.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{}
+	manager.SetRestoreLimits(RestoreLimits{MaxArchiveSize: 1 << 20, MaxExpandedSize: 1 << 20, MaxFiles: 10, MaxPathLength: 4})
+	err := manager.validateRestoreLimits([][]byte{archive.Bytes()}, int64(archive.Len()))
+	if err == nil || !strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") || !strings.Contains(err.Error(), "max_path_length") {
+		t.Fatalf("validateRestoreLimits() error = %v, want ERR_RESTORE_LIMIT max_path_length", err)
+	}
+}
+
+func TestRestoreLimitsCountDirectoryEntries(t *testing.T) {
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tarWriter := tar.NewWriter(gz)
+	for _, header := range []*tar.Header{
+		{Name: "dir/", Mode: 0o700, Typeflag: tar.TypeDir},
+		{Name: "dir/file", Mode: 0o600, Size: 1, Typeflag: tar.TypeReg},
+	} {
+		if err := tarWriter.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := tarWriter.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{}
+	manager.SetRestoreLimits(RestoreLimits{MaxArchiveSize: 1 << 20, MaxExpandedSize: 1 << 20, MaxFiles: 1, MaxPathLength: 4096})
+	err := manager.validateRestoreLimits([][]byte{archive.Bytes()}, int64(archive.Len()))
+	if err == nil || !strings.Contains(err.Error(), "ERR_RESTORE_LIMIT") || !strings.Contains(err.Error(), "max_files") {
+		t.Fatalf("validateRestoreLimits() error = %v, want ERR_RESTORE_LIMIT max_files", err)
+	}
+}
+
+func TestPrepareScheduledBackupSweepsOnlyIncompleteArtifacts(t *testing.T) {
+	directory := t.TempDir()
+	valid := filepath.Join(directory, "search_backup_2026-11-28.tar.gz")
+	staged := filepath.Join(directory, ".backup-stage-old.tar.gz")
+	partial := filepath.Join(directory, "search-daily.tar.gz.tmp-old")
+	other := filepath.Join(directory, "notes.tmp-old")
+	for path, contents := range map[string]string{valid: "valid", staged: "partial", partial: "partial", other: "keep"} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := &Manager{backupDir: directory}
+	if err := manager.PrepareScheduledBackup(); err != nil {
+		t.Fatalf("PrepareScheduledBackup(): %v", err)
+	}
+	for _, path := range []string{valid, other} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("PrepareScheduledBackup removed unrelated file %s: %v", path, err)
+		}
+	}
+	for _, path := range []string{staged, partial} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("PrepareScheduledBackup left incomplete artifact %s: %v", path, err)
+		}
 	}
 }
 
@@ -824,6 +944,25 @@ func TestArgon2Constants(t *testing.T) {
 	}
 	if argon2SaltLen != 16 {
 		t.Errorf("argon2SaltLen = %d, want 16", argon2SaltLen)
+	}
+}
+
+func TestBackupArgon2HeaderBoundsMatchContract(t *testing.T) {
+	for _, params := range []struct {
+		memory, iterations, parallelism uint32
+		valid                           bool
+	}{
+		{memory: 8192, iterations: 1, parallelism: 1, valid: true},
+		{memory: 1048576, iterations: 10, parallelism: 16, valid: true},
+		{memory: 8191, iterations: 1, parallelism: 1},
+		{memory: 1048577, iterations: 1, parallelism: 1},
+		{memory: 8192, iterations: 11, parallelism: 1},
+		{memory: 8192, iterations: 1, parallelism: 17},
+	} {
+		err := validateArgon2Params(params.memory, params.iterations, params.parallelism)
+		if (err == nil) != params.valid {
+			t.Errorf("validateArgon2Params(%d, %d, %d) error = %v, valid %v", params.memory, params.iterations, params.parallelism, err, params.valid)
+		}
 	}
 }
 
@@ -1193,8 +1332,11 @@ func TestBackupMetadataPerSpec(t *testing.T) {
 		AppVersion: "2.0.0",
 		// Per PART 25: list of contents
 		Contents: []string{"file"},
-		// Per PART 25: overall checksum
-		Checksum: "sha256:abc123",
+		// PART 21's canonical digest and content manifest.
+		SHA256: "abc123",
+		FileManifest: []BackupFileMetadata{{
+			Path: "file", Size: 1, ModifiedAt: now, SHA256: "filehash",
+		}},
 		// Per PART 25: encryption status
 		Encrypted: true,
 		// Per PART 25: encryption method
@@ -1217,8 +1359,8 @@ func TestBackupMetadataPerSpec(t *testing.T) {
 	if len(metadata.Contents) == 0 {
 		t.Error("Contents is required per AI.md PART 25")
 	}
-	if metadata.Checksum == "" {
-		t.Error("Checksum is required per AI.md PART 25")
+	if metadata.SHA256 == "" || len(metadata.FileManifest) != 1 {
+		t.Error("PART 21 requires a canonical sha256 and file manifest")
 	}
 }
 
@@ -1608,7 +1750,7 @@ func TestManagerCreate(t *testing.T) {
 	os.WriteFile(filepath.Join(m.dataDir, "test.db"), []byte("test data"), 0644)
 
 	// Create backup
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1637,7 +1779,7 @@ func TestManagerCreateWithFilename(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create backup with custom filename
-	backupPath, err := m.Create("my_backup")
+	backupPath, err := m.CreateBackup("my_backup")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1660,7 +1802,7 @@ func TestManagerCreateAddsExtension(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create backup without extension - should add .tar.gz
-	backupPath, err := m.Create("mybackup")
+	backupPath, err := m.CreateBackup("mybackup")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1684,7 +1826,7 @@ func TestManagerCreateWithCreatedBy(t *testing.T) {
 
 	m.SetCreatedBy("admin_user")
 
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1715,7 +1857,7 @@ func TestManagerList(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create a backup first
-	_, err := m.Create("backup1")
+	_, err := m.CreateBackup("backup1")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1768,7 +1910,7 @@ func TestManagerListMultiple(t *testing.T) {
 
 	// Create multiple backups
 	for i := 1; i <= 3; i++ {
-		_, err := m.Create(fmt.Sprintf("backup%d", i))
+		_, err := m.CreateBackup(fmt.Sprintf("backup%d", i))
 		if err != nil {
 			t.Fatalf("Create() error = %v", err)
 		}
@@ -1798,7 +1940,7 @@ func TestManagerGetMetadata(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "server.yml"), []byte("server:\n  title: TestServer"), 0644)
 
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1811,8 +1953,8 @@ func TestManagerGetMetadata(t *testing.T) {
 	if metadata.Version != "1.0.0" {
 		t.Errorf("Version = %q, want 1.0.0", metadata.Version)
 	}
-	if metadata.Checksum == "" {
-		t.Error("Checksum should not be empty")
+	if metadata.SHA256 == "" || checksumFromManifest(metadata.FileManifest) != metadata.SHA256 {
+		t.Error("manifest should expose a valid canonical sha256")
 	}
 }
 
@@ -1851,13 +1993,13 @@ func TestManagerDelete(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, err := m.Create("to_delete")
+	backupPath, err := m.CreateBackup("to_delete")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
 
 	filename := filepath.Base(backupPath)
-	if err := m.Delete(filename); err != nil {
+	if err := m.DeleteBackup(filename); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
 
@@ -1873,7 +2015,7 @@ func TestManagerDeleteNonexistent(t *testing.T) {
 		backupDir: tempDir,
 	}
 
-	err := m.Delete("nonexistent.tar.gz")
+	err := m.DeleteBackup("nonexistent.tar.gz")
 	if err == nil {
 		t.Error("Delete() should error for non-existent file")
 	}
@@ -1901,7 +2043,7 @@ func TestManagerRestore(t *testing.T) {
 	os.WriteFile(filepath.Join(dataDir, "test.db"), []byte("original data"), 0644)
 
 	// Create a backup
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1918,6 +2060,168 @@ func TestManagerRestore(t *testing.T) {
 	content, _ := os.ReadFile(filepath.Join(configDir, "server.yml"))
 	if !bytes.Equal(content, originalContent) {
 		t.Errorf("Config not restored properly: got %q", content)
+	}
+}
+
+func TestBackupBlanksOperatorAndBackupPasswords(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	if err := os.MkdirAll(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretValues := []string{"operator-secret-value", "backup-secret-value"}
+	secretFile := "server:\n  token: operator-secret-value\n  backup:\n    encryption_password: backup-secret-value\n    encryption_key: retain-this-value\n  metrics:\n    token: retain-other-secret\n"
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte(secretFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{configDir: configDir, dataDir: dataDir, databaseDir: filepath.Join(dataDir, "database")}
+	archive, err := manager.buildArchiveAt(time.Now().UTC())
+	if err != nil {
+		t.Fatalf("buildArchiveAt(): %v", err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for tarReader := tar.NewReader(reader); ; {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar.Next(): %v", err)
+		}
+		if header.Name != "config/secrets.yml" {
+			continue
+		}
+		contents, err := io.ReadAll(tarReader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range secretValues {
+			if bytes.Contains(contents, []byte(secret)) {
+				t.Fatal("backup secrets.yml contains a value that must be blanked")
+			}
+		}
+		for _, retained := range []string{"retain-this-value", "retain-other-secret"} {
+			if !bytes.Contains(contents, []byte(retained)) {
+				t.Fatal("backup secrets.yml omitted an unrelated configured secret")
+			}
+		}
+		return
+	}
+	t.Fatal("backup archive does not contain config/secrets.yml")
+}
+
+func TestRestorePreservesTargetOperatorToken(t *testing.T) {
+	root := t.TempDir()
+	backupDir := filepath.Join(root, "backups")
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	for _, dir := range []string{backupDir, configDir, dataDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := &Manager{backupDir: backupDir, configDir: configDir, dataDir: dataDir}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  title: Before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: archived-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath, err := manager.CreateBackup("")
+	if err != nil {
+		t.Fatalf("Create(): %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  title: After\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: target-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Restore(backupPath); err != nil {
+		t.Fatalf("Restore(): %v", err)
+	}
+	restored, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(restored, []byte("target-token")) || bytes.Contains(restored, []byte("archived-token")) {
+		t.Fatal("restore did not retain the target operator token and discard the archived token")
+	}
+}
+
+func TestSetOperatorTokenLeavesTokenBlankWhenTargetHasNone(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: archived-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := setOperatorToken(configDir, ""); err != nil {
+		t.Fatalf("setOperatorToken(): %v", err)
+	}
+	contents, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(contents, []byte("archived-token")) || !bytes.Contains(contents, []byte(`token: ""`)) {
+		t.Fatal("token was not blanked when the restore target has no operator credential")
+	}
+}
+
+func TestApplyArchiveToStagingNormalizesPermissions(t *testing.T) {
+	var archive bytes.Buffer
+	gzipWriter := gzip.NewWriter(&archive)
+	tarWriter := tar.NewWriter(gzipWriter)
+	entries := []*tar.Header{
+		{Name: "config/nested/", Typeflag: tar.TypeDir, Mode: 0o777},
+		{Name: "config/nested/file.txt", Typeflag: tar.TypeReg, Mode: 0o777, Size: int64(len("content"))},
+	}
+	for _, header := range entries {
+		if err := tarWriter.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			if _, err := tarWriter.Write([]byte("content")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configStage := filepath.Join(t.TempDir(), "config")
+	dataStage := filepath.Join(t.TempDir(), "data")
+	for _, dir := range []string{configStage, dataStage} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager := NewManager()
+	if err := manager.applyArchiveToStaging(archive.Bytes(), map[string]string{"config": configStage, "data": dataStage}); err != nil {
+		t.Fatalf("applyArchiveToStaging(): %v", err)
+	}
+	directoryInfo, err := os.Stat(filepath.Join(configStage, "nested"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directoryInfo.Mode().Perm()&0o700 != 0o700 || directoryInfo.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("restored directory mode = %#o, want private 0700", directoryInfo.Mode().Perm())
+	}
+	fileInfo, err := os.Stat(filepath.Join(configStage, "nested", "file.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileInfo.Mode().Perm()&0o600 != 0o600 || fileInfo.Mode().Perm()&0o177 != 0 {
+		t.Fatalf("restored file mode = %#o, want private 0600 without executable bits", fileInfo.Mode().Perm())
 	}
 }
 
@@ -1956,7 +2260,7 @@ func TestManagerVerifyBackup(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -1981,6 +2285,100 @@ func TestManagerVerifyBackup(t *testing.T) {
 	if !result.ChecksumValid {
 		t.Error("ChecksumValid should be true")
 	}
+}
+
+func TestManagerVerifyBackupDetectsContentTampering(t *testing.T) {
+	tempDir := t.TempDir()
+	m := &Manager{
+		backupDir: filepath.Join(tempDir, "backups"),
+		configDir: filepath.Join(tempDir, "config"),
+		dataDir:   filepath.Join(tempDir, "data"),
+	}
+	if err := os.MkdirAll(m.configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(m.dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backupPath, err := m.CreateBackup("")
+	if err != nil {
+		t.Fatalf("Create(): %v", err)
+	}
+	archive, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive = rewriteTarEntry(t, archive, "config/test.yml", []byte("evil"))
+	if err := os.WriteFile(backupPath, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.VerifyBackup(backupPath)
+	if err != nil {
+		t.Fatalf("VerifyBackup(): %v", err)
+	}
+	if !result.ChecksumValid {
+		t.Fatalf("manifest checksum validity = false, want aggregate manifest integrity to remain valid: %v", result.Errors)
+	}
+	if result.ContentValid || result.AllPassed {
+		t.Fatalf("tampered archive passed verification: %+v", result)
+	}
+}
+
+func rewriteTarEntry(t *testing.T, archive []byte, target string, replacement []byte) []byte {
+	t.Helper()
+	reader, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatalf("gzip.NewReader(): %v", err)
+	}
+	var output bytes.Buffer
+	writer := gzip.NewWriter(&output)
+	tarReader := tar.NewReader(reader)
+	tarWriter := tar.NewWriter(writer)
+	found := false
+	for {
+		header, err := tarReader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar.Next(): %v", err)
+		}
+		copyHeader := *header
+		contents, err := io.ReadAll(tarReader)
+		if err != nil {
+			t.Fatalf("read tar entry %q: %v", header.Name, err)
+		}
+		if header.Name == target {
+			if len(replacement) != len(contents) {
+				t.Fatalf("replacement length %d does not match original length %d", len(replacement), len(contents))
+			}
+			contents = replacement
+			found = true
+		}
+		copyHeader.Size = int64(len(contents))
+		if err := tarWriter.WriteHeader(&copyHeader); err != nil {
+			t.Fatalf("write tar header %q: %v", header.Name, err)
+		}
+		if _, err := tarWriter.Write(contents); err != nil {
+			t.Fatalf("write tar entry %q: %v", header.Name, err)
+		}
+	}
+	if err := tarWriter.Close(); err != nil {
+		t.Fatalf("tar writer close: %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatalf("gzip reader close: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("gzip writer close: %v", err)
+	}
+	if !found {
+		t.Fatalf("archive entry %q was not found", target)
+	}
+	return output.Bytes()
 }
 
 func TestManagerVerifyBackupNotFound(t *testing.T) {
@@ -2131,7 +2529,7 @@ func TestManagerRestoreEncryptedUnencryptedFile(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create unencrypted backup
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -2182,7 +2580,7 @@ func TestManagerScheduledBackupCleanup(t *testing.T) {
 
 	// Create multiple backups
 	for i := 0; i < 5; i++ {
-		_, err := m.Create(fmt.Sprintf("backup%d", i))
+		_, err := m.CreateBackup(fmt.Sprintf("backup%d", i))
 		if err != nil {
 			t.Fatalf("Create() error = %v", err)
 		}
@@ -2248,7 +2646,7 @@ func TestManagerApplyRetentionNoDelete(t *testing.T) {
 
 	// Create a few backups
 	for i := 0; i < 3; i++ {
-		m.Create(fmt.Sprintf("backup%d", i))
+		m.CreateBackup(fmt.Sprintf("backup%d", i))
 	}
 
 	// Apply retention with count > current
@@ -2278,7 +2676,7 @@ func TestVerifyManifestFromDataValid(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 
 	// Read backup data
 	data, _ := os.ReadFile(backupPath)
@@ -2587,7 +2985,7 @@ func TestBackupFilenameFormat(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -3129,7 +3527,7 @@ func TestManagerDeleteSecurityCheck(t *testing.T) {
 
 	// Try to delete a file outside backup directory using path traversal
 	// Note: This test verifies the security check works
-	err := m.Delete("../../../etc/passwd")
+	err := m.DeleteBackup("../../../etc/passwd")
 	if err == nil {
 		t.Error("Delete() should error for path traversal attempt")
 	}
@@ -3150,7 +3548,7 @@ func TestManagerVerifyBackupChecksumMismatch(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create a valid backup first
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -3382,7 +3780,7 @@ func TestManagerCreateWithExtension(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
 	// Create with .tar.gz extension already present
-	backupPath, err := m.Create("mybackup.tar.gz")
+	backupPath, err := m.CreateBackup("mybackup.tar.gz")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -3406,7 +3804,7 @@ func TestManagerCreateDefaultCreatedBy(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 	metadata, _ := m.GetMetadata(backupPath)
 
 	// Should default to "system"
@@ -3645,7 +4043,7 @@ func TestManagerCreateBackupDirFails(t *testing.T) {
 		dataDir:   tempDir,
 	}
 
-	_, err := m.Create("")
+	_, err := m.CreateBackup("")
 	if err == nil {
 		t.Error("Create() should error when backup directory creation fails")
 	}
@@ -3684,6 +4082,101 @@ func TestManagerRestoreEmptyArchive(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "manifest") {
 		t.Errorf("Restore() error = %v, want it to mention the missing manifest", err)
+	}
+}
+
+func TestRestoreKeepsLiveRemoteKeyMaterialWhenGuardFindsMismatch(t *testing.T) {
+	root := t.TempDir()
+	sourceConfig := filepath.Join(root, "source", "config")
+	sourceBackup := filepath.Join(root, "source", "backups")
+	for _, dir := range []string{filepath.Join(sourceConfig, "security"), sourceBackup} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "secrets.yml"), []byte("server:\n  token: archive-token\n  security:\n    encryption_key: archive-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "security", "pgp.pub.asc"), []byte("archive-public"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "security", "pgp.priv.asc.enc"), []byte("archive-private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "security", "pgp.rotation.sig.asc"), []byte("archive-rotation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "security", "operator-owned.yml"), []byte("from: archive\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceConfig, "operator.yml"), []byte("from: archive\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := &Manager{backupDir: sourceBackup, configDir: sourceConfig, dataDir: filepath.Join(root, "source", "data"), databaseDir: filepath.Join(root, "source", "database")}
+	backupPath, err := source.CreateBackup("remote-restore.tar.gz")
+	if err != nil {
+		t.Fatalf("create source backup: %v", err)
+	}
+
+	targetConfig := filepath.Join(root, "target", "config")
+	targetSecurity := filepath.Join(targetConfig, "security")
+	for _, dir := range []string{targetSecurity, filepath.Join(root, "target", "data"), filepath.Join(root, "target", "backups")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, value := range map[string]string{
+		filepath.Join(targetConfig, "secrets.yml"):        "server:\n  token: live-token\n  security:\n    encryption_key: live-key\n",
+		filepath.Join(targetSecurity, "pgp.pub.asc"):      "live-public",
+		filepath.Join(targetSecurity, "pgp.priv.asc.enc"): "live-private",
+		filepath.Join(targetSecurity, "keyservers.state"): "live-keyserver-state",
+	} {
+		mode := os.FileMode(0o600)
+		if strings.HasSuffix(path, "pgp.pub.asc") {
+			mode = 0o644
+		}
+		if err := os.WriteFile(path, []byte(value), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := &Manager{backupDir: filepath.Join(root, "target", "backups"), configDir: targetConfig, dataDir: filepath.Join(root, "target", "data"), databaseDir: filepath.Join(root, "target", "database")}
+	target.SetRemoteKeyMaterialCheck(func(context.Context, []byte, string) ([]string, error) {
+		return []string{"installation_secret", "pgp.fingerprint"}, nil
+	})
+	appSecretsRestored := false
+	target.SetAppSecretsRestorer(func(context.Context, []byte, string) error {
+		appSecretsRestored = true
+		return nil
+	})
+	if err := target.Restore(backupPath); err != nil {
+		t.Fatalf("restore remote backup with key mismatch: %v", err)
+	}
+	if appSecretsRestored {
+		t.Fatal("archive app secrets were restored despite a remote key-material mismatch")
+	}
+	for path, want := range map[string]string{
+		filepath.Join(targetConfig, "secrets.yml"):          "server:\n  token: live-token\n  security:\n    encryption_key: live-key\n",
+		filepath.Join(targetSecurity, "pgp.pub.asc"):        "live-public",
+		filepath.Join(targetSecurity, "pgp.priv.asc.enc"):   "live-private",
+		filepath.Join(targetSecurity, "keyservers.state"):   "live-keyserver-state",
+		filepath.Join(targetSecurity, "operator-owned.yml"): "from: archive\n",
+		filepath.Join(targetConfig, "operator.yml"):         "from: archive\n",
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read restored file %q: %v", path, err)
+		}
+		if string(got) != want {
+			t.Errorf("restored %q = %q, want %q", path, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(targetSecurity, "pgp.rotation.sig.asc")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("archived PGP-only file remains after mismatch: stat error = %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(targetSecurity, "pgp.priv.asc.enc")); err != nil {
+		t.Fatal(err)
+	} else if info.Mode().Perm() != 0o600 {
+		t.Errorf("preserved private key mode = %04o, want 0600", info.Mode().Perm())
 	}
 }
 
@@ -3818,7 +4311,7 @@ func TestManagerCreateMetadataFields(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test content"), 0644)
 	os.WriteFile(filepath.Join(m.dataDir, "data.db"), []byte("data content"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 	metadata, _ := m.GetMetadata(backupPath)
 
 	// Check all required fields
@@ -3831,11 +4324,8 @@ func TestManagerCreateMetadataFields(t *testing.T) {
 	if len(metadata.Contents) == 0 {
 		t.Error("Contents should not be empty")
 	}
-	if len(metadata.Checksums) == 0 {
-		t.Error("Checksums should not be empty")
-	}
-	if !strings.HasPrefix(metadata.Checksum, "sha256:") {
-		t.Errorf("Checksum should have sha256: prefix: %s", metadata.Checksum)
+	if metadata.SHA256 == "" || len(metadata.FileManifest) == 0 {
+		t.Error("canonical sha256 and files manifest should not be empty")
 	}
 }
 
@@ -3853,7 +4343,7 @@ func TestManagerCreateExistingExtension(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, _ := m.Create("existing.tar.gz")
+	backupPath, _ := m.CreateBackup("existing.tar.gz")
 
 	// Should have exactly one .tar.gz extension
 	count := strings.Count(backupPath, ".tar.gz")
@@ -3876,7 +4366,7 @@ func TestManagerVerifyBackupValidChecksum(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test content"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 	result, err := m.VerifyBackup(backupPath)
 
 	if err != nil {
@@ -3986,7 +4476,7 @@ func TestVerifyManifestFromDataValidManifest(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("content"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 	data, _ := os.ReadFile(backupPath)
 
 	metadata, err := m.verifyManifestFromData(data)
@@ -4145,13 +4635,12 @@ func TestBackupMetadataAllFields(t *testing.T) {
 		CreatedBy:        "admin",
 		AppVersion:       "2.0.0",
 		Contents:         []string{"file1", "file2"},
-		Checksums:        map[string]string{"file1": "hash1", "file2": "hash2"},
-		Checksum:         "sha256:overall",
+		SHA256:           "overall",
+		FileManifest:     []BackupFileMetadata{{Path: "file1", Size: 1, ModifiedAt: time.Unix(1, 0).UTC(), SHA256: "hash1"}},
 		Encrypted:        true,
 		EncryptionMethod: "AES-256-GCM",
 		ServerTitle:      "Test Server",
 		Size:             1024,
-		Files:            []string{"legacy1", "legacy2"},
 	}
 
 	data, err := json.Marshal(metadata)
@@ -4171,8 +4660,58 @@ func TestBackupMetadataAllFields(t *testing.T) {
 	if decoded.ServerTitle != "Test Server" {
 		t.Errorf("ServerTitle = %q", decoded.ServerTitle)
 	}
-	if len(decoded.Files) != 2 {
-		t.Errorf("Files length = %d", len(decoded.Files))
+	if len(decoded.FileManifest) != 1 || decoded.FileManifest[0].ModifiedAt.Unix() != 1 {
+		t.Errorf("file manifest did not roundtrip: %+v", decoded.FileManifest)
+	}
+}
+
+func TestBackupManifestUsesCanonicalPART21Schema(t *testing.T) {
+	canonical := sha256.Sum256([]byte("filehash  config/server.yml\n"))
+	metadata := BackupMetadata{
+		Type: "full", SHA256: hex.EncodeToString(canonical[:]), FileManifest: []BackupFileMetadata{{
+			Path: "config/server.yml", Size: 12, ModifiedAt: time.Unix(1736937000, 0).UTC(), SHA256: "filehash",
+		}},
+	}
+	data, err := json.Marshal(metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := document["checksums"]; ok {
+		t.Fatal("manifest must not emit a checksums field")
+	}
+	if _, ok := document["checksum"]; ok {
+		t.Fatal("manifest must not emit a second checksum field")
+	}
+	var files []map[string]json.RawMessage
+	if err := json.Unmarshal(document["files"], &files); err != nil || len(files) != 1 {
+		t.Fatalf("files = %s, err = %v", document["files"], err)
+	}
+	if _, ok := files[0]["mtime"]; !ok {
+		t.Fatal("file entry is missing Unix-second mtime")
+	}
+	if _, ok := files[0]["modified_at"]; ok {
+		t.Fatal("file entry must not emit legacy modified_at")
+	}
+	if metadata.SHA256 != hex.EncodeToString(canonical[:]) {
+		t.Fatalf("canonical sha256 = %q, want %x", metadata.SHA256, canonical)
+	}
+}
+
+func TestBackupMetadataReadsLegacyManifestFields(t *testing.T) {
+	var metadata BackupMetadata
+	legacy := []byte(`{"files":["config/server.yml"],"file_manifest":[{"path":"config/server.yml","size":1,"modified_at":"2025-01-15T10:30:00Z","sha256":"filehash"}],"checksums":{"config/server.yml":"filehash"},"checksum":"sha256:old-digest"}`)
+	if err := json.Unmarshal(legacy, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.Files) != 1 || len(metadata.FileManifest) != 1 {
+		t.Fatalf("legacy files were not retained: files=%v manifest=%v", metadata.Files, metadata.FileManifest)
+	}
+	if metadata.Checksum != "sha256:old-digest" || metadata.Checksums["config/server.yml"] != "filehash" {
+		t.Fatalf("legacy checksums were not retained: checksum=%q checksums=%v", metadata.Checksum, metadata.Checksums)
 	}
 }
 
@@ -4216,7 +4755,7 @@ func TestManagerCreateWithServerConfig(t *testing.T) {
 `
 	os.WriteFile(filepath.Join(m.configDir, "server.yml"), []byte(serverConfig), 0644)
 
-	backupPath, err := m.Create("")
+	backupPath, err := m.CreateBackup("")
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
@@ -4260,7 +4799,7 @@ func TestManagerCreateIncludesAppVersion(t *testing.T) {
 	os.MkdirAll(m.dataDir, 0755)
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 
-	backupPath, _ := m.Create("")
+	backupPath, _ := m.CreateBackup("")
 	metadata, _ := m.GetMetadata(backupPath)
 
 	// AppVersion should be set (from config.Version)
@@ -4350,7 +4889,7 @@ func TestManagerListWithMetadataContents(t *testing.T) {
 	os.WriteFile(filepath.Join(m.configDir, "test.yml"), []byte("test"), 0644)
 	os.WriteFile(filepath.Join(m.dataDir, "data.db"), []byte("data"), 0644)
 
-	m.Create("")
+	m.CreateBackup("")
 
 	backups, err := m.List()
 	if err != nil {

@@ -75,11 +75,11 @@ func (h *LoremHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	}
 
 	text := generateLorem(mode, count)
-	content := fmt.Sprintf(`<div class="lorem-answer"><pre class="lorem-text">%s</pre><button class="copy-btn" data-copy="%s">Copy</button></div>`, escapeHTML(text), escapeHTML(text))
+	content := fmt.Sprintf(`<div class="lorem-answer"><pre class="lorem-text">%s</pre><button class="copy-btn" data-js-copy data-copy="%s">Copy</button></div>`, escapeHTML(text), escapeHTML(text))
 	return &Answer{
 		Type:    AnswerTypeLorem,
 		Query:   query,
-		Title:   i18n.T(LangFromContext(ctx), "instant.lorem_ipsum_generator_title"),
+		Title:   i18n.T(LangFromContext(ctx), "direct.lorem_ipsum_generator_title"),
 		Content: content,
 		Data:    map[string]interface{}{"text": text, "count": count, "mode": mode},
 	}, nil

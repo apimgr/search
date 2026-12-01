@@ -6,14 +6,23 @@ import (
 	"time"
 )
 
+// DiagnosticObserver reports a cache operation without exposing its key or value.
+type DiagnosticObserver func(operation, outcome string, duration time.Duration, evictions int64)
+
+// DiagnosticCache is implemented by local cache backends that support debug-only
+// operation logging.
+type DiagnosticCache interface {
+	SetDiagnosticObserver(DiagnosticObserver)
+}
+
 // Cache is the interface for cache implementations
 type Cache interface {
-	// Get retrieves a value from the cache
-	Get(ctx context.Context, key string) ([]byte, error)
-	// Set stores a value in the cache with TTL
-	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
-	// Delete removes a value from the cache
-	Delete(ctx context.Context, key string) error
+	// GetCacheValue retrieves a value from the cache.
+	GetCacheValue(ctx context.Context, key string) ([]byte, error)
+	// SetCacheValue stores a value in the cache with a TTL.
+	SetCacheValue(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	// DeleteCacheValue removes a value from the cache.
+	DeleteCacheValue(ctx context.Context, key string) error
 	// Exists checks if a key exists
 	Exists(ctx context.Context, key string) (bool, error)
 	// Clear removes all keys matching a pattern
@@ -26,18 +35,38 @@ type Cache interface {
 	Stats(ctx context.Context) (*Stats, error)
 }
 
+// RateLimitCounter stores the two aligned windows used by the weighted
+// sliding-window limiter.
+type RateLimitCounter struct {
+	Count       int64 `json:"count"`
+	Previous    int64 `json:"prev_count"`
+	WindowStart int64 `json:"window_start"`
+	UpdatedAt   int64 `json:"updated_at"`
+}
+
+// AtomicRateLimitCache atomically updates shared limiter state.
+// Only shared Valkey/Redis backends implement this interface; process-local
+// counters are used when a shared backend is unavailable.
+type AtomicRateLimitCache interface {
+	IncrementRateLimit(context.Context, string, int64, int64, int64) (RateLimitCounter, bool, int64, error)
+	GetRateLimit(context.Context, string) (RateLimitCounter, error)
+	// ConsumeTokenBucket atomically spends one token from a shared bucket.
+	ConsumeTokenBucket(context.Context, string, int64, int64, int64) (bool, int64, float64, error)
+}
+
 // Stats represents cache statistics
 type Stats struct {
 	Hits       int64  `json:"hits"`
 	Misses     int64  `json:"misses"`
+	Evictions  int64  `json:"evictions"`
 	Keys       int64  `json:"keys"`
 	MemoryUsed int64  `json:"memory_used"`
 	Connected  bool   `json:"connected"`
 	Backend    string `json:"backend"`
 }
 
-// Config holds cache configuration per AI.md PART 18
-type Config struct {
+// CacheConfig holds cache configuration per AI.md PART 18
+type CacheConfig struct {
 	// Type: none (disabled), memory (default), valkey, redis
 	Type string `yaml:"type"`
 
@@ -67,9 +96,9 @@ type Config struct {
 	MaxSize int `yaml:"max_size"`
 }
 
-// DefaultConfig returns default cache configuration
-func DefaultConfig() *Config {
-	return &Config{
+// DefaultCacheConfig returns default cache configuration
+func DefaultCacheConfig() *CacheConfig {
+	return &CacheConfig{
 		Type:     "memory",
 		Host:     "localhost",
 		Port:     6379,
@@ -85,9 +114,9 @@ func DefaultConfig() *Config {
 }
 
 // NewCache creates a new cache based on configuration
-func NewCache(cfg *Config) (Cache, error) {
+func NewCache(cfg *CacheConfig) (Cache, error) {
 	if cfg == nil {
-		cfg = DefaultConfig()
+		cfg = DefaultCacheConfig()
 	}
 
 	ttl := time.Duration(cfg.TTL) * time.Second
@@ -119,20 +148,20 @@ func NewCache(cfg *Config) (Cache, error) {
 	}
 }
 
-// GetJSON retrieves and unmarshals a JSON value
-func GetJSON(ctx context.Context, c Cache, key string, v interface{}) error {
-	data, err := c.Get(ctx, key)
+// ReadCacheJSON retrieves and unmarshals a JSON value.
+func ReadCacheJSON(ctx context.Context, cacheStore Cache, key string, value any) error {
+	data, err := cacheStore.GetCacheValue(ctx, key)
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, v)
+	return json.Unmarshal(data, value)
 }
 
-// SetJSON marshals and stores a JSON value
-func SetJSON(ctx context.Context, c Cache, key string, v interface{}, ttl time.Duration) error {
-	data, err := json.Marshal(v)
+// WriteCacheJSON marshals and stores a JSON value.
+func WriteCacheJSON(ctx context.Context, cacheStore Cache, key string, value any, ttl time.Duration) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return c.Set(ctx, key, data, ttl)
+	return cacheStore.SetCacheValue(ctx, key, data, ttl)
 }

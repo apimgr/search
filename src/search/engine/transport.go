@@ -1,11 +1,16 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/net/proxy"
 )
 
 // SharedTransport is a single http.Transport shared across all engines.
@@ -19,6 +24,42 @@ var SharedTransport = &http.Transport{
 	TLSHandshakeTimeout:   10 * time.Second,
 	ExpectContinueTimeout: 1 * time.Second,
 	DisableCompression:    false,
+	ForceAttemptHTTP2:     true,
+	DialContext:           dialSearchEngineContext,
+}
+
+var outboundTorState struct {
+	sync.RWMutex
+	dialer   proxy.ContextDialer
+	required bool
+}
+
+// SetTorOutboundDialer routes application-owned search-engine requests through
+// the supplied Tor SOCKS dialer. required keeps requests from leaking to the
+// clearnet while Tor is enabled but not yet available.
+func SetTorOutboundDialer(dialer proxy.ContextDialer, required bool) {
+	outboundTorState.Lock()
+	outboundTorState.dialer = dialer
+	outboundTorState.required = required
+	outboundTorState.Unlock()
+	SharedTransport.CloseIdleConnections()
+	if yahooTransport != nil {
+		yahooTransport.CloseIdleConnections()
+	}
+}
+
+func dialSearchEngineContext(ctx context.Context, network, address string) (net.Conn, error) {
+	outboundTorState.RLock()
+	dialer := outboundTorState.dialer
+	required := outboundTorState.required
+	outboundTorState.RUnlock()
+	if dialer != nil {
+		return dialer.DialContext(ctx, network, address)
+	}
+	if required {
+		return nil, fmt.Errorf("tor outbound routing is enabled but the tor SOCKS listener is unavailable")
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, address)
 }
 
 // maxBodyBytes is the upper bound for reading an engine response body.

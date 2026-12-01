@@ -16,7 +16,7 @@ import (
 
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/qr"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -1085,9 +1085,9 @@ func isShortenableQRURL(value string) bool {
 
 func formatQRContent(lang, text string, pngImages map[int]string, svg []byte, correctionOptions map[string]string, options QROptions) string {
 	var html strings.Builder
-	html.WriteString(`<div class="qr-content"><h1>QR Code</h1>`)
+	html.WriteString(`<form method="post" action="`)
 	action := options.FormAction
-	fmt.Fprintf(&html, `<form method="post" action="%s" enctype="multipart/form-data" class="qr-options" aria-label="%s"><input type="hidden" name="csrf_token" value="%s"><label>%s <select name="size">`, escapeHTML(action), escapeHTML(i18n.T(lang, "direct.qr_options")), escapeHTML(options.CSRFToken), escapeHTML(i18n.T(lang, "direct.qr_size")))
+	fmt.Fprintf(&html, `%s" enctype="multipart/form-data" aria-label="%s"><input type="hidden" name="csrf_token" value="%s"><div class="form-row"><div class="form-group"><label class="form-group-label" for="qr-size">%s</label><select class="input" id="qr-size" name="size">`, escapeHTML(action), escapeHTML(i18n.T(lang, "direct.qr_options")), escapeHTML(options.CSRFToken), escapeHTML(i18n.T(lang, "direct.qr_size")))
 	for _, option := range []struct {
 		label string
 		size  int
@@ -1098,7 +1098,7 @@ func formatQRContent(lang, text string, pngImages map[int]string, svg []byte, co
 		}
 		fmt.Fprintf(&html, `<option value="%s"%s>%s (%dpx)</option>`, option.label, selected, option.label, option.size)
 	}
-	fmt.Fprintf(&html, `</select></label><label>%s <select name="level">`, escapeHTML(i18n.T(lang, "direct.qr_error_correction")))
+	fmt.Fprintf(&html, `</select></div><div class="form-group"><label class="form-group-label" for="qr-level">%s</label><select class="input" id="qr-level" name="level">`, escapeHTML(i18n.T(lang, "direct.qr_error_correction")))
 	for _, level := range []string{"L", "M", "Q", "H"} {
 		selected := ""
 		if options.Level == level {
@@ -1106,32 +1106,34 @@ func formatQRContent(lang, text string, pngImages map[int]string, svg []byte, co
 		}
 		fmt.Fprintf(&html, `<option value="%s"%s>%s</option>`, level, selected, level)
 	}
-	fmt.Fprintf(&html, `</select></label><label>%s <input type="color" name="foreground" value="%s"></label><label>%s <input type="color" name="background" value="%s"></label><label>%s <input type="file" name="logo" accept="image/png,image/jpeg"></label>`, escapeHTML(i18n.T(lang, "direct.qr_foreground")), options.Foreground, escapeHTML(i18n.T(lang, "direct.qr_background")), options.Background, escapeHTML(i18n.T(lang, "direct.qr_logo")))
+	fmt.Fprintf(&html, `</select></div><div class="form-group"><label class="form-group-label" for="qr-foreground">%s</label><input class="input" id="qr-foreground" type="color" name="foreground" value="%s"></div><div class="form-group"><label class="form-group-label" for="qr-background">%s</label><input class="input" id="qr-background" type="color" name="background" value="%s"></div><div class="form-group"><label class="form-group-label" for="qr-logo">%s</label><input class="input" id="qr-logo" type="file" name="logo" accept="image/png,image/jpeg"></div></div>`, escapeHTML(i18n.T(lang, "direct.qr_foreground")), options.Foreground, escapeHTML(i18n.T(lang, "direct.qr_background")), options.Background, escapeHTML(i18n.T(lang, "direct.qr_logo")))
 	if isShortenableQRURL(text) {
-		fmt.Fprintf(&html, `<label><input id="shorten_url" type="checkbox" name="shorten_url" value="1"> %s</label>`, escapeHTML(i18n.T(lang, "direct.qr_shorten_url")))
+		fmt.Fprintf(&html, `<label class="check"><input class="check-box" id="shorten_url" type="checkbox" name="shorten_url" value="1"><span class="check-indicator" aria-hidden="true"></span><span class="check-label">%s</span></label>`, escapeHTML(i18n.T(lang, "direct.qr_shorten_url")))
 	}
-	fmt.Fprintf(&html, `<button type="submit">%s</button></form>`, escapeHTML(i18n.T(lang, "direct.qr_apply")))
+	fmt.Fprintf(&html, `<button type="submit" class="btn btn-primary">%s</button></form>`, escapeHTML(i18n.T(lang, "direct.qr_apply")))
 	if options.ShortURL != "" {
-		fmt.Fprintf(&html, `<p class="qr-short-url">%s <a href="%s" rel="nofollow">%s</a></p>`, escapeHTML(i18n.T(lang, "direct.qr_short_url_label")), escapeHTML(options.ShortURL), escapeHTML(options.ShortURL))
+		href := options.ShortURL
+		if parsed, err := url.Parse(options.ShortURL); err == nil && parsed.IsAbs() {
+			href = parsed.RequestURI()
+		}
+		fmt.Fprintf(&html, `<p>%s <a class="btn btn-secondary" href="%s" rel="nofollow">%s</a></p>`, escapeHTML(i18n.T(lang, "direct.qr_short_url_label")), escapeHTML(href), escapeHTML(options.ShortURL))
 	}
-	html.WriteString(`<div class="qr-image">`)
-	fmt.Fprintf(&html, `<img src="data:image/png;base64,%s" alt="QR Code" class="qr-code" width="%d" height="%d">`, pngImages[options.Size], options.Size, options.Size)
-	html.WriteString(`</div><h2>Encoded Text</h2><pre><code>`)
+	fmt.Fprintf(&html, `<img src="data:image/png;base64,%s" alt="%s" width="%d" height="%d"><h3>%s</h3><pre class="code-block" tabindex="0"><code>`, pngImages[options.Size], escapeHTML(i18n.T(lang, "direct.qr_code_generator_title")), options.Size, options.Size, escapeHTML(i18n.T(lang, "direct.qr_encoded_text")))
 	html.WriteString(escapeHTML(text))
-	fmt.Fprintf(&html, `</code></pre><h2>%s</h2><ul>`, escapeHTML(i18n.T(lang, "direct.qr_download_png")))
+	fmt.Fprintf(&html, `</code></pre><h3>%s</h3><ul>`, escapeHTML(i18n.T(lang, "direct.qr_download_png")))
 	for _, size := range []int{128, 256, 512, 1024} {
-		fmt.Fprintf(&html, `<li><a href="data:image/png;base64,%s" download="qr-%d.png">%s</a></li>`, pngImages[size], size, escapeHTML(i18n.Tf(lang, "direct.qr_size_pixels", "size", strconv.Itoa(size))))
+		fmt.Fprintf(&html, `<li><a class="btn btn-secondary" href="data:image/png;base64,%s" download="qr-%d.png">%s</a></li>`, pngImages[size], size, escapeHTML(i18n.Tf(lang, "direct.qr_size_pixels", "size", strconv.Itoa(size))))
 	}
-	fmt.Fprintf(&html, `</ul><h2>%s</h2><ul>`, escapeHTML(i18n.T(lang, "direct.qr_download_svg")))
-	fmt.Fprintf(&html, `<li><a href="data:image/svg+xml;base64,%s" download="qr.svg">M</a></li>`, base64.StdEncoding.EncodeToString(svg))
+	fmt.Fprintf(&html, `</ul><h3>%s</h3><ul>`, escapeHTML(i18n.T(lang, "direct.qr_download_svg")))
+	fmt.Fprintf(&html, `<li><a class="btn btn-secondary" href="data:image/svg+xml;base64,%s" download="qr.svg">M</a></li>`, base64.StdEncoding.EncodeToString(svg))
 	for _, level := range []string{"L", "Q", "H"} {
 		image, ok := correctionOptions[level]
 		if !ok {
 			continue
 		}
 		label := i18n.T(lang, map[string]string{"L": "direct.qr_recovery_low", "Q": "direct.qr_recovery_quartile", "H": "direct.qr_recovery_high"}[level])
-		fmt.Fprintf(&html, `<li><a href="data:image/svg+xml;base64,%s" download="qr-recovery-%s.svg">%s</a></li>`, image, strings.ToLower(level), label)
+		fmt.Fprintf(&html, `<li><a class="btn btn-secondary" href="data:image/svg+xml;base64,%s" download="qr-recovery-%s.svg">%s</a></li>`, image, strings.ToLower(level), label)
 	}
-	html.WriteString(`</ul></div>`)
+	html.WriteString(`</ul>`)
 	return html.String()
 }

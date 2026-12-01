@@ -1,8 +1,8 @@
 package server
 
 import (
-	"crypto/rand"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/owner"
 	"github.com/go-chi/chi/v5"
 )
@@ -25,42 +25,56 @@ const ownerTokenNoticeCookie = "search_token_notice"
 
 func (s *Server) strictRateLimit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.strictLimiter != nil && !s.strictLimiter.Allow(getClientIPSimple(r)) {
-			localizedHTTPError(w, r, http.StatusTooManyRequests, "errors.rate_limited")
+		if s.rateLimiter != nil {
+			identity := "ip:" + getClientIPSimple(r)
+			if cookie, err := r.Cookie(ownerTokenCookie); err == nil {
+				if manager := s.currentOwnerManager(); manager != nil {
+					if resolved, resolveErr := manager.Resolve(r.Context(), cookie.Value); resolveErr == nil {
+						identity = "owner:" + resolved.OwnerID
+					}
+				}
+			}
+			if allowed, retry := s.rateLimiter.AllowStrict(identity); !allowed {
+				setRateLimitRetryAfter(w, retry)
+				localizedHTTPError(w, r, http.StatusTooManyRequests, "errors.rate_limit")
 			return
+		}
 		}
 		next(w, r)
 	}
 }
 
 var ownerTokenNotices = map[string]struct{}{
-	"preferences.owner_tokens.primary_created":  {},
-	"preferences.owner_tokens.primary_revealed": {},
-	"preferences.owner_tokens.primary_rotated":  {},
-	"preferences.owner_tokens.primary_revoked":  {},
-	"preferences.owner_tokens.restore_success":  {},
+	"preferences.owner_tokens.primary_created":    {},
+	"preferences.owner_tokens.primary_revealed":   {},
+	"preferences.owner_tokens.primary_rotated":    {},
+	"preferences.owner_tokens.primary_revoked":    {},
+	"preferences.owner_tokens.restore_success":    {},
 	"preferences.owner_tokens.forgot_saved_token": {},
-	"preferences.owner_tokens.linked_created":   {},
-	"preferences.owner_tokens.linked_revealed":   {},
-	"preferences.owner_tokens.linked_rotated":   {},
-	"preferences.owner_tokens.linked_revoked":   {},
-	"preferences.owner_tokens.linked_updated":   {},
+	"preferences.owner_tokens.linked_created":     {},
+	"preferences.owner_tokens.linked_revealed":    {},
+	"preferences.owner_tokens.linked_rotated":     {},
+	"preferences.owner_tokens.linked_revoked":     {},
+	"preferences.owner_tokens.linked_updated":     {},
 }
 
 func (s *Server) ownerWebIdentity(w http.ResponseWriter, r *http.Request, requirePrimary bool) (owner.Identity, bool) {
-	if s.ownerManager == nil {
+	if s.currentOwnerManager() == nil {
 		return owner.Identity{}, false
 	}
 	cookie, err := r.Cookie(ownerTokenCookie)
 	if err != nil {
 		return owner.Identity{}, false
 	}
-	identity, err := s.ownerManager.Resolve(r.Context(), cookie.Value)
+	identity, err := s.currentOwnerManager().Resolve(r.Context(), cookie.Value)
 	if err != nil {
+		if s.rateLimiter != nil {
+			s.rateLimiter.RecordAuthFailure("ip:" + s.middleware.clientIdentity(r))
+		}
 		s.clearOwnerCookie(w, r)
 		return owner.Identity{}, false
 	}
-	if requirePrimary && identity.Kind != "primary" {
+	if requirePrimary && !owner.ScopeAllows(identity.Scope, owner.ScopeGlobal) {
 		s.clearOwnerCookie(w, r)
 		return owner.Identity{}, false
 	}
@@ -239,18 +253,18 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		page.Flash = &FlashMessage{Type: "success", Message: i18n.RequestString(r, message)}
 	}
 	if identity, ok := s.ownerWebIdentity(w, r, true); ok {
-		tokens, err := s.ownerManager.List(r.Context(), identity)
+		tokens, err := s.currentOwnerManager().List(r.Context(), identity)
 		if err != nil {
 			s.handleInternalError(w, r, "owner token list", err)
 			return
 		}
 		data["HasOwner"] = true
 		data["ResourceLabelPlural"] = "alerts"
-		data["ownerPrimaryMasked"], _ = s.ownerManager.Mask(r.Context(), identity, identity.TokenID)
+		data["ownerPrimaryMasked"], _ = s.currentOwnerManager().Mask(r.Context(), identity, identity.TokenID)
 		data["PrimaryRevealed"] = false
 		data["PrimaryRevealedValue"] = ""
 		if viewCard == "primary" {
-			if token, revealErr := s.ownerManager.Reveal(r.Context(), identity, identity.TokenID); revealErr == nil {
+			if token, revealErr := s.currentOwnerManager().Reveal(r.Context(), identity, identity.TokenID); revealErr == nil {
 				data["PrimaryRevealed"] = true
 				data["PrimaryRevealedValue"] = token
 				w.Header().Set("Cache-Control", "no-store")
@@ -265,7 +279,7 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			masked, _ := s.ownerManager.Mask(r.Context(), identity, token.ID)
+			masked, _ := s.currentOwnerManager().Mask(r.Context(), identity, token.ID)
 			status := "active"
 			statusKey := "preferences.owner_tokens.active"
 			if token.RevokedAt != nil {
@@ -278,7 +292,7 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 			revealed := false
 			revealedValue := ""
 			if viewCard == token.ID {
-				if tokenValue, revealErr := s.ownerManager.Reveal(r.Context(), identity, token.ID); revealErr == nil {
+				if tokenValue, revealErr := s.currentOwnerManager().Reveal(r.Context(), identity, token.ID); revealErr == nil {
 					revealed = true
 					revealedValue = tokenValue
 					w.Header().Set("Cache-Control", "no-store")
@@ -305,7 +319,8 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			linked = append(linked, map[string]interface{}{
-				"ID": token.ID, "Name": token.Name, "Masked": masked,
+				"ID": token.ID, "Name": token.Name, "Masked": masked, "Scope": token.Scope,
+				"ScopeLabel": i18n.RequestString(r, ownerScopeLabelKey(token.Scope)),
 				"CreatedAt":  token.CreatedAt.Format(time.RFC3339),
 				"LastUsedAt": formatOwnerTime(token.LastUsedAt), "ExpiresAt": formatOwnerTime(token.ExpiresAt),
 				"ExpiresOn": expiresOn, "ExpiryValue": expiryValue, "Status": status,
@@ -317,8 +332,8 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		data["LinkedCount"] = len(linked)
 		data["PrimaryLast4"] = primaryLast4
 		resourceCount := int64(0)
-		if s.alertManager != nil {
-			resourceCount, err = s.alertManager.CountOwnerResources(r.Context(), identity.OwnerID)
+		if s.currentAlertManager() != nil {
+			resourceCount, err = s.currentAlertManager().CountOwnerResources(r.Context(), identity.OwnerID)
 			if err != nil {
 				s.handleInternalError(w, r, "owner resource count", err)
 				return
@@ -326,7 +341,7 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		}
 		data["ResourceCount"] = resourceCount
 	}
-	if err := s.renderer.Render(w, "owner_tokens", page); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "owner_tokens", page); err != nil {
 		s.handleInternalError(w, r, "owner token render", err)
 	}
 }
@@ -356,7 +371,7 @@ func (s *Server) handleOwnerPrimaryRotate(w http.ResponseWriter, r *http.Request
 		http.Error(w, i18n.RequestString(r, "errors.bad_request"), http.StatusBadRequest)
 		return
 	}
-	token, err := s.ownerManager.Rotate(r.Context(), identity, identity.TokenID)
+	token, err := s.currentOwnerManager().Rotate(r.Context(), identity, identity.TokenID)
 	if err != nil {
 		http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusInternalServerError)
 		return
@@ -370,7 +385,7 @@ func (s *Server) handleOwnerPrimaryRevoke(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	if _, err := s.ownerManager.RevokeOwner(r.Context(), identity, r.FormValue("confirm"), "web"); err != nil {
+	if _, err := s.currentOwnerManager().RevokeOwner(r.Context(), identity, r.FormValue("confirm"), "web"); err != nil {
 		if errors.Is(err, owner.ErrConfirmation) {
 			s.handleError(w, r, http.StatusBadRequest, i18n.RequestString(r, "errors.invalid_request_title"), i18n.RequestString(r, "errors.bad_request"))
 			return
@@ -384,12 +399,12 @@ func (s *Server) handleOwnerPrimaryRevoke(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleOwnerPrimaryCreate(w http.ResponseWriter, r *http.Request) {
-	if s.ownerManager == nil {
+	if s.currentOwnerManager() == nil {
 		http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusServiceUnavailable)
 		return
 	}
 	if cookie, err := r.Cookie(ownerTokenCookie); err == nil {
-		if _, resolveErr := s.ownerManager.Resolve(r.Context(), cookie.Value); resolveErr == nil {
+		if _, resolveErr := s.currentOwnerManager().Resolve(r.Context(), cookie.Value); resolveErr == nil {
 			s.handleError(w, r, http.StatusConflict, i18n.RequestString(r, "errors.invalid_request_title"), i18n.RequestString(r, "errors.bad_request"))
 			return
 		} else if !errors.Is(resolveErr, owner.ErrInvalidToken) {
@@ -398,7 +413,7 @@ func (s *Server) handleOwnerPrimaryCreate(w http.ResponseWriter, r *http.Request
 		}
 		s.clearOwnerCookie(w, r)
 	}
-	_, token, err := s.ownerManager.IssueWithSource(r.Context(), "issue")
+	_, token, err := s.currentOwnerManager().IssueWithSource(r.Context(), "issue")
 	if err != nil {
 		s.handleInternalError(w, r, "owner primary token issue", err)
 		return
@@ -408,12 +423,12 @@ func (s *Server) handleOwnerPrimaryCreate(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleOwnerRestore(w http.ResponseWriter, r *http.Request) {
-	if s.ownerManager == nil {
+	if s.currentOwnerManager() == nil {
 		http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusServiceUnavailable)
 		return
 	}
 	token := strings.TrimSpace(r.FormValue("token"))
-	if _, err := s.ownerManager.Restore(r.Context(), token); err != nil {
+	if _, err := s.currentOwnerManager().Restore(r.Context(), token); err != nil {
 		s.clearOwnerCookie(w, r)
 		http.Error(w, i18n.RequestString(r, "errors.invalid_token"), http.StatusUnauthorized)
 		return
@@ -441,12 +456,33 @@ func (s *Server) handleOwnerLinkedCreate(w http.ResponseWriter, r *http.Request)
 		http.Error(w, i18n.RequestString(r, "errors.bad_request"), http.StatusBadRequest)
 		return
 	}
-	id, _, err := s.ownerManager.CreateLinked(r.Context(), identity, r.FormValue("name"), expiry)
+	scope := strings.TrimSpace(r.FormValue("scope"))
+	if scope == "" {
+		scope = owner.ScopeReadWrite
+	}
+	if scope != owner.ScopeRead && scope != owner.ScopeReadWrite {
+		http.Error(w, i18n.RequestString(r, "errors.bad_request"), http.StatusBadRequest)
+		return
+	}
+	id, _, err := s.currentOwnerManager().CreateLinkedWithScope(r.Context(), identity, r.FormValue("name"), scope, expiry)
 	if err != nil {
 		http.Error(w, i18n.RequestString(r, "errors.bad_request"), http.StatusBadRequest)
 		return
 	}
 	s.redirectOwnerTokenAction(w, r, "token-"+id, "preferences.owner_tokens.linked_created", id)
+}
+
+func ownerScopeLabelKey(scope string) string {
+	switch scope {
+	case owner.ScopeRead:
+		return "preferences.owner_tokens.scope_read"
+	case owner.ScopeReadWrite:
+		return "preferences.owner_tokens.scope_read_write"
+	case owner.ScopeGlobal:
+		return "preferences.owner_tokens.scope_global"
+	default:
+		return "preferences.owner_tokens.scope_unknown"
+	}
 }
 
 func (s *Server) handleOwnerLinkedReveal(w http.ResponseWriter, r *http.Request) {
@@ -466,7 +502,7 @@ func (s *Server) ownerLinkedAction(w http.ResponseWriter, r *http.Request, actio
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
 		http.NotFound(w, r)
 		return
@@ -475,7 +511,7 @@ func (s *Server) ownerLinkedAction(w http.ResponseWriter, r *http.Request, actio
 	tokenCard := id
 	switch action {
 	case "reveal":
-		listed, err := s.ownerManager.List(r.Context(), identity)
+		listed, err := s.currentOwnerManager().List(r.Context(), identity)
 		if err != nil {
 			s.handleInternalError(w, r, "owner linked token list", err)
 			return
@@ -493,14 +529,14 @@ func (s *Server) ownerLinkedAction(w http.ResponseWriter, r *http.Request, actio
 		}
 		s.redirectOwnerTokenAction(w, r, card, "preferences.owner_tokens.linked_revealed", tokenCard)
 	case "rotate":
-		_, err := s.ownerManager.Rotate(r.Context(), identity, id)
+		_, err := s.currentOwnerManager().Rotate(r.Context(), identity, id)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
 		s.redirectOwnerTokenAction(w, r, card, "preferences.owner_tokens.linked_rotated", tokenCard)
 	case "revoke":
-		if err := s.ownerManager.RevokeLinked(r.Context(), identity, id); err != nil {
+		if err := s.currentOwnerManager().RevokeLinked(r.Context(), identity, id); err != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -513,14 +549,14 @@ func (s *Server) handleOwnerLinkedUpdate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if id == "" {
 		http.NotFound(w, r)
 		return
 	}
 	expiry, err := parseWebOwnerExpiry(r.FormValue("expires_at"), r.FormValue("expires_on"))
 	if err == nil {
-		err = s.ownerManager.UpdateLinked(r.Context(), identity, id, r.FormValue("name"), expiry)
+		err = s.currentOwnerManager().UpdateLinked(r.Context(), identity, id, r.FormValue("name"), expiry)
 	}
 	if err != nil {
 		http.Error(w, i18n.RequestString(r, "errors.bad_request"), http.StatusBadRequest)

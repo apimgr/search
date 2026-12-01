@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -23,10 +24,13 @@ import (
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/theme"
+	"github.com/apimgr/search/src/common/timing"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/health"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/mode"
 	"github.com/yuin/goldmark"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/text/cases"
@@ -40,17 +44,17 @@ var EmbeddedFS embed.FS
 type TemplateRenderer struct {
 	templates   map[string]map[string]*template.Template
 	mu          sync.RWMutex
-	config      *config.Config
+	config      *config.ServerConfig
 	devMode     bool
 	i18nManager *i18n.Manager
 }
 
 // NewTemplateRenderer creates a new template renderer
-func NewTemplateRenderer(cfg *config.Config, i18nManager *i18n.Manager) *TemplateRenderer {
+func NewTemplateRenderer(cfg *config.ServerConfig, i18nManager *i18n.Manager) *TemplateRenderer {
 	tr := &TemplateRenderer{
 		templates:   make(map[string]map[string]*template.Template),
 		config:      cfg,
-		devMode:     cfg.IsDevelopment(),
+		devMode:     cfg.IsAppModeDevelopment(),
 		i18nManager: i18nManager,
 	}
 
@@ -68,7 +72,8 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 		}
 	}
 	return template.FuncMap{
-		"asset": assetURL,
+		"asset":      assetURL,
+		"buildStamp": buildAssetStamp,
 		// i18n functions - use provided funcs or fallback
 		"t": func(key string, args ...interface{}) string {
 			if i18nFuncs != nil {
@@ -114,6 +119,9 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 		"safe":           func(s string) template.HTML { return template.HTML(s) },
 		"safeHTML":       func(s string) template.HTML { return template.HTML(s) },
 		"safeURL":        func(s string) template.URL { return template.URL(s) },
+		"noJSHref":       noJSSafeURL,
+		"noJSImage":      noJSImageURL,
+		"noJSTheme":      noJSTheme,
 		"safeCSS":        func(s string) template.CSS { return template.CSS(s) },
 		"safeJS":         func(s string) template.JS { return template.JS(s) },
 		"lower":          strings.ToLower,
@@ -181,7 +189,7 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 			}
 			return s[:length] + "..."
 		},
-		"config":  func() *config.Config { return tr.config },
+		"config":  func() *config.ServerConfig { return tr.config },
 		"version": func() string { return config.Version },
 		"year": func() int {
 			return time.Now().Year()
@@ -202,10 +210,12 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 		},
 		"formatVideoDuration": formatVideoDuration,
 		"formatViewCount":     formatViewCount,
+		"formatSearchFileSize": formatSearchFileSize,
 		// Use a numeric date format so search results do not hardcode English month names.
 		"formatSearchDate": formatSearchDate,
 		"healthDuration":   formatDurationForHuman,
 		"healthTimestamp":  formatHealthTimestamp,
+		"healthTimeISO":    healthTimeISO,
 		"healthCount":      formatHealthCount,
 		"healthLabel": func(kind, key string) string {
 			translationKey := "health." + kind + "." + key
@@ -309,9 +319,27 @@ func (tr *TemplateRenderer) loadTemplates() error {
 
 		// Load page templates from template/page/ (index, healthz, error, etc.)
 		tr.loadPagesRecursive("template/page", "", string(layoutContent), partials, tr.templates[lang], funcMap)
+		tr.loadStandalonePages(lang, funcMap)
 	}
 
 	return nil
+}
+
+func (tr *TemplateRenderer) loadStandalonePages(lang string, funcMap template.FuncMap) {
+	for _, name := range []string{"nojs_home", "nojs_search"} {
+		path := "template/page/" + name + ".tmpl"
+		content, err := fs.ReadFile(EmbeddedFS, path)
+		if err != nil {
+			slog.Error("failed to read standalone page template", "path", path, "error", err)
+			continue
+		}
+		tmpl, err := template.New(name).Funcs(funcMap).Parse(string(content))
+		if err != nil {
+			slog.Error("failed to parse standalone page template", "path", path, "error", err)
+			continue
+		}
+		tr.templates[lang][name] = tmpl
+	}
 }
 
 // loadPartialsRecursive recursively loads partials from a directory
@@ -369,6 +397,9 @@ func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string
 			}
 			tr.loadPagesRecursive(path, subPrefix, layoutContent, partials, templateSet, funcMap)
 		} else if strings.HasSuffix(entry.Name(), ".tmpl") {
+			if entry.Name() == "nojs_home.tmpl" || entry.Name() == "nojs_search.tmpl" {
+				continue
+			}
 			pageContent, err := fs.ReadFile(EmbeddedFS, path)
 			if err != nil {
 				continue
@@ -390,6 +421,7 @@ func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string
 
 			tmpl, err := template.New(name).Funcs(funcMap).Parse(combined)
 			if err != nil {
+				slog.Error("failed to parse embedded page template", "path", path, "error", err)
 				continue
 			}
 
@@ -400,6 +432,14 @@ func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string
 
 // Render renders a template with the given data
 func (tr *TemplateRenderer) Render(w io.Writer, name string, data interface{}) error {
+	return tr.RenderContext(context.Background(), w, name, data)
+}
+
+// RenderContext renders a template and records its duration against the request context.
+func (tr *TemplateRenderer) RenderContext(ctx context.Context, w io.Writer, name string, data interface{}) error {
+	started := time.Now()
+	defer func() { timing.AddRender(ctx, time.Since(started)) }()
+	data = output.SanitizeTemplateData(data, mode.IsAppModeProd())
 	// In dev mode, reload templates on each request
 	if tr.devMode {
 		if err := tr.loadTemplates(); err != nil {
@@ -419,7 +459,12 @@ func (tr *TemplateRenderer) Render(w io.Writer, name string, data interface{}) e
 		return &TemplateNotFoundError{Name: name}
 	}
 
-	return tmpl.ExecuteTemplate(w, "public", data)
+	var rendered bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&rendered, "public", data); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, indentHTMLResponse(rendered.String()))
+	return err
 }
 
 func (tr *TemplateRenderer) supportedLanguages() []string {
@@ -609,10 +654,16 @@ func GetStaticFile(path string) ([]byte, error) {
 // ThemeMode is the user preference ("dark", "light", or "auto").
 // Lang and Dir are the html lang/dir attributes (defaults: "en" / "ltr").
 type PageData struct {
-	Title              string
-	Description        string
-	APIBasePath        string
-	Page               string
+	Title                   string
+	Description             string
+	BrandingLogo            string
+	BrandingLogoMobile      string
+	BrandingFavicon         string
+	BrandingFaviconVariants []BrandingFaviconVariant
+	APIBasePath             string
+	Page                    string
+	// GalleryContexts contains the four explicit theme and direction samples on the debug gallery.
+	GalleryContexts    []ComponentGalleryContext
 	Theme              string
 	ThemeMode          string
 	NextTheme          string
@@ -621,7 +672,8 @@ type PageData struct {
 	LangPinned         bool
 	Dir                string
 	AvailableLanguages []i18n.Language
-	Config             *config.Config
+	Config             *config.ServerConfig
+	Homepage           api.HomepageResponse
 	User               interface{}
 	CSRF               string
 	CSRFToken          string
@@ -653,6 +705,7 @@ type PageData struct {
 	HasConsentCookie   bool
 	ConsentPreferences bool
 	ConsentAnalytics   bool
+	PrivacySignal      string
 	// TrackingHTML contains only external tracking tags for this request; inline
 	// provider code is fetched from the same-origin /server/tracking.js endpoint.
 	TrackingHTML template.HTML
@@ -669,9 +722,33 @@ type PageData struct {
 	Prefs       GeneralPrefs
 }
 
+// ComponentGalleryContext describes one theme and direction sample in the debug gallery.
+type ComponentGalleryContext struct {
+	// Theme is the explicit theme applied to the sample wrapper.
+	Theme string
+	// Dir is the text direction applied to the sample wrapper.
+	Dir string
+	// IDPrefix keeps IDs and control names unique across rendered samples.
+	IDPrefix string
+}
+
+type BrandingFaviconVariant struct {
+	URL  string
+	Size string
+	Type string
+}
+
+// SEOMetaTag stores one additional configured name-based SEO meta tag.
 type SEOMetaTag struct {
 	Name    string
 	Content string
+}
+
+// SEOVerificationMetaTag contains a validated site-verification meta tag.
+type SEOVerificationMetaTag struct {
+	Name     string
+	Property string
+	Content  string
 }
 
 type SEOPageData struct {
@@ -683,7 +760,9 @@ type SEOPageData struct {
 	CanonicalURL      string
 	TitleSeparator    string
 	OpenGraphEnabled  bool
-	AccentCSSEnabled  bool
+	RuntimeCSSEnabled bool
+	RuntimeCSSVersion string
+	ThemeCSSVersion   string
 	CustomCSSEnabled  bool
 	CustomCSSVersion  string
 	OpenGraphType     string
@@ -694,6 +773,8 @@ type SEOPageData struct {
 	TwitterSite       string
 	TwitterCreator    string
 	MetaTags          []SEOMetaTag
+	VerificationTags  []SEOVerificationMetaTag
+	StructuredData    template.JS
 }
 
 // GeneralPrefs holds server-rendered appearance, search, and UI preferences,
@@ -763,9 +844,10 @@ type HealthResponse struct {
 	// 1. Project identification (PART 16: branding config)
 	Project ProjectInfo `json:"project"`
 	// 2. Overall status
-	Status         string   `json:"status"`
-	PendingRestart bool     `json:"pending_restart,omitempty"`
-	RestartReason  []string `json:"restart_reason,omitempty"`
+	Status         string           `json:"status"`
+	PendingRestart bool             `json:"pending_restart,omitempty"`
+	RestartReason  []string         `json:"restart_reason,omitempty"`
+	Maintenance    *MaintenanceInfo `json:"maintenance,omitempty"`
 	// 3. Version & build info (PART 7)
 	Version   string    `json:"version"`
 	GoVersion string    `json:"go_version"`
@@ -780,6 +862,23 @@ type HealthResponse struct {
 	Checks ChecksInfo `json:"checks"`
 	// 7. Statistics (public-safe aggregates)
 	Stats StatsInfo `json:"stats"`
+}
+
+// MaintenanceInfo is present only while the server status is maintenance.
+type MaintenanceInfo struct {
+	Reason      string          `json:"reason"`
+	Message     string          `json:"message"`
+	Since       string          `json:"since"`
+	SelfHealing SelfHealingInfo `json:"self_healing"`
+}
+
+// SelfHealingInfo reports the state of automatic recovery attempts.
+type SelfHealingInfo struct {
+	Enabled     bool    `json:"enabled"`
+	Exhausted   bool    `json:"exhausted"`
+	Attempts    int     `json:"attempts"`
+	LastAttempt *string `json:"last_attempt"`
+	NextAttempt *string `json:"next_attempt"`
 }
 
 // MarshalJSON fixes health output to the canonical struct field order in PART 13.
@@ -804,12 +903,16 @@ type BuildInfo struct {
 }
 
 // FeaturesInfo represents PUBLIC feature status per AI.md PART 13.
-// Tor and I2P are always present (opt-in features report enabled:false by
-// default); GeoIP is a simple non-negotiable bool.
 type FeaturesInfo struct {
-	Tor   TorInfo `json:"tor"`
-	I2P   I2PInfo `json:"i2p"`
-	GeoIP bool    `json:"geoip"`
+	Tor   TorInfo           `json:"tor"`
+	I2P   I2PInfo           `json:"i2p"`
+	GeoIP string            `json:"geoip"`
+	Cache *CacheFeatureInfo `json:"cache,omitempty"`
+}
+
+// CacheFeatureInfo reports that rate counters are using the local fallback.
+type CacheFeatureInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // TorInfo represents Tor hidden service status per AI.md PART 13.
@@ -982,22 +1085,27 @@ type CookieConsentData struct {
 }
 
 // NewPageData creates a new PageData with defaults
-func NewPageData(cfg *config.Config, title, page string) *PageData {
+func NewPageData(cfg *config.ServerConfig, title, page string) *PageData {
+	if cfg == nil {
+		cfg = config.DefaultServerConfig()
+	}
 	pd := &PageData{
-		Title:       title,
-		Description: cfg.Server.Description,
-		APIBasePath: api.APIBasePath(),
-		Page:        page,
-		Theme:       "dark",
-		Lang:        "en",
-		Dir:         "ltr",
-		Config:      cfg,
-		BuildDate:   version.HealthBuildDate(),
+		Title:              title,
+		Description:        cfg.Server.Description,
+		BrandingLogo:       assetURL("/static/images/logo.svg"),
+		BrandingLogoMobile: assetURL("/static/images/logo.svg"),
+		APIBasePath:        api.APIBasePath(),
+		Page:               page,
+		Theme:              "dark",
+		Lang:               "en",
+		Dir:                "ltr",
+		Config:             cfg,
+		BuildDate:          version.HealthBuildDate(),
 	}
 
 	// Populate active announcements from config
-	if cfg.Server.Web.Announcements.Enabled {
-		active := cfg.Server.Web.Announcements.ActiveAnnouncements()
+	if cfg.Web.Announcements.Enabled {
+		active := cfg.Web.Announcements.ActiveAnnouncements()
 		for _, a := range active {
 			pd.Announcements = append(pd.Announcements, Announcement{
 				ID:          a.ID,
@@ -1014,24 +1122,17 @@ func NewPageData(cfg *config.Config, title, page string) *PageData {
 	dataSold := cfg.Server.Privacy.Data.Sold
 	pd.DataSold = dataSold
 
-	// Populate cookie consent if enabled. The banner message honors the dynamic
-	// privacy messaging per AI.md PART 12: server.privacy.consent.message_if_sold
-	// replaces the default message when data may be sold. Falls back to the
-	// server.web.cookie_consent message when no privacy consent text is set.
-	cc := cfg.Server.Web.CookieConsent
-	if cc.Enabled {
-		message := cfg.Server.Privacy.ConsentMessage()
-		if message == "" {
-			message = cc.Message
-		}
-		pd.CookieConsent = &CookieConsentData{
-			Enabled:         true,
-			Message:         message,
-			PolicyURL:       cc.PolicyURL,
-			ShowPreferences: cfg.Server.Privacy.Consent.ShowPreferences,
-			PreferencesText: cfg.Server.Privacy.Consent.PreferencesText,
-			DataSold:        dataSold,
-		}
+	// Cookie consent is always enabled per AI.md PART 16 and uses the canonical
+	// privacy configuration for its message and policy link.
+	consent := cfg.Server.Privacy.Consent
+	message := cfg.Server.Privacy.ConsentMessage()
+	pd.CookieConsent = &CookieConsentData{
+		Enabled:         true,
+		Message:         message,
+		PolicyURL:       consent.Policy.URL,
+		ShowPreferences: consent.ShowPreferences,
+		PreferencesText: consent.PreferencesText,
+		DataSold:        dataSold,
 	}
 
 	return pd
@@ -1081,6 +1182,13 @@ func formatViewCount(count int64) string {
 		return strings.TrimSuffix(s, ".0") + "K"
 	}
 	return fmt.Sprintf("%d", count)
+}
+
+func formatSearchFileSize(size int64) string {
+	if size <= 0 {
+		return ""
+	}
+	return formatDiskBytes(uint64(size))
 }
 
 func formatSearchDate(t time.Time) string {
@@ -1184,6 +1292,9 @@ const widgetCookieDisabledValue = "none"
 // Returns nil if the cookie is absent (caller should fall back to defaults).
 // Returns a non-nil empty slice if the user explicitly disabled all widgets.
 func parseWidgetCookie(r *http.Request) []string {
+	if isPrivacyOptOut(r) {
+		return nil
+	}
 	c, err := r.Cookie(widgetCookieName)
 	if err != nil || c.Value == "" {
 		return nil

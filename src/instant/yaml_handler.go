@@ -105,9 +105,9 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 				Query: query,
 				Title: "JSON to YAML Converter",
 				Content: fmt.Sprintf(`<div class="yaml-result yaml-error">
-<strong>Status:</strong> <span style="color: red;">Invalid JSON</span><br><br>
-<strong>Error:</strong> %s<br><br>
-<strong>Input:</strong><br>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-error">Invalid JSON</span><br><br>
+<strong class="instant-answer-emphasis">Error:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong><br>
 <pre><code>%s</code></pre>
 </div>`, escapeHTML(errorMsg), escapeHTML(addYAMLLineNumbers(data))),
 				Data: map[string]interface{}{
@@ -141,9 +141,9 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 				Query: query,
 				Title: "YAML to JSON Converter",
 				Content: fmt.Sprintf(`<div class="yaml-result yaml-error">
-<strong>Status:</strong> <span style="color: red;">Invalid YAML</span><br><br>
-<strong>Error:</strong> %s<br><br>
-<strong>Input:</strong><br>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-error">Invalid YAML</span><br><br>
+<strong class="instant-answer-emphasis">Error:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong><br>
 <pre><code>%s</code></pre>
 </div>`, escapeHTML(errorMsg), escapeHTML(addYAMLLineNumbers(data))),
 				Data: map[string]interface{}{
@@ -181,9 +181,9 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 					Query: query,
 					Title: "YAML Validator",
 					Content: fmt.Sprintf(`<div class="yaml-result yaml-error">
-<strong>Status:</strong> <span style="color: red;">Invalid YAML/JSON</span><br><br>
-<strong>Error:</strong> %s<br><br>
-<strong>Input:</strong><br>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-error">Invalid YAML/JSON</span><br><br>
+<strong class="instant-answer-emphasis">Error:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong><br>
 <pre><code>%s</code></pre>
 </div>`, escapeHTML(errorMsg), escapeHTML(addYAMLLineNumbers(data))),
 					Data: map[string]interface{}{
@@ -234,8 +234,8 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	case "from-json":
 		title = "JSON to YAML Converter"
 		content = fmt.Sprintf(`<div class="yaml-result">
-<strong>Status:</strong> <span style="color: green;">Valid JSON converted to YAML</span><br><br>
-<strong>Statistics:</strong>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-ok">Valid JSON converted to YAML</span><br><br>
+<strong class="instant-answer-emphasis">Statistics:</strong>
 <ul>
 <li>Data Type: %s</li>
 <li>Depth: %d</li>
@@ -243,9 +243,9 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 <li>Maps: %d</li>
 <li>Lists: %d</li>
 </ul>
-<strong>YAML Output:</strong><br>
+<strong class="instant-answer-emphasis">YAML Output:</strong><br>
 <pre><code>%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy</button>
+<button type="button" class="copy-btn" data-js-copy>Copy</button>
 </div>`,
 			dataType, depth, keys, mapCount, listCount,
 			escapeHTML(yamlOutput))
@@ -253,8 +253,8 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	case "to-json":
 		title = "YAML to JSON Converter"
 		content = fmt.Sprintf(`<div class="yaml-result">
-<strong>Status:</strong> <span style="color: green;">Valid YAML converted to JSON</span><br><br>
-<strong>Statistics:</strong>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-ok">Valid YAML converted to JSON</span><br><br>
+<strong class="instant-answer-emphasis">Statistics:</strong>
 <ul>
 <li>Data Type: %s</li>
 <li>Depth: %d</li>
@@ -262,9 +262,9 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 <li>Maps: %d</li>
 <li>Lists: %d</li>
 </ul>
-<strong>JSON Output:</strong><br>
+<strong class="instant-answer-emphasis">JSON Output:</strong><br>
 <pre><code>%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy</button>
+<button type="button" class="copy-btn" data-js-copy>Copy</button>
 </div>`,
 			dataType, depth, keys, mapCount, listCount,
 			escapeHTML(jsonOutput))
@@ -276,8 +276,8 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			title = "YAML Formatter"
 		}
 		content = fmt.Sprintf(`<div class="yaml-result">
-<strong>Status:</strong> <span style="color: green;">Valid %s</span><br><br>
-<strong>Statistics:</strong>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-ok">Valid %s</span><br><br>
+<strong class="instant-answer-emphasis">Statistics:</strong>
 <ul>
 <li>Data Type: %s</li>
 <li>Depth: %d</li>
@@ -285,13 +285,13 @@ func (h *YAMLHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 <li>Maps: %d</li>
 <li>Lists: %d</li>
 </ul>
-<strong>YAML Output:</strong><br>
+<strong class="instant-answer-emphasis">YAML Output:</strong><br>
 <pre><code>%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy YAML</button>
+<button type="button" class="copy-btn" data-js-copy>Copy YAML</button>
 <br><br>
-<strong>JSON Output:</strong><br>
+<strong class="instant-answer-emphasis">JSON Output:</strong><br>
 <pre><code>%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy JSON</button>
+<button type="button" class="copy-btn" data-js-copy>Copy JSON</button>
 </div>`,
 			inputFormat, dataType, depth, keys, mapCount, listCount,
 			escapeHTML(yamlOutput),

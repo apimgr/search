@@ -37,14 +37,61 @@ func TestAccentThemeColorsMeetContrastThreshold(t *testing.T) {
 	}
 }
 
-func TestAccentStylesheetHandler(t *testing.T) {
+func TestRuntimeStylesheetHandler(t *testing.T) {
 	server := &Server{}
-	server.config = &config.Config{}
+	server.config = &config.ServerConfig{}
 	server.config.Web.UI.Accent = "#8250df"
+	server.config.Server.Notifications.WebUI.Duration = 3
+	server.config.Server.Notifications.WebUI.WarningDuration = 5
 	response := httptest.NewRecorder()
-	server.handleAccentCSS(response, httptest.NewRequest("GET", "/static/css/accent.css", nil))
-	if response.Code != 200 || !strings.Contains(response.Body.String(), "html.theme-light") || !strings.Contains(response.Body.String(), "theme-auto") {
-		t.Fatalf("accent stylesheet response = %d %q", response.Code, response.Body.String())
+	request := httptest.NewRequest("GET", "/static/css/runtime.css", nil)
+	server.handleRuntimeCSS(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "@layer tokens") || !strings.Contains(response.Body.String(), "html.theme-light") || !strings.Contains(response.Body.String(), "theme-auto") {
+		t.Fatalf("runtime stylesheet response = %d %q", response.Code, response.Body.String())
+	}
+	if response.Header().Get("ETag") == "" {
+		t.Fatal("runtime stylesheet is missing its ETag")
+	}
+	request.Header.Set("If-None-Match", response.Header().Get("ETag"))
+	response = httptest.NewRecorder()
+	server.handleRuntimeCSS(response, request)
+	if response.Code != http.StatusNotModified {
+		t.Fatalf("conditional runtime stylesheet status = %d, want 304", response.Code)
+	}
+	server.config.Web.UI.Accent = ""
+	response = httptest.NewRecorder()
+	server.handleRuntimeCSS(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("default runtime stylesheet status = %d, want 404", response.Code)
+	}
+}
+
+func TestGeneratedThemeStylesheetsUseVersionedETags(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		page    string
+		handler func(*Server, http.ResponseWriter, *http.Request)
+	}{
+		{name: "swagger", page: "swagger", handler: (*Server).handleSwaggerThemeCSS},
+		{name: "graphql", page: "graphql", handler: (*Server).handleGraphQLThemeCSS},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := &Server{}
+			request := httptest.NewRequest(http.MethodGet, "/static/css/"+test.name+"-theme.css", nil)
+			request.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+			response := httptest.NewRecorder()
+			test.handler(server, response, request)
+			version := generatedThemeCSSVersion(test.page, "light")
+			if response.Code != http.StatusOK || response.Header().Get("ETag") != `"`+version+`"` {
+				t.Fatalf("theme response = %d ETag %q, want version %q", response.Code, response.Header().Get("ETag"), version)
+			}
+			request.Header.Set("If-None-Match", response.Header().Get("ETag"))
+			response = httptest.NewRecorder()
+			test.handler(server, response, request)
+			if response.Code != http.StatusNotModified {
+				t.Fatalf("conditional theme response = %d, want 304", response.Code)
+			}
+		})
 	}
 }
 

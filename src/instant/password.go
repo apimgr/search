@@ -72,9 +72,9 @@ func (h *PasswordHandler) HandleInstantQuery(ctx context.Context, query string) 
 <label><input type="checkbox" data-password-set="numbers" checked> Numbers</label>
 <label><input type="checkbox" data-password-set="symbols" checked> Symbols</label>
 </fieldset>
-<strong>Secure Password:</strong><br>
-<code class="password-value">%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>
-<strong>Strength:</strong> <meter class="password-strength-meter" min="0" max="100" value="%d"></meter> <span class="password-strength-label">%s</span>
+<strong class="instant-answer-emphasis">Secure Password:</strong><br>
+<code class="password-value">%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>
+<strong class="instant-answer-emphasis">Strength:</strong> <meter class="password-strength-meter" min="0" max="100" value="%d"></meter> <span class="password-strength-label">%s</span>
 <button type="button" data-action="regenerate-password">Regenerate</button>
 </div>`, length, escapeHTML(password), escapeHTML(password), minInt(strength, 100), passwordStrengthLabel(strength)),
 		Data: map[string]interface{}{

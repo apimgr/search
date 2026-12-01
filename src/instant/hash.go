@@ -101,38 +101,38 @@ func (h *HashHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	data := []byte(text)
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>Input:</strong> %s<br><br>", escapeHTML(text))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Input:</strong> %s<br><br>", escapeHTML(text))
 
 	if hashType == "md5" || hashType == "all" {
 		hash := md5.Sum(data)
 		digest := hex.EncodeToString(hash[:])
-		fmt.Fprintf(&content, `<strong>MD5:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">MD5:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 	if hashType == "sha1" || hashType == "all" {
 		hash := sha1.Sum(data)
 		digest := hex.EncodeToString(hash[:])
-		fmt.Fprintf(&content, `<strong>SHA1:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">SHA1:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 	if hashType == "sha256" || hashType == "all" {
 		hash := sha256.Sum256(data)
 		digest := hex.EncodeToString(hash[:])
-		fmt.Fprintf(&content, `<strong>SHA256:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">SHA256:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 	if hashType == "sha384" || hashType == "all" {
 		hash := sha512.Sum384(data)
 		digest := hex.EncodeToString(hash[:])
-		fmt.Fprintf(&content, `<strong>SHA384:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">SHA384:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 	if hashType == "sha512" || hashType == "all" {
 		hash := sha512.Sum512(data)
 		digest := hex.EncodeToString(hash[:])
-		fmt.Fprintf(&content, `<strong>SHA512:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">SHA512:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 
 	if hashType == "crc32" || hashType == "all" {
 		hash := crc32.ChecksumIEEE(data)
 		digest := fmt.Sprintf("%08x", hash)
-		fmt.Fprintf(&content, `<strong>CRC32:</strong> <code>%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>`, digest, digest)
+		fmt.Fprintf(&content, `<strong class="instant-answer-emphasis">CRC32:</strong> <code>%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, digest, digest)
 	}
 
 	return &Answer{

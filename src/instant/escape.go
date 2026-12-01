@@ -76,18 +76,18 @@ func (h *EscapeHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	hexEsc := escapeHex(text)
 
 	content := fmt.Sprintf(`<div class="escape-result">
-<strong>Input:</strong> <code>%s</code><br><br>
+<strong class="instant-answer-emphasis">Input:</strong> <code>%s</code><br><br>
 <table class="escape-table">
-<tr><td><strong>HTML:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>JavaScript:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>URL:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>SQL:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Regex:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Shell:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>CSV:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>XML:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Unicode:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Hex:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">HTML:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">JavaScript:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">URL:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">SQL:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Regex:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Shell:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">CSV:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">XML:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Unicode:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Hex:</strong></td><td><code>%s</code></td></tr>
 </table>
 </div>`, escapeHTML(text), escapeHTML(htmlEsc), escapeHTML(jsEsc),
 		escapeHTML(urlEsc), escapeHTML(sqlEsc), escapeHTML(regexEsc),

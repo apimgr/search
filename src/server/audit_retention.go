@@ -7,7 +7,7 @@ import (
 	"github.com/apimgr/search/src/logging"
 )
 
-func configureAuditRetention(cfg *config.Config, audit *logging.AuditLogger) error {
+func configureAuditRetention(cfg *config.ServerConfig, audit *logging.AuditLogger) error {
 	if cfg == nil || audit == nil {
 		return nil
 	}

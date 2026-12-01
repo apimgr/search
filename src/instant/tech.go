@@ -12,7 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // TechHandler detects technology stack of a website
@@ -113,10 +113,10 @@ func (h *TechHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	// Build content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>Technologies detected on %s:</strong><br><br>", domain)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Technologies detected on %s:</strong><br><br>", domain)
 
 	for _, category := range categories {
-		fmt.Fprintf(&content, "<strong>%s:</strong><br>", category)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s:</strong><br>", category)
 		for _, tech := range byCategory[category] {
 			if tech.Version != "" {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;- %s (%s)<br>", tech.Name, tech.Version)

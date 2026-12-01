@@ -11,21 +11,32 @@ import (
 
 func TestPublicPagesContentNegotiation(t *testing.T) {
 	site := newTestSite(t)
-	paths := []string{
+	paths := make([]string, 0, len(publicPages)+10)
+	seen := make(map[string]struct{}, cap(paths))
+	addPath := func(path string) {
+		if _, exists := seen[path]; exists {
+			return
+		}
+		seen[path] = struct{}{}
+		paths = append(paths, path)
+	}
+	for _, page := range publicPages {
+		addPath(page.path)
+	}
+	for _, path := range []string{
 		"/",
 		"/search?q=negotiation",
-		"/server/about",
-		"/server/privacy",
-		"/server/dpo",
-		"/server/help",
-		"/server/help/mcp",
-		"/server/terms",
-		"/server/contact",
-		"/server/security",
-		"/server/security/policy",
-		"/server/security/thanks",
-		"/server/healthz",
-		"/server/preferences",
+		"/search?q=negotiation&category=images",
+		"/search?q=negotiation&category=videos",
+		"/search?q=negotiation&category=news",
+		"/alerts/new?q=negotiation",
+		"/alerts/created",
+		"/alerts/manage/invalid-token",
+		"/direct/qr/hello",
+		"/server/preferences/sync/import",
+		"/server",
+	} {
+		addPath(path)
 	}
 	for _, path := range paths {
 		for _, format := range []struct {
@@ -47,8 +58,16 @@ func TestPublicPagesContentNegotiation(t *testing.T) {
 				}
 				defer response.Body.Close()
 				wantStatus := http.StatusOK
-				if path == "/server/healthz" {
-					wantStatus = http.StatusServiceUnavailable
+				if path == "/alerts/manage/invalid-token" {
+					wantStatus = http.StatusNotFound
+				}
+				if format.name == "json" {
+					switch path {
+					case "/", "/alerts/new?q=negotiation", "/alerts/created", "/alerts/manage/invalid-token", "/server", "/server/docs/swagger", "/server/docs/graphql":
+						wantStatus = http.StatusNotAcceptable
+					case "/server/preferences/tokens":
+						wantStatus = http.StatusUnauthorized
+					}
 				}
 				if response.StatusCode != wantStatus {
 					t.Fatalf("GET %s with Accept %q: status %d, want %d", path, format.accept, response.StatusCode, wantStatus)

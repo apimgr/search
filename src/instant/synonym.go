@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -17,7 +18,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/cache"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SynonymHandler handles synonym lookups
@@ -209,7 +210,7 @@ func fetchRelated(ctx context.Context, client *http.Client, endpoint string, res
 	digest := sha256.Sum256([]byte(strings.ToLower(word) + ":" + metadata))
 	cacheKey := "instant:datamuse:" + relation + ":" + hex.EncodeToString(digest[:])
 	if responseCache != nil {
-		if cached, err := responseCache.Get(ctx, cacheKey); err == nil && len(cached) > 0 {
+		if cached, err := responseCache.GetCacheValue(ctx, cacheKey); err == nil && len(cached) > 0 {
 			return decodeRelatedWords(strings.NewReader(string(cached)))
 		}
 	}
@@ -247,7 +248,9 @@ func fetchRelated(ctx context.Context, client *http.Client, endpoint string, res
 		return nil, err
 	}
 	if responseCache != nil {
-		_ = responseCache.Set(ctx, cacheKey, body, 24*time.Hour)
+		if err := responseCache.SetCacheValue(ctx, cacheKey, body, 24*time.Hour); err != nil {
+			slog.Debug("failed to cache related-word response", "error", err)
+		}
 	}
 	return data, nil
 }
@@ -327,7 +330,7 @@ func truncateRelatedDefinition(definition string, maximum int) string {
 
 func renderRelatedWords(kind, query string, groups map[string][]string) string {
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s for \"%s\":</strong>", kind, escapeHTML(query))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s for \"%s\":</strong>", kind, escapeHTML(query))
 	orderedGroups := make([]string, 0, len(groups))
 	for group := range groups {
 		orderedGroups = append(orderedGroups, group)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,16 +21,16 @@ import (
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/scheduler"
 	"github.com/apimgr/search/src/security"
-	sigsvc "github.com/apimgr/search/src/signal"
 	"github.com/apimgr/search/src/service"
+	sigsvc "github.com/apimgr/search/src/signal"
 	"github.com/apimgr/search/src/update"
 )
 
-// updateNotifyTracker remembers the release the update_check task last
-// surfaced to the operator
+// updateNotifyTracker remembers every release the update_check task has
+// surfaced during this process lifetime.
 type updateNotifyTracker struct {
 	mu   sync.Mutex
-	seen string
+	seen map[string]struct{}
 }
 
 // markSeen records version as surfaced and reports whether this is the first
@@ -39,15 +40,18 @@ type updateNotifyTracker struct {
 func (t *updateNotifyTracker) markSeen(version string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.seen == version {
+	if _, exists := t.seen[version]; exists {
 		return false
 	}
-	t.seen = version
+	if t.seen == nil {
+		t.seen = make(map[string]struct{})
+	}
+	t.seen[version] = struct{}{}
 	return true
 }
 
-// updateNotifyState is the process-wide fire-once guard for update
-// notifications
+// updateNotifyState is the process-wide per-version guard for update
+// notifications.
 var updateNotifyState updateNotifyTracker
 
 func updateManualCommand(goos string, startedElevated bool) string {
@@ -131,14 +135,18 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 	process, err := os.FindProcess(os.Getpid())
 	if err != nil {
 		sigsvc.SetShutdownExitCode(0)
-		s.recordUpdateFailure(info.LatestVersion, err)
-		return fmt.Errorf("find process for staged update restart: %w", err)
+		discardErr := mgr.DiscardStagedUpdate()
+		failure := errors.Join(err, discardErr)
+		s.recordUpdateFailure(info.LatestVersion, failure)
+		return fmt.Errorf("find process for staged update restart: %w", failure)
 	}
 	if err := process.Signal(os.Interrupt); err != nil {
 		sigsvc.SetShutdownExitCode(0)
 		s.SetShutdownReason("signal")
-		s.recordUpdateFailure(info.LatestVersion, err)
-		return fmt.Errorf("request graceful shutdown for staged update: %w", err)
+		discardErr := mgr.DiscardStagedUpdate()
+		failure := errors.Join(err, discardErr)
+		s.recordUpdateFailure(info.LatestVersion, failure)
+		return fmt.Errorf("request graceful shutdown for staged update: %w", failure)
 	}
 	return nil
 }
@@ -156,7 +164,7 @@ func (s *Server) recordUpdateFailure(version string, cause error) {
 
 // initScheduler initializes and starts the scheduler per AI.md PART 19
 // The scheduler is ALWAYS RUNNING - there is no enable/disable option
-func (s *Server) initScheduler(db *database.DB) {
+func (s *Server) initScheduler(db *database.DB, start bool) {
 	// Standalone node ID (single-node mode)
 	nodeID := "standalone"
 	sched := scheduler.NewSchedulerWithDB(db, nodeID)
@@ -179,6 +187,22 @@ func (s *Server) initScheduler(db *database.DB) {
 	handlers := s.createTaskHandlers()
 	sched.RegisterBuiltinTasks(handlers)
 	if s.currentHealthRegistry() != nil {
+		if err := sched.Register(&scheduler.Task{
+			ID:          scheduler.TaskID("health_core_refresh"),
+			Name:        "Refresh Core Health Checks",
+			Description: "Refresh cached database, cache, disk, and scheduler checks",
+			Schedule:    "@every 30s",
+			TaskType:    scheduler.TaskTypeLocal,
+			Run: func(ctx context.Context) error {
+				s.refreshCoreHealth()
+				return nil
+			},
+			Skippable:  false,
+			RunOnStart: true,
+			Enabled:    true,
+		}); err != nil {
+			slog.Error("core health refresh task registration failed", "err", err)
+		}
 		if err := sched.Register(&scheduler.Task{
 			ID:          scheduler.TaskID("health_registry_refresh"),
 			Name:        "Refresh Health Registry",
@@ -206,17 +230,103 @@ func (s *Server) initScheduler(db *database.DB) {
 	// Set up task failure notifications per AI.md PART 19
 	// Failed tasks trigger notifications (if configured)
 	sched.SetNotifyFunc(s.handleTaskFailureNotification)
-
-	// Start scheduler - it runs continuously until shutdown
-	sched.StartTaskScheduler()
+	sched.SetAuditFunc(func(execution *scheduler.TaskExecution) {
+		if execution == nil || execution.Status != scheduler.StatusFailed {
+			return
+		}
+		// Backup failures already write the more specific backup.failed event.
+		if execution.TaskID == string(scheduler.TaskBackupDaily) || execution.TaskID == string(scheduler.TaskBackupHourly) {
+			return
+		}
+		if s.logManager != nil && s.logManager.Audit() != nil {
+			s.logManager.Audit().LogSchedulerTaskFailed(execution.TaskName, execution.Error)
+		}
+	})
+	if s.metrics != nil {
+		sched.SetTaskMetricsFuncs(
+			func(task string) { s.metrics.RecordSchedulerTaskStart(task) },
+			func(task string, duration time.Duration, err error) {
+				status := "success"
+				if err != nil {
+					status = "error"
+				}
+				s.metrics.RecordSchedulerTask(task, status, duration)
+			},
+		)
+	}
 
 	s.scheduler = sched
+	if start {
+		// Start scheduler - it runs continuously until shutdown.
+		sched.StartTaskScheduler()
+	}
+}
+
+// MaintenanceScheduler returns the initialized scheduler for an explicitly
+// local maintenance process. The maintenance constructor does not start its
+// dispatch loop.
+func (s *Server) MaintenanceScheduler() *scheduler.Scheduler {
+	if s == nil {
+		return nil
+	}
+	return s.scheduler
+}
+
+// RunMaintenanceTask executes a task synchronously in the maintenance process,
+// using the same scheduler lock, state, history, and audit path as server runs.
+func (s *Server) RunMaintenanceTask(taskID, actor, ip string) error {
+	if s == nil || s.scheduler == nil {
+		return &TaskNotFoundError{Name: taskID}
+	}
+	task, err := s.scheduler.GetTask(scheduler.TaskID(taskID))
+	if err != nil {
+		return err
+	}
+	err = s.scheduler.RunNowAndWait(scheduler.TaskID(taskID))
+	if s.logManager != nil && s.logManager.Audit() != nil {
+		s.logManager.Audit().LogSchedulerTaskManualRun(actor, ip, task.Name, err == nil)
+	}
+	return err
+}
+
+// CloseMaintenance releases runtime resources opened by NewMaintenanceServer
+// without sending server shutdown notifications.
+func (s *Server) CloseMaintenance() error {
+	if s == nil {
+		return nil
+	}
+	if s.notifyCancel != nil {
+		s.notifyCancel()
+	}
+	if s.metrics != nil {
+		s.metrics.StopMetricsCollection()
+	}
+	if s.scheduler != nil {
+		s.scheduler.Close()
+	}
+	if mailer := s.currentMailer(); mailer != nil {
+		mailer.StopQueue()
+	}
+	var closeErr error
+	if s.i2pManager != nil {
+		closeErr = errors.Join(closeErr, s.i2pManager.Close())
+	}
+	if s.cacheBackend != nil {
+		closeErr = errors.Join(closeErr, s.cacheBackend.Close())
+	}
+	if s.dbManager != nil {
+		closeErr = errors.Join(closeErr, s.dbManager.Close())
+	}
+	if s.logManager != nil {
+		closeErr = errors.Join(closeErr, s.logManager.Close())
+	}
+	return closeErr
 }
 
 // createTaskHandlers creates handler functions for all built-in tasks
 func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 	handlers := &scheduler.TaskHandlers{
-		// SSL Renewal - check and renew certs 7 days before expiry
+		// SSL Renewal - check daily and renew when 30 days or fewer remain
 		// Per AI.md PART 18 Built-in Tasks (daily 03:00) and PART 15
 		// (SSL/TLS & Let's Encrypt): renews via DNS-01 when the cert is
 		// within the renewal threshold, and per PART 17 "Default
@@ -270,14 +380,14 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			return s.cleanupSecurityData(ctx)
 		},
 		KeyserverRetry: func(ctx context.Context) error {
-			if len(s.config.Server.Web.Security.Keyservers) == 0 {
+			if len(s.config.Web.Security.Keyservers) == 0 {
 				return nil
 			}
 			pub, err := security.LoadPublicKey(config.GetConfigDir())
 			if err != nil {
 				return nil
 			}
-			results, err := security.PublishKeyserversOnce(ctx, nil, config.GetConfigDir(), pub, s.config.Server.Web.Security.Keyservers, time.Now().UTC())
+			results, err := security.PublishKeyserversOnce(ctx, nil, config.GetConfigDir(), pub, s.config.Web.Security.Keyservers, time.Now().UTC())
 			for _, result := range results {
 				if result.Err != nil {
 					slog.Warn("PGP keyserver publication retry failed", "keyserver", result.Keyserver, "err", result.Err)
@@ -285,8 +395,8 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			}
 			return err
 		},
-		DiskCheckSchedule:     diskCheckSchedule(s.config.Server.Notifications.DiskLow.CheckInterval),
-		DatabaseCheckSchedule: databaseCheckSchedule(s.config.Server.Notifications.DatabaseError.CheckInterval),
+		DiskCheckSchedule:     s.config.Server.Scheduler.Tasks.DiskCheck.Schedule,
+		DatabaseCheckSchedule: s.config.Server.Scheduler.Tasks.DatabaseCheck.Schedule,
 		DatabaseCheck: func(ctx context.Context) error {
 			if !s.config.Server.Notifications.DatabaseError.Enabled || s.dbManager == nil {
 				return nil
@@ -301,10 +411,6 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 		// GeoIP Update - download ip-location-db databases
 		GeoIPUpdate: func(ctx context.Context) error {
 			defer s.refreshHealthRegistry()
-			if !s.config.Server.GeoIP.Enabled {
-				// GeoIP is disabled; skip update
-				return nil
-			}
 			if s.geoipLookup == nil {
 				return nil
 			}
@@ -323,7 +429,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			if s.blocklistManager == nil {
 				return nil
 			}
-			if err := s.blocklistManager.Update(ctx); err != nil {
+			if err := s.blocklistManager.RefreshBlocklists(ctx); err != nil {
 				slog.Error("blocklist update failed", "err", err)
 				return err
 			}
@@ -339,7 +445,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				return nil
 			}
 			var updateErrors []error
-			if err := s.cveManager.Update(ctx); err != nil {
+			if err := s.cveManager.UpdateCVEData(ctx); err != nil {
 				slog.Error("CVE update failed", "err", err)
 				updateErrors = append(updateErrors, err)
 			} else {
@@ -379,7 +485,22 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				slog.Error("update check failed", "err", err)
 				return err
 			}
-			if info == nil || !info.Available {
+			if info == nil {
+				return errors.New("update check returned no result")
+			}
+			if s.dbManager == nil || s.dbManager.ServerDB() == nil {
+				return errors.New("server database is unavailable for update check state")
+			}
+			if err := s.dbManager.ServerDB().SaveUpdateCheckState(ctx, database.UpdateCheckState{
+				Branch:         branch,
+				CurrentVersion: info.CurrentVersion,
+				LatestVersion:  info.LatestVersion,
+				Available:      info.Available,
+				CheckedAt:      time.Now().UTC(),
+			}); err != nil {
+				return err
+			}
+			if !info.Available {
 				slog.Info("update check complete", "channel", branch,
 					"current_version", mgr.GetCurrentVersion(), "update_available", false)
 				return nil
@@ -435,6 +556,24 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			slog.Info("expired CAPTCHA challenge cleanup complete", "removed", removedChallenges)
 			return nil
 		},
+		IPBlockCleanup: func(ctx context.Context) error {
+			if s.dbManager == nil || s.dbManager.ServerDB() == nil {
+				return errors.New("server database is unavailable")
+			}
+			result, err := s.dbManager.ServerDB().ExecWithTimeout(ctx, database.TimeoutSimpleQuery,
+				`DELETE FROM blocked_ips WHERE expires_at IS NOT NULL AND expires_at <= CURRENT_TIMESTAMP`)
+			if err != nil {
+				return fmt.Errorf("remove expired IP blocks: %w", err)
+			}
+			removed, err := result.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("count expired IP blocks removed: %w", err)
+			}
+			if removed > 0 {
+				slog.Info("Expired IP blocks removed", "count", removed)
+			}
+			return nil
+		},
 
 		// Log Rotation - rotate all active log files using the built-in logger.
 		LogRotation: func(ctx context.Context) error {
@@ -486,24 +625,24 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 		},
 
 		AlertsImmediate: func(ctx context.Context) error {
-			if s.alertManager == nil {
+			if s.currentAlertManager() == nil {
 				return nil
 			}
-			return s.alertManager.ProcessDue(ctx, alert.FrequencyImmediate)
+			return s.currentAlertManager().ProcessDue(ctx, alert.FrequencyImmediate)
 		},
 
 		AlertsDaily: func(ctx context.Context) error {
-			if s.alertManager == nil {
+			if s.currentAlertManager() == nil {
 				return nil
 			}
-			return s.alertManager.ProcessDue(ctx, alert.FrequencyDaily)
+			return s.currentAlertManager().ProcessDue(ctx, alert.FrequencyDaily)
 		},
 
 		AlertsWeekly: func(ctx context.Context) error {
-			if s.alertManager == nil {
+			if s.currentAlertManager() == nil {
 				return nil
 			}
-			return s.alertManager.ProcessDue(ctx, alert.FrequencyWeekly)
+			return s.currentAlertManager().ProcessDue(ctx, alert.FrequencyWeekly)
 		},
 
 		// Public IP Refresh - startup + every 12h (hardcoded per AI.md PART 8 step 16)
@@ -524,34 +663,10 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 	}
 	// Tor is auto-enabled when a binary is discovered. Gate its health task on
 	// discovery here because asynchronous Tor startup may not have set config yet.
-	if s.torService == nil || !s.torService.Available() {
+	if s.torService == nil || !s.torService.IsTorServiceAvailable() {
 		handlers.TorHealth = nil
 	}
 	return handlers
-}
-
-func diskCheckSchedule(interval string) string {
-	if strings.TrimSpace(interval) == "" {
-		return "@every 5m"
-	}
-	duration, err := time.ParseDuration(strings.TrimSpace(interval))
-	if err != nil || duration <= 0 {
-		slog.Warn("invalid disk-low check interval, using default", "config_key", "server.notifications.disk_low.check_interval", "value", interval, "default", "5m")
-		return "@every 5m"
-	}
-	return "@every " + duration.String()
-}
-
-func databaseCheckSchedule(interval string) string {
-	if strings.TrimSpace(interval) == "" {
-		return "@every 1m"
-	}
-	duration, err := time.ParseDuration(strings.TrimSpace(interval))
-	if err != nil || duration <= 0 {
-		slog.Warn("invalid database check interval, using default", "config_key", "server.notifications.database_error.check_interval", "value", interval, "default", "1m")
-		return "@every 1m"
-	}
-	return "@every " + duration.String()
 }
 
 type diskLowState struct {
@@ -728,6 +843,14 @@ func (s *Server) applyTaskConfig(sched *scheduler.Scheduler) {
 				slog.Warn("failed to set scheduler task schedule", "task", id, "error", err)
 			}
 		}
+		if taskConfig.Timeout != "" {
+			timeout, err := time.ParseDuration(taskConfig.Timeout)
+			if err != nil || timeout <= 0 {
+				slog.Warn("invalid scheduler task timeout; using default", "config_key", "server.scheduler.tasks."+string(id)+".timeout", "value", taskConfig.Timeout, "default", scheduler.DefaultTaskTimeout)
+			} else if err := sched.SetTaskTimeout(id, timeout); err != nil {
+				slog.Warn("failed to set scheduler task timeout", "task", id, "error", err)
+			}
+		}
 		if err := sched.SetTaskRetryEnabled(id, taskConfig.RetryOnFail); err != nil {
 			slog.Warn("failed to set scheduler task retry policy", "task", id, "error", err)
 		}
@@ -743,7 +866,7 @@ func (s *Server) applyTaskConfig(sched *scheduler.Scheduler) {
 
 	// Apply config for skippable tasks only
 	backupDaily := tasks.BackupDaily
-	if tasks.Backup.Schedule != "" || tasks.Backup.Enabled || tasks.Backup.RetryOnFail || tasks.Backup.RetryDelay != "" || tasks.Backup.Retention > 0 {
+	if tasks.Backup.Schedule != "" || tasks.Backup.Timeout != "" || tasks.Backup.Enabled || tasks.Backup.RetryOnFail || tasks.Backup.RetryDelay != "" || tasks.Backup.Retention > 0 {
 		backupDaily = tasks.Backup
 	}
 	applySettings(scheduler.TaskBackupDaily, backupDaily)
@@ -812,7 +935,7 @@ func (s *Server) applyTaskConfig(sched *scheduler.Scheduler) {
 	}
 }
 
-// GetSchedulerTasks returns all scheduler tasks for API/UI
+// GetSchedulerTasks returns all registered tasks for internal status views.
 func (s *Server) GetSchedulerTasks() []*scheduler.TaskInfo {
 	if s.scheduler == nil {
 		return nil
@@ -820,7 +943,7 @@ func (s *Server) GetSchedulerTasks() []*scheduler.TaskInfo {
 	return s.scheduler.GetTasks()
 }
 
-// RunSchedulerTask runs a scheduler task immediately
+// RunSchedulerTask queues a server-side task execution for internal startup work.
 func (s *Server) RunSchedulerTask(taskID string) error {
 	if s.scheduler == nil {
 		return &TaskNotFoundError{Name: taskID}
@@ -920,8 +1043,30 @@ func (s *Server) performScheduledBackup(ctx context.Context, backupType string) 
 
 	// Create backup manager
 	mgr := backup.NewManager()
+	backupFailure := func(filename string, err error, event string) error {
+		slog.Error("scheduled backup failed", "type", backupType, "err", err)
+		s.logAuditEvent(event, fmt.Sprintf("%s backup failed: %v", backupType, err))
+		s.sendBackupFailedNotification(filename, err)
+		return err
+	}
+	if err := mgr.PrepareScheduledBackup(); err != nil {
+		return backupFailure("backup directory", err, "backup.failed")
+	}
 	if s.dbManager != nil && s.dbManager.ServerDB() != nil {
-		mgr.SetServerDatabaseSnapshotter(s.dbManager.ServerDB())
+		if s.dbManager.ServerDB().Driver() == "sqlite" {
+			mgr.SetServerDatabaseSnapshotter(s.dbManager.ServerDB())
+		}
+		secrets, err := database.ExportAppSecrets(ctx, s.dbManager.ServerDB())
+		if err != nil {
+			return backupFailure("", fmt.Errorf("export application secrets for backup: %w", err), "backup.failed")
+		}
+		secretsJSON, err := json.Marshal(secrets)
+		if err != nil {
+			return backupFailure("", fmt.Errorf("encode application secrets for backup: %w", err), "backup.failed")
+		}
+		if err := mgr.SetAppSecretsJSON(secretsJSON); err != nil {
+			return backupFailure("", fmt.Errorf("set application secrets for backup: %w", err), "backup.failed")
+		}
 	}
 	// Per AI.md PART 25: set attribution before storing backup metadata
 	mgr.SetCreatedBy("scheduler")
@@ -934,9 +1079,9 @@ func (s *Server) performScheduledBackup(ctx context.Context, backupType string) 
 		diskThreshold = 90
 	}
 	if ok, free, usedPct, err := mgr.CheckDiskSpace(diskThreshold); err != nil {
-		slog.Warn("disk space check failed, proceeding with backup", "err", err)
+		return backupFailure("", fmt.Errorf("disk space check failed: %w", err), "backup.failed")
 	} else if !ok {
-		slog.Warn("skipping scheduled backup, insufficient disk space", "type", backupType, "free_bytes", free, "used_percent", usedPct)
+		slog.Error("skipping scheduled backup, insufficient disk space", "type", backupType, "free_bytes", free, "used_percent", usedPct)
 		s.logAuditEvent("backup.skipped_disk_full", fmt.Sprintf("%s backup skipped: free=%d bytes, used=%.1f%%", backupType, free, usedPct))
 		return fmt.Errorf("insufficient disk space for backup: free=%d bytes, used=%.1f%%", free, usedPct)
 	}
@@ -984,10 +1129,11 @@ func (s *Server) performScheduledBackup(ctx context.Context, backupType string) 
 		fullFilename := fmt.Sprintf("search_backup_%s%s", snapshotAt.Format("2006-01-02"), ext)
 		incrementalPath, fullPath, incrementalVerify, fullVerify, skippedIncremental, err := mgr.CreateDailyPairAndVerify(incrementalFilename, fullFilename, snapshotAt)
 		if err != nil {
-			slog.Error("backup failed", "type", backupType, "err", err)
-			s.logAuditEvent("backup.verification_failed", fmt.Sprintf("%s backup failed: %v", backupType, err))
-			s.sendBackupFailedNotification(fullFilename, err)
-			return err
+			event := "backup.failed"
+			if incrementalVerify != nil && !incrementalVerify.AllPassed || fullVerify != nil && !fullVerify.AllPassed {
+				event = "backup.verification_failed"
+			}
+			return backupFailure(fullFilename, err, event)
 		}
 		if skippedIncremental {
 			slog.Info("skipping first daily incremental because no full backup exists")
@@ -1017,14 +1163,15 @@ func (s *Server) performScheduledBackup(ctx context.Context, backupType string) 
 				slog.Info("skipping hourly incremental because no full backup exists")
 				return nil
 			}
-			slog.Error("incremental backup failed", "type", backupType, "err", err)
-			s.logAuditEvent("backup.verification_failed", fmt.Sprintf("%s incremental backup failed: %v", backupType, err))
-			s.sendBackupFailedNotification(incrementalFilename, err)
-			return err
+			event := "backup.failed"
+			if incrementalVerify != nil && !incrementalVerify.AllPassed {
+				event = "backup.verification_failed"
+			}
+			return backupFailure(incrementalFilename, fmt.Errorf("incremental backup failed: %w", err), event)
 		}
 		if incrementalVerify != nil && incrementalVerify.AllPassed {
 			slog.Info("incremental backup created and verified", "type", backupType, "path", incrementalPath)
-			s.logAuditEvent("backup.daily_updated", fmt.Sprintf("%s incremental backup updated: %s", backupType, incrementalPath))
+			s.logAuditEvent("backup.created", fmt.Sprintf("%s incremental backup created and verified: %s", backupType, incrementalPath))
 			s.sendBackupCompletedNotification(incrementalPath)
 		}
 	}

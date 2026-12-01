@@ -179,7 +179,7 @@ func TestUIHandlerGET(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := UIHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/server/docs/graphql", nil)
@@ -208,7 +208,7 @@ func TestUIHandlerRejectsUnsupportedMethodsAndPostBodies(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := UIHandler(cfg)
 
 	methods := []string{http.MethodPut, http.MethodDelete, http.MethodPatch}
@@ -230,8 +230,8 @@ func TestUIHandlerRejectsUnsupportedMethodsAndPostBodies(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	handler(w, req)
-	if w.Code != http.StatusUnsupportedMediaType {
-		t.Errorf("UIHandler JSON POST status = %d, want %d", w.Code, http.StatusUnsupportedMediaType)
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("UIHandler JSON POST status = %d, want %d", w.Code, http.StatusMethodNotAllowed)
 	}
 }
 
@@ -240,7 +240,7 @@ func TestUIHandlerGETRendersTheme(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := UIHandler(cfg)
 
 	tests := []struct {
@@ -268,7 +268,7 @@ func TestUIHandlerGETRendersTheme(t *testing.T) {
 				t.Errorf("UIHandler status = %d, want 200", resp.StatusCode)
 			}
 			body := w.Body.String()
-			if !strings.Contains(body, `href="/static/css/graphql-theme.css"`) || !strings.Contains(body, `data-theme="`+tt.wantTheme+`"`) {
+			if !strings.Contains(body, `href="/static/css/graphql-theme.css?v=`) || !strings.Contains(body, `data-theme="`+tt.wantTheme+`"`) {
 				t.Errorf("UIHandler body does not load the self-hosted theme for %q", tt.wantTheme)
 			}
 		})
@@ -282,7 +282,7 @@ func TestQueryHandlerPOST(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := QueryHandler(cfg, testGraphQLDependencies())
 
 	body := `{"query":"{ health { status } }"}`
@@ -308,7 +308,7 @@ func TestQueryHandlerNonPOSTReturns405(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := QueryHandler(cfg, testGraphQLDependencies())
 
 	methods := []string{http.MethodPut, http.MethodDelete, http.MethodPatch}
@@ -331,14 +331,14 @@ func TestQueryHandlerGETReadOnlyQuery(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
-	handler := QueryHandler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := QueryHandler(config.DefaultServerConfig(), testGraphQLDependencies())
 	for _, test := range []struct {
 		name string
 		url  string
 		want int
 	}{
 		{name: "query", url: "/api/graphql?query=%7Bhealth%7Bstatus%7D%7D", want: http.StatusOK},
-		{name: "missing query", url: "/api/graphql", want: http.StatusBadRequest},
+		{name: "missing query", url: "/api/graphql", want: http.StatusOK},
 		{name: "mutation", url: "/api/graphql?query=mutation%7B%7D", want: http.StatusMethodNotAllowed},
 		{name: "variables", url: "/api/graphql?query=query%28%24name%3AString%21%29%7Bhealth%7Bstatus%7D%7D&variables=%7B%22name%22%3A%22x%22%7D", want: http.StatusOK},
 	} {
@@ -358,7 +358,7 @@ func TestQueryHandlerInvalidJSONReturns400(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := QueryHandler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewBufferString("not-json{"))
@@ -378,7 +378,7 @@ func TestQueryHandlerDirectAnswerQuery(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := QueryHandler(cfg, testGraphQLDependencies())
 
 	body := `{"query":"{ directAnswer(type: \"notregistered\", term: \"example.test\") { ok } }"}`
@@ -399,7 +399,7 @@ func TestQueryHandlerInstantQuery(t *testing.T) {
 		t.Fatalf("InitSchema() error = %v", err)
 	}
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := QueryHandler(cfg, testGraphQLDependencies())
 
 	body := `{"query":"{ instant(q: \"2+2\") { ok } }"}`

@@ -9,7 +9,7 @@ import (
 )
 
 // detectPlatformDisplay detects display availability on Windows
-func (e *Env) detectPlatformDisplay() {
+func (e *DisplayEnv) detectPlatformDisplay() {
 	// Check if running as a Windows Service
 	// Services typically have no interactive session
 	if isWindowsService() {

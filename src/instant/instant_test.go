@@ -108,7 +108,7 @@ func TestManagerProcessNoMatch(t *testing.T) {
 	m := NewManager(nil)
 
 	ctx := context.Background()
-	result, err := m.Process(ctx, "random text that matches nothing special")
+	result, err := m.GenerateInstantAnswer(ctx, "random text that matches nothing special")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -121,7 +121,7 @@ func TestManagerProcessMath(t *testing.T) {
 	m := NewManager(nil)
 
 	ctx := context.Background()
-	result, err := m.Process(ctx, "2 + 2")
+	result, err := m.GenerateInstantAnswer(ctx, "2 + 2")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -147,7 +147,7 @@ func TestManagerProcessCalc(t *testing.T) {
 	ctx := context.Background()
 	for _, query := range tests {
 		t.Run(query, func(t *testing.T) {
-			result, err := m.Process(ctx, query)
+			result, err := m.GenerateInstantAnswer(ctx, query)
 			if err != nil {
 				t.Fatalf("Process(%q) error = %v", query, err)
 			}
@@ -165,7 +165,7 @@ func TestManagerProcessTrimWhitespace(t *testing.T) {
 	m := NewManager(nil)
 
 	ctx := context.Background()
-	result, err := m.Process(ctx, "  2 + 2  ")
+	result, err := m.GenerateInstantAnswer(ctx, "  2 + 2  ")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -2469,7 +2469,7 @@ func TestManagerProcessEmptyQuery(t *testing.T) {
 	m := NewManager(nil)
 	ctx := context.Background()
 
-	result, err := m.Process(ctx, "   ")
+	result, err := m.GenerateInstantAnswer(ctx, "   ")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -4739,7 +4739,7 @@ func TestDirectAnswerManagerProcessNoMatch(t *testing.T) {
 	m := NewDirectAnswerManager()
 	ctx := context.Background()
 
-	answer, err := m.Process(ctx, "completely unrelated query that matches nothing")
+	answer, err := m.GenerateDirectAnswer(ctx, "completely unrelated query that matches nothing")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -4752,7 +4752,7 @@ func TestDirectAnswerManagerProcessHTTPCode(t *testing.T) {
 	m := NewDirectAnswerManager()
 	ctx := context.Background()
 
-	answer, err := m.Process(ctx, "http: 404")
+	answer, err := m.GenerateDirectAnswer(ctx, "http: 404")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}
@@ -4768,7 +4768,7 @@ func TestDirectAnswerManagerProcessTrimsSpace(t *testing.T) {
 	m := NewDirectAnswerManager()
 	ctx := context.Background()
 
-	answer, err := m.Process(ctx, "  http: 200  ")
+	answer, err := m.GenerateDirectAnswer(ctx, "  http: 200  ")
 	if err != nil {
 		t.Fatalf("Process() error = %v", err)
 	}

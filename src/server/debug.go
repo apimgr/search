@@ -1,65 +1,52 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"expvar"
 	"net/http"
-	"net/http/pprof"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/apimgr/search/src/api"
+	"github.com/apimgr/search/src/common/output"
 )
 
 // registerDebugRoutes registers debug endpoints under /debug/* (DEBUG=true only).
 // Per AI.md PART 6: pprof, expvar, and custom debug endpoints.
 func (s *Server) registerDebugRoutes(r chi.Router) {
-	if !s.config.IsDebug() {
+	if s.config == nil || !s.config.IsDebugEnabled() {
 		return
 	}
+	if s.apiHandler == nil {
+		s.apiHandler = &api.Handler{}
+	}
+	for _, route := range s.debugRouteDefinitions(serverRouteAdder) {
+		r.Method(route.Method, route.Path, route.Handler)
+	}
+}
 
-	r.Route("/debug", func(r chi.Router) {
-		// Debug mode exposes process and configuration details, so every debug
-		// endpoint still requires the operator credential.
-		r.Use(func(next http.Handler) http.Handler {
-			return s.RequireOperator(func(w http.ResponseWriter, req *http.Request) {
-				next.ServeHTTP(w, req)
-			})
-		})
+func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
+	data := s.newPageData(w, r, "Component Gallery", "debug_components")
+	data.GalleryContexts = []ComponentGalleryContext{
+		{Theme: "dark", Dir: "ltr", IDPrefix: "gallery-dark-ltr-"},
+		{Theme: "light", Dir: "ltr", IDPrefix: "gallery-light-ltr-"},
+		{Theme: "dark", Dir: "rtl", IDPrefix: "gallery-dark-rtl-"},
+		{Theme: "light", Dir: "rtl", IDPrefix: "gallery-light-rtl-"},
+	}
+	if err := s.renderer.RenderContext(r.Context(), w, "debug_components", data); err != nil {
+		s.handleInternalError(w, r, "component gallery render", err)
+	}
+}
 
-		r.Get("/pprof", pprof.Index)
-		r.Get("/pprof/cmdline", s.handleDebugCommandLine)
-		r.Get("/pprof/profile", pprof.Profile)
-		r.Get("/pprof/symbol", pprof.Symbol)
-		r.Get("/pprof/trace", pprof.Trace)
-		r.Get("/pprof/heap", pprof.Handler("heap").ServeHTTP)
-		r.Get("/pprof/goroutine", pprof.Handler("goroutine").ServeHTTP)
-		r.Get("/pprof/allocs", pprof.Handler("allocs").ServeHTTP)
-		r.Get("/pprof/block", pprof.Handler("block").ServeHTTP)
-		r.Get("/pprof/mutex", pprof.Handler("mutex").ServeHTTP)
-		r.Get("/pprof/threadcreate", pprof.Handler("threadcreate").ServeHTTP)
-
-		// expvar with its command-line value redacted to the executable name.
-		r.Get("/vars", s.handleDebugVars)
-
-		// Custom debug endpoints
-		r.Get("/config", s.handleDebugConfig)
-		r.Get("/routes", s.handleDebugRoutes)
-		r.Get("/cache", s.handleDebugCache)
-		r.Get("/db", s.handleDebugDB)
-		r.Get("/scheduler", s.handleDebugScheduler)
-		r.Get("/memory", s.handleDebugMemory)
-		r.Get("/goroutines", s.handleDebugGoroutines)
-		r.Get("/error500", func(w http.ResponseWriter, r *http.Request) {
-			manager := s.getI18nManager()
-			lang := manager.DetectLanguage(r)
-			s.handleError(w, r, http.StatusInternalServerError,
-				manager.T(lang, "errors.server_error_title"),
-				manager.T(lang, "errors.server_error_message"))
-		})
-	})
+func (s *Server) handleDebugError(w http.ResponseWriter, r *http.Request) {
+	manager := s.getI18nManager()
+	lang := manager.DetectLanguage(r)
+	s.handleError(w, r, http.StatusInternalServerError,
+		manager.T(lang, "errors.server_error_title"),
+		manager.T(lang, "errors.server_error_message"))
 }
 
 // processBinaryName returns only the executable's base name for diagnostic
@@ -94,17 +81,17 @@ func (s *Server) handleDebugVars(w http.ResponseWriter, _ *http.Request) {
 		}
 		values[value.Key] = decoded
 	})
+	respondJSON(w, http.StatusOK, allowDebugVariableFields(values))
+}
 
-	var body bytes.Buffer
-	encoder := json.NewEncoder(&body)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(values); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to encode runtime variables")
-		return
+func allowDebugVariableFields(values map[string]any) output.FieldMap {
+	if memory, ok := values["memory"].(map[string]any); ok {
+		values["memory"] = output.AllowFields(memory, "alloc", "total_alloc", "sys", "heap_alloc", "heap_sys")
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	writeResponseBytes(w, body.Bytes())
+	return output.AllowFields(values,
+		"cmdline", "requests_total", "requests_duration_seconds", "errors_total",
+		"uptime_seconds", "goroutines", "memory",
+	)
 }
 
 // handleDebugConfig returns sanitized configuration
@@ -116,13 +103,13 @@ func (s *Server) handleDebugConfig(w http.ResponseWriter, r *http.Request) {
 
 // handleDebugRoutes returns all registered routes
 func (s *Server) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
-	routes := []map[string]string{}
+	routes := []output.FieldMap{}
 
 	walkFunc := func(method string, route string, handler http.Handler, middlewares ...func(http.Handler) http.Handler) error {
-		routes = append(routes, map[string]string{
+		routes = append(routes, output.AllowFields(map[string]any{
 			"method": method,
 			"route":  route,
-		})
+		}, "method", "route"))
 		return nil
 	}
 
@@ -131,10 +118,10 @@ func (s *Server) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respondOK(w, http.StatusOK, map[string]any{
+	respondOK(w, http.StatusOK, output.AllowFields(map[string]any{
 		"count":  len(routes),
 		"routes": routes,
-	})
+	}, "count", "routes"))
 }
 
 // handleDebugMemory returns memory statistics
@@ -142,14 +129,14 @@ func (s *Server) handleDebugMemory(w http.ResponseWriter, r *http.Request) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 
-	respondOK(w, http.StatusOK, map[string]any{
+	respondOK(w, http.StatusOK, output.AllowFields(map[string]any{
 		"alloc_mb":       m.Alloc / 1024 / 1024,
 		"total_alloc_mb": m.TotalAlloc / 1024 / 1024,
 		"sys_mb":         m.Sys / 1024 / 1024,
 		"num_gc":         m.NumGC,
 		"heap_objects":   m.HeapObjects,
 		"goroutines":     runtime.NumGoroutine(),
-	})
+	}, "alloc_mb", "total_alloc_mb", "sys_mb", "num_gc", "heap_objects", "goroutines"))
 }
 
 // handleDebugGoroutines returns goroutine count and stack traces
@@ -167,7 +154,7 @@ func (s *Server) handleDebugGoroutines(w http.ResponseWriter, r *http.Request) {
 // handleDebugCache returns cache statistics
 func (s *Server) handleDebugCache(w http.ResponseWriter, r *http.Request) {
 	if s.cache == nil {
-		respondOK(w, http.StatusOK, map[string]any{"enabled": false})
+		respondOK(w, http.StatusOK, output.AllowFields(map[string]any{"enabled": false}, "enabled"))
 		return
 	}
 	stats := s.cache.Stats()
@@ -177,11 +164,11 @@ func (s *Server) handleDebugCache(w http.ResponseWriter, r *http.Request) {
 // handleDebugDB returns database statistics
 func (s *Server) handleDebugDB(w http.ResponseWriter, r *http.Request) {
 	if s.db == nil {
-		respondOK(w, http.StatusOK, map[string]any{"enabled": false})
+		respondOK(w, http.StatusOK, output.AllowFields(map[string]any{"enabled": false}, "enabled"))
 		return
 	}
 	stats := s.db.Stats()
-	respondOK(w, http.StatusOK, map[string]any{
+	respondOK(w, http.StatusOK, output.AllowFields(map[string]any{
 		"open_connections":    stats.OpenConnections,
 		"in_use":              stats.InUse,
 		"idle":                stats.Idle,
@@ -189,7 +176,7 @@ func (s *Server) handleDebugDB(w http.ResponseWriter, r *http.Request) {
 		"wait_duration_ms":    stats.WaitDuration.Milliseconds(),
 		"max_idle_closed":     stats.MaxIdleClosed,
 		"max_lifetime_closed": stats.MaxLifetimeClosed,
-	})
+	}, "open_connections", "in_use", "idle", "wait_count", "wait_duration_ms", "max_idle_closed", "max_lifetime_closed"))
 }
 
 // handleDebugScheduler returns scheduler task status

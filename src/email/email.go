@@ -25,6 +25,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/i2p"
 )
 
 // Testable variables for dependency injection in tests
@@ -46,9 +47,9 @@ var (
 	bearerPattern      = regexp.MustCompile(`(?i)Bearer\s+[^\s,;]+`)
 )
 
-// Config holds email configuration
-// Per AI.md PART 18: Nested SMTP and From blocks
-type Config struct {
+// EmailConfig holds email configuration
+// Per AI.md PART 17: Nested SMTP and From blocks
+type EmailConfig struct {
 	// Auto-set based on SMTP availability
 	Enabled     bool
 	SMTP        SMTPConfig
@@ -83,7 +84,7 @@ type Config struct {
 }
 
 // SMTPConfig represents SMTP server configuration
-// Per AI.md PART 18: SMTP configuration
+// Per AI.md PART 17: SMTP configuration
 type SMTPConfig struct {
 	Host     string
 	Port     int
@@ -94,16 +95,16 @@ type SMTPConfig struct {
 }
 
 // FromConfig represents the from address configuration
-// Per AI.md PART 18: From name and email defaults
+// Per AI.md PART 17: From name and email defaults
 type FromConfig struct {
 	Name  string
 	Email string
 }
 
-// DefaultConfig returns default email configuration
-// Per AI.md PART 18: Sane defaults
-func DefaultConfig() *Config {
-	return &Config{
+// DefaultEmailConfig returns default email configuration
+// Per AI.md PART 17: Sane defaults
+func DefaultEmailConfig() *EmailConfig {
+	return &EmailConfig{
 		Enabled: false,
 		SMTP: SMTPConfig{
 			Host: "",
@@ -122,20 +123,33 @@ func DefaultConfig() *Config {
 
 // Mailer handles email sending
 type Mailer struct {
-	config *Config
+	config *EmailConfig
+	overlayMu sync.RWMutex
 	// queueMu guards queue, which is nil until StartQueue is called.
 	queueMu sync.RWMutex
 	queue   *Queue
 }
 
 // NewMailer creates a new mailer
-func NewMailer(cfg *Config) *Mailer {
+func NewMailer(cfg *EmailConfig) *Mailer {
 	if cfg == nil {
-		cfg = DefaultConfig()
+		cfg = DefaultEmailConfig()
 	}
 	mailerConfig := *cfg
 	mailerConfig.SMTP.TLS = normalizeSMTPTLSMode(mailerConfig.SMTP.TLS)
 	return &Mailer{config: &mailerConfig}
+}
+
+// SetI2PAddress updates the overlay identity used by subsequent template
+// renders. It is called when the server finishes loading its persisted I2P
+// destination; an empty value keeps the template variables empty.
+func (ml *Mailer) SetI2PAddress(address string) {
+	if ml == nil || ml.config == nil {
+		return
+	}
+	ml.overlayMu.Lock()
+	ml.config.I2PAddress = strings.TrimSpace(address)
+	ml.overlayMu.Unlock()
 }
 
 func normalizeSMTPTLSMode(mode string) string {
@@ -157,7 +171,7 @@ func normalizeSMTPTLSMode(mode string) string {
 // subcommand, and the `search --update yes` self-update completion
 // notification). Returns (nil, false) when SMTP is not configured, per
 // AI.md PART 17: "Email-dependent features disabled until SMTP configured."
-func NewMailerFromConfig(cfg *config.Config) (*Mailer, bool) {
+func NewMailerFromConfig(cfg *config.ServerConfig) (*Mailer, bool) {
 	if cfg == nil || cfg.Server.Notifications.Email.SMTP.Host == "" {
 		return nil, false
 	}
@@ -188,8 +202,12 @@ func NewMailerFromConfig(cfg *config.Config) (*Mailer, bool) {
 	if cfg.Server.Contact.Admin.Email != "" {
 		adminEmails = []string{cfg.Server.Contact.Admin.Email}
 	}
+	i2pAddress := ""
+	if cfg.I2PEnabled() {
+		i2pAddress = i2p.PersistedEepsiteAddress()
+	}
 
-	return NewMailer(&Config{
+	return NewMailer(&EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host:     cfg.Server.Notifications.Email.SMTP.Host,
@@ -210,6 +228,7 @@ func NewMailerFromConfig(cfg *config.Config) (*Mailer, bool) {
 		AdminEmails:  adminEmails,
 		Events:       cfg.Server.Notifications.Email.Events,
 		OnionAddress: cfg.Server.Tor.OnionAddress,
+		I2PAddress:   i2pAddress,
 	}), true
 }
 
@@ -258,6 +277,9 @@ func (ml *Mailer) Send(msg *Message) error {
 	if len(msg.To) == 0 {
 		return fmt.Errorf("no recipients specified")
 	}
+	if strings.TrimSpace(ml.config.FQDN) == "" {
+		return fmt.Errorf("server FQDN is required to send email")
+	}
 
 	if q := ml.activeQueue(); q != nil {
 		return q.enqueue(msg)
@@ -280,6 +302,9 @@ func (ml *Mailer) SendNow(msg *Message) error {
 	}
 	if len(msg.To) == 0 {
 		return fmt.Errorf("no recipients specified")
+	}
+	if strings.TrimSpace(ml.config.FQDN) == "" {
+		return fmt.Errorf("server FQDN is required to send email")
 	}
 
 	if err := validateHeaderValue("subject", msg.Subject); err != nil {
@@ -424,14 +449,58 @@ func (ml *Mailer) buildRawMessage(msg *Message, recipient string) ([]byte, error
 	// Build raw message
 	var rawMsg strings.Builder
 	for k, v := range headers {
-		if len(k)+2+len(v) > 998 {
-			return nil, fmt.Errorf("email header %q exceeds 998 octets", k)
+		lines, err := foldHeader(k, v, 78)
+		if err != nil {
+			return nil, err
 		}
-		fmt.Fprintf(&rawMsg, "%s: %s\r\n", k, v)
+		for _, line := range lines {
+			if len(line) > 998 {
+				return nil, fmt.Errorf("email header %q exceeds 998 octets", k)
+			}
+			rawMsg.WriteString(line)
+			rawMsg.WriteString("\r\n")
+		}
 	}
 	rawMsg.WriteString("\r\n")
 	rawMsg.WriteString(body.String())
 	return []byte(rawMsg.String()), nil
+}
+
+func foldHeader(name, value string, limit int) ([]string, error) {
+	if err := validateHeaderName(name); err != nil {
+		return nil, err
+	}
+	if err := validateHeaderValue(name, value); err != nil {
+		return nil, err
+	}
+	if limit < 1 || limit > 998 {
+		return nil, fmt.Errorf("invalid email header line limit")
+	}
+
+	remaining := strings.Trim(value, " \t")
+	prefix := name + ": "
+	lines := make([]string, 0, 2)
+	for {
+		if len(prefix)+len(remaining) <= limit || len(prefix) >= limit {
+			lines = append(lines, prefix+remaining)
+			break
+		}
+
+		maxValueBytes := limit - len(prefix)
+		breakAt := strings.LastIndexAny(remaining[:maxValueBytes+1], " \t")
+		if breakAt <= 0 {
+			breakAt = strings.IndexAny(remaining, " \t")
+			if breakAt < 0 {
+				lines = append(lines, prefix+remaining)
+				break
+			}
+		}
+
+		lines = append(lines, prefix+remaining[:breakAt])
+		prefix = remaining[breakAt : breakAt+1]
+		remaining = remaining[breakAt+1:]
+	}
+	return lines, nil
 }
 
 func validateHeaderValue(name, value string) error {
@@ -467,26 +536,26 @@ func validateMailbox(label, value string) error {
 }
 
 func newMessageID(fqdn string) (string, error) {
+	domain := strings.TrimSpace(fqdn)
+	if domain == "" || domain != fqdn || strings.ContainsAny(domain, " \r\n<>@") {
+		return "", fmt.Errorf("valid server FQDN is required for email Message-ID")
+	}
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
-	}
-	domain := fqdn
-	if domain == "" || strings.ContainsAny(domain, " \r\n<>@") {
-		domain = "localhost"
 	}
 	return "<" + hex.EncodeToString(random[:]) + "@" + domain + ">", nil
 }
 
 // sendMail sends the raw email
-// Per AI.md PART 18: TLS mode handling (auto, starttls, tls, none)
+// Per AI.md PART 17: TLS mode handling (auto, starttls, tls, none)
 func (ml *Mailer) sendMail(recipients []string, message []byte) error {
 	addr := net.JoinHostPort(ml.config.SMTP.Host, fmt.Sprintf("%d", ml.config.SMTP.Port))
 
 	var conn net.Conn
 	var err error
 
-	// Per AI.md PART 18: TLS mode handling
+	// Per AI.md PART 17: TLS mode handling
 	tlsMode := strings.ToLower(ml.config.SMTP.TLS)
 	useTLS := tlsMode == "tls" || tlsMode == "auto" && ml.config.SMTP.Port == 465
 	useSTARTTLS := tlsMode == "starttls" || tlsMode == "auto" && !useTLS
@@ -662,9 +731,12 @@ func (ml *Mailer) baseVars() map[string]string {
 	if ml.config.OnionAddress != "" {
 		onionURL = "http://" + ml.config.OnionAddress
 	}
+	ml.overlayMu.RLock()
+	i2pAddress := ml.config.I2PAddress
+	ml.overlayMu.RUnlock()
 	i2pURL := ""
-	if ml.config.I2PAddress != "" {
-		i2pURL = "http://" + ml.config.I2PAddress
+	if i2pAddress != "" {
+		i2pURL = "http://" + i2pAddress
 	}
 	return map[string]string{
 		"app_name":              appName,
@@ -673,7 +745,7 @@ func (ml *Mailer) baseVars() map[string]string {
 		"onion_url":             onionURL,
 		"onion_address":         ml.config.OnionAddress,
 		"i2p_url":               i2pURL,
-		"i2p_address":           ml.config.I2PAddress,
+		"i2p_address":           i2pAddress,
 		"notification_reply_to": ml.config.ReplyTo,
 		"timestamp":             now.Format("2006-01-02 15:04:05 UTC"),
 		"year":                  fmt.Sprintf("%d", now.Year()),
@@ -857,6 +929,50 @@ func (ml *Mailer) SendDatabaseError(problem error, since time.Time) error {
 	vars["error"] = sanitizeDatabaseError(problem.Error())
 	vars["since"] = since.UTC().Format("2006-01-02 15:04:05 UTC")
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateDatabaseError, ml.lang(), vars)
+	if err != nil {
+		return err
+	}
+	return ml.SendToAdmins(subject, body)
+}
+
+// SendSecurityReportStatus sends the researcher-facing status notice using
+// the customizable PART 17 template. Only the tracking ID and status are
+// available to the template; report content and researcher contact data are
+// never exposed to template rendering.
+func (ml *Mailer) SendSecurityReportStatus(recipient, trackingID, status string) error {
+	if !ml.CanSend() || recipient == "" || trackingID == "" || status == "" {
+		return nil
+	}
+	message, err := ml.securityReportStatusMessage(recipient, trackingID, status)
+	if err != nil {
+		return err
+	}
+	return ml.Send(message)
+}
+
+func (ml *Mailer) securityReportStatusMessage(recipient, trackingID, status string) (*Message, error) {
+	lang := ml.lang()
+	vars := map[string]string{
+		"tracking_id": trackingID,
+		"status":      i18n.T(lang, "security.report_status_state_"+status),
+	}
+	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSecurityReportStatus, lang, vars)
+	if err != nil {
+		return nil, err
+	}
+	return NewMessage([]string{recipient}, subject, body), nil
+}
+
+// SendMaintenanceRecovered notifies administrators after self-healing exits
+// maintenance mode. The caller applies server.maintenance.notify.on_exit.
+func (ml *Mailer) SendMaintenanceRecovered(cause string, duration time.Duration) error {
+	if !ml.CanSend() {
+		return nil
+	}
+	vars := ml.baseVars()
+	vars["cause"] = cause
+	vars["duration"] = duration.Round(time.Second).String()
+	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateMaintenanceRecovered, ml.lang(), vars)
 	if err != nil {
 		return err
 	}
@@ -1048,7 +1164,7 @@ func (ml *Mailer) SendTemplateTest(to string, templateType TemplateType) error {
 }
 
 // TestConnection tests the SMTP connection
-// Per AI.md PART 18: Connection test on startup
+// Per AI.md PART 17: Connection test on startup
 func (ml *Mailer) TestConnection() error {
 	if !ml.config.Enabled {
 		return fmt.Errorf("email is not enabled")
@@ -1060,7 +1176,7 @@ func (ml *Mailer) TestConnection() error {
 
 	addr := net.JoinHostPort(ml.config.SMTP.Host, fmt.Sprintf("%d", ml.config.SMTP.Port))
 
-	// Per AI.md PART 18: TLS mode handling
+	// Per AI.md PART 17: TLS mode handling
 	tlsMode := strings.ToLower(ml.config.SMTP.TLS)
 	useTLS := tlsMode == "tls" || tlsMode == "auto" && ml.config.SMTP.Port == 465
 	useSTARTTLS := tlsMode == "starttls" || tlsMode == "auto" && !useTLS
@@ -1125,18 +1241,14 @@ var detectSMTP = DetectSMTP
 
 // AutoDetectSMTP fills and persists the SMTP host and port when host is empty.
 // It returns false without error when no reachable relay is found.
-func AutoDetectSMTP(cfg *config.Config, globalIPv4 ...string) (bool, error) {
+func AutoDetectSMTP(cfg *config.ServerConfig, globalIPv4 ...string) (bool, error) {
 	if cfg == nil {
 		return false, fmt.Errorf("configuration is nil")
 	}
-	serverCfg := cfg.Get()
+	serverCfg := cfg.GetServerSettingsSnapshot()
 	if serverCfg.Notifications.Email.SMTP.Host != "" {
 		return true, nil
 	}
-	if strings.TrimSpace(serverCfg.FQDN) == "" {
-		return false, nil
-	}
-
 	globalIP := ""
 	if len(globalIPv4) > 0 {
 		globalIP = globalIPv4[0]
@@ -1145,7 +1257,7 @@ func AutoDetectSMTP(cfg *config.Config, globalIPv4 ...string) (bool, error) {
 	if detected == nil {
 		return false, nil
 	}
-	cfg.Update(func(server *config.ServerConfig) {
+	cfg.UpdateServerSettings(func(server *config.ServerSettings) {
 		server.Notifications.Email.SMTP.Host = detected.Host
 		server.Notifications.Email.SMTP.Port = detected.Port
 		server.Notifications.Email.SMTP.TLS = "auto"
@@ -1158,7 +1270,7 @@ func AutoDetectSMTP(cfg *config.Config, globalIPv4 ...string) (bool, error) {
 	if path == "" {
 		return true, fmt.Errorf("configuration path is unavailable; detected SMTP settings are active but could not be persisted")
 	}
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		return true, fmt.Errorf("persist detected SMTP settings: %w", err)
 	}
 	return true, nil
@@ -1167,8 +1279,8 @@ func AutoDetectSMTP(cfg *config.Config, globalIPv4 ...string) (bool, error) {
 // BootstrapMailer detects a relay when none is configured, then verifies the
 // configured relay before enabling email. A nil mailer with no error means no
 // working SMTP server was found.
-func BootstrapMailer(cfg *config.Config, globalIPv4 ...string) (*Mailer, bool, error) {
-	if cfg == nil || strings.TrimSpace(cfg.Get().FQDN) == "" {
+func BootstrapMailer(cfg *config.ServerConfig, globalIPv4 ...string) (*Mailer, bool, error) {
+	if cfg == nil {
 		return nil, false, nil
 	}
 	available, err := AutoDetectSMTP(cfg, globalIPv4...)
@@ -1236,10 +1348,10 @@ func DetectSMTP(fqdn, globalIPv4 string) *DetectedSMTP {
 }
 
 func smtpProbePorts() []struct {
-		port     int
-		tls      bool
-		starttls bool
-	} {
+	port     int
+	tls      bool
+	starttls bool
+} {
 	return []struct {
 		port     int
 		tls      bool
@@ -1345,23 +1457,23 @@ func tryDetectSMTP(host string, port int, useTLS bool) *DetectedSMTP {
 	}
 }
 
-// DetectAndConfigure detects SMTP and returns a configured Config.
+// DetectAndConfigure detects SMTP and returns a configured EmailConfig.
 // Per AI.md PART 17: SMTP auto-detection on first run.
 // fqdn and globalIPv4 are passed to DetectSMTP for extended host probing; pass empty strings if unknown.
-func DetectAndConfigure(fqdn, globalIPv4 string) *Config {
+func DetectAndConfigure(fqdn, globalIPv4 string) *EmailConfig {
 	detected := DetectSMTP(fqdn, globalIPv4)
 	if detected == nil {
-		return DefaultConfig()
+		return DefaultEmailConfig()
 	}
 
-	return &Config{
+	return &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: detected.Host,
 			Port: detected.Port,
 			TLS:  "auto",
 		},
-		// Per AI.md PART 18: From defaults (set at runtime with app_name/fqdn)
+		// Per AI.md PART 17: From defaults (set at runtime with app_name/fqdn)
 		From:        FromConfig{},
 		AdminEmails: []string{},
 	}

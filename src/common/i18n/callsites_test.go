@@ -1,12 +1,18 @@
 package i18n
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -102,6 +108,149 @@ func TestTemplateTranslationKeysExist(t *testing.T) {
 	}
 }
 
+// TestGoTranslationKeysExist checks literal keys passed to translation helpers
+// throughout production Go source, not only the server CLI's known files.
+func TestGoTranslationKeysExist(t *testing.T) {
+	enData, err := fs.ReadFile(LocalesFS(), "locales/en.json")
+	if err != nil {
+		t.Fatalf("cannot read en.json: %v", err)
+	}
+	var enRaw interface{}
+	if err := json.Unmarshal(enData, &enRaw); err != nil {
+		t.Fatalf("cannot parse en.json: %v", err)
+	}
+	known := make(map[string]string)
+	flattenTranslations("", enRaw, known)
+
+	const sourceRoot = "../.."
+	fset := token.NewFileSet()
+	used := make(map[string][]string)
+	if err := filepath.WalkDir(sourceRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", "node_modules", "vendor", "binaries":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(filepath.Join("..", ".."), path)
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			argIndex := goTranslationKeyArgument(call.Fun, len(call.Args))
+			if argIndex < 0 || argIndex >= len(call.Args) {
+				return true
+			}
+			literal, ok := call.Args[argIndex].(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			key, err := strconv.Unquote(literal.Value)
+			if err == nil {
+				if isClientCLITranslation(call.Fun) {
+					key = clientCLITranslationKey(key)
+				}
+			}
+			if err == nil && strings.Contains(key, ".") {
+				used[key] = append(used[key], filepath.ToSlash(rel))
+			}
+			return true
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("walk Go translation call sites: %v", err)
+	}
+	if len(used) == 0 {
+		t.Fatal("no Go translation call sites were found; the scan patterns are stale")
+	}
+
+	var missing []string
+	for key, paths := range used {
+		if _, ok := known[key]; !ok {
+			missing = append(missing, key+" (used in "+strings.Join(paths, ", ")+")")
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Errorf("%d Go translation key(s) are absent from en.json:\n  %s", len(missing), strings.Join(missing, "\n  "))
+	}
+}
+
+func isClientCLITranslation(function ast.Expr) bool {
+	identifier, ok := function.(*ast.Ident)
+	return ok && (identifier.Name == "localizedCLIText" || identifier.Name == "localizedCLITextf")
+}
+
+func clientCLITranslationKey(source string) string {
+	switch source {
+	case "Error:":
+		return "common.error"
+	case "Preferences updated":
+		return "common.saved"
+	}
+	var slug strings.Builder
+	lastUnderscore := false
+	for _, char := range strings.ToLower(source) {
+		if slug.Len() >= 48 {
+			break
+		}
+		if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' {
+			slug.WriteRune(char)
+			lastUnderscore = false
+			continue
+		}
+		if slug.Len() > 0 && !lastUnderscore {
+			slug.WriteByte('_')
+			lastUnderscore = true
+		}
+	}
+	prefix := strings.Trim(slug.String(), "_")
+	if prefix == "" {
+		prefix = "text"
+	}
+	digest := sha256.Sum256([]byte(source))
+	return "client.cli." + prefix + "_" + hex.EncodeToString(digest[:6])
+}
+
+func goTranslationKeyArgument(function ast.Expr, argumentCount int) int {
+	switch fn := function.(type) {
+	case *ast.Ident:
+		switch fn.Name {
+		case "serverCLIText", "serverCLITf", "apiDiagnostic", "t", "tf", "localizedCLIText", "localizedCLITextf":
+			return 0
+		}
+	case *ast.SelectorExpr:
+		if fn.Sel.Name != "T" && fn.Sel.Name != "Tf" && fn.Sel.Name != "TDefault" && fn.Sel.Name != "TfDefault" && fn.Sel.Name != "RequestString" {
+			return -1
+		}
+		if fn.Sel.Name == "TDefault" || fn.Sel.Name == "TfDefault" {
+			return 0
+		}
+		if receiver, ok := fn.X.(*ast.Ident); ok && receiver.Name == "t" {
+			return 0
+		}
+		if argumentCount > 1 {
+			return 1
+		}
+		if argumentCount == 1 && (fn.Sel.Name == "T" || fn.Sel.Name == "Tf") {
+			return 0
+		}
+	}
+	return -1
+}
+
 func TestOwnerTokenTranslationsExistInEveryLocale(t *testing.T) {
 	keys := []string{
 		"preferences.owner_tokens.heading",
@@ -154,6 +303,45 @@ func TestOwnerTokenTranslationsExistInEveryLocale(t *testing.T) {
 				t.Errorf("%s: missing owner-token translation %q", locale.Name(), key)
 			} else if locale.Name() != "en.json" && value == key {
 				t.Errorf("%s: owner-token translation %q is untranslated", locale.Name(), key)
+			}
+		}
+	}
+}
+
+func TestWeatherGeolocationTranslationsExistInEveryLocale(t *testing.T) {
+	keys := []string{
+		"widgets_ui.settings_weather_fetch_location",
+		"widgets_ui.settings_weather_location_opted_in",
+		"widgets_ui.settings_weather_location_privacy",
+		"widgets_ui.notes_storage_error",
+		"privacy.weather_geolocation_notice",
+	}
+	locales, err := fs.ReadDir(LocalesFS(), "locales")
+	if err != nil {
+		t.Fatalf("cannot read locales: %v", err)
+	}
+	for _, locale := range locales {
+		if locale.IsDir() || !strings.HasSuffix(locale.Name(), ".json") {
+			continue
+		}
+		data, err := fs.ReadFile(LocalesFS(), "locales/"+locale.Name())
+		if err != nil {
+			t.Errorf("%s: cannot read locale: %v", locale.Name(), err)
+			continue
+		}
+		var raw interface{}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Errorf("%s: cannot parse locale: %v", locale.Name(), err)
+			continue
+		}
+		translations := make(map[string]string)
+		flattenTranslations("", raw, translations)
+		for _, key := range keys {
+			value, ok := translations[key]
+			if !ok {
+				t.Errorf("%s: missing weather geolocation translation %q", locale.Name(), key)
+			} else if value == key {
+				t.Errorf("%s: weather geolocation translation %q is untranslated", locale.Name(), key)
 			}
 		}
 	}
@@ -220,9 +408,9 @@ func TestServerTorCLITranslationsExistInEveryLocale(t *testing.T) {
 }
 
 func TestServerCLICatalogCallsitesExistInEveryLocale(t *testing.T) {
-	pattern := regexp.MustCompile(`"(server_cli\.(?:tor|pgp|maintenance|status|help|version|main)\.[a-zA-Z0-9_]+)"`)
+	pattern := regexp.MustCompile(`"((?:server_cli\.(?:tor|pgp|maintenance|status|help|version|main|update|security|completions|banner)|client_cli\.shell)\.[a-zA-Z0-9_]+)"`)
 	keys := make(map[string]struct{})
-	for _, path := range []string{"../../tor_cli.go", "../../main_pgp.go", "../../maintenance_cli.go", "../../maintenance_email.go", "../../maintenance_scheduler.go", "../../main.go"} {
+	for _, path := range []string{"../../app/tor_cli.go", "../../app/main_pgp.go", "../../app/maintenance_cli.go", "../../app/maintenance_backup.go", "../../app/maintenance_email.go", "../../app/maintenance_scheduler.go", "../../app/runner.go", "../../app/maintenance_security.go", "../../config/cli.go", "../../client/command/shell.go"} {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("cannot read server CLI source %s: %v", path, err)
@@ -231,6 +419,17 @@ func TestServerCLICatalogCallsitesExistInEveryLocale(t *testing.T) {
 			keys[match[1]] = struct{}{}
 		}
 	}
+	for _, key := range []string{
+		"server_cli.banner.admin_token_once", "server_cli.banner.debug", "server_cli.banner.debugging",
+		"server_cli.banner.development", "server_cli.banner.http", "server_cli.banner.https",
+		"server_cli.banner.i2p_label", "server_cli.banner.listening", "server_cli.banner.listening_on",
+		"server_cli.banner.mode", "server_cli.banner.production", "server_cli.banner.running_mode",
+		"server_cli.banner.server_started_on", "server_cli.banner.started", "server_cli.banner.tor",
+		"server_cli.banner.tor_label", "server_cli.banner.url",
+		"email.security_report_status.subject", "email.security_report_status.body",
+	} {
+		keys[key] = struct{}{}
+	}
 	delete(keys, "server_cli.tor.vanity_")
 	delete(keys, "server_cli.tor.vanity_state_")
 	delete(keys, "server_cli.maintenance.token_status_")
@@ -238,7 +437,7 @@ func TestServerCLICatalogCallsitesExistInEveryLocale(t *testing.T) {
 	for _, state := range []string{"active", "revoked", "expired"} {
 		keys["server_cli.maintenance.token_status_"+state] = struct{}{}
 	}
-	for _, state := range []string{"unknown", "success", "failed", "skipped", "running", "retrying"} {
+	for _, state := range []string{"unknown", "success", "failed", "skipped", "running", "interrupted"} {
 		keys["server_cli.maintenance.scheduler_status_"+state] = struct{}{}
 	}
 	if len(keys) == 0 {

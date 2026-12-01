@@ -12,7 +12,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SlangHandler handles slang:{term} queries

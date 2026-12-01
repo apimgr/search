@@ -3,8 +3,16 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   schedule:
     # Weekly security run (Monday 06:00 UTC) — only security jobs run on schedule
     - cron: '0 6 * * 1'
@@ -32,6 +40,10 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -40,13 +52,11 @@ jobs:
           PROJECT_ORG=$(sed -n '/^project_org:[[:space:]]*/ { s/^project_org:[[:space:]]*//; p; q; }' IDEA.md | tr -d '[:space:]')
           INTERNAL_NAME=$(sed -n '/^internal_name:[[:space:]]*/ { s/^internal_name:[[:space:]]*//; p; q; }' IDEA.md | tr -d '[:space:]')
           [ -n "$PROJECT_ORG" ] && [ -n "$INTERNAL_NAME" ]
-          mkdir -p "${TMPDIR:-/tmp}/${PROJECT_ORG}"
-          COVDIR=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}-XXXXXX")
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          COVDIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           trap 'rm -rf "$COVDIR"' EXIT
           mkdir -p "$COVDIR/data"
-          go mod download
-          go run ./src/apigen
-          go generate ./src/swagger/...
+          bash scripts/check-generated.sh
           go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
           go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
           THRESHOLD=60
@@ -66,21 +76,21 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: go vet
         run: |
-          go mod download
-          go run ./src/apigen
-          go generate ./src/swagger/...
+          bash scripts/check-generated.sh
           go vet ./...
 
       - name: staticcheck
         run: |
-          go mod download
-          go run ./src/apigen
-          go generate ./src/swagger/...
+          bash scripts/check-generated.sh
           staticcheck ./...
 
       - name: golangci-lint
@@ -98,10 +108,16 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Compile server and client for the toolchain platform
-        run: go build -buildvcs=false ./...
+        run: |
+          bash scripts/check-generated.sh
+          go build -buildvcs=false ./...
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-26.04
@@ -147,15 +163,17 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
       GOTOOLCHAIN: auto
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Run govulncheck
         run: |
-          go mod download
-          go run ./src/apigen
-          go generate ./src/swagger/...
+          bash scripts/check-generated.sh
           govulncheck ./...
 
   license-check:

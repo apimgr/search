@@ -11,8 +11,8 @@ import (
 
 // newSecFetchMiddleware builds a Middleware with a default config, then applies
 // the supplied mutator so each test can toggle only the fields it exercises.
-func newSecFetchMiddleware(mutate func(*config.Config)) *Middleware {
-	cfg := config.DefaultConfig()
+func newSecFetchMiddleware(mutate func(*config.ServerConfig)) *Middleware {
+	cfg := config.DefaultServerConfig()
 	if mutate != nil {
 		mutate(cfg)
 	}
@@ -129,7 +129,7 @@ func TestSecFetchMiddleware(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mw := newSecFetchMiddleware(func(c *config.Config) {
+			mw := newSecFetchMiddleware(func(c *config.ServerConfig) {
 				if tt.disable {
 					c.Server.Security.Headers.SecFetchValidation = false
 				}
@@ -185,7 +185,7 @@ func TestIsCSRFExempt(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mw := newSecFetchMiddleware(func(c *config.Config) {
+			mw := newSecFetchMiddleware(func(c *config.ServerConfig) {
 				c.Server.Security.CSRF.ExemptPaths = tt.exempt
 			})
 			if got := mw.isCSRFExempt(tt.path); got != tt.want {
@@ -230,7 +230,7 @@ func TestSetClearSiteData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := config.DefaultConfig()
+			cfg := config.DefaultServerConfig()
 			cfg.Server.Security.Headers.ClearSiteData.ExecutionContexts = tt.execContexts
 			s := &Server{config: cfg}
 

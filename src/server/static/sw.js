@@ -17,33 +17,43 @@
 const CACHE_VERSION = '__CACHE_VERSION__';
 const CACHE_NAME = 'search-cache-' + CACHE_VERSION;
 const STRINGS_CACHE = 'search-offline-strings';
+const MAX_CACHE_BYTES = 50 * 1024 * 1024;
+const STATIC_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const LARGE_CACHE_CHECK_BYTES = 1024 * 1024;
+const API_PATH_ALIASES = new Set(['/graphql', '/api/graphql', '/mcp', '/api/mcp']);
 const DEFAULT_STRINGS = {
   lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline',
-  message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.'
+  message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+  reload: 'Reload page'
 };
 const STATIC_ASSETS = [
+  '/static/images/logo.svg?v=__CACHE_VERSION__',
   '/static/css/common.css?v=__CACHE_VERSION__',
   '/static/css/components.css?v=__CACHE_VERSION__',
   '/static/css/public.css?v=__CACHE_VERSION__',
   '/static/js/app.js?v=__CACHE_VERSION__',
-  '/static/img/favicon.svg?v=__CACHE_VERSION__',
-  '/static/img/favicon-16.png?v=__CACHE_VERSION__',
-  '/static/img/favicon-32.png?v=__CACHE_VERSION__',
-  '/static/img/favicon-48.png?v=__CACHE_VERSION__',
-  '/static/img/ios-share.svg?v=__CACHE_VERSION__',
-  '/static/img/icon-72.png?v=__CACHE_VERSION__',
-  '/static/img/icon-96.png?v=__CACHE_VERSION__',
-  '/static/img/icon-128.png?v=__CACHE_VERSION__',
-  '/static/img/icon-144.png?v=__CACHE_VERSION__',
-  '/static/img/icon-152.png?v=__CACHE_VERSION__',
-  '/static/img/icon-180.png?v=__CACHE_VERSION__',
-  '/static/img/icon-192.png?v=__CACHE_VERSION__',
-  '/static/img/icon-384.png?v=__CACHE_VERSION__',
-  '/static/img/icon-192.svg?v=__CACHE_VERSION__',
-  '/static/img/icon-512.png?v=__CACHE_VERSION__',
-  '/static/img/icon-512.svg?v=__CACHE_VERSION__',
-  '/static/img/icon-maskable-192.png?v=__CACHE_VERSION__',
-  '/static/img/icon-maskable-512.png?v=__CACHE_VERSION__',
+  '/static/js/docs-swagger.js?v=__CACHE_VERSION__',
+  '/static/js/docs-graphql.js?v=__CACHE_VERSION__',
+  '/static/images/favicon.svg?v=__CACHE_VERSION__',
+  '/static/images/favicon.ico?v=__CACHE_VERSION__',
+  '/static/images/favicon-16.png?v=__CACHE_VERSION__',
+  '/static/images/favicon-32.png?v=__CACHE_VERSION__',
+  '/static/images/favicon-48.png?v=__CACHE_VERSION__',
+  '/static/icons/ios-share.svg?v=__CACHE_VERSION__',
+  '/static/icons/icon-72.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-96.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-128.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-144.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-152.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-180.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-192.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-384.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-192.svg?v=__CACHE_VERSION__',
+  '/static/icons/icon-512.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-512.svg?v=__CACHE_VERSION__',
+  '/static/icons/icon-maskable-192.png?v=__CACHE_VERSION__',
+  '/static/icons/icon-maskable-512.png?v=__CACHE_VERSION__',
+  '/static/icons/shortcut-preferences.png?v=__CACHE_VERSION__',
   '/static/splash/iphone-1179x2556.png?v=__CACHE_VERSION__',
   '/static/splash/iphone-1284x2778.png?v=__CACHE_VERSION__',
   '/static/screenshots/desktop.png?v=__CACHE_VERSION__',
@@ -54,14 +64,94 @@ const STATIC_ASSETS = [
 // Pre-cache static assets only when they return successful non-redirect responses.
 function precacheStaticAssets() {
   return caches.open(CACHE_NAME).then((cache) => Promise.all(STATIC_ASSETS.map((asset) =>
-    fetch(new Request(asset, { redirect: 'manual' }))
+    fetchWithTimeout(new Request(asset, { redirect: 'manual' }), 30000)
       .then((response) => {
         if (response.ok && !response.redirected && response.type !== 'opaqueredirect') {
-          return cache.put(asset, response);
+          return putBoundedCacheResponse(cache, asset, response, true);
         }
       })
       .catch(() => {})
   )));
+}
+
+async function cachedResponseSize(response) {
+  const storedSize = Number(response.headers.get('X-Offline-Cache-Bytes'));
+  if (Number.isFinite(storedSize) && storedSize >= 0) return storedSize;
+  return (await response.clone().arrayBuffer()).byteLength;
+}
+
+let cacheWriteQueue = Promise.resolve();
+function putBoundedCacheResponse(cache, request, response, staticAsset = false) {
+  const write = cacheWriteQueue.then(() => writeBoundedCacheResponse(cache, request, response, staticAsset));
+  cacheWriteQueue = write.then(() => undefined, () => undefined);
+  return write;
+}
+
+async function writeBoundedCacheResponse(cache, request, response, staticAsset = false) {
+  const body = await response.clone().arrayBuffer();
+  const size = body.byteLength;
+  if (size > MAX_CACHE_BYTES) return false;
+
+  const now = Date.now();
+  const keys = await cache.keys();
+  const entries = [];
+  let totalBytes = 0;
+  for (const key of keys) {
+    const cached = await cache.match(key);
+    if (!cached) continue;
+    const cachedAt = Number(cached.headers.get('X-Offline-Cached-At'));
+    const expiresAt = Number(cached.headers.get('X-Offline-Expires-At'));
+    if (expiresAt && now >= expiresAt) {
+      await cache.delete(key);
+      continue;
+    }
+    const entrySize = await cachedResponseSize(cached);
+    entries.push({ key, cachedAt: cachedAt || 0, size: entrySize });
+    totalBytes += entrySize;
+  }
+
+  while (totalBytes + size > MAX_CACHE_BYTES && entries.length > 0) {
+    entries.sort((left, right) => left.cachedAt - right.cachedAt);
+    const oldest = entries.shift();
+    if (await cache.delete(oldest.key)) totalBytes -= oldest.size;
+  }
+  if (totalBytes + size > MAX_CACHE_BYTES) return false;
+
+  if (size >= LARGE_CACHE_CHECK_BYTES && self.navigator && self.navigator.storage
+      && typeof self.navigator.storage.estimate === 'function') {
+    try {
+      const estimate = await self.navigator.storage.estimate();
+      if (!Number.isFinite(estimate.usage) || !Number.isFinite(estimate.quota)
+          || estimate.usage + size > estimate.quota) return false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  const headers = new Headers(response.headers);
+  // Fetch exposes decoded bytes, so discard the upstream wire-size headers.
+  headers.delete('Content-Encoding');
+  headers.delete('Content-Length');
+  headers.set('X-Offline-Cached-At', String(now));
+  headers.set('X-Offline-Cache-Bytes', String(size));
+  if (staticAsset) headers.set('X-Offline-Expires-At', String(now + STATIC_CACHE_MAX_AGE_MS));
+  await cache.put(request, new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: headers
+  }));
+  return true;
+}
+
+async function matchFreshStaticAsset(cache, request) {
+  const cached = await cache.match(request);
+  if (!cached) return null;
+  const expiresAt = Number(cached.headers.get('X-Offline-Expires-At'));
+  if (!expiresAt || Date.now() >= expiresAt) {
+    await cache.delete(request);
+    return null;
+  }
+  return cached;
 }
 
 // INSTALL - pre-cache static assets. An updated worker waits for user approval.
@@ -94,13 +184,19 @@ self.addEventListener('message', (event) => {
 // A navigation never waits on the network forever. Search requests can take
 // longer than ordinary pages because the server aggregates remote engines.
 const NAV_TIMEOUT_MS = 8000;
-function withTimeout(promise, ms) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), ms);
-    promise.then(
-      (value) => { clearTimeout(timer); resolve(value); },
-      (error) => { clearTimeout(timer); reject(error); }
-    );
+const FETCH_TIMEOUT_MS = 30000;
+function fetchWithTimeout(request, timeoutMs = FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const signal = request.signal;
+  const abortFromRequest = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', abortFromRequest, { once: true });
+  }
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(request, { signal: controller.signal }).finally(() => {
+    clearTimeout(timeout);
+    if (signal) signal.removeEventListener('abort', abortFromRequest);
   });
 }
 
@@ -112,7 +208,7 @@ function escapeHtml(text) {
   }[character]));
 }
 
-async function offlineFallbackResponse() {
+async function offlineFallbackResponse(request) {
   let strings = DEFAULT_STRINGS;
   try {
     const stored = await (await caches.open(STRINGS_CACHE)).match('/offline-strings.json');
@@ -125,6 +221,7 @@ async function offlineFallbackResponse() {
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
       + '<title>' + escapeHtml(strings.title) + '</title></head><body><main>'
       + '<h1>' + escapeHtml(strings.heading) + '</h1><p>' + escapeHtml(strings.message) + '</p>'
+      + '<p><a href="' + escapeHtml(new URL(request.url).pathname + new URL(request.url).search) + '">' + escapeHtml(strings.reload) + '</a></p>'
       + '</main></body></html>',
     { status: 503, statusText: 'Service Unavailable',
       headers: { 'Content-Type': 'text/html; charset=utf-8' } }
@@ -140,6 +237,38 @@ function isPotentialBangNavigation(url) {
   return /(^|\s)![^\s]+/.test(query);
 }
 
+function cacheDigest(value) {
+  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)).then((digest) =>
+    Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  );
+}
+
+async function pageCacheKey(request) {
+  if (!self.cookieStore || typeof self.cookieStore.getAll !== 'function') return null;
+  const cookies = await self.cookieStore.getAll();
+  const allowedCookies = new Set(['theme', 'lang', 'cookie_consent', 'csrf_token', 'search_build']);
+  if (cookies.some((cookie) => !allowedCookies.has(cookie.name))) return null;
+  const values = Object.fromEntries(cookies.map((cookie) => [cookie.name, cookie.value]));
+  const theme = values.theme || 'dark';
+  const language = values.lang || request.headers.get('Accept-Language') || '';
+  const consent = values.cookie_consent || '';
+  const url = new URL(request.url);
+  const canonicalURL = url.origin + url.pathname + url.search;
+  const [urlDigest, variantDigest] = await Promise.all([
+    cacheDigest(canonicalURL),
+    cacheDigest(JSON.stringify([theme, language, consent]))
+  ]);
+  return new Request(url.origin + '/__offline_pages__/' + urlDigest + '/' + variantDigest);
+}
+
+async function deletePageCacheVariants(cache, request) {
+  const url = new URL(request.url);
+  const urlDigest = await cacheDigest(url.origin + url.pathname + url.search);
+  const prefix = '/__offline_pages__/' + urlDigest + '/';
+  const keys = await cache.keys();
+  await Promise.all(keys.filter((key) => new URL(key.url).pathname.startsWith(prefix)).map((key) => cache.delete(key)));
+}
+
 // FETCH - every response path resolves to a real Response
 self.addEventListener('fetch', (event) => {
   const request = event.request;
@@ -152,7 +281,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // API calls are network-only - never intercept
-  if (url.pathname.startsWith('/api/')) {
+  if (url.pathname.startsWith('/api/') || API_PATH_ALIASES.has(url.pathname)) {
     return;
   }
 
@@ -166,36 +295,71 @@ self.addEventListener('fetch', (event) => {
   // redirects in the browser.
   if (request.mode === 'navigate') {
     event.respondWith(
-      withTimeout(fetch(request), NAV_TIMEOUT_MS)
-        .then((response) => {
+      fetchWithTimeout(request, NAV_TIMEOUT_MS)
+        .then(async (response) => {
           if (response.redirected || response.type === 'opaqueredirect') {
             throw new Error('redirected navigation response');
           }
-          if (response.ok && !response.redirected && response.type !== 'opaqueredirect'
-              && response.headers.get('X-Offline-Cache') === 'public') {
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            if (response.ok && response.headers.get('X-Offline-Cache') === 'public') {
+              const key = await pageCacheKey(request);
+              if (key) {
+                await putBoundedCacheResponse(cache, key, response);
+              } else {
+                await deletePageCacheVariants(cache, request);
+              }
+            } else {
+              await deletePageCacheVariants(cache, request);
+            }
+          } catch (error) {
+            // Cache failures must not replace a valid network response.
+          }
+          return response;
+        })
+        .catch(async () => {
+          try {
+            const key = await pageCacheKey(request);
+            const cached = key ? await caches.match(key) : null;
+            if (cached) return cached;
+          } catch (error) {
+            // Fall through to the synthesized response if cache lookup fails.
+          }
+          return offlineFallbackResponse(request);
+        })
+    );
+    return;
+  }
+
+  // Generated stylesheets vary with configuration or theme and must be
+  // refreshed from the server before the version-stamped cache is used.
+  if (['/static/css/runtime.css', '/static/css/swagger-theme.css', '/static/css/graphql-theme.css'].includes(url.pathname)) {
+    event.respondWith(
+      fetchWithTimeout(request)
+        .then((response) => {
+          if (response.ok && !response.redirected) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
-          } else {
-            return caches.open(CACHE_NAME).then((cache) => cache.delete(request)).then(() => response);
+            caches.open(CACHE_NAME).then((cache) => putBoundedCacheResponse(cache, request, clone, true)).catch(() => {});
           }
           return response;
         })
         .catch(async () =>
           (await caches.match(request))
-            || offlineFallbackResponse()
+            || new Response('', { status: 504, statusText: 'Gateway Timeout' })
         )
     );
     return;
   }
 
   // Static assets: cache-first, then network, then a GUARANTEED 504
-  if (url.pathname.startsWith('/static/')) {
+  if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.json') {
     event.respondWith(
-      caches.match(request)
-        .then((cached) => cached || fetch(request).then((response) => {
+      caches.open(CACHE_NAME)
+        .then((cache) => matchFreshStaticAsset(cache, request))
+        .then((cached) => cached || fetchWithTimeout(request).then((response) => {
           if (response.ok && !response.redirected) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+            caches.open(CACHE_NAME).then((cache) => putBoundedCacheResponse(cache, request, clone, true)).catch(() => {});
           }
           return response;
         }))
@@ -206,7 +370,7 @@ self.addEventListener('fetch', (event) => {
 
   // Everything else: network-first, then cache, then a GUARANTEED 504
   event.respondWith(
-    fetch(request)
+    fetchWithTimeout(request)
       .catch(async () =>
         (await caches.match(request))
           || new Response('', { status: 504, statusText: 'Gateway Timeout' })

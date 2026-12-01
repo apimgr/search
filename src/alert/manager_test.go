@@ -7,11 +7,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sync"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
@@ -20,11 +23,13 @@ import (
 
 type testEngine struct {
 	*search.BaseEngine
-	results   []model.Result
+	results   []model.SearchResult
 	searchErr error
 	searches  int
 	lastQuery *model.Query
 }
+
+var alertTestDatabasePaths sync.Map
 
 func newTestEngine(name string, categories ...string) *testEngine {
 	return &testEngine{
@@ -38,7 +43,7 @@ func newTestEngine(name string, categories ...string) *testEngine {
 	}
 }
 
-func (e *testEngine) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *testEngine) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	e.searches++
 	copyQuery := *query
 	copyQuery.Engines = append([]string(nil), query.Engines...)
@@ -52,10 +57,13 @@ func (e *testEngine) Search(ctx context.Context, query *model.Query) ([]model.Re
 func setupAlertTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 
-	db, err := sql.Open("sqlite", ":memory:")
+	dsn := filepath.Join(t.TempDir(), "alerts.db")
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
+	alertTestDatabasePaths.Store(db, dsn)
+	t.Cleanup(func() { alertTestDatabasePaths.Delete(db) })
 
 	schema := `
 		CREATE TABLE search_alerts (
@@ -124,20 +132,32 @@ func newTestManager(t *testing.T, engines ...search.Engine) (*Manager, *sql.DB) 
 	t.Helper()
 
 	db := setupAlertTestDB(t)
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	aggregator := search.NewAggregator(engines, search.AggregatorConfig{
 		Timeout:       5 * time.Second,
 		CacheEnabled:  false,
 		MaxConcurrent: len(engines),
 	})
 
-	return newManagerWithTestDB(db, cfg, aggregator, nil), db
+	return newManagerWithTestDB(t, db, cfg, aggregator, nil), db
 }
 
-func newManagerWithTestDB(db *sql.DB, cfg *config.Config, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
-	manager := NewManager(db, cfg, aggregator, mailer)
-	manager.legacyDB = db
-	return manager
+func newManagerWithTestDB(t *testing.T, db *sql.DB, cfg *config.ServerConfig, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
+	t.Helper()
+	dsn, exists := alertTestDatabasePaths.Load(db)
+	if !exists {
+		t.Fatal("test database path is unavailable")
+	}
+	databaseManager, err := database.NewDB(&database.DatabaseConfig{Driver: "sqlite", DSN: dsn.(string)})
+	if err != nil {
+		t.Fatalf("open instrumented test database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := databaseManager.Close(); err != nil {
+			t.Errorf("close instrumented test database: %v", err)
+		}
+	})
+	return NewManagerWithDB(databaseManager, cfg, aggregator, mailer)
 }
 
 func TestCreateStoresAlertFilterContext(t *testing.T) {
@@ -146,7 +166,7 @@ func TestCreateStoresAlertFilterContext(t *testing.T) {
 	manager, db := newTestManager(t, google, bing)
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:         "privacy search",
 		Category:      "news",
 		Language:      "DE",
@@ -190,7 +210,7 @@ func TestListByOwnerReturnsOnlyAPIShapedOwnedAlerts(t *testing.T) {
 	defer db.Close()
 
 	for _, ownerID := range []string{"owner-a", "owner-b"} {
-		_, err := manager.Create(context.Background(), CreateRequest{
+		_, err := manager.CreateAlert(context.Background(), CreateRequest{
 			OwnerID:    ownerID,
 			Query:      "privacy search",
 			Category:   "general",
@@ -220,7 +240,7 @@ func TestListByOwnerReturnsOnlyAPIShapedOwnedAlerts(t *testing.T) {
 func TestCountOwnerResourcesIncludesAlertsAndRetainedResults(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		OwnerID: "owner-a", Query: "privacy", Category: "general", Language: "en",
 		Frequency: FrequencyDaily, Email: "alerts@example.com", DeliverRSS: true,
 		BaseURL: "https://search.test",
@@ -228,7 +248,7 @@ func TestCountOwnerResourcesIncludesAlertsAndRetainedResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if err := manager.insertResult(context.Background(), created.Alert.ID, model.Result{
+	if err := manager.insertResult(context.Background(), created.Alert.ID, model.SearchResult{
 		Title: "Privacy result", URL: "https://example.test/privacy", Content: "Example",
 	}); err != nil {
 		t.Fatalf("insertResult() error = %v", err)
@@ -253,7 +273,7 @@ func TestCreateRejectsUnknownAlertEngine(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy",
 		Category:   "general",
 		Language:   "en",
@@ -272,7 +292,7 @@ func TestCreateStoresDistinctPrivateTokens(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy search",
 		Category:   "general",
 		Language:   "en",
@@ -301,7 +321,7 @@ func TestWebhookSecretIsReturnedAndAvailableForManageToken(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "privacy search",
 		Category:       "general",
 		Language:       "en",
@@ -339,7 +359,7 @@ func TestUpdateEnablingWebhookCreatesManageableSecret(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy search",
 		Category:   "general",
 		Language:   "en",
@@ -351,7 +371,7 @@ func TestUpdateEnablingWebhookCreatesManageableSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if _, err := manager.Update(context.Background(), created.ManageToken, UpdateRequest{
+	if _, err := manager.UpdateAlert(context.Background(), created.ManageToken, UpdateRequest{
 		Query:          "privacy search",
 		Category:       "general",
 		Language:       "en",
@@ -375,7 +395,7 @@ func TestUpdateReplacesAlertFilterContext(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"), newTestEngine("bing", "news"))
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy",
 		Category:   "general",
 		Language:   "en",
@@ -388,7 +408,7 @@ func TestUpdateReplacesAlertFilterContext(t *testing.T) {
 		t.Fatalf("Create() error = %v", err)
 	}
 
-	updated, err := manager.Update(context.Background(), created.ManageToken, UpdateRequest{
+	updated, err := manager.UpdateAlert(context.Background(), created.ManageToken, UpdateRequest{
 		Query:      "federated search",
 		Category:   "news",
 		Language:   "fr",
@@ -415,14 +435,14 @@ func TestUpdateReplacesAlertFilterContext(t *testing.T) {
 
 func TestProcessDueUsesStoredAlertFilters(t *testing.T) {
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{{URL: "https://example.com/1", Title: "One", Engine: "google"}}
+	google.results = []model.SearchResult{{URL: "https://example.com/1", Title: "One", Engine: "google"}}
 	bing := newTestEngine("bing", "general")
-	bing.results = []model.Result{{URL: "https://example.com/2", Title: "Two", Engine: "bing"}}
+	bing.results = []model.SearchResult{{URL: "https://example.com/2", Title: "Two", Engine: "bing"}}
 
 	manager, db := newTestManager(t, google, bing)
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy",
 		Category:   "general",
 		Language:   "fr",
@@ -467,7 +487,7 @@ func TestCreateRequiresQuery(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -484,7 +504,7 @@ func TestCreateRequiresDeliveryChannel(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:     "test",
 		Category:  "general",
 		Frequency: FrequencyDaily,
@@ -500,7 +520,7 @@ func TestCreateRequiresEmail(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -518,7 +538,7 @@ func TestCreateRejectsInvalidCategory(t *testing.T) {
 	defer db.Close()
 
 	// ParseCategory normalizes unknown values to CategoryGeneral — no error expected
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "INVALID_CATEGORY_XYZ",
 		Frequency:  FrequencyDaily,
@@ -538,7 +558,7 @@ func TestCreateWebhookDeliveryRequiresURL(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "test",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -556,7 +576,7 @@ func TestCreateWebhookDeliveryRejectsInvalidURL(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "test",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -571,10 +591,10 @@ func TestCreateWebhookDeliveryRejectsInvalidURL(t *testing.T) {
 }
 
 func TestCreateNilDBReturnsError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	manager := NewManager(nil, cfg, nil, nil)
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -590,7 +610,7 @@ func TestCreateNormalizesFrequency(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  Frequency("garbage"),
@@ -610,7 +630,7 @@ func TestCreateHashesCreatedFromIP(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:         "test",
 		Category:      "general",
 		Frequency:     FrequencyDaily,
@@ -636,7 +656,7 @@ func TestSetPausedAndResume(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -682,7 +702,7 @@ func TestDeleteRemovesAlert(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -694,7 +714,7 @@ func TestDeleteRemovesAlert(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	if err := manager.Delete(context.Background(), resp.ManageToken); err != nil {
+	if err := manager.DeleteAlert(context.Background(), resp.ManageToken); err != nil {
 		t.Fatalf("Delete() error: %v", err)
 	}
 
@@ -708,7 +728,7 @@ func TestDeleteUnknownTokenReturnsNotFound(t *testing.T) {
 	manager, db := newTestManager(t)
 	defer db.Close()
 
-	err := manager.Delete(context.Background(), "does-not-exist-token")
+	err := manager.DeleteAlert(context.Background(), "does-not-exist-token")
 	if err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("Delete() on missing token should return ErrNotFound, got %v", err)
 	}
@@ -720,7 +740,7 @@ func TestGetByRSSToken(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "privacy",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -755,7 +775,7 @@ func TestGetByRSSTokenNotFound(t *testing.T) {
 
 func TestFeedReturnsItems(t *testing.T) {
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{
+	google.results = []model.SearchResult{
 		{URL: "https://example.com/a", Title: "Alpha", Engine: "google"},
 		{URL: "https://example.com/b", Title: "Beta", Engine: "google"},
 	}
@@ -763,7 +783,7 @@ func TestFeedReturnsItems(t *testing.T) {
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -790,14 +810,14 @@ func TestFeedReturnsItems(t *testing.T) {
 
 func TestFeedXMLIsValidXML(t *testing.T) {
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{
+	google.results = []model.SearchResult{
 		{URL: "https://example.com/rss-item", Title: "RSS Item", Engine: "google"},
 	}
 
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "rss test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -842,7 +862,7 @@ func TestFeedNegativeLimitDefaultsTo50(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -884,8 +904,8 @@ func TestProcessDueInvalidFrequencyIsNoop(t *testing.T) {
 func TestProcessDueWithNilAggregator(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
-	manager := newManagerWithTestDB(db, cfg, nil, nil)
+	cfg := config.DefaultServerConfig()
+	manager := newManagerWithTestDB(t, db, cfg, nil, nil)
 
 	if err := manager.ProcessDue(context.Background(), FrequencyDaily); err != nil {
 		t.Fatalf("ProcessDue() with nil aggregator should not error: %v", err)
@@ -899,7 +919,7 @@ func TestProcessDueWithSearchError(t *testing.T) {
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "error test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -921,7 +941,7 @@ func TestProcessDueWithSearchError(t *testing.T) {
 // --- CleanupResults ---
 
 func TestCleanupResultsWithNilDB(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	manager := NewManager(nil, cfg, nil, nil)
 
 	if err := manager.CleanupResults(context.Background()); err != nil {
@@ -931,14 +951,14 @@ func TestCleanupResultsWithNilDB(t *testing.T) {
 
 func TestCleanupResultsRunsWithoutError(t *testing.T) {
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{
+	google.results = []model.SearchResult{
 		{URL: "https://example.com/cleanup", Title: "Cleanup", Engine: "google"},
 	}
 
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "cleanup",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -965,7 +985,7 @@ func TestUpdateRejectsUnknownEngine(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"), newTestEngine("bing", "news"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "update test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -977,7 +997,7 @@ func TestUpdateRejectsUnknownEngine(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	_, err = manager.Update(context.Background(), resp.ManageToken, UpdateRequest{
+	_, err = manager.UpdateAlert(context.Background(), resp.ManageToken, UpdateRequest{
 		Query:      "updated",
 		Category:   "general",
 		Frequency:  FrequencyWeekly,
@@ -993,7 +1013,7 @@ func TestUpdateRejectsNoDeliveryChannel(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "channel test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -1005,7 +1025,7 @@ func TestUpdateRejectsNoDeliveryChannel(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	_, err = manager.Update(context.Background(), resp.ManageToken, UpdateRequest{
+	_, err = manager.UpdateAlert(context.Background(), resp.ManageToken, UpdateRequest{
 		Query:          "updated",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -1022,7 +1042,7 @@ func TestUpdateWithBadManageTokenReturnsError(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Update(context.Background(), "bad-token", UpdateRequest{
+	_, err := manager.UpdateAlert(context.Background(), "bad-token", UpdateRequest{
 		Query:      "x",
 		Category:   "general",
 		DeliverRSS: true,
@@ -1037,7 +1057,7 @@ func TestUpdateWithBadManageTokenReturnsError(t *testing.T) {
 func TestCreateRateLimitExceeded(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	// Set a tight rate limit of 1 per hour
 	cfg.Search.Alerts.CreateRateLimitPerHour = 1
 
@@ -1045,7 +1065,7 @@ func TestCreateRateLimitExceeded(t *testing.T) {
 		[]search.Engine{newTestEngine("google", "general")},
 		search.AggregatorConfig{Timeout: 5 * time.Second, MaxConcurrent: 1},
 	)
-	manager := newManagerWithTestDB(db, cfg, aggregator, nil)
+	manager := newManagerWithTestDB(t, db, cfg, aggregator, nil)
 
 	req := CreateRequest{
 		Query:         "rate limit test",
@@ -1057,13 +1077,13 @@ func TestCreateRateLimitExceeded(t *testing.T) {
 		CreatedFromIP: "10.0.0.1",
 	}
 
-	_, err := manager.Create(context.Background(), req)
+	_, err := manager.CreateAlert(context.Background(), req)
 	if err != nil {
 		t.Fatalf("first Create() should succeed: %v", err)
 	}
 
 	// IP is hashed after first call; must hash manually for the same bucket
-	_, err = manager.Create(context.Background(), req)
+	_, err = manager.CreateAlert(context.Background(), req)
 	if err == nil {
 		t.Fatal("second Create() from same IP should be rate-limited")
 	}
@@ -1269,12 +1289,12 @@ func TestSendWebhookSucceeds(t *testing.T) {
 	defer srv.Close()
 
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{{URL: "https://example.com", Title: "Result", Engine: "google"}}
+	google.results = []model.SearchResult{{URL: "https://example.com", Title: "Result", Engine: "google"}}
 
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "webhook",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -1293,7 +1313,7 @@ func TestSendWebhookSucceeds(t *testing.T) {
 	}
 
 	// Insert a result so webhook has something to deliver
-	result := model.Result{URL: "https://example.com/new", Title: "New", Engine: "google"}
+	result := model.SearchResult{URL: "https://example.com/new", Title: "New", Engine: "google"}
 	if err := manager.insertResult(context.Background(), alertRow.ID, result); err != nil {
 		t.Fatalf("insertResult() error: %v", err)
 	}
@@ -1323,11 +1343,11 @@ func TestSendWebhookFailsAndReturnsError(t *testing.T) {
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Search.Alerts.WebhookMaxRetries = 1
 	cfg.Search.Alerts.WebhookRetryDelayMinutes = 0
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "webhook fail",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -1345,7 +1365,7 @@ func TestSendWebhookFailsAndReturnsError(t *testing.T) {
 		t.Fatalf("GetByManageToken() error: %v", err)
 	}
 
-	result := model.Result{URL: "https://example.com/fail", Title: "Fail", Engine: "google"}
+	result := model.SearchResult{URL: "https://example.com/fail", Title: "Fail", Engine: "google"}
 	if err := manager.insertResult(context.Background(), alertRow.ID, result); err != nil {
 		t.Fatalf("insertResult() error: %v", err)
 	}
@@ -1386,13 +1406,13 @@ func TestMarkResultsDeliveredEmptySliceIsNoop(t *testing.T) {
 // --- fingerprintResult ---
 
 func TestFingerprintResultIsDeterministic(t *testing.T) {
-	r := model.Result{URL: "https://example.com", Title: "Test", Engine: "google", PublishedAt: time.Time{}}
+	r := model.SearchResult{URL: "https://example.com", Title: "Test", Engine: "google", PublishedAt: time.Time{}}
 	f1 := fingerprintResult(r)
 	f2 := fingerprintResult(r)
 	if f1 != f2 {
 		t.Fatal("fingerprintResult must be deterministic")
 	}
-	r2 := model.Result{URL: "https://other.com", Title: "Other", Engine: "bing", PublishedAt: time.Time{}}
+	r2 := model.SearchResult{URL: "https://other.com", Title: "Other", Engine: "bing", PublishedAt: time.Time{}}
 	if fingerprintResult(r) == fingerprintResult(r2) {
 		t.Fatal("fingerprintResult must differ for distinct results")
 	}
@@ -1478,12 +1498,12 @@ func TestRandomTokenIsUnique(t *testing.T) {
 
 func TestProcessDueWeeklyFrequency(t *testing.T) {
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{{URL: "https://weekly.example.com", Title: "Weekly", Engine: "google"}}
+	google.results = []model.SearchResult{{URL: "https://weekly.example.com", Title: "Weekly", Engine: "google"}}
 
 	manager, db := newTestManager(t, google)
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "weekly",
 		Category:   "general",
 		Frequency:  FrequencyWeekly,
@@ -1523,7 +1543,7 @@ func TestCreateEmailDeliveryRequiresMailer(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:        "email test",
 		Category:     "general",
 		Frequency:    FrequencyDaily,
@@ -1541,12 +1561,12 @@ func TestCreateEmailDeliveryRequiresMailer(t *testing.T) {
 func TestCreateEmailDeliveryRequiresEnabledMailer(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	aggregator := search.NewAggregator([]search.Engine{newTestEngine("google", "general")}, search.AggregatorConfig{Timeout: 5 * time.Second, MaxConcurrent: 1})
-	mailer := email.NewMailer(&email.Config{Enabled: false})
-	manager := newManagerWithTestDB(db, cfg, aggregator, mailer)
+	mailer := email.NewMailer(&email.EmailConfig{Enabled: false})
+	manager := newManagerWithTestDB(t, db, cfg, aggregator, mailer)
 
-	_, err := manager.Create(context.Background(), CreateRequest{
+	_, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:        "email test",
 		Category:     "general",
 		Frequency:    FrequencyDaily,
@@ -1564,12 +1584,12 @@ func TestCreateEmailDeliveryRequiresEnabledMailer(t *testing.T) {
 func TestCreateEmailDeliverySucceedsWithEnabledMailer(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	aggregator := search.NewAggregator([]search.Engine{newTestEngine("google", "general")}, search.AggregatorConfig{Timeout: 5 * time.Second, MaxConcurrent: 1})
-	mailer := email.NewMailer(&email.Config{Enabled: true})
-	manager := newManagerWithTestDB(db, cfg, aggregator, mailer)
+	mailer := email.NewMailer(&email.EmailConfig{Enabled: true})
+	manager := newManagerWithTestDB(t, db, cfg, aggregator, mailer)
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:        "email test",
 		Category:     "general",
 		Frequency:    FrequencyDaily,
@@ -1591,7 +1611,7 @@ func TestUpdateEmailDeliveryRequiresEnabledMailer(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "update email test",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -1603,7 +1623,7 @@ func TestUpdateEmailDeliveryRequiresEnabledMailer(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	_, err = manager.Update(context.Background(), resp.ManageToken, UpdateRequest{
+	_, err = manager.UpdateAlert(context.Background(), resp.ManageToken, UpdateRequest{
 		Query:        "updated",
 		Category:     "general",
 		Frequency:    FrequencyDaily,
@@ -1621,16 +1641,16 @@ func TestUpdateEmailDeliveryRequiresEnabledMailer(t *testing.T) {
 func TestProcessDueEmailSendFailurePropagates(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 
 	google := newTestEngine("google", "general")
-	google.results = []model.Result{{URL: "https://example.com/email", Title: "Email Result", Engine: "google"}}
+	google.results = []model.SearchResult{{URL: "https://example.com/email", Title: "Email Result", Engine: "google"}}
 	aggregator := search.NewAggregator([]search.Engine{google}, search.AggregatorConfig{Timeout: 5 * time.Second, MaxConcurrent: 1})
 	// Enabled but pointed at an unreachable host so Send() fails fast.
-	mailer := email.NewMailer(&email.Config{Enabled: true, SMTP: email.SMTPConfig{Host: "", Port: 0}})
-	manager := newManagerWithTestDB(db, cfg, aggregator, mailer)
+	mailer := email.NewMailer(&email.EmailConfig{Enabled: true, SMTP: email.SMTPConfig{Host: "", Port: 0}})
+	manager := newManagerWithTestDB(t, db, cfg, aggregator, mailer)
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:        "email failure",
 		Category:     "general",
 		Frequency:    FrequencyDaily,
@@ -1701,7 +1721,7 @@ func TestListAllReturnsAlertsOrdered(t *testing.T) {
 	defer db.Close()
 
 	for _, q := range []string{"first", "second", "third"} {
-		if _, err := manager.Create(context.Background(), CreateRequest{
+		if _, err := manager.CreateAlert(context.Background(), CreateRequest{
 			Query:      q,
 			Category:   "general",
 			Frequency:  FrequencyDaily,
@@ -1740,9 +1760,9 @@ func TestListAllEmptyDB(t *testing.T) {
 func TestEnforceCreateRateLimitDisabledIsNoop(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Search.Alerts.CreateRateLimitPerHour = 0
-	manager := newManagerWithTestDB(db, cfg, nil, nil)
+	manager := newManagerWithTestDB(t, db, cfg, nil, nil)
 
 	if err := manager.enforceCreateRateLimit(context.Background(), "10.0.0.9"); err != nil {
 		t.Fatalf("enforceCreateRateLimit() with limit=0 should be a no-op, got: %v", err)
@@ -1752,9 +1772,9 @@ func TestEnforceCreateRateLimitDisabledIsNoop(t *testing.T) {
 func TestEnforceCreateRateLimitEmptyIPIsNoop(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Search.Alerts.CreateRateLimitPerHour = 1
-	manager := newManagerWithTestDB(db, cfg, nil, nil)
+	manager := newManagerWithTestDB(t, db, cfg, nil, nil)
 
 	if err := manager.enforceCreateRateLimit(context.Background(), ""); err != nil {
 		t.Fatalf("enforceCreateRateLimit() with empty IP should be a no-op, got: %v", err)
@@ -1783,8 +1803,8 @@ func TestNormalizeAlertEnginesNoAggregatorEnginesSkipsValidation(t *testing.T) {
 func TestNormalizeAlertEnginesNilAggregator(t *testing.T) {
 	db := setupAlertTestDB(t)
 	defer db.Close()
-	cfg := config.DefaultConfig()
-	manager := newManagerWithTestDB(db, cfg, nil, nil)
+	cfg := config.DefaultServerConfig()
+	manager := newManagerWithTestDB(t, db, cfg, nil, nil)
 
 	result, err := manager.normalizeAlertEngines([]string{"anything"})
 	if err != nil {
@@ -1801,7 +1821,7 @@ func TestFeedLimitAbove100DefaultsTo50(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:      "feed clamp",
 		Category:   "general",
 		Frequency:  FrequencyDaily,
@@ -1858,7 +1878,7 @@ func TestUpdateKeepsExistingWebhookURLWhenEmpty(t *testing.T) {
 	manager, db := newTestManager(t, newTestEngine("google", "general"))
 	defer db.Close()
 
-	resp, err := manager.Create(context.Background(), CreateRequest{
+	resp, err := manager.CreateAlert(context.Background(), CreateRequest{
 		Query:          "keep webhook",
 		Category:       "general",
 		Frequency:      FrequencyDaily,
@@ -1871,7 +1891,7 @@ func TestUpdateKeepsExistingWebhookURLWhenEmpty(t *testing.T) {
 		t.Fatalf("Create() error: %v", err)
 	}
 
-	updated, err := manager.Update(context.Background(), resp.ManageToken, UpdateRequest{
+	updated, err := manager.UpdateAlert(context.Background(), resp.ManageToken, UpdateRequest{
 		Query:          "keep webhook updated",
 		Category:       "general",
 		Frequency:      FrequencyDaily,

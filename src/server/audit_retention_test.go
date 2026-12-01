@@ -35,7 +35,7 @@ func TestConfigureAuditRetentionKeepsRecentAuditForComplianceMinimum(t *testing.
 	path := filepath.Join(t.TempDir(), "audit.log")
 	audit := logging.NewAuditLogger(path)
 	t.Cleanup(func() { _ = audit.Close() })
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Logs.Defaults.Keep = "none"
 	cfg.Server.Compliance.GDPR = true
 	if err := configureAuditRetention(cfg, audit); err != nil {

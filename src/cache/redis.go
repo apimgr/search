@@ -9,7 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -22,7 +24,10 @@ import (
 type RedisCache struct {
 	client redis.UniversalClient
 	prefix string
+	mu     sync.Mutex
 	stats  Stats
+	diagnostic DiagnosticObserver
+	lastDiagnosticEvictions int64
 }
 
 // RedisConfig holds Redis/Valkey connection configuration
@@ -35,14 +40,14 @@ type RedisConfig struct {
 	URL string
 
 	// Individual connection settings
-	Host     string
-	Port     int
-	Password string
-	DB       int
-	TLS      bool
-	TLSSkipVerify bool
+	Host                   string
+	Port                   int
+	Password               string
+	DB                     int
+	TLS                    bool
+	TLSSkipVerify          bool
 	TLSCA, TLSCert, TLSKey string
-	SSLDir string
+	SSLDir                 string
 
 	// Pool settings
 	PoolSize int
@@ -247,42 +252,108 @@ func (c *RedisCache) prefixKey(key string) string {
 	return c.prefix + key
 }
 
+// SetDiagnosticObserver installs a callback for debug-only cache events.
+func (c *RedisCache) SetDiagnosticObserver(observer DiagnosticObserver) {
+	c.mu.Lock()
+	c.diagnostic = observer
+	c.mu.Unlock()
+	if observer != nil {
+		if stats, err := c.Stats(context.Background()); err == nil {
+			c.mu.Lock()
+			c.lastDiagnosticEvictions = stats.Evictions
+			c.mu.Unlock()
+		}
+	}
+}
+
+func (c *RedisCache) reportDiagnostic(ctx context.Context, operation, outcome string, started time.Time) {
+	c.mu.Lock()
+	observer := c.diagnostic
+	c.mu.Unlock()
+	if observer == nil {
+		return
+	}
+	var evictions int64
+	if operation == "set" || operation == "rate_limit_increment" {
+		if stats, err := c.Stats(ctx); err == nil {
+			c.mu.Lock()
+			if stats.Evictions > c.lastDiagnosticEvictions {
+				evictions = stats.Evictions - c.lastDiagnosticEvictions
+			}
+			c.lastDiagnosticEvictions = stats.Evictions
+			c.mu.Unlock()
+		}
+	}
+	observer(operation, outcome, time.Since(started), evictions)
+}
+
 // Get retrieves a value from Redis
-func (c *RedisCache) Get(ctx context.Context, key string) ([]byte, error) {
+func (c *RedisCache) GetCacheValue(ctx context.Context, key string) ([]byte, error) {
+	started := time.Now()
 	val, err := c.client.Get(ctx, c.prefixKey(key)).Bytes()
 	if err != nil {
+		c.mu.Lock()
 		if err == redis.Nil {
 			c.stats.Misses++
+			c.mu.Unlock()
+			c.reportDiagnostic(ctx, "get", "miss", started)
 			return nil, fmt.Errorf("key not found: %s", key)
 		}
 		c.stats.Misses++
+		c.mu.Unlock()
+		c.reportDiagnostic(ctx, "get", "error", started)
 		return nil, err
 	}
+	c.mu.Lock()
 	c.stats.Hits++
+	c.mu.Unlock()
+	c.reportDiagnostic(ctx, "get", "hit", started)
 	return val, nil
 }
 
 // Set stores a value in Redis with TTL
-func (c *RedisCache) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	return c.client.Set(ctx, c.prefixKey(key), value, ttl).Err()
+func (c *RedisCache) SetCacheValue(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	started := time.Now()
+	err := c.client.Set(ctx, c.prefixKey(key), value, ttl).Err()
+	outcome := "stored"
+	if err != nil {
+		outcome = "error"
+	}
+	c.reportDiagnostic(ctx, "set", outcome, started)
+	return err
 }
 
 // Delete removes a value from Redis
-func (c *RedisCache) Delete(ctx context.Context, key string) error {
-	return c.client.Del(ctx, c.prefixKey(key)).Err()
+func (c *RedisCache) DeleteCacheValue(ctx context.Context, key string) error {
+	started := time.Now()
+	err := c.client.Del(ctx, c.prefixKey(key)).Err()
+	outcome := "deleted"
+	if err != nil {
+		outcome = "error"
+	}
+	c.reportDiagnostic(ctx, "delete", outcome, started)
+	return err
 }
 
 // Exists checks if a key exists in Redis
 func (c *RedisCache) Exists(ctx context.Context, key string) (bool, error) {
+	started := time.Now()
 	count, err := c.client.Exists(ctx, c.prefixKey(key)).Result()
 	if err != nil {
+		c.reportDiagnostic(ctx, "exists", "error", started)
 		return false, err
 	}
+	outcome := "miss"
+	if count > 0 {
+		outcome = "hit"
+	}
+	c.reportDiagnostic(ctx, "exists", outcome, started)
 	return count > 0, nil
 }
 
 // Clear removes all keys matching a pattern
 func (c *RedisCache) Clear(ctx context.Context, pattern string) error {
+	started := time.Now()
 	// Use SCAN for production-safe key iteration
 	iter := c.client.Scan(ctx, 0, c.prefixKey(pattern), 100).Iterator()
 	var keys []string
@@ -292,6 +363,7 @@ func (c *RedisCache) Clear(ctx context.Context, pattern string) error {
 		// Delete in batches
 		if len(keys) >= 100 {
 			if err := c.client.Del(ctx, keys...).Err(); err != nil {
+				c.reportDiagnostic(ctx, "clear", "error", started)
 				return err
 			}
 			keys = keys[:0]
@@ -299,20 +371,29 @@ func (c *RedisCache) Clear(ctx context.Context, pattern string) error {
 	}
 
 	if err := iter.Err(); err != nil {
+		c.reportDiagnostic(ctx, "clear", "error", started)
 		return err
 	}
 
 	// Delete remaining keys
 	if len(keys) > 0 {
-		return c.client.Del(ctx, keys...).Err()
+		err := c.client.Del(ctx, keys...).Err()
+		outcome := "cleared"
+		if err != nil {
+			outcome = "error"
+		}
+		c.reportDiagnostic(ctx, "clear", outcome, started)
+		return err
 	}
-
+	c.reportDiagnostic(ctx, "clear", "cleared", started)
 	return nil
 }
 
 // Close closes the Redis connection
 func (c *RedisCache) Close() error {
+	c.mu.Lock()
 	c.stats.Connected = false
+	c.mu.Unlock()
 	return c.client.Close()
 }
 
@@ -324,14 +405,15 @@ func (c *RedisCache) Ping(ctx context.Context) error {
 // Stats returns cache statistics
 func (c *RedisCache) Stats(ctx context.Context) (*Stats, error) {
 	// Copy base stats
+	c.mu.Lock()
 	stats := c.stats
+	c.mu.Unlock()
 
 	// Get key count
 	dbSize, err := c.client.DBSize(ctx).Result()
 	if err == nil {
 		stats.Keys = dbSize
 	}
-
 	// Get memory usage from INFO
 	info, err := c.client.Info(ctx, "memory").Result()
 	if err == nil {
@@ -340,6 +422,19 @@ func (c *RedisCache) Stats(ctx context.Context) (*Stats, error) {
 		var memUsed int64
 		if _, err := fmt.Sscanf(info, "# Memory\r\nused_memory:%d", &memUsed); err == nil && memUsed > 0 {
 			stats.MemoryUsed = memUsed
+		}
+	}
+
+	// Redis and Valkey expose the cumulative eviction count in INFO stats.
+	info, err = c.client.Info(ctx, "stats").Result()
+	if err == nil {
+		for _, line := range strings.Split(info, "\r\n") {
+			if strings.HasPrefix(line, "evicted_keys:") {
+				if _, scanErr := fmt.Sscanf(strings.TrimPrefix(line, "evicted_keys:"), "%d", &stats.Evictions); scanErr != nil {
+					stats.Evictions = 0
+				}
+				break
+			}
 		}
 	}
 
@@ -384,4 +479,148 @@ func (c *RedisCache) HGet(ctx context.Context, key, field string) ([]byte, error
 // HGetAll gets all fields in a hash
 func (c *RedisCache) HGetAll(ctx context.Context, key string) (map[string]string, error) {
 	return c.client.HGetAll(ctx, c.prefixKey(key)).Result()
+}
+
+var weightedRateLimitScript = redis.NewScript(`
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local current_start = math.floor(now / window) * window
+local count = tonumber(redis.call('HGET', KEYS[1], 'count') or '0')
+local previous = tonumber(redis.call('HGET', KEYS[1], 'prev_count') or '0')
+local stored_start = tonumber(redis.call('HGET', KEYS[1], 'window_start') or '0')
+if stored_start ~= current_start then
+  if stored_start == current_start - window then
+    previous = count
+  else
+    previous = 0
+  end
+  count = 0
+end
+count = count + 1
+local elapsed = now - current_start
+local weighted = previous * (window - elapsed) / window + count
+local updated = now
+redis.call('HSET', KEYS[1], 'count', count, 'prev_count', previous,
+  'window_start', current_start, 'updated_at', updated)
+redis.call('EXPIRE', KEYS[1], 172800)
+local allowed = 0
+if weighted <= limit then allowed = 1 end
+return {count, previous, current_start, updated, allowed, current_start + window - now}
+`)
+
+var reportTokenBucketScript = redis.NewScript(`
+local now = tonumber(ARGV[1])
+local rate_per_minute = tonumber(ARGV[2])
+local capacity = tonumber(ARGV[3])
+local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
+local updated = tonumber(redis.call('HGET', KEYS[1], 'updated_ms'))
+if tokens == nil then tokens = capacity end
+if updated == nil then updated = now end
+local elapsed = math.max(0, now - updated)
+tokens = math.min(capacity, tokens + elapsed * rate_per_minute / 60000)
+local allowed = 0
+if tokens >= 1 then allowed = 1 end
+tokens = tokens - 1
+local retry_ms = math.ceil(math.max(0, 1 - tokens) * 60000 / rate_per_minute)
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated_ms', now)
+local ttl_seconds = math.max(1, math.ceil((capacity - tokens) * 60 / rate_per_minute))
+redis.call('EXPIRE', KEYS[1], ttl_seconds)
+return {allowed, retry_ms, string.format('%.9f', tokens)}
+`)
+
+// IncrementRateLimit updates a weighted sliding-window counter atomically.
+func (c *RedisCache) IncrementRateLimit(ctx context.Context, key string, now, window, limit int64) (RateLimitCounter, bool, int64, error) {
+	started := time.Now()
+	result, err := weightedRateLimitScript.Run(ctx, c.client, []string{c.prefixKey(key)}, now, window, limit).Slice()
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_increment", "error", started)
+		return RateLimitCounter{}, false, 0, err
+	}
+	if len(result) != 6 {
+		c.reportDiagnostic(ctx, "rate_limit_increment", "error", started)
+		return RateLimitCounter{}, false, 0, fmt.Errorf("unexpected weighted rate-limit result")
+	}
+	values := make([]int64, len(result))
+	for index, value := range result {
+		parsed, ok := value.(int64)
+		if !ok {
+			c.reportDiagnostic(ctx, "rate_limit_increment", "error", started)
+			return RateLimitCounter{}, false, 0, fmt.Errorf("unexpected weighted rate-limit value")
+		}
+		values[index] = parsed
+	}
+	counter := RateLimitCounter{
+		Count: values[0], Previous: values[1], WindowStart: values[2], UpdatedAt: values[3],
+	}
+	allowed := values[4] == 1
+	outcome := "limited"
+	if allowed {
+		outcome = "allowed"
+	}
+	c.reportDiagnostic(ctx, "rate_limit_increment", outcome, started)
+	return counter, allowed, values[5], nil
+}
+
+// GetRateLimit reads the current weighted-window state without changing it.
+func (c *RedisCache) GetRateLimit(ctx context.Context, key string) (RateLimitCounter, error) {
+	started := time.Now()
+	values, err := c.client.HGetAll(ctx, c.prefixKey(key)).Result()
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_get", "error", started)
+		return RateLimitCounter{}, err
+	}
+	if len(values) == 0 {
+		c.reportDiagnostic(ctx, "rate_limit_get", "miss", started)
+		return RateLimitCounter{}, nil
+	}
+	count, err := strconv.ParseInt(values["count"], 10, 64)
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_get", "error", started)
+		return RateLimitCounter{}, err
+	}
+	previous, err := strconv.ParseInt(values["prev_count"], 10, 64)
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_get", "error", started)
+		return RateLimitCounter{}, err
+	}
+	windowStart, err := strconv.ParseInt(values["window_start"], 10, 64)
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_get", "error", started)
+		return RateLimitCounter{}, err
+	}
+	updatedAt, err := strconv.ParseInt(values["updated_at"], 10, 64)
+	if err != nil {
+		c.reportDiagnostic(ctx, "rate_limit_get", "error", started)
+		return RateLimitCounter{}, err
+	}
+	c.reportDiagnostic(ctx, "rate_limit_get", "hit", started)
+	return RateLimitCounter{Count: count, Previous: previous, WindowStart: windowStart, UpdatedAt: updatedAt}, nil
+}
+
+// ConsumeTokenBucket atomically refills and spends one shared report token.
+func (c *RedisCache) ConsumeTokenBucket(ctx context.Context, key string, nowMilliseconds, ratePerMinute, capacity int64) (bool, int64, float64, error) {
+	started := time.Now()
+	values, err := reportTokenBucketScript.Run(ctx, c.client, []string{c.prefixKey(key)}, nowMilliseconds, ratePerMinute, capacity).Slice()
+	if err != nil {
+		c.reportDiagnostic(ctx, "report_rate_limit", "error", started)
+		return false, 0, 0, err
+	}
+	if len(values) != 3 {
+		c.reportDiagnostic(ctx, "report_rate_limit", "error", started)
+		return false, 0, 0, fmt.Errorf("unexpected report token-bucket result")
+	}
+	allowedValue, allowedOK := values[0].(int64)
+	retryValue, retryOK := values[1].(int64)
+	tokens, tokenErr := strconv.ParseFloat(fmt.Sprint(values[2]), 64)
+	if !allowedOK || !retryOK || tokenErr != nil {
+		c.reportDiagnostic(ctx, "report_rate_limit", "error", started)
+		return false, 0, 0, fmt.Errorf("unexpected report token-bucket value")
+	}
+	outcome := "limited"
+	if allowedValue == 1 {
+		outcome = "allowed"
+	}
+	c.reportDiagnostic(ctx, "report_rate_limit", outcome, started)
+	return allowedValue == 1, retryValue, tokens, nil
 }

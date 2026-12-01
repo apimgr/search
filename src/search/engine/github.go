@@ -38,7 +38,7 @@ func NewGitHub() *GitHub {
 }
 
 // Search performs a GitHub search
-func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// GitHub Search API
 	searchURL := "https://api.github.com/search/repositories"
 
@@ -89,7 +89,7 @@ func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.Result
 		return nil, err
 	}
 
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	for i, item := range data.Items {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -109,7 +109,7 @@ func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.Result
 			content = fmt.Sprintf("%s (★ %d)", content, item.Stars)
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    item.FullName,
 			URL:      item.HTMLURL,
 			Content:  content,

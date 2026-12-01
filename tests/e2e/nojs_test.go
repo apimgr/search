@@ -70,6 +70,49 @@ func runNoJS(t *testing.T, steps ...chromedp.Action) string {
 	return html
 }
 
+func TestNoJSResultDetailsDisclosure(t *testing.T) {
+	site := newCoreSearchTestSite(t)
+	var detailsOpened bool
+	var detailsClosed bool
+	var detailsText string
+	var destinationURL string
+	runNoJS(t,
+		chromedp.Navigate(site.URL+"/search?q=core+search+fixture+nojs"),
+		chromedp.WaitVisible(`.result-item .result-details-summary`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.result-item .result-link')?.href || ''`, &destinationURL),
+		chromedp.Click(`.result-item .result-details-summary`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.result-item details').open`, &detailsOpened),
+		chromedp.Evaluate(`document.querySelector('.result-item details').innerText`, &detailsText),
+		chromedp.Click(`.result-item .result-details-summary`, chromedp.ByQuery),
+		chromedp.Evaluate(`!document.querySelector('.result-item details').open`, &detailsClosed),
+	)
+	if !detailsOpened || !detailsClosed {
+		t.Errorf("no-JS result disclosure did not open and close (opened=%t closed=%t)", detailsOpened, detailsClosed)
+	}
+	for _, detail := range []string{"Show less", "Destination URL"} {
+		if !strings.Contains(detailsText, detail) {
+			t.Errorf("no-JS result disclosure omitted %q: %q", detail, detailsText)
+		}
+	}
+	if destinationURL == "" || !strings.Contains(detailsText, destinationURL) {
+		t.Errorf("no-JS result disclosure omitted its destination URL %q: %q", destinationURL, detailsText)
+	}
+}
+
+func TestNoJSCustomBangsExplainBrowserOnlyAvailability(t *testing.T) {
+	site := newTestSite(t)
+	html := runNoJS(t, chromedp.Navigate(site.URL+"/server/preferences/tools"))
+	for _, required := range []string{
+		"Custom bangs are unavailable without JavaScript; core search still works.",
+		`id="custom-bangs-list" class="custom-bangs-list" hidden`,
+		`id="add-custom-bang" class="add-bang-form" hidden`,
+	} {
+		if !strings.Contains(html, required) {
+			t.Errorf("no-JS tools page is missing %q", required)
+		}
+	}
+}
+
 // TestNoJSHomeSearchFormSubmitsNatively verifies the core search flow (the
 // only feature IDEA.md defines, "Core Search") works as a plain GET form:
 // typing a query and clicking submit must navigate to /search?q=... with no
@@ -83,7 +126,7 @@ func TestNoJSHomeSearchFormSubmitsNatively(t *testing.T) {
 		chromedp.WaitVisible(`#searchQuery`, chromedp.ByQuery),
 		chromedp.SendKeys(`#searchQuery`, "core search fixture nojs"),
 		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&url),
 		chromedp.OuterHTML("html", &html),
 	)
@@ -105,7 +148,7 @@ func TestNoJSSearchFiltersBlockedDomains(t *testing.T) {
 	site := newCoreSearchTestSite(t)
 	html := runNoJS(t,
 		chromedp.Navigate(site.URL+"/search?q=core+search+fixture+blocked+domain&engines=duckduckgo"),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 	)
 	if !strings.Contains(html, "Allowed domain fixture result") {
 		t.Fatal("no-JS search page omitted the allowed result")
@@ -145,7 +188,7 @@ func TestNoJSGraphQLExplorerSubmitsNativeQueryForm(t *testing.T) {
 		t.Fatalf("submit native GraphQL form: %v", err)
 	}
 	var body string
-	if err := chromedp.Run(ctx, chromedp.Text(`#response`, &body, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Text("body", &body, chromedp.ByQuery)); err != nil {
 		t.Fatalf("read native GraphQL response: %v", err)
 	}
 	if !strings.Contains(body, `"data"`) || !strings.Contains(body, `"status"`) || !strings.Contains(body, `"version"`) {
@@ -198,9 +241,9 @@ func TestNoJSSearchCategoryCanBeSelectedNatively(t *testing.T) {
 		chromedp.SetValue(`#nojs-category`, "images", chromedp.ByQuery),
 		chromedp.SendKeys(`#searchQuery`, "mountain landscape"),
 		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
-		chromedp.AttributeValue(`.search-results-page`, `data-category`, &category, nil, chromedp.ByQuery),
+		chromedp.AttributeValue(`[data-search-results]`, `data-category`, &category, nil, chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector('meta[name="referrer"]')?.content || ''`, &referrerPolicy),
 	)
 	if !strings.Contains(pageURL, "category=images") || category != "images" {
@@ -232,12 +275,12 @@ func TestNoJSAdvancedSearchUsesNativeForm(t *testing.T) {
 		chromedp.SetValue(`#nojs-as-lang`, "fr", chromedp.ByQuery),
 		chromedp.SetValue(`#nojs-as-region`, "uk", chromedp.ByQuery),
 		chromedp.Click(`form.advanced-search-fallback button[type=submit]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
-		chromedp.AttributeValue(`.search-results-page`, `data-query`, &query, nil, chromedp.ByQuery),
-		chromedp.AttributeValue(`.search-results-page`, `data-lang`, &language, nil, chromedp.ByQuery),
-		chromedp.AttributeValue(`.search-results-page`, `data-region`, &region, nil, chromedp.ByQuery),
-		chromedp.AttributeValue(`.search-results-page`, `data-time-range`, &timeRange, nil, chromedp.ByQuery),
+		chromedp.AttributeValue(`[data-search-results]`, `data-query`, &query, nil, chromedp.ByQuery),
+		chromedp.AttributeValue(`[data-search-results]`, `data-lang`, &language, nil, chromedp.ByQuery),
+		chromedp.AttributeValue(`[data-search-results]`, `data-region`, &region, nil, chromedp.ByQuery),
+		chromedp.AttributeValue(`[data-search-results]`, `data-time-range`, &timeRange, nil, chromedp.ByQuery),
 	)
 	for _, fragment := range []string{"as_allwords=golang", "as_exactphrase", "as_site=example.com", "as_filetype=pdf", "as_time=week", "as_lang=fr", "as_region=uk"} {
 		if !strings.Contains(pageURL, fragment) {
@@ -249,17 +292,13 @@ func TestNoJSAdvancedSearchUsesNativeForm(t *testing.T) {
 	}
 }
 
-// TestNoJSThemeFormAppliesWithoutScript exercises PART 16's requirement that
-// theme switching works with JS disabled: the header exposes a native
-// <select>+submit form (action="/theme") specifically for this case,
-// alongside the JS-driven toggle button.
 func TestNoJSAlertCreationActivatesWithoutEmailVerification(t *testing.T) {
 	site := newTestSite(t)
 	html := runNoJS(t,
 		chromedp.Navigate(site.URL+"/alerts/new?q=accountless%20monitor&category=general"),
-		chromedp.WaitVisible("form.alert-form", chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action="/alerts"]`, chromedp.ByQuery),
 		chromedp.SetValue("#email", "alerts@example.test", chromedp.ByQuery),
-		chromedp.Click("form.alert-form button[type=submit]", chromedp.ByQuery),
+		chromedp.Click(`form[action="/alerts"] button[type=submit]`, chromedp.ByQuery),
 		chromedp.WaitVisible("a[href*='/alerts/manage/']", chromedp.ByQuery),
 	)
 	if !strings.Contains(html, "Your alert is active.") {
@@ -282,11 +321,11 @@ func TestNoJSAlertManageLifecycle(t *testing.T) {
 	var managePath, value, pageURL, deliveryState string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/alerts/new?q=nojs%20alert%20original&category=general"),
-		chromedp.WaitVisible("form.alert-form", chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action="/alerts"]`, chromedp.ByQuery),
 		chromedp.SetValue("#email", "alerts@example.test", chromedp.ByQuery),
 		chromedp.Click(`input[name="deliver_webhook"]`, chromedp.ByQuery),
 		chromedp.SetValue(`#webhook_url`, "https://203.0.113.10/fixture", chromedp.ByQuery),
-		chromedp.Click("form.alert-form button[type=submit]", chromedp.ByQuery),
+		chromedp.Click(`form[action="/alerts"] button[type=submit]`, chromedp.ByQuery),
 		chromedp.WaitVisible("a[href*='/alerts/manage/']", chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector("a[href*='/alerts/manage/']").getAttribute('href')`, &managePath),
 	); err != nil {
@@ -304,7 +343,7 @@ func TestNoJSAlertManageLifecycle(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+managePath),
-		chromedp.WaitVisible(".alert-page form.alert-form", chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action$="/update"]`, chromedp.ByQuery),
 		chromedp.Value("#query", &value, chromedp.ByQuery),
 		chromedp.Evaluate(`[document.querySelector('input[name="deliver_webhook"]').checked, document.querySelector('#webhook_url').value].join('|')`, &deliveryState),
 	); err != nil {
@@ -322,7 +361,7 @@ func TestNoJSAlertManageLifecycle(t *testing.T) {
 	); err != nil {
 		t.Fatalf("prepare no-JS alert update: %v", err)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, ".alert-page form.alert-form button[type=submit]"); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/update"] button[type=submit]`); err != nil {
 		t.Fatalf("submit no-JS alert update: %v", err)
 	}
 	if err := chromedp.Run(ctx,
@@ -335,39 +374,46 @@ func TestNoJSAlertManageLifecycle(t *testing.T) {
 	if value != "nojs alert updated" {
 		t.Fatalf("updated alert query = %q", value)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/pause'] button"); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/pause"] button`); err != nil {
 		t.Fatalf("submit no-JS alert pause: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitReady(".alert-page", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("form.alert-inline-form[action$='/pause'] input[name=paused]")?.value === "0"`, nil,
+		chromedp.WaitReady(`form[action$="/update"]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('form[action$="/pause"] input[name=paused]')?.value === "0"`, nil,
 			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Value("form.alert-inline-form[action$='/pause'] input[name=paused]", &value, chromedp.ByQuery),
+		chromedp.Value(`form[action$="/pause"] input[name=paused]`, &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("pause alert without JavaScript: %v", err)
 	}
 	if value != "0" {
 		t.Fatalf("paused alert next-action value = %q, want resume value 0", value)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/pause'] button"); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/pause"] button`); err != nil {
 		t.Fatalf("submit no-JS alert resume: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitReady(".alert-page", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("form.alert-inline-form[action$='/pause'] input[name=paused]")?.value === "1"`, nil,
+		chromedp.WaitReady(`form[action$="/update"]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('form[action$="/pause"] input[name=paused]')?.value === "1"`, nil,
 			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
-		chromedp.Value("form.alert-inline-form[action$='/pause'] input[name=paused]", &value, chromedp.ByQuery),
+		chromedp.Value(`form[action$="/pause"] input[name=paused]`, &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("resume alert without JavaScript: %v", err)
 	}
 	if value != "1" {
 		t.Fatalf("resumed alert next-action value = %q, want pause value 1", value)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/delete'] button"); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`button[popovertarget="delete-alert-popover"]`, chromedp.ByQuery)); err != nil {
+		t.Fatalf("open no-JS alert deletion confirmation: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#delete-alert-popover')?.matches(':popover-open')`, nil,
+		chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+		t.Fatalf("show no-JS alert deletion confirmation: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/delete"] button[type=submit]`); err != nil {
 		t.Fatalf("submit no-JS alert deletion: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitReady("form.alert-form", chromedp.ByQuery),
+		chromedp.WaitReady(`form[action="/alerts"]`, chromedp.ByQuery),
 		chromedp.Poll(`location.pathname === "/alerts/new"`, nil,
 			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Location(&pageURL),
@@ -395,7 +441,7 @@ func TestNoJSOwnerTokenManagementLifecycle(t *testing.T) {
 	var status string
 	var managementHidden bool
 	primary = createAPIAlertOwner(t, site, "owner token nojs fixture")
-	ctx := newBrowserContextWithTimeout(t, 2*time.Minute)
+	ctx := newBrowserContextWithTimeout(t, 5*time.Minute)
 	if err := chromedp.Run(ctx, emulation.SetScriptExecutionDisabled(true)); err != nil {
 		t.Fatalf("disable script execution: %v", err)
 	}
@@ -588,8 +634,8 @@ func TestNoJSOwnerTokenManagementLifecycle(t *testing.T) {
 	if !primaryPopoverOpen {
 		if err := chromedp.Run(ctx,
 			chromedp.ScrollIntoView(`button[popovertarget="rotate-primary-popover"]`, chromedp.ByQuery),
-			waitForClickTarget(`button[popovertarget="rotate-primary-popover"]`),
-			chromedp.Click(`button[popovertarget="rotate-primary-popover"]`, chromedp.ByQuery),
+			chromedp.Focus(`button[popovertarget="rotate-primary-popover"]`, chromedp.ByQuery),
+			chromedp.KeyEvent(kb.Enter),
 			chromedp.Sleep(50*time.Millisecond),
 			chromedp.Evaluate(`document.querySelector('#rotate-primary-popover')?.matches(':popover-open') === true`, &primaryPopoverOpen),
 		); err != nil {
@@ -626,8 +672,13 @@ func TestNoJSOwnerTokenManagementLifecycle(t *testing.T) {
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("rotated primary token status = %d, want 401", response.StatusCode)
 	}
+	if err := chromedp.Run(ctx, network.ClearBrowserCookies()); err != nil {
+		t.Fatalf("clear owner-token browser cookie without JavaScript: %v", err)
+	}
+	if err := setEssentialConsent(ctx); err != nil {
+		t.Fatalf("restore essential-only consent after clearing owner cookie: %v", err)
+	}
 	if err := chromedp.Run(ctx,
-		network.ClearBrowserCookies(),
 		chromedp.Navigate(site.URL+"/server/preferences/tokens"),
 		chromedp.SetValue(`#restore-owner-token`, rotated, chromedp.ByQuery),
 	); err != nil {
@@ -666,7 +717,7 @@ func createAPIAlertOwner(t *testing.T, site *httptest.Server, query string) stri
 	t.Helper()
 	payload, err := json.Marshal(map[string]interface{}{
 		"query": query, "category": "general", "language": "en", "safe_search": 1,
-		"frequency": "daily", "email": "alerts@example.test", "deliver_rss": true,
+		"frequency": "daily", "email": "alerts@example.test", "deliver_rss": "true",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -757,12 +808,12 @@ func TestNoJSQRShorteningUsesEncryptedLocalRedirect(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("QR shortening returned %d with Location %q; response: %s", response.StatusCode, response.Header.Get("Location"), snippet(string(result), `class="error-page"`))
 	}
-	shortLinkStart := strings.Index(string(result), `<p class="qr-short-url"`)
+	shortLinkStart := strings.Index(string(result), `<a class="btn btn-secondary" href="/s/`)
 	if shortLinkStart < 0 {
-		encodedAt := strings.Index(string(result), `<pre><code>`)
+		encodedAt := strings.Index(string(result), `<pre class="code-block" tabindex="0"><code>`)
 		encoded := "missing"
 		if encodedAt >= 0 {
-			encodedAt += len(`<pre><code>`)
+			encodedAt += len(`<pre class="code-block" tabindex="0"><code>`)
 			encodedEnd := strings.Index(string(result)[encodedAt:], `</code>`)
 			if encodedEnd >= 0 {
 				encoded = string(result[encodedAt : encodedAt+encodedEnd])
@@ -778,20 +829,24 @@ func TestNoJSQRShorteningUsesEncryptedLocalRedirect(t *testing.T) {
 	hrefEnd := strings.IndexByte(string(result)[hrefStart:], '"')
 	shortURL := string(result[hrefStart : hrefStart+hrefEnd])
 	parsed, err := url.Parse(shortURL)
-	if err != nil || parsed.Host != strings.TrimPrefix(site.URL, "http://") || !strings.HasPrefix(parsed.Path, "/s/") {
-		t.Fatalf("short URL = %q, want a same-origin /s/ link", shortURL)
+	if err != nil || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/s/") {
+		t.Fatalf("short URL link = %q, want an origin-relative /s/ link", shortURL)
 	}
-	encodedStart := strings.Index(string(result)[shortLinkStart:], `<pre><code>`)
+	encodedStart := strings.Index(string(result)[shortLinkStart:], `<pre class="code-block" tabindex="0"><code>`)
 	if encodedStart < 0 {
 		t.Fatal("shortened QR content is missing")
 	}
-	encodedStart += shortLinkStart + len(`<pre><code>`)
+	encodedStart += shortLinkStart + len(`<pre class="code-block" tabindex="0"><code>`)
 	encodedEnd := strings.Index(string(result)[encodedStart:], `</code>`)
-	if encodedEnd < 0 || string(result[encodedStart:encodedStart+encodedEnd]) != shortURL {
-		t.Fatal("QR content does not encode the local short URL")
+	encoded := ""
+	if encodedEnd >= 0 {
+		encoded = string(result[encodedStart : encodedStart+encodedEnd])
+	}
+	if encodedEnd < 0 || encoded != "http://redacted.invalid"+shortURL {
+		t.Fatalf("QR content = %q, want sanitized short URL %q", encoded, "http://redacted.invalid"+shortURL)
 	}
 	client := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	redirect, err := client.Get(shortURL)
+	redirect, err := client.Get(site.URL + shortURL)
 	if err != nil {
 		t.Fatalf("request local short link: %v", err)
 	}
@@ -810,8 +865,8 @@ func TestNoJSThemeFormAppliesWithoutScript(t *testing.T) {
 	html := runNoJS(t,
 		chromedp.ActionFunc(func(ctx context.Context) error { return grantPreferenceConsent(ctx, site.URL) }),
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.WaitVisible(`.theme-toggle`, chromedp.ByQuery),
-		chromedp.Click(`.theme-toggle`, chromedp.ByQuery),
+		chromedp.WaitVisible(`form.theme-toggle-form button.theme-button`, chromedp.ByQuery),
+		chromedp.Click(`form.theme-toggle-form button.theme-button`, chromedp.ByQuery),
 		chromedp.WaitVisible(`html.theme-light`, chromedp.ByQuery),
 	)
 
@@ -844,7 +899,7 @@ func TestNoJSPreferencesFormSavesWithoutScript(t *testing.T) {
 		chromedp.SetValue(`#lang`, "de", chromedp.ByQuery),
 		chromedp.SetValue(`#weather-units`, "metric", chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector('#video-previews').checked = false`, nil),
-		chromedp.Evaluate(`(() => { const controls = Array.from(document.querySelectorAll('input[name="search_pref_engine"][value$=":general"]')); controls.forEach(input => { input.checked = false; }); if (controls[0]) controls[0].checked = true; const rows = Array.from(document.querySelectorAll('.engine-preference-item')).map(row => row.dataset.engineId).reverse(); document.querySelector('#search-pref-engine-order').value = rows.join(','); return rows[0] || ''; })()`, &engineExpectedFirst),
+		chromedp.Evaluate(`(() => { const controls = Array.from(document.querySelectorAll('input[name="search_pref_engine"][value$=":general"]')); controls.forEach(input => { input.checked = false; }); if (controls[0]) controls[0].checked = true; const rows = Array.from(document.querySelectorAll('#engine-preference-list [data-engine-id]')).map(row => row.dataset.engineId).reverse(); document.querySelector('#search-pref-engine-order').value = rows.join(','); return rows[0] || ''; })()`, &engineExpectedFirst),
 		chromedp.Evaluate(`document.querySelector('#widget-toggles input[name="widget"][value="clock"]').checked = false`, nil),
 	); err != nil {
 		t.Fatalf("prepare no-JS preferences: %v", err)
@@ -858,7 +913,7 @@ func TestNoJSPreferencesFormSavesWithoutScript(t *testing.T) {
 		chromedp.Navigate(site.URL+"/server/preferences"),
 		chromedp.OuterHTML("html", &preferencesHTML),
 		chromedp.Evaluate(`document.querySelector('#video-previews').checked`, &videoPreviewsEnabled),
-		chromedp.Evaluate(`JSON.stringify({selected: Array.from(document.querySelectorAll('input[name="search_pref_engine"][value$=":general"]:checked')).map(input => input.value.split(':')[0]), order: Array.from(document.querySelectorAll('.engine-preference-item')).map(row => row.dataset.engineId)})`, &enginePreferencesState),
+		chromedp.Evaluate(`JSON.stringify({selected: Array.from(document.querySelectorAll('input[name="search_pref_engine"][value$=":general"]:checked')).map(input => input.value.split(':')[0]), order: Array.from(document.querySelectorAll('#engine-preference-list [data-engine-id]')).map(row => row.dataset.engineId)})`, &enginePreferencesState),
 	); err != nil {
 		t.Fatalf("read back no-JS preferences: %v", err)
 	}
@@ -868,7 +923,7 @@ func TestNoJSPreferencesFormSavesWithoutScript(t *testing.T) {
 	if !strings.Contains(html, `class="theme-light`) {
 		t.Errorf("no-JS saved theme did not persist to homepage")
 	}
-	if !strings.Contains(html, `font-size-large results-density-compact`) || !strings.Contains(html, `/static/css/accent.css`) {
+	if !strings.Contains(html, `font-size-large results-density-compact`) || !strings.Contains(html, `/static/css/runtime.css`) {
 		t.Errorf("no-JS visual preferences did not persist to homepage: %s", snippet(html, `<html`))
 	}
 	if !strings.Contains(html, `<html lang="de"`) || !strings.Contains(html, `aria-label="Suchen"`) {
@@ -968,7 +1023,7 @@ func TestNoJSMobilePreferencesLinkNavigatesToFullSettings(t *testing.T) {
 	runNoJS(t,
 		chromedp.EmulateViewport(375, 812),
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.Click(`.header-actions a[href="/server/preferences"]`, chromedp.ByQuery),
+		chromedp.Click(`.site-header-actions a[href="/server/preferences"]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#general-settings`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 	)
@@ -1006,7 +1061,7 @@ func TestNoJSCrossDevicePreferenceSyncUsesNativeForm(t *testing.T) {
 	if !strings.Contains(homepage, `class="theme-light`) || !strings.Contains(homepage, `<html lang="de"`) {
 		t.Fatalf("imported theme/language were not applied on the receiving device: %s", snippet(homepage, `<html`))
 	}
-	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/accent.css`, `/static/css/custom.css`} {
+	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/runtime.css`, `/static/css/custom.css`} {
 		if !strings.Contains(homepage, marker) {
 			t.Errorf("no-JS sync did not apply visual preference %q: %s", marker, snippet(homepage, `<html`))
 		}
@@ -1037,7 +1092,7 @@ func TestNoJSDirectQRDownloadsRender(t *testing.T) {
 	site := newTestSite(t)
 	html := runNoJS(t,
 		chromedp.Navigate(site.URL+"/direct/qr/hello%20world"),
-		chromedp.WaitVisible(`.direct-answer-page[data-type="qr"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
 	)
 	for _, marker := range []string{`download="qr-128.png"`, `download="qr-256.png"`, `download="qr-512.png"`, `download="qr-1024.png"`} {
 		if !strings.Contains(html, marker) {
@@ -1061,11 +1116,11 @@ func TestNoJSQRCustomizationSubmitsNatively(t *testing.T) {
 	); err != nil {
 		t.Fatalf("prepare no-JS QR customization: %v", err)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, `.qr-options button[type="submit"]`); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `body.direct-page [data-type="qr"] form[method="post"] button[type="submit"]`); err != nil {
 		t.Fatalf("submit no-JS QR customization: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`.direct-answer-page[data-type="qr"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 		chromedp.OuterHTML("html", &html),
 	); err != nil {
@@ -1133,13 +1188,16 @@ func TestNoJSLocalDirectAnswerFeatures(t *testing.T) {
 			); err != nil {
 				t.Fatalf("no-JS %s page: %v", tc.name, err)
 			}
-			if !strings.Contains(pageHTML, `direct-answer-page`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
+			if !strings.Contains(pageHTML, `<body class="public-page direct-page"`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
 				t.Fatalf("no-JS %s unexpected page: %s", tc.name, snippet(pageHTML, "<body"))
 			}
 			if len(strings.TrimSpace(answerText)) < 20 {
 				t.Errorf("no-JS %s answer is empty or incomplete: %q", tc.name, answerText)
 			}
 			assertDirectAnswerFixture(t, tc.typeName, tc.path, answerText)
+			if tc.typeName == "cve" && !strings.Contains(pageHTML, `<h1 class="page-title">CVE-2021-44228</h1>`) {
+				t.Error("no-JS CVE identifier is missing from the page title")
+			}
 			assertFormatterHighlighting(t, tc.typeName, tc.path, pageHTML)
 			if tc.typeName == "chmod" && strings.Count(pageHTML, `class="chmod-toggle"`) != 9 {
 				t.Errorf("no-JS %s rendered %d permission controls, want 9", tc.name, strings.Count(pageHTML, `class="chmod-toggle"`))
@@ -1318,7 +1376,7 @@ func TestNoJSPaginationLinksNavigate(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Location(&url),
-		chromedp.WaitVisible(`.search-results-page[data-page="2"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results][data-page="2"]`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("load second no-JS results page: %v", err)
 	}

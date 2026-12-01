@@ -2,30 +2,30 @@
 // Per AI.md PART 7: BINARY REQUIREMENTS - Display Environment Detection
 package display
 
-// Mode represents the display mode of the application
-type Mode int
+// DisplayMode represents the interface selected for the current process.
+type DisplayMode int
 
 const (
-	// ModeHeadless - No display, no TTY (daemon, service, cron)
-	ModeHeadless Mode = iota
-	// ModeCLI - Command provided or piped output
-	ModeCLI
-	// ModeTUI - Terminal available, interactive (TTY, SSH, mosh, screen, tmux)
-	ModeTUI
-	// ModeGUI - Native display available (X11, Wayland, Windows, macOS)
-	ModeGUI
+	// DisplayModeHeadless means no display or interactive terminal is available.
+	DisplayModeHeadless DisplayMode = iota
+	// DisplayModeCLI means a command or piped output is being used.
+	DisplayModeCLI
+	// DisplayModeTUI means an interactive terminal is available.
+	DisplayModeTUI
+	// DisplayModeGUI means a native graphical display is available.
+	DisplayModeGUI
 )
 
 // String returns the string representation of the mode
-func (m Mode) String() string {
-	switch m {
-	case ModeHeadless:
+func (displayMode DisplayMode) String() string {
+	switch displayMode {
+	case DisplayModeHeadless:
 		return "headless"
-	case ModeCLI:
+	case DisplayModeCLI:
 		return "cli"
-	case ModeTUI:
+	case DisplayModeTUI:
 		return "tui"
-	case ModeGUI:
+	case DisplayModeGUI:
 		return "gui"
 	default:
 		return "unknown"
@@ -33,26 +33,26 @@ func (m Mode) String() string {
 }
 
 // SupportsInteraction returns true if the mode supports user interaction
-func (m Mode) SupportsInteraction() bool {
-	return m >= ModeTUI
+func (displayMode DisplayMode) SupportsInteraction() bool {
+	return displayMode >= DisplayModeTUI
 }
 
 // SupportsColors returns true if the mode supports colored output
-func (m Mode) SupportsColors() bool {
-	return m >= ModeCLI
+func (displayMode DisplayMode) SupportsColors() bool {
+	return displayMode >= DisplayModeCLI
 }
 
 // SupportsRichOutput returns true if the mode supports rich formatted output
-func (m Mode) SupportsRichOutput() bool {
-	return m >= ModeTUI
+func (displayMode DisplayMode) SupportsRichOutput() bool {
+	return displayMode >= DisplayModeTUI
 }
 
-// IsInteractive returns true if running interactively
-func (m Mode) IsInteractive() bool {
-	return m == ModeTUI || m == ModeGUI
+// IsDisplayModeInteractive returns true if running interactively
+func (displayMode DisplayMode) IsDisplayModeInteractive() bool {
+	return displayMode == DisplayModeTUI || displayMode == DisplayModeGUI
 }
 
-// IsDaemon returns true if running as daemon/service
-func (m Mode) IsDaemon() bool {
-	return m == ModeHeadless
+// IsDisplayModeHeadless returns true if running as daemon/service
+func (displayMode DisplayMode) IsDisplayModeHeadless() bool {
+	return displayMode == DisplayModeHeadless
 }

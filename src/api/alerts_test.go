@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -36,14 +35,14 @@ func newAlertTestEngine(name string, categories ...string) *alertTestEngine {
 	}
 }
 
-func (e *alertTestEngine) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
-	return []model.Result{}, nil
+func (e *alertTestEngine) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
+	return []model.SearchResult{}, nil
 }
 
 func setupAlertAPITestDB(t *testing.T) *database.DatabaseManager {
 	t.Helper()
 
-	dm, err := database.NewDatabaseManager(&database.Config{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 2, MaxIdle: 2})
+	dm, err := database.NewDatabaseManager(&database.DatabaseConfig{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 2, MaxIdle: 2})
 	if err != nil {
 		t.Fatalf("open database manager: %v", err)
 	}
@@ -93,7 +92,7 @@ func setupAlertAPITestDB(t *testing.T) *database.DatabaseManager {
 		CREATE INDEX idx_search_alerts_verify_token ON search_alerts(verify_token_hash);
 		CREATE INDEX idx_search_alerts_status_frequency ON search_alerts(status, frequency);
 		CREATE TABLE owners (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL);
-		CREATE TABLE api_tokens (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT, token_hash TEXT UNIQUE NOT NULL, token_prefix TEXT NOT NULL, token_last4 TEXT NOT NULL, token_enc TEXT NOT NULL, created_at INTEGER NOT NULL, rotated_at INTEGER, expires_at INTEGER, last_used_at INTEGER, revoked_at INTEGER, revoked_reason TEXT);
+		CREATE TABLE api_tokens (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT, scope TEXT NOT NULL DEFAULT 'read-write', token_hash TEXT UNIQUE NOT NULL, token_prefix TEXT NOT NULL, token_last4 TEXT NOT NULL, token_enc TEXT NOT NULL, created_at INTEGER NOT NULL, rotated_at INTEGER, expires_at INTEGER, last_used_at INTEGER, revoked_at INTEGER, revoked_reason TEXT);
 		CREATE TABLE audit_log (id TEXT PRIMARY KEY, timestamp DATETIME, actor_type TEXT, actor_id TEXT, action TEXT, resource_type TEXT, resource_id TEXT, details TEXT);
 
 		CREATE TABLE search_alert_results (
@@ -113,7 +112,7 @@ func setupAlertAPITestDB(t *testing.T) *database.DatabaseManager {
 		);
 		CREATE INDEX idx_search_alert_results_alert ON search_alert_results(alert_id, first_seen_at);
 	`
-	if err := db.Write(context.Background(), func(tx *sql.Tx) error {
+	if err := db.Write(context.Background(), func(tx database.Tx) error {
 		_, err := tx.Exec(schema)
 		return err
 	}); err != nil {
@@ -128,7 +127,7 @@ func newAlertAPIHandler(t *testing.T) (*Handler, *alert.Manager, *database.Datab
 
 	dm := setupAlertAPITestDB(t)
 	db := dm.ServerDB()
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	engines := []search.Engine{newAlertTestEngine("google", "general")}
 	aggregator := search.NewAggregator(engines, search.AggregatorConfig{
 		Timeout:       5 * time.Second,
@@ -153,7 +152,7 @@ func TestHandleAlertPauseCanResume(t *testing.T) {
 	handler, manager, db := newAlertAPIHandler(t)
 	defer db.Close()
 
-	created, err := manager.Create(context.Background(), alert.CreateRequest{
+	created, err := manager.CreateAlert(context.Background(), alert.CreateRequest{
 		Query:      "privacy search",
 		Category:   "general",
 		Language:   "en",
@@ -169,7 +168,7 @@ func TestHandleAlertPauseCanResume(t *testing.T) {
 		t.Fatalf("SetPaused(true) error = %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, APIPrefix+"/alerts/"+created.ManageToken+"/pause", bytes.NewBufferString(`{"paused":false}`))
+	req := httptest.NewRequest(http.MethodPatch, APIPrefix+"/alerts/"+created.ManageToken, bytes.NewBufferString(`{"paused":"false"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
@@ -196,11 +195,45 @@ func TestHandleAlertPauseCanResume(t *testing.T) {
 	}
 }
 
+func TestHandleAlertSettingsCanPauseInOnePatch(t *testing.T) {
+	handler, manager, db := newAlertAPIHandler(t)
+	defer db.Close()
+
+	created, err := manager.CreateAlert(context.Background(), alert.CreateRequest{
+		Query:      "privacy search",
+		Category:   "general",
+		Language:   "en",
+		Frequency:  alert.FrequencyDaily,
+		Email:      "alerts@example.com",
+		DeliverRSS: true,
+		BaseURL:    "https://search.test",
+	})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPatch, APIPrefix+"/alerts/"+created.ManageToken, bytes.NewBufferString(`{"query":"updated privacy search","category":"general","language":"en","region":"us","frequency":"daily","deliver_rss":"yes","paused":"true"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handler.handleAlertByToken(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", w.Code, http.StatusOK, w.Body.String())
+	}
+
+	updated, err := manager.GetByManageToken(context.Background(), created.ManageToken)
+	if err != nil {
+		t.Fatalf("GetByManageToken() error = %v", err)
+	}
+	if updated.Query != "updated privacy search" || updated.Status != alert.StatusPaused || updated.PausedAt == nil {
+		t.Fatalf("updated alert = %#v, want updated query and paused state", updated)
+	}
+}
+
 func TestHandleCreateAlertReturnsWebhookSecretWithoutCaching(t *testing.T) {
 	handler, _, db := newAlertAPIHandler(t)
 	defer db.Close()
 
-	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/alerts", bytes.NewBufferString(`{"query":"privacy search","category":"general","language":"en","frequency":"daily","email":"alerts@example.com","deliver_rss":true,"deliver_webhook":true,"webhook_url":"https://93.184.216.34/alerts"}`))
+	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/alerts", bytes.NewBufferString(`{"query":"privacy search","category":"general","language":"en","frequency":"daily","email":"alerts@example.com","deliver_rss":"true","deliver_webhook":"true","webhook_url":"https://93.184.216.34/alerts"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler.handleCreateAlert(response, request)
@@ -243,5 +276,56 @@ func TestHandleCreateAlertReturnsWebhookSecretWithoutCaching(t *testing.T) {
 	}
 	if manageBody.Data["webhook_secret"] != secret {
 		t.Fatalf("manage webhook_secret = %#v, want same secret", manageBody.Data["webhook_secret"])
+	}
+}
+
+func TestHandleCreateAlertRejectsInvalidBooleanValue(t *testing.T) {
+	handler, _, db := newAlertAPIHandler(t)
+	defer db.Close()
+
+	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/alerts", bytes.NewBufferString(`{"deliver_email":"maybe"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.handleCreateAlert(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid boolean status = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+}
+
+func TestHandleAlertPatchRejectsInvalidBooleanValue(t *testing.T) {
+	handler, _, db := newAlertAPIHandler(t)
+	defer db.Close()
+
+	request := httptest.NewRequest(http.MethodPatch, APIPrefix+"/alerts/unknown", bytes.NewBufferString(`{"paused":"perhaps"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.handleAlertByToken(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid pause boolean status = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+}
+
+func TestHandleCreateAlertRequiresWriteScopeForOwnerToken(t *testing.T) {
+	handler, _, db := newAlertAPIHandler(t)
+	defer db.Close()
+	identity, _, err := handler.ownerManager.Issue(t.Context())
+	if err != nil {
+		t.Fatalf("issue primary owner token: %v", err)
+	}
+	_, readToken, err := handler.ownerManager.CreateLinkedWithScope(t.Context(), identity, "read-only", owner.ScopeRead, nil)
+	if err != nil {
+		t.Fatalf("create read-only token: %v", err)
+	}
+	resolved, err := handler.ownerManager.Resolve(t.Context(), readToken)
+	if err != nil || resolved.Scope != owner.ScopeRead {
+		t.Fatalf("resolve read-only token = (%+v, %v), want read scope", resolved, err)
+	}
+	request := httptest.NewRequest(http.MethodPost, APIPrefix+"/alerts", bytes.NewBufferString(`{"query":"privacy search","category":"general","language":"en","frequency":"daily","email":"alerts@example.com","deliver_rss":"true"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+readToken)
+	response := httptest.NewRecorder()
+	handler.handleCreateAlert(response, request)
+	if response.Code != http.StatusForbidden || response.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` {
+		t.Fatalf("create alert status/header = %d/%q, want 403/insufficient_scope: %s", response.Code, response.Header().Get("WWW-Authenticate"), response.Body.String())
 	}
 }

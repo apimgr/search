@@ -61,15 +61,13 @@ func TestComposeSecurityReportBody_I18nLabels(t *testing.T) {
 }
 
 // TestSecurityResearcherAckSubject_I18n verifies the researcher acknowledgment
-// subject line comes from the email.security_report.subject key.
+// subject line is translated and uses the application name variable.
 func TestSecurityResearcherAckSubject_I18n(t *testing.T) {
-	s := &Server{}
-	got := i18n.T(s.notificationLang(), "email.security_report.subject", "TRK-9")
-	want := i18n.T("en", "email.security_report.subject", "TRK-9")
-	if got != want {
-		t.Errorf("subject = %q, want default-locale %q", got, want)
+	got := i18n.T("de", "email.security_report.ack_subject")
+	if !strings.Contains(got, "{app_name}") {
+		t.Errorf("translated subject lacks app_name variable: %q", got)
 	}
-	if !strings.Contains(want, "TRK-9") {
-		t.Errorf("subject did not interpolate tracking id: %q", want)
+	if got == i18n.T("en", "email.security_report.ack_subject") {
+		t.Errorf("German acknowledgment subject was not translated: %q", got)
 	}
 }

@@ -209,7 +209,7 @@ func formatCaseContent(text string, conversions map[string]string, target string
 			strings.EqualFold(target, strings.ReplaceAll(name, "_", "")) {
 			class = " class=\"highlighted\""
 		}
-		fmt.Fprintf(&html, "<tr%s><td><strong>%s</strong></td><td><code>%s</code></td><td><button type=\"button\" class=\"copy-btn\" data-copy=\"%s\">Copy</button></td></tr>",
+		fmt.Fprintf(&html, "<tr%s><td><strong>%s</strong></td><td><code>%s</code></td><td><button type=\"button\" class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy</button></td></tr>",
 			class, name, escapeHTML(val), escapeHTML(val))
 	}
 
@@ -308,7 +308,7 @@ func formatSlugContent(text string, slugs map[string]string) string {
 	html.WriteString("<tbody>")
 
 	for name, slug := range slugs {
-		fmt.Fprintf(&html, "<tr><td><strong>%s</strong></td><td><code>%s</code></td><td><button type=\"button\" class=\"copy-btn\" data-copy=\"%s\">Copy</button></td></tr>",
+		fmt.Fprintf(&html, "<tr><td><strong>%s</strong></td><td><code>%s</code></td><td><button type=\"button\" class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy</button></td></tr>",
 			name, escapeHTML(slug), escapeHTML(slug))
 	}
 
@@ -458,7 +458,7 @@ func formatLoremContent(text string, wordCount, charCount int) string {
 	}
 	html.WriteString("</div>")
 
-	fmt.Fprintf(&html, "<button type=\"button\" class=\"copy-btn\" data-copy=\"%s\">Copy Text</button>", escapeHTML(text))
+	fmt.Fprintf(&html, "<button type=\"button\" class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy Text</button>", escapeHTML(text))
 
 	html.WriteString("</div>")
 	return html.String()
@@ -2352,11 +2352,11 @@ func formatBeautifyContent(input, output, lang, indent, style, minified string) 
 	fmt.Fprintf(&html, "<p class=\"formatter-style\">Style: %s</p>", escapeHTML(style))
 
 	html.WriteString("<h2>Formatted Code</h2>")
-	fmt.Fprintf(&html, "<pre class=\"code %s\"><code>%s</code></pre>", escapeHTML(lang), highlightFormattedCode(output, lang))
-	html.WriteString("<button type=\"button\" class=\"copy-btn\">Copy</button>")
+	fmt.Fprintf(&html, "<pre class=\"beautify-code-output code %s\"><code>%s</code></pre>", escapeHTML(lang), highlightFormattedCode(output, lang))
+	html.WriteString("<button type=\"button\" class=\"copy-btn\" data-js-copy>Copy</button>")
 	if minified != "" {
 		html.WriteString("<details class=\"minified-code\"><summary>Minified output</summary>")
-		html.WriteString("<pre><code>" + highlightFormattedCode(minified, lang) + "</code></pre></details>")
+		html.WriteString("<pre class=\"beautify-code-output\"><code>" + highlightFormattedCode(minified, lang) + "</code></pre></details>")
 	}
 	html.WriteString("<p class=\"formatter-options\">Options: prefix the source with <code>--indent=2</code>, <code>--indent=4</code>, or <code>--indent=tab</code>. Use <code>--style=allman</code> or <code>--style=kr</code> for JavaScript, TypeScript, and PHP; <code>--style=expanded</code> or <code>--style=compact</code> for CSS, SCSS, LESS, HTML, and XML; <code>--style=pretty</code> or <code>--style=compact</code> for JSON; and <code>--style=uppercase</code> or <code>--style=lowercase</code> for SQL. Python uses <code>pep8</code>. <code>--minify</code> is also available where supported.</p>")
 
@@ -2517,7 +2517,7 @@ func formatDiffContentOptions(text1, text2 string, diff []diffLine, wordLevel, i
 	html.WriteString("<div class=\"diff-content\">")
 	html.WriteString("<h1>Text Diff</h1>")
 	query := func(flag string) string { return url.QueryEscape("diff:" + flag + text1 + "|||" + text2) }
-	fmt.Fprintf(&html, "<nav class=\"diff-options\"><a href=\"/?q=%s\">Side by side</a> <a href=\"/?q=%s\">Unified</a> <a href=\"/?q=%s\">Word-level</a> <a href=\"/?q=%s\">Ignore whitespace</a></nav>", query(""), query("--unified "), query("--word "), query("--ignore-whitespace "))
+	fmt.Fprintf(&html, "<nav class=\"diff-options\"><a class=\"diff-option-link\" href=\"/?q=%s\">Side by side</a> <a class=\"diff-option-link\" href=\"/?q=%s\">Unified</a> <a class=\"diff-option-link\" href=\"/?q=%s\">Word-level</a> <a class=\"diff-option-link\" href=\"/?q=%s\">Ignore whitespace</a></nav>", query(""), query("--unified "), query("--word "), query("--ignore-whitespace "))
 
 	// Statistics
 	added := 0
@@ -2549,7 +2549,7 @@ func formatDiffContentOptions(text1, text2 string, diff []diffLine, wordLevel, i
 		}
 		copyOutput.WriteString(prefix + line.Text + "\n")
 	}
-	fmt.Fprintf(&html, "<button type=\"button\" class=\"copy-btn\" data-copy=\"%s\"><span class=\"copy-text\">Copy diff</span></button>", escapeHTML(copyOutput.String()))
+	fmt.Fprintf(&html, "<button type=\"button\" class=\"copy-btn\" data-js-copy data-copy=\"%s\"><span class=\"copy-text\">Copy diff</span></button>", escapeHTML(copyOutput.String()))
 	language := detectLanguage(text1 + "\n" + text2)
 	contentFor := func(text string) string {
 		if language == "unknown" {
@@ -2574,25 +2574,25 @@ func formatDiffContentOptions(text1, text2 string, diff []diffLine, wordLevel, i
 		d := diff[i]
 		switch d.Type {
 		case "same":
-			fmt.Fprintf(&html, "<tr><td><span class=\"line-number\">%d</span>%s</td><td><span class=\"line-number\">%d</span>%s</td></tr>", d.OldLine, contentFor(d.Text), d.NewLine, contentFor(d.Text))
+			fmt.Fprintf(&html, "<tr><td class=\"diff-cell\"><span class=\"line-number\">%d</span>%s</td><td class=\"diff-cell\"><span class=\"line-number\">%d</span>%s</td></tr>", d.OldLine, contentFor(d.Text), d.NewLine, contentFor(d.Text))
 		case "remove":
 			if wordLevel && i+1 < len(diff) && diff[i+1].Type == "add" {
 				oldText, newText := inlineWordDiff(d.Text, diff[i+1].Text)
-				fmt.Fprintf(&html, "<tr class=\"changed\"><td class=\"removed\"><span class=\"line-number\">%d</span>%s</td><td class=\"added\"><span class=\"line-number\">%d</span>%s</td></tr>", d.OldLine, oldText, diff[i+1].NewLine, newText)
+				fmt.Fprintf(&html, "<tr><td class=\"diff-cell is-removed\"><span class=\"line-number\">%d</span>%s</td><td class=\"diff-cell is-added\"><span class=\"line-number\">%d</span>%s</td></tr>", d.OldLine, oldText, diff[i+1].NewLine, newText)
 				i++
 				continue
 			}
 			content := contentFor(d.Text)
 			if wordLevel {
-				content = "<del>" + content + "</del>"
+				content = "<del class=\"diff-deletion\">" + content + "</del>"
 			}
-			fmt.Fprintf(&html, "<tr class=\"removed\"><td class=\"removed\"><span class=\"line-number\">%d</span>%s</td><td></td></tr>", d.OldLine, content)
+			fmt.Fprintf(&html, "<tr><td class=\"diff-cell is-removed\"><span class=\"line-number\">%d</span>%s</td><td class=\"diff-cell\"></td></tr>", d.OldLine, content)
 		case "add":
 			content := contentFor(d.Text)
 			if wordLevel {
-				content = "<ins>" + content + "</ins>"
+				content = "<ins class=\"diff-insertion\">" + content + "</ins>"
 			}
-			fmt.Fprintf(&html, "<tr class=\"added\"><td></td><td class=\"added\"><span class=\"line-number\">%d</span>%s</td></tr>", d.NewLine, content)
+			fmt.Fprintf(&html, "<tr><td class=\"diff-cell\"></td><td class=\"diff-cell is-added\"><span class=\"line-number\">%d</span>%s</td></tr>", d.NewLine, content)
 		}
 	}
 

@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apimgr/search/src/api"
 	appgraphql "github.com/apimgr/search/src/graphql"
+	"github.com/apimgr/search/src/server"
 	"github.com/apimgr/search/src/swagger"
 	graphql "github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/language/parser"
@@ -32,7 +34,8 @@ func generate() error {
 	if err := appgraphql.InitSchema(); err != nil {
 		return fmt.Errorf("initialize GraphQL schema: %w", err)
 	}
-	spec, err := json.MarshalIndent(swagger.GenerateSpec(nil, "https://generated.invalid"), "", "  ")
+	routes := append(api.CanonicalRouteDefinitions(), server.CanonicalServerRouteDefinitions()...)
+	spec, err := json.MarshalIndent(swagger.GenerateSpec(nil, "https://generated.invalid", routes), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal OpenAPI: %w", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -32,11 +33,11 @@ type I2PService struct {
 	// The separate STREAM FORWARD socket stays open for the session lifetime.
 	forwardConn net.Conn
 	// Closed when either long-lived SAM socket ends unexpectedly.
-	samSessionLost chan struct{}
-	samLossOnce   sync.Once
-	samAddress    string
+	samSessionLost   chan struct{}
+	samLossOnce      sync.Once
+	samAddress       string
 	samProbeFailures int
-	samProbeFailed bool
+	samProbeFailed   bool
 	// Closed when the Model-A i2pd child process exits, however it exits
 	i2pdExited chan struct{}
 	// Plain loopback listener that relays eepsite traffic to the clearnet port
@@ -88,34 +89,59 @@ func ensureI2PDirs() error {
 		filepath.Join(dataDir, "i2p"),
 		filepath.Join(dataDir, "i2p", "site"),
 	}
-	uid := os.Getuid()
-	gid := os.Getgid()
-
 	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("create i2p dir %s: %w", dir, err)
 		}
-		if err := os.Chmod(dir, 0700); err != nil {
-			return fmt.Errorf("chmod i2p dir %s: %w", dir, err)
-		}
-		// Enforce ownership (skip on Windows — no chown)
-		if runtime.GOOS != "windows" {
-			if err := os.Chown(dir, uid, gid); err != nil {
-				return fmt.Errorf("chown i2p dir %s: %w", dir, err)
-			}
+		if err := enforceI2PPrivate(dir, 0700); err != nil {
+			return fmt.Errorf("secure i2p dir %s: %w", dir, err)
 		}
 	}
 	return nil
 }
 
+func enforceI2PPrivate(path string, mode os.FileMode) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != mode {
+		if err := os.Chmod(path, mode); err != nil {
+			if !errors.Is(err, fs.ErrPermission) || info.Mode().Perm()&0o077 != 0 {
+				return fmt.Errorf("chmod: %w", err)
+			}
+		}
+	}
+	if info.IsDir() {
+		probe, err := os.CreateTemp(path, ".probe-*")
+		if err != nil {
+			return fmt.Errorf("directory is not writable: %w", err)
+		}
+		name := probe.Name()
+		if err := probe.Close(); err != nil {
+			return errors.Join(err, os.Remove(name))
+		}
+		return os.Remove(name)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("file is not usable: %w", err)
+	}
+	return f.Close()
+}
+
 // getI2PDConf renders a dedicated router configuration with only its private
 // SAM bridge enabled. The application owns the SAM session and forwarding.
-func getI2PDConf(samPort int, logPath string) string {
+func getI2PDConf(samPort int, logPath, certificatesDir string) string {
 	return fmt.Sprintf(`daemon = false
 ipv4 = true
 ipv6 = false
 notransit = true
 floodfill = false
+certsdir = %s
 log = file
 logfile = %s
 loglevel = warn
@@ -138,7 +164,21 @@ enabled = false
 enabled = false
 [upnp]
 enabled = false
-`, logPath, samPort)
+`, certificatesDir, logPath, samPort)
+}
+
+func findI2PCertificatesDir() (string, error) {
+	for _, dir := range []string{
+		"/usr/share/i2pd/certificates",
+		"/var/lib/i2pd/certificates",
+		"/usr/local/share/i2pd/certificates",
+	} {
+		info, err := os.Stat(dir)
+		if err == nil && info.IsDir() {
+			return dir, nil
+		}
+	}
+	return "", errors.New("no packaged i2pd reseed certificate directory found")
 }
 
 // updateI2PTunnels writes tunnels.conf with 0600 permissions, creating the
@@ -218,11 +258,28 @@ func startI2PDWithBuilding(ctx context.Context, cfg *I2PConfig, binary, keysPath
 	if err := reapStaleI2PD(pidPath, binary); err != nil {
 		return "", err
 	}
+	if err := os.MkdirAll(filepath.Dir(logPath), 0700); err != nil {
+		return "", fmt.Errorf("create i2pd log directory: %w", err)
+	}
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", fmt.Errorf("create i2pd log: %w", err)
+	}
+	if closeErr := logFile.Close(); closeErr != nil {
+		return "", fmt.Errorf("close i2pd log: %w", closeErr)
+	}
+	if err := enforceI2PPrivate(logPath, 0600); err != nil {
+		return "", fmt.Errorf("secure i2pd log: %w", err)
+	}
+	certificatesDir, err := findI2PCertificatesDir()
+	if err != nil {
+		return "", fmt.Errorf("i2pd reseed cannot verify certificates: %w", err)
+	}
 	samPort, err := unusedLoopbackPort()
 	if err != nil {
 		return "", fmt.Errorf("allocate private I2P SAM port: %w", err)
 	}
-	if err := updateI2PTunnels(confPath, []byte(getI2PDConf(samPort, logPath))); err != nil {
+	if err := updateI2PTunnels(confPath, []byte(getI2PDConf(samPort, logPath, certificatesDir))); err != nil {
 		return "", fmt.Errorf("failed to write i2pd.conf: %w", err)
 	}
 	if err := updateI2PTunnels(tunnelsPath, nil); err != nil {
@@ -271,6 +328,18 @@ func startI2PDWithBuilding(ctx context.Context, cfg *I2PConfig, binary, keysPath
 		svc.i2pd = nil
 		svc.i2pdExited = nil
 		return "", err
+	}
+	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(cmd.Process.Pid)), 0600); err != nil {
+		stopErr := stopI2PD(cmd, exited)
+		svc.i2pd = nil
+		svc.i2pdExited = nil
+		return "", errors.Join(fmt.Errorf("write i2pd pid file: %w", err), stopErr)
+	}
+	if err := enforceI2PPrivate(pidPath, 0600); err != nil {
+		stopErr := stopI2PD(cmd, exited)
+		svc.i2pd = nil
+		svc.i2pdExited = nil
+		return "", errors.Join(fmt.Errorf("secure i2pd pid file: %w", err), stopErr)
 	}
 	localConfig := *cfg
 	localConfig.SAMAddress = samAddress
@@ -351,6 +420,9 @@ func startDedicatedI2PWithLifecycle(ctx context.Context, cfg *I2PConfig, clearne
 			return nil, errors.Join(err, backend.Close())
 		}
 		svc.eepsiteAddress = addr
+	}
+	if err := writeI2PHostname(filepath.Join(dataDir, "i2p", "site", "hostname"), svc.eepsiteAddress); err != nil {
+		return nil, errors.Join(fmt.Errorf("persist I2P public hostname: %w", err), svc.Close(), backend.Close())
 	}
 
 	slog.Info("I2P eepsite started",

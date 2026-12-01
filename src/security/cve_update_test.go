@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 // TestCVEManager_Update_CISA exercises the full Update path with a mock HTTP
@@ -40,7 +42,7 @@ func TestCVEManager_Update_CISA(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err != nil {
+	if err := mgr.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -64,6 +66,53 @@ func TestCVEManager_Update_CISA(t *testing.T) {
 	}
 }
 
+func TestCVEManagerSnapshotReadsDuringUpdate(t *testing.T) {
+	requestStarted := make(chan struct{}, 1)
+	releaseRequest := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseRequest) }) }
+	defer release()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestStarted <- struct{}{}
+		<-releaseRequest
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"vulnerabilities":[]}`)); err != nil {
+			t.Errorf("write CVE response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	manager := NewCVEManager(t.TempDir(), []CVESource{{Name: "cisa_known_exploited", URL: server.URL}})
+	updateDone := make(chan error, 1)
+	go func() { updateDone <- manager.UpdateCVEData(context.Background()) }()
+
+	select {
+	case <-requestStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("CVE update did not reach the test server")
+	}
+
+	snapshotDone := make(chan struct{})
+	go func() {
+		_ = manager.Count()
+		_ = manager.LastSync()
+		close(snapshotDone)
+	}()
+	select {
+	case <-snapshotDone:
+	case <-time.After(time.Second):
+		release()
+		<-updateDone
+		t.Fatal("CVE snapshot reads blocked while an update was fetching data")
+	}
+
+	release()
+	if err := <-updateDone; err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+}
+
 // TestCVEManager_Update_GenericJSON exercises the Update path with a non-CISA
 // source that returns a generic CVE entry array.
 func TestCVEManager_Update_GenericJSON(t *testing.T) {
@@ -84,7 +133,7 @@ func TestCVEManager_Update_GenericJSON(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err != nil {
+	if err := mgr.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -107,7 +156,7 @@ func TestCVEManager_Update_SourceFails(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err == nil {
+	if err := mgr.UpdateCVEData(context.Background()); err == nil {
 		t.Error("Update() error = nil, want source failure")
 	}
 
@@ -130,7 +179,7 @@ func TestCVEManager_Update_HTTP404(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err == nil {
+	if err := mgr.UpdateCVEData(context.Background()); err == nil {
 		t.Error("Update() error = nil, want HTTP failure")
 	}
 }
@@ -155,7 +204,7 @@ func TestCVEManager_Update_WritesFileToDisk(t *testing.T) {
 	mgr := NewCVEManager(tmpDir, sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err != nil {
+	if err := mgr.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -187,7 +236,7 @@ func TestCVEManager_Update_MultipleSources(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err != nil {
+	if err := mgr.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -215,7 +264,7 @@ func TestCVEManager_Update_ContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := mgr.Update(ctx)
+	err := mgr.UpdateCVEData(ctx)
 	if err == nil {
 		t.Error("Update() should return error when context is canceled")
 	}
@@ -395,7 +444,7 @@ func TestCVEManager_Update_LargeResponse(t *testing.T) {
 	mgr := NewCVEManager(t.TempDir(), sources)
 	mgr.client = &http.Client{}
 
-	if err := mgr.Update(context.Background()); err != nil {
+	if err := mgr.UpdateCVEData(context.Background()); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 	if mgr.Count() != 3 {
@@ -420,7 +469,7 @@ func TestCVEManager_Update_InvalidFeedPreservesCachedFile(t *testing.T) {
 	defer srv.Close()
 	mgr := NewCVEManager(dataDir, []CVESource{{Name: "custom_source", URL: srv.URL}})
 	mgr.client = srv.Client()
-	if err := mgr.Update(context.Background()); err == nil {
+	if err := mgr.UpdateCVEData(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want invalid feed error")
 	}
 	got, err := os.ReadFile(cached)
@@ -439,7 +488,7 @@ func TestCVEManager_Update_RejectsUnsafeSourceName(t *testing.T) {
 	defer srv.Close()
 	mgr := NewCVEManager(t.TempDir(), []CVESource{{Name: "../escape", URL: srv.URL}})
 	mgr.client = srv.Client()
-	if err := mgr.Update(context.Background()); err == nil {
+	if err := mgr.UpdateCVEData(context.Background()); err == nil {
 		t.Fatal("Update() error = nil, want invalid source error")
 	}
 }

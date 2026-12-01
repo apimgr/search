@@ -354,7 +354,7 @@ func TestFormatResolveData(t *testing.T) {
 
 func TestFormatResolveDataIncludesGeoIPAndResolverTimings(t *testing.T) {
 	content := formatResolveData("example.org", map[string]interface{}{
-		"geoip": map[string]*geoip.Result{
+		"geoip": map[string]*geoip.GeoIPResult{
 			"203.0.113.7": {CountryName: "Example", ASN: 64500, ASNOrg: "Example <network>"},
 		},
 		"dns_timings": map[string]time.Duration{"1.1.1.1:53": 12 * time.Millisecond},
@@ -2560,7 +2560,7 @@ func TestManContentSanitizesProviderHTML(t *testing.T) {
 
 func TestManPageIncludesNavigationSearchAndCollapsibleSections(t *testing.T) {
 	content := formatManPage(`<div class="manual"><h1>printf</h1><p>Usage</p><div class="section"><h2>DESCRIPTION</h2><p>Print text</p></div><div class="section"><h2>SEE ALSO</h2><pre><code>echo "hi" --quiet</code></pre></div></div>`, "printf.3")
-	for _, expected := range []string{`class="man-toc"`, `aria-label="Manual section"`, `/?q=man%3Aprintf.1`, `data-man-search`, `<details class="man-section">`, `<summary id="man-see-also-3">SEE ALSO</summary>`, `data-man-copy`, `class="man-token-command">echo</span>`, `class="man-token-string">&#34;hi&#34;</span>`, `class="man-token-option">--quiet</span>`} {
+	for _, expected := range []string{`class="man-toc"`, `aria-label="Manual section"`, `/?q=man%3Aprintf.1`, `data-man-search`, `<details class="man-section">`, `<summary class="man-section-summary" id="man-see-also-3">SEE ALSO</summary>`, `data-man-copy`, `class="man-token-command">echo</span>`, `class="man-token-string">&#34;hi&#34;</span>`, `class="man-token-option">--quiet</span>`} {
 		if !strings.Contains(content, expected) {
 			t.Errorf("man page missing %q: %s", expected, content)
 		}
@@ -3386,7 +3386,7 @@ func TestCronHandlerVariousExpressions(t *testing.T) {
 
 func TestManagerProcessNonDirectAnswer(t *testing.T) {
 	m := NewManager()
-	ans, err := m.Process(context.Background(), "just a regular search query")
+	ans, err := m.GenerateDirectAnswer(context.Background(), "just a regular search query")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -4255,7 +4255,7 @@ func TestRFCHandlerNumericQuery(t *testing.T) {
 func TestManagerProcessDirect(t *testing.T) {
 	m := NewManager()
 	ctx := context.Background()
-	ans, err := m.Process(ctx, "subnet:192.168.1.0/24")
+	ans, err := m.GenerateDirectAnswer(ctx, "subnet:192.168.1.0/24")
 	if err != nil {
 		t.Logf("note: Process returned error (may be expected in test env): %v", err)
 	}

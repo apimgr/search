@@ -5,6 +5,7 @@ package service
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -12,6 +13,10 @@ import (
 
 	"github.com/apimgr/search/src/config"
 )
+
+func isContainerServiceManager() bool {
+	return config.IsRunningInContainer()
+}
 
 // windowsService adapts the server lifecycle to the Windows Service Control Manager.
 // Per AI.md PART 24: Windows Service integration uses golang.org/x/sys/windows/svc.
@@ -73,6 +78,10 @@ func (sm *ServiceManager) Install() error {
 	return sm.installWindowsService()
 }
 
+func (sm *ServiceManager) ensureSystemUser() error {
+	return nil
+}
+
 // Uninstall removes the Windows service.
 func (sm *ServiceManager) Uninstall() error {
 	return sm.uninstallWindowsService()
@@ -80,23 +89,120 @@ func (sm *ServiceManager) Uninstall() error {
 
 // Status returns the Windows service status.
 func (sm *ServiceManager) Status() (string, error) {
+	if sm.hasUserScheduledTask() {
+		return sm.statusUserScheduledTask()
+	}
 	return sm.statusWindowsService()
+}
+
+func (sm *ServiceManager) installationState() (bool, bool, string, error) {
+	output, err := exec.Command("sc", "qc", config.InternalName).CombinedOutput()
+	if err == nil {
+		enabled, known := windowsServiceAutostart(string(output))
+		if !known {
+			return true, false, "unknown", fmt.Errorf("Windows service query did not report startup type")
+		}
+		stateOutput, stateErr := exec.Command("sc", "query", config.InternalName).CombinedOutput()
+		if stateErr != nil {
+			return true, enabled, "unknown", fmt.Errorf("query Windows service state: %w", stateErr)
+		}
+		return true, enabled, windowsServiceState(string(stateOutput)), nil
+	}
+	taskOutput, taskErr := exec.Command("schtasks", "/Query", "/TN", config.InternalName, "/FO", "LIST").CombinedOutput()
+	if taskErr == nil {
+		state := "stopped"
+		if strings.Contains(strings.ToLower(string(taskOutput)), "running") {
+			state = "running"
+		}
+		return true, true, state, nil
+	}
+	if !windowsServiceMissing(string(output)) || !windowsTaskMissing(string(taskOutput)) {
+		return false, false, "unknown", fmt.Errorf("query Windows service installation: service query: %v; task query: %v", err, taskErr)
+	}
+	return false, false, "stopped", nil
+}
+
+func windowsServiceMissing(output string) bool {
+	upper := strings.ToUpper(output)
+	return strings.Contains(upper, "1060") || strings.Contains(upper, "DOES NOT EXIST AS AN INSTALLED SERVICE")
+}
+
+func windowsTaskMissing(output string) bool {
+	upper := strings.ToUpper(output)
+	return strings.Contains(upper, "ERROR: THE SYSTEM CANNOT FIND THE FILE SPECIFIED") || strings.Contains(upper, "ERROR: THE SCHEDULED TASK DOES NOT EXIST")
+}
+
+func windowsServiceAutostart(output string) (bool, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(strings.ToUpper(line), "START_TYPE") {
+			value := strings.ToUpper(line)
+			if strings.Contains(value, "AUTO_START") {
+				return true, true
+			}
+			if strings.Contains(value, "DISABLED") || strings.Contains(value, "DEMAND_START") || strings.Contains(value, "BOOT_START") || strings.Contains(value, "SYSTEM_START") {
+				return false, true
+			}
+		}
+	}
+	return false, false
+}
+
+func windowsServiceState(output string) string {
+	upper := strings.ToUpper(output)
+	switch {
+	case strings.Contains(upper, "RUNNING"):
+		return "running"
+	case strings.Contains(upper, "STOPPED"):
+		return "stopped"
+	default:
+		return "unknown"
+	}
 }
 
 // StartAllServices starts the Windows service.
 func (sm *ServiceManager) StartAllServices() error {
-	return runCommand("sc", "start", "search")
+	if sm.hasUserScheduledTask() {
+		return runCommand("schtasks", "/Run", "/TN", config.InternalName)
+	}
+	return runCommand("sc", "start", config.InternalName)
+}
+
+func (sm *ServiceManager) startCommand() (string, error) {
+	if isContainerServiceManager() {
+		return config.ProjectName + " --service start", nil
+	}
+	if sm.hasUserScheduledTask() {
+		return "schtasks /Run /TN " + config.InternalName, nil
+	}
+	installed, _, _, err := sm.installationState()
+	if err != nil {
+		return "", err
+	}
+	if !installed {
+		return "", ErrServiceNotInstalled
+	}
+	return "sc start " + config.InternalName, nil
 }
 
 // StopAllServices stops the Windows service.
 func (sm *ServiceManager) StopAllServices() error {
-	return runCommand("sc", "stop", "search")
+	if sm.hasUserScheduledTask() {
+		return runCommand("schtasks", "/End", "/TN", config.InternalName)
+	}
+	return runCommand("sc", "stop", config.InternalName)
 }
 
 // RestartAllServices restarts the Windows service.
 func (sm *ServiceManager) RestartAllServices() error {
-	// Ignore stop errors
-	sm.StopAllServices() //nolint:errcheck
+	status, err := sm.Status()
+	if err != nil {
+		return fmt.Errorf("query service before restart: %w", err)
+	}
+	if status == "active" || status == "running" || status == "started" {
+		if err := sm.StopAllServices(); err != nil {
+			return fmt.Errorf("stop service before restart: %w", err)
+		}
+	}
 	return sm.StartAllServices()
 }
 
@@ -107,29 +213,79 @@ func (sm *ServiceManager) Reload() error {
 
 // Enable enables the Windows service to start automatically.
 func (sm *ServiceManager) Enable() error {
-	return runCommand("sc", "config", "search", "start=", "auto")
+	if sm.hasUserScheduledTask() {
+		return runCommand("schtasks", "/Change", "/TN", config.InternalName, "/ENABLE")
+	}
+	return runCommand("sc", "config", config.InternalName, "start=", "auto")
 }
 
 // Disable disables automatic start for the Windows service.
 func (sm *ServiceManager) Disable() error {
-	return runCommand("sc", "config", "search", "start=", "disabled")
+	if sm.hasUserScheduledTask() {
+		return runCommand("schtasks", "/Change", "/TN", config.InternalName, "/DISABLE")
+	}
+	return runCommand("sc", "config", config.InternalName, "start=", "disabled")
 }
 
-// InstallUserService is not supported on Windows.
+// InstallUserService creates a per-user logon task without administrator rights.
 func (sm *ServiceManager) InstallUserService() error {
-	return fmt.Errorf("user service not supported on windows")
+	binary := config.GetBinaryPath()
+	configDir := config.GetConfigDir()
+	command := fmt.Sprintf("\"%s\" --config \"%s\"", binary, configDir)
+	return runCommand("schtasks", "/Create", "/SC", "ONLOGON", "/TN", config.InternalName, "/TR", command, "/F")
+}
+
+func (sm *ServiceManager) hasUserScheduledTask() bool {
+	return exec.Command("schtasks", "/Query", "/TN", config.InternalName).Run() == nil
+}
+
+func (sm *ServiceManager) statusUserScheduledTask() (string, error) {
+	output, err := exec.Command("schtasks", "/Query", "/TN", config.InternalName, "/FO", "LIST").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("query user service task: %w", err)
+	}
+	if strings.Contains(strings.ToLower(string(output)), "running") {
+		return "active", nil
+	}
+	return "inactive", nil
 }
 
 func (sm *ServiceManager) installWindowsService() error {
 	binary := config.GetBinaryPath()
 	configDir := config.GetConfigDir()
+	if err := sm.prepareWindowsServiceDirectories(); err != nil {
+		return fmt.Errorf("prepare Windows service directories: %w", err)
+	}
 	// Per AI.md PART 23/24: Windows services run under a Virtual Service Account
 	// (NT SERVICE\{internal_name}) — never LocalSystem, which sc uses by default.
-	return runCommand("sc", "create", "search",
+	return runCommand("sc", "create", config.InternalName,
 		"binPath=", fmt.Sprintf("\"%s\" --config \"%s\"", binary, configDir),
-		"DisplayName=", "Search - Privacy-Respecting Metasearch Engine",
+		"DisplayName=", config.ProjectName,
 		"obj=", "NT SERVICE\\"+config.InternalName,
 		"start=", "auto")
+}
+
+func (sm *ServiceManager) prepareWindowsServiceDirectories() error {
+	account := GetServiceUser(config.InternalName)
+	directories := []string{
+		config.GetConfigDir(),
+		config.GetDataDir(),
+		config.GetCacheDir(),
+		config.GetLogDir(),
+	}
+	return prepareWindowsServiceDirectories(account, directories, mkdirAll, runCmd)
+}
+
+func prepareWindowsServiceDirectories(account string, directories []string, makeDir func(string, os.FileMode) error, run func(string, ...string) error) error {
+	for _, directory := range directories {
+		if err := makeDir(directory, 0755); err != nil {
+			return fmt.Errorf("create %s: %w", directory, err)
+		}
+		if err := run("icacls", directory, "/grant", account+":(OI)(CI)F", "/T"); err != nil {
+			return fmt.Errorf("grant %s access to %s: %w", account, directory, err)
+		}
+	}
+	return nil
 }
 
 func (sm *ServiceManager) uninstallWindowsService() error {
@@ -138,20 +294,28 @@ func (sm *ServiceManager) uninstallWindowsService() error {
 		return fmt.Errorf("failed to check Windows service before uninstall: %w", err)
 	}
 	if status == "active" {
-		if err := runCmd("sc", "stop", "search"); err != nil {
+		if err := runCmd("sc", "stop", config.InternalName); err != nil {
 			return fmt.Errorf("failed to stop Windows service: %w", err)
 		}
 	}
-	return runCommand("sc", "delete", "search")
+	return runCommand("sc", "delete", config.InternalName)
 }
 
 func (sm *ServiceManager) statusWindowsService() (string, error) {
-	out, err := exec.Command("sc", "query", "search").Output()
+	out, err := exec.Command("sc", "query", config.InternalName).CombinedOutput()
 	if err != nil {
-		return "inactive", nil
+		state := windowsServiceState(string(out))
+		if state == "stopped" {
+			return state, nil
+		}
+		return "unknown", fmt.Errorf("query Windows service state: %w", err)
 	}
-	if strings.Contains(string(out), "RUNNING") {
+	state := windowsServiceState(string(out))
+	if state == "running" {
 		return "active", nil
 	}
-	return "inactive", nil
+	if state == "stopped" {
+		return "inactive", nil
+	}
+	return "unknown", nil
 }

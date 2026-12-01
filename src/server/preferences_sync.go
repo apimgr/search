@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/prefsync"
 )
 
@@ -57,7 +58,15 @@ func (s *Server) handlePreferencesSync(w http.ResponseWriter, r *http.Request) {
 		mgr := s.getI18nManager()
 		state, fullURL, code := prefsync.Export(r, "search", mgr.DetectLanguage(r), mgr.SupportedLanguageCodes())
 		w.Header().Set("Cache-Control", "no-store")
-		respondJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "data": map[string]interface{}{"theme": state.Theme, "lang": state.Lang, "prefs": state.Prefs, "url": fullURL, "code": code}})
+		preferenceValues := make(map[string]any, len(state.Prefs))
+		for key, value := range state.Prefs {
+			preferenceValues[key] = value
+		}
+		prefs := output.AllowFields(preferenceValues,
+			"category", "safe_search", "results_per_page", "units", "weather_units", "new_tab",
+			"infinite_scroll", "keyboard_shortcuts", "save_history", "font_size", "results_density")
+		data := output.AllowFields(map[string]any{"theme": state.Theme, "lang": state.Lang, "prefs": prefs, "url": fullURL, "code": code}, "theme", "lang", "prefs", "url", "code")
+		respondJSON(w, http.StatusOK, output.AllowFields(map[string]any{"ok": true, "data": data}, "ok", "data"))
 		return
 	}
 	mgr := s.getI18nManager()

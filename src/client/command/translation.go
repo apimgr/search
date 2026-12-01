@@ -57,6 +57,10 @@ func localizedCLITextf(source string, replacements ...interface{}) string {
 	return translated
 }
 
+func localizedClientSetupText(key string) string {
+	return i18n.T(cliLanguage(), "client.setup."+key)
+}
+
 func cliTranslationKey(source string) string {
 	var slug strings.Builder
 	lastUnderscore := false

@@ -173,8 +173,9 @@ func (f *WeatherFetcher) Fetch(ctx context.Context, params map[string]string) (*
 	var locationName string
 	var err error
 
-	// Check if lat/lon coordinates are provided (from browser geolocation)
-	if params["lat"] != "" || params["lon"] != "" {
+	// Check if lat/lon coordinates are provided for this one-time browser request.
+	usingPreciseLocation := params["lat"] != "" || params["lon"] != ""
+	if usingPreciseLocation {
 		var err error
 		lat, err = strconv.ParseFloat(params["lat"], 64)
 		if err != nil || math.IsNaN(lat) || math.IsInf(lat, 0) || lat < -90 || lat > 90 {
@@ -195,7 +196,7 @@ func (f *WeatherFetcher) Fetch(ctx context.Context, params map[string]string) (*
 		// Reverse geocode to get location name
 		locationName, err = f.reverseGeocode(ctx, lat, lon)
 		if err != nil {
-			locationName = fmt.Sprintf("%.2f, %.2f", lat, lon)
+			locationName = "Current location"
 		}
 	} else {
 		// Fall back to city name geocoding
@@ -227,6 +228,9 @@ func (f *WeatherFetcher) Fetch(ctx context.Context, params map[string]string) (*
 	// Fetch weather data
 	weather, err := f.fetchWeather(ctx, lat, lon, units)
 	if err != nil {
+		if usingPreciseLocation {
+			return &WidgetData{Type: WidgetWeather, Error: "failed to fetch weather", UpdatedAt: time.Now()}, nil
+		}
 		return &WidgetData{
 			Type:      WidgetWeather,
 			Error:     fmt.Sprintf("failed to fetch weather: %v", err),
@@ -266,7 +270,7 @@ func (f *WeatherFetcher) reverseGeocode(ctx context.Context, lat, lon float64) (
 
 	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
-		return fmt.Sprintf("%.2f, %.2f", lat, lon), err
+		return "Current location", err
 	}
 
 	// Nominatim requires a User-Agent header
@@ -274,18 +278,18 @@ func (f *WeatherFetcher) reverseGeocode(ctx context.Context, lat, lon float64) (
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return fmt.Sprintf("%.2f, %.2f", lat, lon), err
+		return "Current location", err
 	}
 	defer closeutil.Close(resp.Body)
 
-	// If reverse geocoding fails, return coordinates as string
+	// If reverse geocoding fails, avoid exposing coordinates in the result.
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Sprintf("%.2f, %.2f", lat, lon), nil
+		return "Current location", nil
 	}
 
 	var nomResp NominatimResponse
 	if err := decodeWidgetJSON(resp.Body, &nomResp); err != nil {
-		return fmt.Sprintf("%.2f, %.2f", lat, lon), nil
+		return "Current location", nil
 	}
 
 	// Build location name from address parts
@@ -318,7 +322,7 @@ func (f *WeatherFetcher) reverseGeocode(ctx context.Context, lat, lon float64) (
 	}
 
 	if locationName == "" {
-		return fmt.Sprintf("%.2f, %.2f", lat, lon), nil
+		return "Current location", nil
 	}
 
 	return locationName, nil

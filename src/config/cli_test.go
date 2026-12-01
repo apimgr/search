@@ -1,0 +1,47 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadLeavesFileBackedConfigurationForAppStartup(t *testing.T) {
+	configDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server: [invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetConfigDirOverride("")
+	t.Cleanup(func() { SetConfigDirOverride("") })
+
+	cfg, err := Load([]string{"--config", configDir})
+	if err != nil {
+		t.Fatalf("Load() parsed file-backed configuration before app startup: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("Load() returned nil configuration")
+	}
+	if cfg.Server.Title != "Search" {
+		t.Fatalf("Load() title = %q, want process-only default %q", cfg.Server.Title, "Search")
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "server.yml")); err != nil {
+		t.Fatalf("Load() modified the server configuration file: %v", err)
+	}
+}
+
+func TestLoadLocalizesAndWrapsArgumentParseErrors(t *testing.T) {
+	t.Setenv("LANG", "en_US.UTF-8")
+	_, err := Load([]string{"--unknown-option"})
+	if err == nil {
+		t.Fatal("Load() accepted an unknown command-line option")
+	}
+	if !strings.HasPrefix(err.Error(), "Invalid command-line arguments:") {
+		t.Fatalf("Load() error = %q, want localized parse-error prefix", err)
+	}
+	var flagErr *processLoadError
+	if !errors.As(err, &flagErr) || flagErr.Unwrap() == nil {
+		t.Fatalf("Load() error = %T, want processArgsError wrapping parser cause", err)
+	}
+}

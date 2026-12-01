@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/google/uuid"
 )
 
@@ -57,7 +57,7 @@ type delivery struct {
 }
 
 type Manager struct {
-	config  func() *config.Config
+	config  func() *config.ServerConfig
 	client  *http.Client
 	logger  *slog.Logger
 	queue   chan delivery
@@ -66,7 +66,7 @@ type Manager struct {
 	lastLog map[string]time.Time
 }
 
-func NewManager(configSource func() *config.Config, client *http.Client, logger *slog.Logger) *Manager {
+func NewManager(configSource func() *config.ServerConfig, client *http.Client, logger *slog.Logger) *Manager {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -79,7 +79,7 @@ func NewManager(configSource func() *config.Config, client *http.Client, logger 
 	return &Manager{config: configSource, client: &copyClient, logger: logger, queue: make(chan delivery, webhookQueueSize), lastLog: make(map[string]time.Time)}
 }
 
-func (m *Manager) Start(ctx context.Context) {
+func (m *Manager) StartWebhookDelivery(ctx context.Context) {
 	m.once.Do(func() {
 		for range 4 {
 			go m.run(ctx)
@@ -115,7 +115,7 @@ func (m *Manager) dispatch(ctx context.Context, event Event, fallback bool) erro
 	if configSnapshot == nil {
 		return errors.New("notification configuration is unavailable")
 	}
-	serverConfig := configSnapshot.Get()
+	serverConfig := configSnapshot.GetServerSettingsSnapshot()
 	if event.ProjectName == "" {
 		event.ProjectName = "search"
 	}
@@ -170,10 +170,10 @@ func (m *Manager) HasWebhook(role string) bool {
 	if configSnapshot == nil {
 		return false
 	}
-	return HasConfiguredWebhook(configSnapshot.Get().Contact, role)
+	return HasConfiguredWebhook(configSnapshot.GetServerSettingsSnapshot().Contact, role)
 }
 
-func configuredAppURL(server config.ServerConfig) string {
+func configuredAppURL(server config.ServerSettings) string {
 	host := strings.TrimSpace(server.FQDN)
 	if host == "" {
 		return ""

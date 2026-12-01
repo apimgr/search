@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // DefinitionHandler handles word definitions
@@ -143,7 +143,7 @@ func (h *DefinitionHandler) HandleInstantQuery(ctx context.Context, query string
 
 	// Build content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong>", escapeHTML(entry.Word))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong>", escapeHTML(entry.Word))
 
 	if entry.Phonetic != "" {
 		fmt.Fprintf(&content, " <span class=\"phonetic\">%s</span>", escapeHTML(entry.Phonetic))
@@ -158,7 +158,7 @@ func (h *DefinitionHandler) HandleInstantQuery(ctx context.Context, query string
 	content.WriteString("<br><br>")
 
 	for _, meaning := range entry.Meanings {
-		fmt.Fprintf(&content, "<em>%s</em><br>", escapeHTML(meaning.PartOfSpeech))
+		fmt.Fprintf(&content, "<em class=\"instant-answer-emphasis-muted\">%s</em><br>", escapeHTML(meaning.PartOfSpeech))
 
 		for i, def := range meaning.Definitions {
 			if i >= 3 {
@@ -173,7 +173,7 @@ func (h *DefinitionHandler) HandleInstantQuery(ctx context.Context, query string
 	}
 
 	if entry.Origin != "" {
-		fmt.Fprintf(&content, "<strong>Origin:</strong> %s", escapeHTML(entry.Origin))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Origin:</strong> %s", escapeHTML(entry.Origin))
 	}
 
 	return &Answer{

@@ -14,7 +14,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -345,16 +345,16 @@ func formatManPage(content string, terms ...string) string {
 		child = next
 	}
 	if len(sections) == 0 {
-		return "<div class=\"man-content\"><label class=\"man-search-label\">Search this page <input type=\"search\" data-man-search></label>" + safe + "</div>"
+		return "<div class=\"man-content\"><label class=\"man-search-label\">Search this page <input class=\"man-search-input\" type=\"search\" data-man-search></label>" + safe + "</div>"
 	}
 	var out strings.Builder
 	term := ""
 	if len(terms) > 0 {
 		term = terms[0]
 	}
-	out.WriteString("<div class=\"man-content\"><label class=\"man-search-label\">Search this page <input type=\"search\" data-man-search></label><nav class=\"man-toc\" aria-label=\"Manual page contents\"><strong>Contents</strong><ol>")
+	out.WriteString("<div class=\"man-content\"><label class=\"man-search-label\">Search this page <input class=\"man-search-input\" type=\"search\" data-man-search></label><nav class=\"man-toc\" aria-label=\"Manual page contents\"><strong>Contents</strong><ol class=\"man-toc-list\">")
 	for _, section := range sections {
-		fmt.Fprintf(&out, "<li><a href=\"#%s\">%s</a></li>", html.EscapeString(section.id), html.EscapeString(section.title))
+		fmt.Fprintf(&out, "<li><a class=\"man-toc-link\" href=\"#%s\">%s</a></li>", html.EscapeString(section.id), html.EscapeString(section.title))
 	}
 	out.WriteString("</ol></nav>")
 	page := term
@@ -365,7 +365,7 @@ func formatManPage(content string, terms ...string) string {
 		out.WriteString("<nav class=\"man-sections\" aria-label=\"Manual section\"><strong>Sections:</strong>")
 		for section := 1; section <= 8; section++ {
 			query := "man:" + page + "." + fmt.Sprint(section)
-			fmt.Fprintf(&out, " <a href=\"/?q=%s\">%d</a>", url.QueryEscape(query), section)
+			fmt.Fprintf(&out, " <a class=\"man-section-link\" href=\"/?q=%s\">%d</a>", url.QueryEscape(query), section)
 		}
 		out.WriteString("</nav>")
 	}
@@ -381,7 +381,7 @@ func formatManPage(content string, terms ...string) string {
 		if i == 0 {
 			out.WriteString("<section class=\"man-section\">")
 		} else {
-			fmt.Fprintf(&out, "<details class=\"man-section\"><summary id=\"%s\">%s</summary><div class=\"man-section-body\">", html.EscapeString(section.id), html.EscapeString(section.title))
+			fmt.Fprintf(&out, "<details class=\"man-section\"><summary class=\"man-section-summary\" id=\"%s\">%s</summary><div class=\"man-section-body\">", html.EscapeString(section.id), html.EscapeString(section.title))
 		}
 		for j, node := range section.nodes {
 			if i > 0 && j == 0 && node.Type == xhtml.ElementNode && manHeadingPattern.MatchString(node.Data) {
@@ -532,18 +532,22 @@ func renderSafeManNode(output *strings.Builder, node *xhtml.Node) {
 		if node.Data == "pre" {
 			output.WriteString(`<pre class="man-code-block"><code class="man-code">`)
 			output.WriteString(highlightManCode(manNodeText(node)))
-			output.WriteString(`</code></pre><button type="button" class="man-copy-button" data-man-copy>Copy</button>`)
+			output.WriteString(`</code></pre><button type="button" class="man-copy-button" data-man-copy aria-live="polite">Copy</button>`)
 			return
 		}
 		allowed := safeManElements[node.Data]
 		if allowed {
 			output.WriteByte('<')
 			output.WriteString(node.Data)
+			classEmitted := false
 			for _, attr := range node.Attr {
 				value := ""
 				keep := false
 				switch attr.Key {
-				case "class", "id", "title":
+				case "class":
+					value, keep = attr.Val, true
+					classEmitted = true
+				case "id", "title":
 					value, keep = attr.Val, true
 				case "href":
 					parsed, err := url.Parse(strings.TrimSpace(attr.Val))
@@ -558,6 +562,9 @@ func renderSafeManNode(output *strings.Builder, node *xhtml.Node) {
 					output.WriteString(html.EscapeString(value))
 					output.WriteByte('"')
 				}
+			}
+			if !classEmitted && node.Data == "mark" {
+				output.WriteString(` class="man-highlight"`)
 			}
 			output.WriteByte('>')
 		}

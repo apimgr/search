@@ -11,8 +11,21 @@ import (
 	"time"
 
 	searchapi "github.com/apimgr/search/src/api"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/version"
 )
+
+func TestAPIDiagnosticUsesCatalogAndPreservesCause(t *testing.T) {
+	t.Setenv("SEARCH_LANG", "en")
+	cause := errors.New("malformed JSON detail")
+	err := apiDiagnostic("client.api.invalid_response", cause)
+	if got, want := err.Error(), i18n.T("en", "client.api.invalid_response"); got != want {
+		t.Fatalf("apiDiagnostic() = %q, want catalog message %q", got, want)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatal("apiDiagnostic() does not preserve its underlying cause")
+	}
+}
 
 // Tests for NewClient
 
@@ -466,6 +479,39 @@ func TestDoRequest400Error(t *testing.T) {
 	}
 }
 
+func TestErrorMessageReturnsRawServerMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"VALIDATION_FAILED","message":"The server rejected this value."}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", 30)
+	_, err := client.doRequest("POST", "/test", map[string]string{"value": "invalid"})
+	if err == nil {
+		t.Fatal("doRequest() should return an error for a validation failure")
+	}
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("doRequest() error = %v, want ErrInvalidInput", err)
+	}
+	if got, want := ErrorMessage(err), "The server rejected this value."; got != want {
+		t.Fatalf("ErrorMessage() = %q, want raw server message %q", got, want)
+	}
+	if !strings.Contains(err.Error(), "The server rejected this value.") {
+		t.Fatalf("CLI error %q no longer includes the server message", err)
+	}
+}
+
+func TestErrorMessageFallsBackForErrorsWithoutServerMessage(t *testing.T) {
+	err := errors.New("local validation failed")
+	if got := ErrorMessage(err); got != err.Error() {
+		t.Fatalf("ErrorMessage() = %q, want %q", got, err.Error())
+	}
+	if got := ErrorMessage(nil); got != "" {
+		t.Fatalf("ErrorMessage(nil) = %q, want empty string", got)
+	}
+}
+
 // Tests for package variables
 
 func TestProjectName(t *testing.T) {
@@ -494,8 +540,8 @@ func TestSearchInvalidJSON(t *testing.T) {
 	if err == nil {
 		t.Error("Search() should return error for invalid JSON response")
 	}
-	if !strings.Contains(err.Error(), "failed to decode") {
-		t.Errorf("error = %q, want to contain 'failed to decode'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want to contain 'invalid response'", err.Error())
 	}
 }
 
@@ -511,8 +557,8 @@ func TestHealthInvalidJSON(t *testing.T) {
 	if err == nil {
 		t.Error("Health() should return error for invalid JSON response")
 	}
-	if !strings.Contains(err.Error(), "failed to decode") {
-		t.Errorf("error = %q, want to contain 'failed to decode'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want to contain 'invalid response'", err.Error())
 	}
 }
 
@@ -557,8 +603,8 @@ func TestAutodiscoverInvalidJSON(t *testing.T) {
 	if err == nil {
 		t.Error("Autodiscover() should return error for invalid JSON response")
 	}
-	if !strings.Contains(err.Error(), "failed to decode autodiscover") {
-		t.Errorf("error = %q, want to contain 'failed to decode autodiscover'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want to contain 'invalid response'", err.Error())
 	}
 }
 
@@ -589,6 +635,23 @@ func TestDoRequestConnectionRefused(t *testing.T) {
 	}
 }
 
+func TestDoRequestValidationFailureSentinel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		if _, err := w.Write([]byte(`{"ok":false,"error":"VALIDATION_FAILED","message":"invalid value"}`)); err != nil {
+			t.Errorf("write test response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", 30)
+	_, err := client.doRequest(http.MethodGet, "/test", nil)
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("doRequest() error = %v, want ErrInvalidInput", err)
+	}
+}
+
 // Test doRequest with body containing unmarshalable type
 func TestDoRequestMarshalError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -603,8 +666,8 @@ func TestDoRequestMarshalError(t *testing.T) {
 	if err == nil {
 		t.Error("doRequest() should return error for unmarshalable body")
 	}
-	if !strings.Contains(err.Error(), "failed to marshal body") {
-		t.Errorf("error = %q, want to contain 'failed to marshal body'", err.Error())
+	if !strings.Contains(err.Error(), "create a valid request") {
+		t.Errorf("error = %q, want to contain 'create a valid request'", err.Error())
 	}
 }
 
@@ -789,7 +852,7 @@ func TestDoRequestInvalidMethod(t *testing.T) {
 	if err == nil {
 		t.Error("doRequest() should return error for invalid method")
 	}
-	if !strings.Contains(err.Error(), "failed to create request") {
-		t.Errorf("error = %q, want to contain 'failed to create request'", err.Error())
+	if !strings.Contains(err.Error(), "create a valid request") {
+		t.Errorf("error = %q, want to contain 'create a valid request'", err.Error())
 	}
 }

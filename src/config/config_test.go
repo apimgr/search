@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,6 +27,73 @@ func TestSetBuildInfoSynchronizesRuntimeMetadata(t *testing.T) {
 	}
 	if version.Version != Version || version.CommitID != CommitID || version.BuildEpoch != BuildEpoch || version.BuildDate != BuildDate {
 		t.Fatal("shared version package does not reflect embedded server build info")
+	}
+}
+
+func TestLoadConfigSourceUsesLastGoodWithoutChangingMalformedSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  title: working\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadConfigSource(path, configSourceMain); err != nil {
+		t.Fatalf("load valid config: %v", err)
+	}
+	malformed := []byte("server: [invalid\n")
+	if err := os.WriteFile(path, malformed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	node, recovered, err := loadConfigSource(path, configSourceMain)
+	if err != nil {
+		t.Fatalf("load malformed config from last-good: %v", err)
+	}
+	title := configPathValue(node, "server.title")
+	if !recovered || title == nil || title.Value != "working" {
+		t.Fatalf("recovery = %v, title = %v; want last-good title working", recovered, title)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(current) != string(malformed) {
+		t.Fatalf("malformed source changed during fallback: %q", current)
+	}
+	info, err := os.Stat(configLastGoodPath(path))
+	if err != nil {
+		t.Fatalf("last-good snapshot missing: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("last-good permissions = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestLoadConfigSourceUsesSafeFallbacksWithoutSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	for _, test := range []struct {
+		name     string
+		fallback configSourceFallback
+		wantNil  bool
+	}{
+		{name: "main defaults", fallback: configSourceMain},
+		{name: "drop-in skipped", fallback: configSourceDropIn, wantNil: true},
+		{name: "secrets empty", fallback: configSourceSecrets},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(dir, test.name+".yml")
+			if err := os.WriteFile(path, []byte("broken: [\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			node, recovered, err := loadConfigSource(path, test.fallback)
+			if err != nil {
+				t.Fatalf("load malformed config: %v", err)
+			}
+			if !recovered || (node == nil) != test.wantNil {
+				t.Fatalf("recovered = %v, node nil = %v", recovered, node == nil)
+			}
+			if node != nil && configYAMLRoot(node) == nil {
+				t.Fatal("fallback produced no root mapping")
+			}
+		})
 	}
 }
 
@@ -58,7 +125,7 @@ func TestI18nConfigLanguageKeys(t *testing.T) {
 }
 
 func TestEmailEventUpdateDefaultsAndYAMLKeys(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	if !cfg.Server.Notifications.Email.Events.UpdateFailed || !cfg.Server.Notifications.Email.Events.UpdateStaged {
 		t.Fatalf("update email event defaults = %+v, want failed and staged enabled", cfg.Server.Notifications.Email.Events)
 	}
@@ -84,7 +151,7 @@ func TestPIDFileConfigAcceptsBooleanAndDefaultsInvalidValues(t *testing.T) {
 		want  string
 		warn  bool
 	}{{"true", "true", false}, {"false", "false", false}, {"/custom/search.pid", "true", true}} {
-		cfg := DefaultConfig()
+		cfg := DefaultServerConfig()
 		cfg.Server.PIDFile = test.value
 		warnings := cfg.ValidateAndApplyDefaults()
 		if cfg.Server.PIDFile != test.want {
@@ -104,7 +171,7 @@ func TestPIDFileConfigAcceptsBooleanAndDefaultsInvalidValues(t *testing.T) {
 }
 
 func TestPrivacyRetentionPeriodSupportsLocalizedValues(t *testing.T) {
-	if got := DefaultConfig().Server.Privacy.Retention.PeriodForLanguage("en"); got != "" {
+	if got := DefaultServerConfig().Server.Privacy.Retention.PeriodForLanguage("en"); got != "" {
 		t.Fatalf("default retention period = %q, want empty translated fallback", got)
 	}
 	for _, test := range []struct {
@@ -161,24 +228,27 @@ func TestConfigSecretURLPathDetectsCredentialSources(t *testing.T) {
 }
 
 func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	if cfg == nil {
-		t.Fatal("DefaultConfig() returned nil")
+		t.Fatal("DefaultServerConfig() returned nil")
 	}
 
 	// Verify key defaults per config.go
 	if cfg.Server.Address != "[::]" {
 		t.Errorf("Server.Address = %q, want %q", cfg.Server.Address, "[::]")
 	}
-	// DefaultConfig returns Port 0 (unset); first run assigns a random 64000-64999 port
+	// DefaultServerConfig returns Port 0 (unset); first run assigns a random 64000-64999 port
 	if cfg.Server.Port != 0 {
 		t.Errorf("Server.Port = %d, want 0 (unset default)", cfg.Server.Port)
 	}
 	if cfg.Server.Mode != "production" {
 		t.Errorf("Server.Mode = %q, want %q", cfg.Server.Mode, "production")
 	}
+	if cfg.Web.Reports.RateLimitPerMinute != 60 || cfg.Web.Reports.RateLimitPerIPBurst != 10 {
+		t.Errorf("browser report rate-limit defaults = %#v, want 60/minute with burst 10", cfg.Web.Reports)
+	}
 	databaseNotifications := cfg.Server.Notifications.DatabaseError
-	if !databaseNotifications.Enabled || databaseNotifications.Failures != 3 || databaseNotifications.CheckInterval != "1m" || databaseNotifications.Repeat != "24h" {
+	if !databaseNotifications.Enabled || databaseNotifications.Failures != 3 || databaseNotifications.Repeat != "24h" {
 		t.Errorf("database error notification defaults = %#v", databaseNotifications)
 	}
 	if !cfg.Server.Scheduler.Tasks.DatabaseCheck.Enabled || cfg.Server.Scheduler.Tasks.DatabaseCheck.Schedule != "@every 1m" {
@@ -190,7 +260,6 @@ func TestDefaultConfig(t *testing.T) {
 	for name, token := range map[string]string{
 		"prometheus": cfg.Server.Metrics.Auth.Tokens.Prometheus,
 		"grafana":    cfg.Server.Metrics.Auth.Tokens.Grafana,
-		"loki":       cfg.Server.Metrics.Auth.Tokens.Loki,
 	} {
 		if !strings.HasPrefix(token, "mtr_") || len(strings.TrimPrefix(token, "mtr_")) != 32 {
 			t.Errorf("metrics %s token format = %q, want mtr_ plus 32 characters", name, token)
@@ -202,9 +271,12 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Web.CSP.FrameSrcExtra != "" {
 		t.Errorf("Web.CSP.FrameSrcExtra = %q, want empty by default", cfg.Web.CSP.FrameSrcExtra)
 	}
+	if !strings.Contains(cfg.Server.Security.Headers.ContentSecurityPolicy, "font-src 'self' data: https:") {
+		t.Errorf("default CSP font-src must allow self-hosted data fonts: %q", cfg.Server.Security.Headers.ContentSecurityPolicy)
+	}
 	key, err := base64.StdEncoding.DecodeString(cfg.Server.Security.EncryptionKey)
 	if err != nil || len(key) != 32 {
-		t.Errorf("DefaultConfig encryption key must decode to 32 bytes, got length %d and error %v", len(key), err)
+		t.Errorf("DefaultServerConfig encryption key must decode to 32 bytes, got length %d and error %v", len(key), err)
 	}
 	if cfg.Search.ResultsPerPage != 100 {
 		t.Errorf("Search.ResultsPerPage = %d, want %d", cfg.Search.ResultsPerPage, 100)
@@ -284,9 +356,9 @@ func TestGetConfigPath(t *testing.T) {
 }
 
 func TestLoadNonExistent(t *testing.T) {
-	_, err := Load("/nonexistent/path/config.yml")
+	_, err := LoadServerConfigFromFile("/nonexistent/path/config.yml")
 	if err == nil {
-		t.Error("Load() should error on nonexistent file")
+		t.Error("LoadServerConfigFromFile() should error on nonexistent file")
 	}
 }
 
@@ -326,28 +398,138 @@ func TestLoadIgnoresAndPreservesUnknownDefinedSectionKeys(t *testing.T) {
 	previousLogger := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previousLogger) })
-	if _, err := Load(configPath); err != nil {
-		t.Fatalf("Load() error = %v, want unknown key to be ignored", err)
+	if _, err := LoadServerConfigFromFile(configPath); err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v, want unknown key to be ignored", err)
 	}
 	if !strings.Contains(logs.String(), "server.compliance.enabled") {
-		t.Fatalf("Load() did not warn about unknown key: %s", logs.String())
+		t.Fatalf("LoadServerConfigFromFile() did not warn about unknown key: %s", logs.String())
 	}
 	retained, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatalf("read config after Load: %v", err)
 	}
 	if !bytes.Contains(retained, []byte("enabled: true")) {
-		t.Fatalf("Load() removed unknown key from config: %s", retained)
+		t.Fatalf("LoadServerConfigFromFile() removed unknown key from config: %s", retained)
 	}
 }
 
-func TestLoadRejectsInvalidKnownConfigField(t *testing.T) {
+func TestLoadInvalidNullAndDuplicateKeysDefaultOnlyThoseKeys(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "server.yml")
-	if err := os.WriteFile(configPath, []byte("server:\n  port: invalid\n"), 0o600); err != nil {
+	contents := []byte("server:\n  port: 64582\n  title: null\n  mode: development\n  fqdn: first.example\n  fqdn: second.example\n")
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
-	if _, err := Load(configPath); err == nil {
-		t.Fatal("Load() accepted invalid known server.port")
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v, want invalid keys to reset independently", err)
+	}
+	defaults := DefaultServerConfig()
+	if loaded.Server.Port != 64582 || loaded.Server.Mode != "development" {
+		t.Fatalf("valid sibling settings were lost: port=%d mode=%q", loaded.Server.Port, loaded.Server.Mode)
+	}
+	if loaded.Server.Title != defaults.Server.Title || loaded.Server.FQDN != defaults.Server.FQDN {
+		t.Fatalf("invalid settings were not reset: title=%q fqdn=%q", loaded.Server.Title, loaded.Server.FQDN)
+	}
+	for _, key := range []string{"server.title", "server.fqdn"} {
+		if !strings.Contains(logs.String(), key) || !strings.Contains(logs.String(), configPath) {
+			t.Errorf("warning for %s lacks key or file provenance: %s", key, logs.String())
+		}
+	}
+}
+
+func TestLoadIgnoresAndPreservesUnknownEngineSetting(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	contents := []byte("server:\n  port: 64580\nengines:\n  google:\n    enabled: false\n")
+	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	cfg, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v, want unknown engine setting to be ignored", err)
+	}
+	if count := strings.Count(logs.String(), "engines.google.enabled"); count != 1 {
+		t.Errorf("LoadServerConfigFromFile() warnings for engines.google.enabled = %d, want 1: %s", count, logs.String())
+	}
+	if _, ok := cfg.Engines["google"]; !ok {
+		t.Fatal("Google engine config was not retained")
+	}
+	if _, ok := cfg.Engines["bing"]; !ok {
+		t.Fatal("omitted built-in engine was not restored")
+	}
+	retained, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read config after Load: %v", err)
+	}
+	if !bytes.Contains(retained, []byte("enabled: false")) {
+		t.Fatalf("LoadServerConfigFromFile() removed unknown engine setting: %s", retained)
+	}
+}
+
+func TestLoadInvalidPortUsesRandom64xxxAndWarnsWithProvenance(t *testing.T) {
+	for _, value := range []string{"invalid", "0", "70000", "8080,invalid"} {
+		t.Run(value, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), "server.yml")
+			contents := []byte("server:\n  port: " + value + "\n")
+			if err := os.WriteFile(configPath, contents, 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+
+			var logs bytes.Buffer
+			previousLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+			loaded, err := LoadServerConfigFromFile(configPath)
+			if err != nil {
+				t.Fatalf("LoadServerConfigFromFile() error = %v, want invalid port to use a random default", err)
+			}
+			if loaded.Server.Port < 64000 || loaded.Server.Port > 64999 {
+				t.Errorf("server.port = %d, want random port in 64000–64999", loaded.Server.Port)
+			}
+			if !strings.Contains(logs.String(), "server.port") || !strings.Contains(logs.String(), configPath) {
+				t.Errorf("invalid port warning lacks key or source provenance: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestLoadInvalidYAMLBooleanUsesConfiguredDefaultAndWarnsOnce(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  ssl:\n    enabled: maybe\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	defaults := DefaultServerConfig()
+	for range 2 {
+		loaded, err := LoadServerConfigFromFile(configPath)
+		if err != nil {
+			t.Fatalf("LoadServerConfigFromFile() error = %v, want invalid boolean to use its default", err)
+		}
+		if loaded.Server.SSL.Enabled != defaults.Server.SSL.Enabled {
+			t.Errorf("server.ssl.enabled = %t, want configured default %t", loaded.Server.SSL.Enabled, defaults.Server.SSL.Enabled)
+		}
+	}
+	if count := strings.Count(logs.String(), "invalid boolean, using default"); count != 1 {
+		t.Fatalf("invalid boolean warnings = %d, want one: %s", count, logs.String())
+	}
+	if !strings.Contains(logs.String(), "server.ssl.enabled") || !strings.Contains(logs.String(), configPath) {
+		t.Fatalf("invalid boolean warning lacks key or source file provenance: %s", logs.String())
 	}
 }
 
@@ -361,31 +543,31 @@ func TestLoadOrCreate(t *testing.T) {
 	configPath := tmpDir + "/server.yml"
 
 	// First call should create
-	cfg, created, err := LoadOrCreate(configPath)
+	cfg, created, err := LoadOrCreateServerConfig(configPath)
 	if err != nil {
-		t.Fatalf("LoadOrCreate() error = %v", err)
+		t.Fatalf("LoadOrCreateServerConfig() error = %v", err)
 	}
 	if !created {
-		t.Error("LoadOrCreate() should return created=true for new file")
+		t.Error("LoadOrCreateServerConfig() should return created=true for new file")
 	}
 	if cfg == nil {
-		t.Fatal("LoadOrCreate() returned nil config")
+		t.Fatal("LoadOrCreateServerConfig() returned nil config")
 	}
 
 	// Second call should load existing
-	cfg2, created2, err := LoadOrCreate(configPath)
+	cfg2, created2, err := LoadOrCreateServerConfig(configPath)
 	if err != nil {
-		t.Fatalf("LoadOrCreate() error on second call = %v", err)
+		t.Fatalf("LoadOrCreateServerConfig() error on second call = %v", err)
 	}
 	if created2 {
-		t.Error("LoadOrCreate() should return created=false for existing file")
+		t.Error("LoadOrCreateServerConfig() should return created=false for existing file")
 	}
 	if cfg2 == nil {
-		t.Fatal("LoadOrCreate() returned nil config on second call")
+		t.Fatal("LoadOrCreateServerConfig() returned nil config on second call")
 	}
 }
 
-func TestConfigSaveAndLoad(t *testing.T) {
+func TestConfigSaveAndLoadFile(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "config-save-test-*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
@@ -395,19 +577,19 @@ func TestConfigSaveAndLoad(t *testing.T) {
 	configPath := tmpDir + "/server.yml"
 
 	// Create and save config
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Port = 9999
 	cfg.Server.Title = "TestInstance"
 
-	err = cfg.Save(configPath)
+	err = cfg.SaveServerConfigToFile(configPath)
 	if err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 
 	// Load and verify
-	loaded, err := Load(configPath)
+	loaded, err := LoadServerConfigFromFile(configPath)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 
 	if loaded.Server.Port != 9999 {
@@ -418,15 +600,92 @@ func TestConfigSaveAndLoad(t *testing.T) {
 	}
 }
 
+func TestSEOVerificationConfigValidatesProviderAndCustomTags(t *testing.T) {
+	seo := SEOConfig{Verification: SEOVerificationConfig{
+		Google:    strings.Repeat("a", 43),
+		Bing:      strings.Repeat("A", 32),
+		Yandex:    strings.Repeat("a", 32),
+		Baidu:     strings.Repeat("a", 32),
+		Pinterest: strings.Repeat("f", 32),
+		Facebook:  strings.Repeat("a", 64),
+		Custom: []SEOCustomVerificationTag{
+			{Name: "norton-safeweb-site-verification", Content: "valid"},
+			{Property: "fb:app_id", Content: "123456789"},
+			{Name: "bad name", Content: "invalid"},
+			{Name: "empty-content", Content: ""},
+		},
+	}, Twitter: TwitterConfig{Card: "summary_large_image"}}
+	warnings := validateSEOConfig(&seo, "Search")
+	if seo.Verification.Google == "" || seo.Verification.Bing == "" || seo.Verification.Yandex == "" || seo.Verification.Baidu == "" || seo.Verification.Pinterest == "" || seo.Verification.Facebook == "" {
+		t.Fatal("valid provider verification codes were removed")
+	}
+	if len(seo.Verification.Custom) != 2 {
+		t.Fatalf("custom tags = %d, want 2 valid tags", len(seo.Verification.Custom))
+	}
+	if len(warnings) != 2 {
+		t.Fatalf("validation warnings = %d, want 2 invalid custom tags", len(warnings))
+	}
+
+	seo.Verification.Google = strings.Repeat("a", 44)
+	seo.Verification.Bing = strings.Repeat("a", 32)
+	warnings = validateSEOConfig(&seo, "Search")
+	if seo.Verification.Google != "" || seo.Verification.Bing != "" || len(warnings) != 2 {
+		t.Fatalf("invalid provider codes were not rejected: google=%q bing=%q warnings=%d", seo.Verification.Google, seo.Verification.Bing, len(warnings))
+	}
+}
+
 func TestConfigValidateAndApplyDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	warnings := cfg.ValidateAndApplyDefaults()
 	// Default config should validate without critical errors
 	_ = warnings
 }
 
+func TestBackupRetentionValidationDefaultsAndWarnings(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.Server.Backup.Retention.MaxBackups = 0
+	cfg.Server.Backup.Retention.KeepWeekly = -1
+	cfg.Server.Backup.Retention.KeepMonthly = 13
+	cfg.Server.Backup.Retention.KeepYearly = 3
+	warnings := cfg.ValidateAndApplyDefaults()
+	if cfg.Server.Backup.Retention.MaxBackups != 1 || cfg.Server.Backup.Retention.KeepWeekly != 0 {
+		t.Fatalf("invalid retention defaults applied = %#v", cfg.Server.Backup.Retention)
+	}
+	if cfg.Server.Backup.Retention.KeepMonthly != 13 || cfg.Server.Backup.Retention.KeepYearly != 3 {
+		t.Fatalf("high retention values were changed instead of accepted: %#v", cfg.Server.Backup.Retention)
+	}
+	want := map[string]bool{
+		"server.backup.retention.max_backups":  true,
+		"server.backup.retention.keep_weekly":  true,
+		"server.backup.retention.keep_monthly": true,
+		"server.backup.retention.keep_yearly":  true,
+	}
+	for _, warning := range warnings {
+		delete(want, warning.Field)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing retention warnings: %v", want)
+	}
+}
+
+func TestLoadFileDefaultsNonnumericBackupRetentionWithoutFailing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	contents := "server:\n  backup:\n    retention:\n      max_backups: invalid\n      keep_weekly: invalid\n      keep_monthly: off\n      keep_yearly: -2\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadServerConfigFromFile(path)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() rejected invalid retention values instead of warning/defaulting: %v", err)
+	}
+	want := BackupRetentionConfig{MaxBackups: 1, KeepWeekly: 0, KeepMonthly: 0, KeepYearly: 0, MaxTotalSize: "10%"}
+	if cfg.Server.Backup.Retention != want {
+		t.Fatalf("loaded retention config = %#v, want %#v", cfg.Server.Backup.Retention, want)
+	}
+}
+
 func TestI2PConfigurationIncludesBootstrapTimeoutAndSignatureType(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	if cfg.Server.I2P.BootstrapTimeout != 300 || cfg.Server.I2P.SignatureType != 7 {
 		t.Fatalf("I2P defaults timeout=%d signature_type=%d, want 300 and 7", cfg.Server.I2P.BootstrapTimeout, cfg.Server.I2P.SignatureType)
 	}
@@ -439,7 +698,7 @@ func TestI2PConfigurationIncludesBootstrapTimeoutAndSignatureType(t *testing.T) 
 }
 
 func TestI2PConfigurationValidatesBootstrapTimeout(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.I2P.BootstrapTimeout = 601
 	warnings := cfg.ValidateAndApplyDefaults()
 	if cfg.Server.I2P.BootstrapTimeout != 300 {
@@ -458,7 +717,7 @@ func TestI2PConfigurationValidatesBootstrapTimeout(t *testing.T) {
 }
 
 func TestConfigApplyEnv(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	// Per AI.md PART 5: Init-only variables
 	env := &EnvConfig{
 		Port:            "9090",
@@ -529,7 +788,7 @@ func TestLogValidationWarnings(t *testing.T) {
 }
 
 func TestConfigServerBaseURL(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Test that BaseURL can be set
 	cfg.Server.BaseURL = "https://example.com"
@@ -539,16 +798,19 @@ func TestConfigServerBaseURL(t *testing.T) {
 }
 
 func TestTorConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Per AI.md PART 32: Tor auto-enabled, not configurable
 	if cfg.Server.Tor.VirtualPort != 80 {
 		t.Errorf("Tor.VirtualPort = %d, want 80", cfg.Server.Tor.VirtualPort)
 	}
+	if cfg.Server.Tor.StartupTimeout != 60 {
+		t.Errorf("Tor.StartupTimeout = %d, want 60", cfg.Server.Tor.StartupTimeout)
+	}
 }
 
 func TestCacheConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if cfg.Server.Cache.Type != "memory" {
 		t.Errorf("Cache.Type = %q, want %q", cfg.Server.Cache.Type, "memory")
@@ -567,9 +829,9 @@ func TestCacheTLSFileKeysLoadFromServerYAML(t *testing.T) {
 	if err := os.WriteFile(configPath, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(configPath)
+	cfg, err := LoadServerConfigFromFile(configPath)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 	if got := cfg.Server.Cache; !got.TLS || got.TLSSkipVerify || got.TLSCA != "ca.pem" || got.TLSCert != "client.pem" || got.TLSKey != "client-key.pem" {
 		t.Fatalf("cache TLS config = %+v, want configured TLS keys", got)
@@ -577,7 +839,7 @@ func TestCacheTLSFileKeysLoadFromServerYAML(t *testing.T) {
 }
 
 func TestSecurityConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if !cfg.Server.Security.CSRF.Enabled {
 		t.Error("Security.CSRF.Enabled should be true by default")
@@ -588,18 +850,35 @@ func TestSecurityConfigDefaults(t *testing.T) {
 }
 
 func TestRateLimitConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
-	if !cfg.Server.RateLimit.Enabled {
-		t.Error("RateLimit.Enabled should be true by default")
-	}
 	if cfg.Server.RateLimit.Read.Requests != 120 {
 		t.Errorf("RateLimit.Read.Requests = %d, want 120", cfg.Server.RateLimit.Read.Requests)
 	}
 }
 
+func TestRateLimitWindowBounds(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.Server.RateLimit.Read.Window = 86401
+	cfg.Server.RateLimit.Write.Window = 0
+	warnings := cfg.ValidateAndApplyDefaults()
+	if cfg.Server.RateLimit.Read.Window != 60 {
+		t.Fatalf("read window = %d, want default 60", cfg.Server.RateLimit.Read.Window)
+	}
+	if cfg.Server.RateLimit.Write.Window != 60 {
+		t.Fatalf("write window = %d, want default 60", cfg.Server.RateLimit.Write.Window)
+	}
+	seen := map[string]bool{}
+	for _, warning := range warnings {
+		seen[warning.Field] = true
+	}
+	if !seen["server.rate_limit.read.window"] || !seen["server.rate_limit.write.window"] {
+		t.Fatalf("invalid rate-limit windows did not both emit warnings: %#v", warnings)
+	}
+}
+
 func TestConfigIsFirstRun(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Default config should not be first run
 	if cfg.IsFirstRun() {
@@ -614,7 +893,7 @@ func TestConfigIsFirstRun(t *testing.T) {
 }
 
 func TestConfigSetPathAndGetPath(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Initially empty
 	if cfg.GetPath() != "" {
@@ -660,12 +939,12 @@ func TestConfigReload(t *testing.T) {
 	configPath := tmpDir + "/server.yml"
 
 	// Create and save initial config
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "Initial Title"
 	cfg.Server.Port = 8080
 	cfg.Data.SecurityDir = filepath.Join(tmpDir, "security-initial")
 	cfg.Data.CVE.Source = "https://nvd.example/initial"
-	err = cfg.Save(configPath)
+	err = cfg.SaveServerConfigToFile(configPath)
 	if err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -673,13 +952,13 @@ func TestConfigReload(t *testing.T) {
 	cfg.SetPath(configPath)
 
 	// Modify the file externally
-	cfg2 := DefaultConfig()
+	cfg2 := DefaultServerConfig()
 	cfg2.Server.Title = "Modified Title"
 	cfg2.Data.SecurityDir = filepath.Join(tmpDir, "security-modified")
 	cfg2.Data.CVE.Source = "https://nvd.example/modified"
 	// This should NOT change after reload (port requires restart)
 	cfg2.Server.Port = 9999
-	err = cfg2.Save(configPath)
+	err = cfg2.SaveServerConfigToFile(configPath)
 	if err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
@@ -705,7 +984,7 @@ func TestConfigReload(t *testing.T) {
 }
 
 func TestConfigReloadNoPath(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Reload without path should error
 	err := cfg.Reload()
@@ -715,7 +994,7 @@ func TestConfigReloadNoPath(t *testing.T) {
 }
 
 func TestConfigReloadNonexistent(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.SetPath("/nonexistent/path/config.yml")
 
 	err := cfg.Reload()
@@ -739,12 +1018,15 @@ func TestConfigReloadInvalidYAML(t *testing.T) {
 		t.Fatalf("WriteFile error = %v", err)
 	}
 
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.SetPath(configPath)
 
 	err = cfg.Reload()
-	if err == nil {
-		t.Error("Reload() with invalid YAML should return error")
+	if err != nil {
+		t.Fatalf("Reload() should recover from malformed YAML with defaults: %v", err)
+	}
+	if cfg.GetServerSettingsSnapshot().Mode == "" {
+		t.Error("Reload() did not keep a usable server configuration")
 	}
 }
 
@@ -777,7 +1059,7 @@ func TestLimitsConfigGetMaxBodySizeBytes(t *testing.T) {
 }
 
 func TestLimitsConfigValidationDefaultsInvalidValues(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Limits.MaxBodySize = "invalid"
 	cfg.Server.Limits.ReadTimeout = "0s"
 	cfg.Server.Limits.WriteTimeout = "nonsense"
@@ -787,9 +1069,13 @@ func TestLimitsConfigValidationDefaultsInvalidValues(t *testing.T) {
 		t.Fatalf("invalid request limits were not replaced with defaults: %+v", cfg.Server.Limits)
 	}
 	fields := make(map[string]bool, len(warnings))
-	for _, warning := range warnings { fields[warning.Field] = true }
+	for _, warning := range warnings {
+		fields[warning.Field] = true
+	}
 	for _, field := range []string{"server.limits.max_body_size", "server.limits.read_timeout", "server.limits.write_timeout", "server.limits.idle_timeout"} {
-		if !fields[field] { t.Errorf("missing validation warning for %s", field) }
+		if !fields[field] {
+			t.Errorf("missing validation warning for %s", field)
+		}
 	}
 }
 
@@ -869,9 +1155,9 @@ func TestConfigIsDevelopment(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := DefaultConfig()
+			cfg := DefaultServerConfig()
 			cfg.Server.Mode = tt.mode
-			got := cfg.IsDevelopment()
+			got := cfg.IsAppModeDevelopment()
 			if got != tt.want {
 				t.Errorf("IsDevelopment() = %v, want %v", got, tt.want)
 			}
@@ -893,9 +1179,9 @@ func TestConfigIsProduction(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := DefaultConfig()
+			cfg := DefaultServerConfig()
 			cfg.Server.Mode = tt.mode
-			got := cfg.IsProduction()
+			got := cfg.IsAppModeProduction()
 			if got != tt.want {
 				t.Errorf("IsProduction() = %v, want %v", got, tt.want)
 			}
@@ -929,8 +1215,8 @@ func TestConfigIsDebug(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			os.Setenv("DEBUG", tt.debugEnv)
-			cfg := DefaultConfig()
-			got := cfg.IsDebug()
+			cfg := DefaultServerConfig()
+			got := cfg.IsDebugEnabled()
 			if got != tt.want {
 				t.Errorf("IsDebug() = %v, want %v (DEBUG=%q)", got, tt.want, tt.debugEnv)
 			}
@@ -954,25 +1240,25 @@ func TestConfigDebugFalseOverrideWinsDebugMode(t *testing.T) {
 			t.Errorf("clear DEBUG environment: %v", err)
 		}
 	})
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Mode = "debug"
 	cfg.SetDebug(false)
-	if cfg.IsDebug() {
+	if cfg.IsDebugEnabled() {
 		t.Fatal("explicit false debug override enabled debug mode")
 	}
 }
 
 func TestConfigDebugModeUsesDefaultForEmptyDebugEnv(t *testing.T) {
 	t.Setenv("DEBUG", "")
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Mode = "debug"
-	if !cfg.IsDebug() {
+	if !cfg.IsDebugEnabled() {
 		t.Fatal("empty DEBUG should behave as unset under debug mode")
 	}
 }
 
 func TestConfigGetAddress(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Address = "::"
 	cfg.Server.Port = 8080
 
@@ -984,19 +1270,19 @@ func TestConfigGetAddress(t *testing.T) {
 }
 
 func TestConfigGet(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "TestTitle"
 
-	serverCfg := cfg.Get()
+	serverCfg := cfg.GetServerSettingsSnapshot()
 	if serverCfg.Title != "TestTitle" {
 		t.Errorf("Get().Title = %q, want %q", serverCfg.Title, "TestTitle")
 	}
 }
 
 func TestConfigUpdate(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
-	cfg.Update(func(s *ServerConfig) {
+	cfg.UpdateServerSettings(func(s *ServerSettings) {
 		s.Title = "UpdatedTitle"
 		s.Port = 9999
 	})
@@ -1010,7 +1296,7 @@ func TestConfigUpdate(t *testing.T) {
 }
 
 func TestConfigGetEncryptionKey(t *testing.T) {
-	cfg := &Config{}
+	cfg := &ServerConfig{}
 
 	// With secret key
 	cfg.Server.SecretKey = "test-secret-key"
@@ -1056,7 +1342,7 @@ func TestServerConfigIsDualPortMode(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := ServerConfig{Port: tt.port, HTTPSPort: tt.httpsPort}
+			cfg := ServerSettings{Port: tt.port, HTTPSPort: tt.httpsPort}
 			got := cfg.IsDualPortMode()
 			if got != tt.want {
 				t.Errorf("IsDualPortMode() = %v, want %v", got, tt.want)
@@ -1067,14 +1353,14 @@ func TestServerConfigIsDualPortMode(t *testing.T) {
 
 func TestServerConfigGetHTTPPort(t *testing.T) {
 	// Non-zero port
-	cfg := ServerConfig{Port: 8080}
+	cfg := ServerSettings{Port: 8080}
 	got := cfg.GetHTTPPort()
 	if got != 8080 {
 		t.Errorf("GetHTTPPort() = %d, want 8080", got)
 	}
 
 	// Zero port (should return random port in 64xxx range)
-	cfg = ServerConfig{Port: 0}
+	cfg = ServerSettings{Port: 0}
 	got = cfg.GetHTTPPort()
 	if got < 64000 || got > 64999 {
 		t.Errorf("GetHTTPPort() with zero = %d, want in range 64000-64999", got)
@@ -1083,14 +1369,14 @@ func TestServerConfigGetHTTPPort(t *testing.T) {
 
 func TestServerConfigGetHTTPSPort(t *testing.T) {
 	// Non-zero port
-	cfg := ServerConfig{HTTPSPort: 8443}
+	cfg := ServerSettings{HTTPSPort: 8443}
 	got := cfg.GetHTTPSPort()
 	if got != 8443 {
 		t.Errorf("GetHTTPSPort() = %d, want 8443", got)
 	}
 
 	// Zero port
-	cfg = ServerConfig{HTTPSPort: 0}
+	cfg = ServerSettings{HTTPSPort: 0}
 	got = cfg.GetHTTPSPort()
 	if got != 0 {
 		t.Errorf("GetHTTPSPort() with zero = %d, want 0", got)
@@ -1099,21 +1385,20 @@ func TestServerConfigGetHTTPSPort(t *testing.T) {
 
 func TestValidateAndApplyDefaultsComprehensive(t *testing.T) {
 	// Test with invalid config to trigger warnings
-	cfg := &Config{
-		Server: ServerConfig{
+	cfg := &ServerConfig{
+		Server: ServerSettings{
 			// Should trigger warning
 			Title: "",
 			// Invalid port
 			Port: 100000,
 			Mode: "invalid_mode",
 			RateLimit: RateLimitConfig{
-				Enabled: true,
 				// Invalid — triggers default application
 				Read:        RateLimitEndpointConfig{Requests: -1, Window: 0},
 				Write:       RateLimitEndpointConfig{Requests: -1, Window: 0},
 				GlobalBurst: 0,
 			},
-			GeoIP:   GeoIPConfig{Enabled: true, Dir: ""},
+			GeoIP:   GeoIPConfig{Dir: ""},
 			Metrics: MetricsConfig{Enabled: true, Endpoint: ""},
 			// Invalid level
 			Compression: CompressionConfig{Level: 15},
@@ -1133,8 +1418,8 @@ func TestValidateAndApplyDefaultsComprehensive(t *testing.T) {
 	if cfg.Server.Title != "Search" {
 		t.Errorf("Title not fixed, got %q", cfg.Server.Title)
 	}
-	if cfg.Server.Port != 64580 {
-		t.Errorf("Port not fixed, got %d", cfg.Server.Port)
+	if cfg.Server.Port < 64000 || cfg.Server.Port > 64999 {
+		t.Errorf("Port not randomized into 64000–64999, got %d", cfg.Server.Port)
 	}
 	if cfg.Server.Mode != "production" {
 		t.Errorf("Mode not fixed, got %q", cfg.Server.Mode)
@@ -1151,9 +1436,29 @@ func TestValidateAndApplyDefaultsComprehensive(t *testing.T) {
 	}
 }
 
+func TestGeoIPUnknownAndTorBehaviorsDefaultAllow(t *testing.T) {
+	cfg := &ServerConfig{Server: ServerSettings{GeoIP: GeoIPConfig{UnknownBehavior: "invalid", TorBehavior: "deny"}}}
+	warnings := cfg.ValidateAndApplyDefaults()
+	if cfg.Server.GeoIP.UnknownBehavior != "allow" {
+		t.Fatalf("unknown_behavior = %q, want allow", cfg.Server.GeoIP.UnknownBehavior)
+	}
+	if cfg.Server.GeoIP.TorBehavior != "deny" {
+		t.Fatalf("tor_behavior = %q, want deny", cfg.Server.GeoIP.TorBehavior)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("invalid unknown_behavior did not produce a validation warning")
+	}
+	for _, warning := range warnings {
+		if warning.Field == "server.geoip.unknown_behavior" {
+			return
+		}
+	}
+	t.Fatal("validation warning did not identify server.geoip.unknown_behavior")
+}
+
 func TestValidateAndApplyDefaultsHTTPSPort(t *testing.T) {
-	cfg := &Config{
-		Server: ServerConfig{
+	cfg := &ServerConfig{
+		Server: ServerSettings{
 			Title: "Test",
 			Port:  8080,
 			// Invalid
@@ -1161,7 +1466,7 @@ func TestValidateAndApplyDefaultsHTTPSPort(t *testing.T) {
 			Mode:      "production",
 			SecretKey: "test",
 		},
-		Engines: DefaultConfig().Engines,
+		Engines: DefaultServerConfig().Engines,
 	}
 
 	warnings := cfg.ValidateAndApplyDefaults()
@@ -1185,15 +1490,15 @@ func TestValidateAndApplyDefaultsHTTPSPort(t *testing.T) {
 }
 
 func TestValidateAndApplyDefaultsEngineTimeout(t *testing.T) {
-	cfg := &Config{
-		Server: ServerConfig{
+	cfg := &ServerConfig{
+		Server: ServerSettings{
 			Title:     "Test",
 			Port:      8080,
 			Mode:      "production",
 			SecretKey: "test",
 		},
 		Engines: map[string]EngineConfig{
-			"test": {Enabled: true, Timeout: 0, Priority: 0},
+			"test": {Timeout: 0, Priority: 0},
 		},
 	}
 
@@ -1232,18 +1537,18 @@ func TestMigrateYamlToYml(t *testing.T) {
 		t.Fatalf("Failed to create yaml file: %v", err)
 	}
 
-	// Call LoadOrCreate with .yml path (should trigger migration)
-	cfg, created, err := LoadOrCreate(ymlPath)
+	// Call LoadOrCreateServerConfig with .yml path (should trigger migration)
+	cfg, created, err := LoadOrCreateServerConfig(ymlPath)
 	if err != nil {
-		t.Fatalf("LoadOrCreate() error = %v", err)
+		t.Fatalf("LoadOrCreateServerConfig() error = %v", err)
 	}
 
 	// Should not be "created" since it loaded from existing .yaml
 	if created {
-		t.Error("LoadOrCreate() should return created=false after migration")
+		t.Error("LoadOrCreateServerConfig() should return created=false after migration")
 	}
 	if cfg == nil {
-		t.Fatal("LoadOrCreate() returned nil config")
+		t.Fatal("LoadOrCreateServerConfig() returned nil config")
 	}
 
 	// .yml file should exist
@@ -1258,7 +1563,7 @@ func TestMigrateYamlToYml(t *testing.T) {
 }
 
 func TestApplyEnvComprehensive(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	// Per AI.md PART 5: Only init-only variables in ApplyEnv
 	env := &EnvConfig{
 		Port:               "9090",
@@ -1293,7 +1598,7 @@ func TestApplyEnvComprehensive(t *testing.T) {
 }
 
 func TestApplyRuntimeEnvComprehensive(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	// Per AI.md PART 5: Runtime variables in ApplyRuntimeEnv
 	env := &EnvConfig{
 		Domain: "test.example.com",
@@ -1330,9 +1635,9 @@ func TestI2PEnabledDefaultsAndOverrides(t *testing.T) {
 			if err := os.WriteFile(path, []byte(test.content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := Load(path)
+			cfg, err := LoadServerConfigFromFile(path)
 			if err != nil {
-				t.Fatalf("Load() error = %v", err)
+				t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 			}
 			if got := cfg.I2PEnabled(); got != test.want {
 				t.Fatalf("I2PEnabled() = %t, want %t", got, test.want)
@@ -1340,7 +1645,7 @@ func TestI2PEnabledDefaultsAndOverrides(t *testing.T) {
 		})
 	}
 
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.ApplyRuntimeEnv(&EnvConfig{I2PEnabled: "false"})
 	if cfg.I2PEnabled() {
 		t.Fatal("I2P_ENABLED=false must override the container default")
@@ -1352,7 +1657,7 @@ func TestI2PEnabledDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestApplyEnvSMTP(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	// Per AI.md PART 5: SMTP_* are runtime variables
 	env := &EnvConfig{
 		SMTPHost:     "smtp.example.com",
@@ -1374,7 +1679,7 @@ func TestApplyEnvSMTP(t *testing.T) {
 }
 
 func TestApplyEnvInvalidPort(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	originalPort := cfg.Server.Port
 
 	env := &EnvConfig{
@@ -1407,7 +1712,7 @@ func TestGenerateSecret(t *testing.T) {
 }
 
 func TestI18nConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if !cfg.Server.I18n.Enabled {
 		t.Error("I18n.Enabled should be true by default")
@@ -1421,7 +1726,7 @@ func TestI18nConfigDefaults(t *testing.T) {
 }
 
 func TestSchedulerConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if cfg.Server.Scheduler.Timezone != "America/New_York" {
 		t.Errorf("Scheduler.Timezone = %q, want %q", cfg.Server.Scheduler.Timezone, "America/New_York")
@@ -1435,7 +1740,7 @@ func TestSchedulerConfigDefaults(t *testing.T) {
 }
 
 func TestWidgetsConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if !cfg.Search.Widgets.Enabled {
 		t.Error("Search.Widgets.Enabled should be true by default")
@@ -1449,7 +1754,7 @@ func TestWidgetsConfigDefaults(t *testing.T) {
 }
 
 func TestEmailConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if cfg.Server.Notifications.Email.SMTP.Port != 587 {
 		t.Errorf("Email.SMTP.Port = %d, want 587", cfg.Server.Notifications.Email.SMTP.Port)
@@ -1460,7 +1765,7 @@ func TestEmailConfigDefaults(t *testing.T) {
 }
 
 func TestInvalidSMTPModeFallsBackToAuto(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Notifications.Email.SMTP.TLS = "opportunistic"
 
 	warnings := cfg.ValidateAndApplyDefaults()
@@ -1478,10 +1783,32 @@ func TestInvalidSMTPModeFallsBackToAuto(t *testing.T) {
 	t.Fatal("ValidateAndApplyDefaults() did not warn about invalid SMTP TLS mode")
 }
 
+func TestInvalidSMTPPortFallsBackToDefault(t *testing.T) {
+	for _, port := range []int{0, -1, 65536} {
+		t.Run(strconv.Itoa(port), func(t *testing.T) {
+			cfg := DefaultServerConfig()
+			cfg.Server.Notifications.Email.SMTP.Port = port
+			warnings := cfg.ValidateAndApplyDefaults()
+			if got := cfg.Server.Notifications.Email.SMTP.Port; got != 587 {
+				t.Fatalf("Email.SMTP.Port = %d, want 587", got)
+			}
+			for _, warning := range warnings {
+				if warning.Field == "server.notifications.email.smtp.port" {
+					if warning.Default != 587 {
+						t.Fatalf("SMTP port warning default = %v, want 587", warning.Default)
+					}
+					return
+				}
+			}
+			t.Fatal("ValidateAndApplyDefaults() did not warn about invalid SMTP port")
+		})
+	}
+}
+
 func TestSMTPModeValidationAcceptsSupportedValues(t *testing.T) {
 	for _, mode := range []string{"auto", "starttls", "tls", "none"} {
 		t.Run(mode, func(t *testing.T) {
-			cfg := DefaultConfig()
+			cfg := DefaultServerConfig()
 			cfg.Server.Notifications.Email.SMTP.TLS = mode
 			warnings := cfg.ValidateAndApplyDefaults()
 			if got := cfg.Server.Notifications.Email.SMTP.TLS; got != mode {
@@ -1497,7 +1824,7 @@ func TestSMTPModeValidationAcceptsSupportedValues(t *testing.T) {
 }
 
 func TestAuthConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Auth config should have empty OIDC and LDAP by default
 	if len(cfg.Server.Auth.OIDC) != 0 {
@@ -1523,7 +1850,7 @@ func TestNormalizeHTTPSMode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{}
+			cfg := &ServerConfig{}
 			cfg.Server.Port = tt.port
 			cfg.Server.HTTPSPort = tt.httpsPort
 			cfg.Server.SSL.Enabled = tt.enabled
@@ -1567,13 +1894,13 @@ func TestInitialize(t *testing.T) {
 	SetLogDirOverride(tmpDir + "/logs")
 	SetCacheDirOverride(tmpDir + "/cache")
 
-	cfg, err := Initialize()
+	cfg, err := InitializeServerConfig()
 	if err != nil {
-		t.Fatalf("Initialize() error = %v", err)
+		t.Fatalf("InitializeServerConfig() error = %v", err)
 	}
 
 	if cfg == nil {
-		t.Fatal("Initialize() returned nil config")
+		t.Fatal("InitializeServerConfig() returned nil config")
 	}
 
 	// Verify directories were created
@@ -1591,7 +1918,7 @@ func TestInitialize(t *testing.T) {
 
 	// Verify config path is set
 	if cfg.GetPath() == "" {
-		t.Error("Config path should be set after Initialize()")
+		t.Error("ServerConfig path should be set after InitializeServerConfig()")
 	}
 }
 
@@ -1629,22 +1956,22 @@ func TestInitializeRepairsAndPersistsMissingEncryptionKey(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	seed := DefaultConfig()
+	seed := DefaultServerConfig()
 	seed.Server.Security.EncryptionKey = ""
-	if err := seed.Save(configPath); err != nil {
+	if err := seed.SaveServerConfigToFile(configPath); err != nil {
 		t.Fatalf("write legacy config: %v", err)
 	}
 
-	initialized, err := Initialize()
+	initialized, err := InitializeServerConfig()
 	if err != nil {
-		t.Fatalf("Initialize() error = %v", err)
+		t.Fatalf("InitializeServerConfig() error = %v", err)
 	}
 	key, err := base64.StdEncoding.DecodeString(initialized.Server.Security.EncryptionKey)
 	if err != nil || len(key) != 32 {
 		t.Fatalf("initialized encryption key must decode to 32 bytes, got length %d and error %v", len(key), err)
 	}
 
-	persisted, err := Load(configPath)
+	persisted, err := LoadServerConfigFromFile(configPath)
 	if err != nil {
 		t.Fatalf("reload initialized config: %v", err)
 	}
@@ -1668,14 +1995,17 @@ func TestLoadInvalidYAML(t *testing.T) {
 		t.Fatalf("WriteFile error = %v", err)
 	}
 
-	_, err = Load(configPath)
-	if err == nil {
-		t.Error("Load() should error on invalid YAML")
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() should recover from malformed YAML with defaults: %v", err)
+	}
+	if loaded.Server.Mode == "" {
+		t.Error("LoadServerConfigFromFile() did not return a usable server configuration")
 	}
 }
 
 func TestSaveToInvalidPath(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Create a file that we'll try to use as a directory
 	tmpFile, err := os.CreateTemp("", "config-test-*")
@@ -1686,7 +2016,7 @@ func TestSaveToInvalidPath(t *testing.T) {
 	defer os.Remove(tmpFile.Name())
 
 	// Try to save to a path where a file exists as the parent "directory"
-	err = cfg.Save(tmpFile.Name() + "/config.yml")
+	err = cfg.SaveServerConfigToFile(tmpFile.Name() + "/config.yml")
 	if err == nil {
 		t.Error("Save() should error when parent path is a file")
 	}
@@ -1702,14 +2032,14 @@ func TestLoadOrCreateInvalidDirectory(t *testing.T) {
 	defer os.Remove(tmpFile.Name())
 
 	// Try to create config where parent path is a file
-	_, _, err = LoadOrCreate(tmpFile.Name() + "/server.yml")
+	_, _, err = LoadOrCreateServerConfig(tmpFile.Name() + "/server.yml")
 	if err == nil {
-		t.Error("LoadOrCreate() should error when parent path is a file")
+		t.Error("LoadOrCreateServerConfig() should error when parent path is a file")
 	}
 }
 
 func TestDefaultEngines(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	// Verify default engines are set
 	expectedEngines := []string{"google", "duckduckgo", "bing", "brave"}
@@ -1719,14 +2049,33 @@ func TestDefaultEngines(t *testing.T) {
 		}
 	}
 
-	// Verify google is enabled by default
-	if !cfg.Engines["google"].Enabled {
-		t.Error("Google should be enabled by default")
+	// Verify Google has usable defaults; activation is runtime-managed and is
+	// not an operator configuration field.
+	google := cfg.Engines["google"]
+	if google.Priority <= 0 || len(google.Categories) == 0 || google.Timeout <= 0 {
+		t.Errorf("Google defaults are incomplete: %+v", google)
+	}
+}
+
+func TestEngineDefaultsRestoreOmittedProviders(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.Engines = map[string]EngineConfig{
+		"google": {Priority: 12, Categories: []string{"general"}, Timeout: 10, Weight: 1},
+	}
+	cfg.ValidateAndApplyDefaults()
+
+	for name := range DefaultServerConfig().Engines {
+		if _, ok := cfg.Engines[name]; !ok {
+			t.Errorf("omitted engine %q was not restored from defaults", name)
+		}
+	}
+	if got := cfg.Engines["google"].Priority; got != 12 {
+		t.Errorf("configured Google priority = %d, want 12", got)
 	}
 }
 
 func TestSearchConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if cfg.Search.ResultsPerPage != 100 {
 		t.Errorf("Search.ResultsPerPage = %d, want 100", cfg.Search.ResultsPerPage)
@@ -1740,7 +2089,7 @@ func TestSearchConfigDefaults(t *testing.T) {
 }
 
 func TestSSLConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if cfg.Server.SSL.AutoTLS {
 		t.Error("SSL.AutoTLS should be false by default")
@@ -1754,7 +2103,7 @@ func TestSSLConfigDefaults(t *testing.T) {
 }
 
 func TestCompressionConfigDefaults(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	if !cfg.Server.Compression.Enabled {
 		t.Error("Compression.Enabled should be true by default")
@@ -1768,9 +2117,24 @@ func TestCompressionConfigDefaults(t *testing.T) {
 // TestAdminConfigDefaults removed: Admin web UI was removed per spec.
 // The operator credential is server.token (auto-generated on first run).
 func TestServerTokenDefault(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	if cfg.Server.Token == "" {
-		t.Error("Server.Token should be auto-generated by DefaultConfig")
+		t.Error("Server.Token should be auto-generated by DefaultServerConfig")
+	}
+}
+
+func TestServerTokenRegeneratedSignal(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.Server.Token = ""
+	cfg.ValidateAndApplyDefaults()
+	if !cfg.ServerTokenRegenerated() {
+		t.Fatal("generating a replacement server.token did not set the regeneration signal")
+	}
+
+	stable := DefaultServerConfig()
+	stable.ValidateAndApplyDefaults()
+	if stable.ServerTokenRegenerated() {
+		t.Fatal("an existing server.token incorrectly set the regeneration signal")
 	}
 }
 
@@ -1787,9 +2151,9 @@ func TestTorContactEmailConfigKey(t *testing.T) {
 		t.Fatalf("Failed to write config: %v", err)
 	}
 
-	cfg, err := Load(configPath)
+	cfg, err := LoadServerConfigFromFile(configPath)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 	if cfg.Server.Tor.ContactEmail != "tor-admin@example.com" {
 		t.Errorf("Tor.ContactEmail = %q, want %q", cfg.Server.Tor.ContactEmail, "tor-admin@example.com")
@@ -1815,7 +2179,7 @@ func TestLoadNormalizesLegacyUpdateChannels(t *testing.T) {
 			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cfg, err := Load(path)
+			cfg, err := LoadServerConfigFromFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1823,5 +2187,21 @@ func TestLoadNormalizesLegacyUpdateChannels(t *testing.T) {
 				t.Fatalf("normalized branch = %q, want %q", cfg.Server.Update.Branch, test.want)
 			}
 		})
+	}
+}
+
+func TestDebugBodyLogSizeIsBounded(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  int
+	}{
+		{value: "2KB", want: 2 * 1024},
+		{value: "invalid", want: 10 * 1024},
+		{value: "0", want: 10 * 1024},
+		{value: "2MB", want: 2 * 1024 * 1024},
+	} {
+		if got := (DebugConfig{MaxBodyLogSize: test.value}).GetMaxBodyLogSizeBytes(); got != test.want {
+			t.Errorf("GetMaxBodyLogSizeBytes(%q) = %d, want %d", test.value, got, test.want)
+		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeRFC is the answer type for RFC lookups
@@ -107,34 +107,34 @@ func (h *RFCHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 
 	// Build response content
 	var htmlContent strings.Builder
-	fmt.Fprintf(&htmlContent, "<strong>RFC %d</strong><br><br>", rfcNumInt)
+	fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">RFC %d</strong><br><br>", rfcNumInt)
 
 	if rfcInfo.Title != "" {
-		fmt.Fprintf(&htmlContent, "<strong>Title:</strong> %s<br><br>", escapeHTML(rfcInfo.Title))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Title:</strong> %s<br><br>", escapeHTML(rfcInfo.Title))
 	}
 
 	if len(rfcInfo.Authors) > 0 {
-		fmt.Fprintf(&htmlContent, "<strong>Author(s):</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Authors, ", ")))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Author(s):</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Authors, ", ")))
 	}
 
 	if rfcInfo.Date != "" {
-		fmt.Fprintf(&htmlContent, "<strong>Date:</strong> %s<br>", escapeHTML(rfcInfo.Date))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Date:</strong> %s<br>", escapeHTML(rfcInfo.Date))
 	}
 
 	if rfcInfo.Status != "" {
-		fmt.Fprintf(&htmlContent, "<strong>Status:</strong> %s<br>", escapeHTML(rfcInfo.Status))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Status:</strong> %s<br>", escapeHTML(rfcInfo.Status))
 	}
 
 	if rfcInfo.Category != "" {
-		fmt.Fprintf(&htmlContent, "<strong>Category:</strong> %s<br>", escapeHTML(rfcInfo.Category))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Category:</strong> %s<br>", escapeHTML(rfcInfo.Category))
 	}
 
 	if len(rfcInfo.Obsoletes) > 0 {
-		fmt.Fprintf(&htmlContent, "<strong>Obsoletes:</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Obsoletes, ", ")))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Obsoletes:</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Obsoletes, ", ")))
 	}
 
 	if len(rfcInfo.Updates) > 0 {
-		fmt.Fprintf(&htmlContent, "<strong>Updates:</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Updates, ", ")))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Updates:</strong> %s<br>", escapeHTML(strings.Join(rfcInfo.Updates, ", ")))
 	}
 
 	htmlContent.WriteString("<br>")
@@ -145,11 +145,11 @@ func (h *RFCHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		if len(abstractPreview) > 500 {
 			abstractPreview = abstractPreview[:500] + "..."
 		}
-		fmt.Fprintf(&htmlContent, "<strong>Abstract:</strong><br>%s<br>", escapeHTML(abstractPreview))
+		fmt.Fprintf(&htmlContent, "<strong class=\"instant-answer-emphasis\">Abstract:</strong><br>%s<br>", escapeHTML(abstractPreview))
 	}
 
 	// Links
-	htmlContent.WriteString("<br><strong>Links:</strong><br>")
+	htmlContent.WriteString("<br><strong class=\"instant-answer-emphasis\">Links:</strong><br>")
 	fmt.Fprintf(&htmlContent, "&bull; <a href=\"%s\" target=\"_blank\">Plain Text</a><br>", rfcURL)
 	fmt.Fprintf(&htmlContent, "&bull; <a href=\"https://www.rfc-editor.org/info/rfc%d\" target=\"_blank\">RFC Info Page</a><br>", rfcNumInt)
 	fmt.Fprintf(&htmlContent, "&bull; <a href=\"https://datatracker.ietf.org/doc/rfc%d/\" target=\"_blank\">IETF Datatracker</a><br>", rfcNumInt)

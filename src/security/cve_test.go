@@ -264,7 +264,7 @@ func TestCVEManager_Update_Canceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := mgr.Update(ctx)
+	err := mgr.UpdateCVEData(ctx)
 	if err == nil {
 		t.Error("Update with canceled context should return error")
 	}

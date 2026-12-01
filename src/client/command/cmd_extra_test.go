@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/apimgr/search/src/client/clicfg"
@@ -133,7 +134,7 @@ func TestApplyColorModeFromConfig(t *testing.T) {
 	colorMode = "auto"
 	os.Unsetenv("NO_COLOR")
 	clicfg.Reset()
-	clicfg.Set("output.color", "no")
+	clicfg.SetCLIConfigValue("output.color", "no")
 
 	applyColorMode()
 
@@ -291,8 +292,8 @@ func TestBackgroundAutodiscoverNoCLIVersionsForPlatform(t *testing.T) {
 func TestHandleShellFlagReturnsTrueForUnknownSubcmd(t *testing.T) {
 	// "--shell unknownsubcmd" → falls through switch without matching, returns (true, nil).
 	handled, err := HandleShellFlag([]string{"search", "--shell", "unknownsubcmd"})
-	if err != nil {
-		t.Errorf("HandleShellFlag with unknown subCmd unexpected error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unknownsubcmd") {
+		t.Errorf("HandleShellFlag with unknown subCmd error = %v, want usage error naming action", err)
 	}
 	if !handled {
 		t.Error("HandleShellFlag(['search', '--shell', 'unknownsubcmd']) should return true")
@@ -304,8 +305,8 @@ func TestHandleShellFlagReturnsTrueForUnknownSubcmd(t *testing.T) {
 func TestHandleShellFlagReturnsTrueWithShellArg(t *testing.T) {
 	// "--shell unknownsubcmd bash" → shell=bash, subCmd=unknownsubcmd, returns (true, nil).
 	handled, err := HandleShellFlag([]string{"search", "--shell", "unknownsubcmd", "bash"})
-	if err != nil {
-		t.Errorf("HandleShellFlag with unknown subCmd and shell arg unexpected error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unknownsubcmd") {
+		t.Errorf("HandleShellFlag with unknown subCmd and shell arg error = %v, want usage error", err)
 	}
 	if !handled {
 		t.Error("HandleShellFlag with 3 args and unknown subCmd should return true")
@@ -320,8 +321,8 @@ func TestHandleShellFlagAutoDetectShell(t *testing.T) {
 
 	// "--shell unknownsubcmd" with next arg being a flag → shell=detectShell()
 	handled, err := HandleShellFlag([]string{"search", "--shell", "unknownsubcmd", "--some-flag"})
-	if err != nil {
-		t.Errorf("HandleShellFlag auto-detect shell unexpected error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unknownsubcmd") {
+		t.Errorf("HandleShellFlag auto-detect shell error = %v, want usage error", err)
 	}
 	if !handled {
 		t.Error("HandleShellFlag with --shell flag arg and unknown subCmd should return true")

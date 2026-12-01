@@ -51,9 +51,9 @@ func TestCategoryIsValid(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(string(tt.category), func(t *testing.T) {
-			if tt.category.IsValid() != tt.valid {
-				t.Errorf("Category(%q).IsValid() = %v, want %v",
-					tt.category, tt.category.IsValid(), tt.valid)
+			if tt.category.IsCategoryValid() != tt.valid {
+				t.Errorf("Category(%q).IsCategoryValid() = %v, want %v",
+					tt.category, tt.category.IsCategoryValid(), tt.valid)
 			}
 		})
 	}
@@ -69,7 +69,7 @@ func TestAllCategories(t *testing.T) {
 
 	// Check that all categories are valid
 	for _, cat := range categories {
-		if !cat.IsValid() {
+		if !cat.IsCategoryValid() {
 			t.Errorf("AllCategories() contains invalid category: %q", cat)
 		}
 	}

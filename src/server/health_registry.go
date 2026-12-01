@@ -1,19 +1,24 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/apimgr/search/src/backup"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/health"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/ssl"
+	"github.com/apimgr/search/src/config"
 )
 
 var healthKeySeparators = regexp.MustCompile(`[^a-z0-9]+`)
@@ -33,6 +38,61 @@ func newHealthRegistry(server *Server) *health.Registry {
 			slog.Error("health stat registration failed", "key", key, "err", err)
 		}
 	}
+	registerCore := func(key string, fn health.CheckFunc) {
+		if err := checks.RegisterCore(key, true, fn); err != nil {
+			slog.Error("core health check registration failed", "key", key, "err", err)
+		}
+	}
+	registerCore("database", func() string {
+		if server.schemaMigrationFailed.Load() || server.dbManager == nil {
+			return "error"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := server.dbManager.Probe(ctx); err != nil {
+			slog.Warn("health probe failed", "check", "database", "err", err)
+			return "error"
+		}
+		return "ok"
+	})
+	registerCore("cache", func() string {
+		if server.aggregator == nil || server.aggregator.Cache() == nil {
+			return "error"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := server.aggregator.Cache().Probe(ctx); err != nil {
+			slog.Warn("health probe failed", "check", "cache", "err", err)
+			return "error"
+		}
+		return "ok"
+	})
+	registerCore("disk", func() string {
+		dataDir := config.GetDataDir()
+		if dataDir == "" {
+			return "error"
+		}
+		if err := probeHealthDisk(dataDir); err != nil {
+			slog.Warn("health probe failed", "check", "disk", "err", err)
+			return "error"
+		}
+		return "ok"
+	})
+	registerCore("scheduler", func() string {
+		if server.scheduler == nil || !server.scheduler.Healthy(time.Now()) {
+			slog.Warn("health probe failed", "check", "scheduler", "reason", "heartbeat is stale or scheduler is stopped")
+			return "error"
+		}
+		return "ok"
+	})
+	registerStat("requests_total", func() int64 { return server.getRequestsTotal() })
+	registerStat("requests_24h", func() int64 { return server.getRequests24h() })
+	registerStat("cache_fallback", func() int64 {
+		if server.rateLimiter != nil && server.rateLimiter.CacheFallback() {
+			return 1
+		}
+		return 0
+	})
 	registry := server.registry
 	var engines []search.Engine
 	if registry != nil {
@@ -100,7 +160,7 @@ func newHealthRegistry(server *Server) *health.Registry {
 	for _, database := range []string{"asn", "city_ipv4", "city_ipv6", "country"} {
 		name := database
 		registerCheck("geoip_"+name, false, func() string {
-			if server.config == nil || !server.config.Server.GeoIP.Enabled || !geoIPDatabaseEnabled(server.config, name) {
+			if !geoIPDatabaseEnabled(name) {
 				return "disabled"
 			}
 			if server.geoipLookup == nil {
@@ -178,6 +238,36 @@ func newHealthRegistry(server *Server) *health.Registry {
 	return checks
 }
 
+func probeHealthDisk(dataDir string) error {
+	file, err := os.CreateTemp(dataDir, ".healthz-probe-*")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	probeValue := []byte("health")
+	written, writeErr := file.Write(probeValue)
+	if writeErr != nil || written != len(probeValue) {
+		if writeErr == nil {
+			writeErr = io.ErrShortWrite
+		}
+		return errors.Join(writeErr, file.Close(), os.Remove(name))
+	}
+	if err := file.Close(); err != nil {
+		return errors.Join(err, os.Remove(name))
+	}
+	if err := os.Remove(name); err != nil {
+		return err
+	}
+	used, total, err := backup.DiskUsage(dataDir)
+	if err != nil {
+		return err
+	}
+	if used > total || total-used < 64*1024*1024 {
+		return errors.New("insufficient disk space")
+	}
+	return nil
+}
+
 func nvdHealthStatus(count int, lastSync, now time.Time) string {
 	if count <= 0 {
 		return "error"
@@ -188,14 +278,10 @@ func nvdHealthStatus(count int, lastSync, now time.Time) string {
 	return "ok"
 }
 
-func geoIPDatabaseEnabled(cfg *config.Config, name string) bool {
+func geoIPDatabaseEnabled(name string) bool {
 	switch name {
-	case "asn":
-		return cfg.Server.GeoIP.Databases.ASN
-	case "country":
-		return cfg.Server.GeoIP.Databases.Country
-	case "city_ipv4", "city_ipv6":
-		return cfg.Server.GeoIP.Databases.City
+	case "asn", "country", "city_ipv4", "city_ipv6":
+		return true
 	default:
 		return false
 	}

@@ -4,6 +4,7 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -67,27 +68,35 @@ func TestLinuxDeleteAccountTools(t *testing.T) {
 	}
 }
 
-// Test createLinuxSystemUser
-func TestCreateLinuxSystemUser(t *testing.T) {
-	// This will likely fail without root, but exercises the code path
-	_, err := createLinuxSystemUser("testsvc_linux")
-	// Error expected without root
-	_ = err
+func TestValidateLinuxExistingServiceAccount(t *testing.T) {
+	tests := []struct {
+		name    string
+		uid     int
+		gid     int
+		shell   string
+		wantErr bool
+	}{
+		{name: "safe system account", uid: 300, gid: 300, shell: "/usr/sbin/nologin"},
+		{name: "root uid", uid: 0, gid: 10, shell: "/usr/sbin/nologin", wantErr: true},
+		{name: "root gid", uid: 10, gid: 0, shell: "/usr/sbin/nologin", wantErr: true},
+		{name: "human uid", uid: 1000, gid: 1000, shell: "/usr/sbin/nologin", wantErr: true},
+		{name: "login shell", uid: 300, gid: 300, shell: "/bin/sh", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			account, err := validateLinuxExistingServiceAccount("search", test.uid, test.gid, "/var/lib/search", test.shell)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("validateLinuxExistingServiceAccount() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if err == nil && account.Shell != test.shell {
+				t.Fatalf("existing shell = %q, want exact shell %q", account.Shell, test.shell)
+			}
+		})
+	}
 }
 
-// Test createLinuxSystemUser with existing user
-func TestCreateLinuxSystemUserExisting(t *testing.T) {
-	// Test with root user which always exists
-	su, err := createLinuxSystemUser("root")
-	if err != nil {
-		t.Logf("createLinuxSystemUser(root) error = %v", err)
-		return
-	}
-
-	if su.Name != "root" {
-		t.Errorf("Name = %q, want %q", su.Name, "root")
-	}
-	if su.UID != 0 {
-		t.Errorf("UID = %d, want 0", su.UID)
+func TestCreateLinuxSystemUserRejectsRootAccount(t *testing.T) {
+	if _, err := createLinuxSystemUser("root"); err == nil || !strings.Contains(err.Error(), `account "root"`) {
+		t.Fatalf("createLinuxSystemUser(root) error = %v, want named service-account conflict", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,9 +14,11 @@ import (
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/instant"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/widget"
 	"github.com/graphql-go/graphql"
@@ -41,17 +44,20 @@ func localizedHTTPError(w http.ResponseWriter, r *http.Request, status int, key 
 		"ok":      false,
 		"error":   errorCode,
 		"message": i18n.RequestString(r, key, args...),
-		"details": map[string]interface{}{},
 	}
+	body = output.SanitizeJSON(body, mode.IsAppModeProd()).(map[string]interface{})
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(body); err != nil {
 		slog.Debug("failed to write GraphQL error response", "error", err)
 	}
 }
 
 // Handler serves the GraphQL endpoint and GraphiQL UI
-func Handler(cfg *config.Config, dependencies ...Dependencies) http.HandlerFunc {
+func Handler(cfg *config.ServerConfig, dependencies ...Dependencies) http.HandlerFunc {
 	// Initialize schema on first call
 	if Schema.QueryType() == nil {
 		if err := InitSchema(); err != nil {
@@ -62,6 +68,9 @@ func Handler(cfg *config.Config, dependencies ...Dependencies) http.HandlerFunc 
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
+		// GraphQL can return private alert data through query arguments, so every
+		// response from this shared endpoint is private even for public queries.
+		w.Header().Set("Cache-Control", "private, no-store")
 		// Handle POST requests (GraphQL queries)
 		if r.Method == http.MethodPost {
 			if len(dependencies) > 0 {
@@ -89,20 +98,25 @@ func handleGraphQLQuery(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGraphQLQueryWithContext(w http.ResponseWriter, r *http.Request) {
-	var params graphQLRequestParams
+	var params GraphQLRequest
 	if r.Method == http.MethodGet {
-		params.Query = r.URL.Query().Get("query")
+		query := QueryRequest{
+			Query:         r.URL.Query().Get("query"),
+			OperationName: r.URL.Query().Get("operationName"),
+			Variables:     r.URL.Query().Get("variables"),
+		}
+		params.Query = query.Query
 		if len(r.URL.RawQuery) > maxGraphQLRequestBytes {
 			localizedHTTPError(w, r, http.StatusRequestURITooLong, "errors.bad_request")
 			return
 		}
 		if params.Query == "" {
-			localizedHTTPError(w, r, http.StatusBadRequest, "alerts.error_query_required")
+			writeGraphQLUsage(w)
 			return
 		}
-		params.OperationName = r.URL.Query().Get("operationName")
-		if variables := r.URL.Query().Get("variables"); variables != "" {
-			if err := json.Unmarshal([]byte(variables), &params.Variables); err != nil || params.Variables == nil {
+		params.OperationName = query.OperationName
+		if query.Variables != "" {
+			if err := json.Unmarshal([]byte(query.Variables), &params.Variables); err != nil || params.Variables == nil {
 				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 				return
 			}
@@ -130,27 +144,57 @@ func handleGraphQLQueryWithContext(w http.ResponseWriter, r *http.Request) {
 
 	result := executeGraphQLQuery(w, r, params)
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(output.SanitizeJSON(result, mode.IsAppModeProd())); err != nil {
 		slog.Debug("failed to write GraphQL response", "error", err)
 	}
 }
 
-type graphQLRequestParams struct {
+func writeGraphQLUsage(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	message := "Usage: GET " + api.APIBasePath() + "/server/graphql?query=%7Bhealth%7Bstatus%7D%7D\n"
+	if _, err := io.WriteString(w, message); err != nil {
+		slog.Debug("failed to write GraphQL usage response", "error", err)
+	}
+}
+
+// GraphQLRequest is the JSON request body accepted by the GraphQL endpoint.
+type GraphQLRequest struct {
 	Query         string                 `json:"query"`
 	Variables     map[string]interface{} `json:"variables"`
 	OperationName string                 `json:"operationName"`
 }
 
-func executeGraphQLQuery(w http.ResponseWriter, r *http.Request, params graphQLRequestParams) *graphql.Result {
+// GraphQLResult is the response model returned by GraphQL execution.
+type GraphQLResult = graphql.Result
+
+// QueryRequest describes the read-only GET parameters accepted by GraphQL.
+type QueryRequest struct {
+	Query         string `query:"query" required:"true" description:"Read-only GraphQL query"`
+	OperationName string `query:"operationName" description:"GraphQL operation name"`
+	Variables     string `query:"variables" description:"JSON-encoded GraphQL variables"`
+}
+
+func executeGraphQLQuery(w http.ResponseWriter, r *http.Request, params GraphQLRequest) *graphql.Result {
 	ctx := context.WithValue(r.Context(), graphqlRequestContextKey{}, r)
-	ctx = context.WithValue(ctx, graphqlResponseWriterContextKey{}, w)
-	return graphql.Do(graphql.Params{
+	result := graphql.Do(graphql.Params{
 		Schema:         schemaForLanguage(i18n.RequestLanguage(r)),
 		RequestString:  params.Query,
 		VariableValues: params.Variables,
 		OperationName:  params.OperationName,
 		Context:        ctx,
 	})
+	for index := range result.Errors {
+		if result.Errors[index].Extensions == nil {
+			result.Errors[index].Extensions = make(map[string]interface{})
+		}
+		if _, exists := result.Errors[index].Extensions["code"]; !exists {
+			result.Errors[index].Extensions["code"] = "GRAPHQL_ERROR"
+		}
+	}
+	return result
 }
 
 func graphQLQueryCost(query string) (int, int, bool) {
@@ -257,22 +301,23 @@ func serveGraphiQL(w http.ResponseWriter, r *http.Request, response string) {
 		query = "{ health { status version mode uptime } }"
 	}
 	page := `<!DOCTYPE html>
-<html lang="` + lang + `" dir="` + dir + `">
+<html lang="` + lang + `" dir="` + dir + `" class="theme-` + theme + `" data-theme="` + theme + `" data-api-base="` + html.EscapeString(api.APIBasePath()) + `">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>` + pageTitle + `</title>
+	<link rel="stylesheet" href="/static/css/common.css">
+	<link rel="stylesheet" href="/static/css/components.css">
 	<link rel="stylesheet" href="/static/vendor/graphiql/graphiql-style.css">
 	<link rel="stylesheet" href="/static/vendor/graphiql/graphiql.css">
-	<link rel="stylesheet" href="/static/css/graphql.css">
-	<link rel="stylesheet" href="/static/css/graphql-theme.css">
+	<link rel="stylesheet" href="/static/css/graphql-theme.css?v=` + ThemeCSSVersion(theme) + `">
 </head>
 <body>
 	<main>
 		<h1>` + heading + `</h1>
 		<p>` + endpointLabel + `: <code>` + endpoint + `</code></p>
 		<div id="graphiql" class="graphql-explorer" data-endpoint="` + endpoint + `" data-theme="` + theme + `">
-		<form id="query-form" method="post" action="/server/docs/graphql">
+		<form id="query-form" method="post" action="` + endpoint + `">
 			<label for="query">` + queryLabel + `</label>
 			<textarea id="query" name="query" spellcheck="false">` + html.EscapeString(query) + `</textarea>
 			<button id="run-btn" type="submit">` + runLabel + `</button>
@@ -288,8 +333,10 @@ func serveGraphiQL(w http.ResponseWriter, r *http.Request, response string) {
 		</div>
 	</main>
 	<script src="/static/vendor/graphiql/graphiql.js"></script>
+	<script type="module" src="/static/js/app.js"></script>
 </body>
 </html>`
+	page += "\n"
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if _, err := w.Write([]byte(page)); err != nil {
 		slog.Debug("failed to write GraphQL UI", "error", err)
@@ -307,60 +354,26 @@ func buildBaseURL(r *http.Request) string {
 // UIHandler returns an http.HandlerFunc that serves the GraphiQL UI and its
 // native read-only query form. Registered at /server/docs/graphql per AI.md
 // PART 14.
-func UIHandler(cfg *config.Config) http.HandlerFunc {
+func UIHandler(cfg *config.ServerConfig) http.HandlerFunc {
 	return UIHandlerWithDependencies(cfg, Dependencies{})
 }
 
-func UIHandlerWithDependencies(cfg *config.Config, dependencies Dependencies) http.HandlerFunc {
+func UIHandlerWithDependencies(cfg *config.ServerConfig, dependencies Dependencies) http.HandlerFunc {
 	return UIHandlerWithRenderer(cfg, dependencies, func(w http.ResponseWriter, r *http.Request, query, response string) {
 		serveGraphiQL(w, r, response)
 	})
 }
 
-func UIHandlerWithRenderer(cfg *config.Config, dependencies Dependencies, render func(http.ResponseWriter, *http.Request, string, string)) http.HandlerFunc {
+func UIHandlerWithRenderer(cfg *config.ServerConfig, dependencies Dependencies, render func(http.ResponseWriter, *http.Request, string, string)) http.HandlerFunc {
 	if dependencies.StartedAt.IsZero() {
 		dependencies.StartedAt = time.Now()
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			render(w, r, "{ health { status version mode uptime } }", "Run a query to see results.")
-		case http.MethodPost:
-			r.Body = http.MaxBytesReader(w, r.Body, maxGraphQLRequestBytes)
-			if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/x-www-form-urlencoded") {
-				localizedHTTPError(w, r, http.StatusUnsupportedMediaType, "errors.bad_request")
-				return
-			}
-			if err := r.ParseForm(); err != nil {
-				var tooLarge *http.MaxBytesError
-				if errors.As(err, &tooLarge) {
-					localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.bad_request")
-					return
-				}
-				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
-				return
-			}
-			params := graphQLRequestParams{Query: r.FormValue("query")}
-			if !graphQLQueryReadOnly(params.Query) {
-				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
-				return
-			}
-			if cost, depth, ok := graphQLQueryCost(params.Query); ok && (cost > maxGraphQLQueryFields || depth > maxGraphQLQueryDepth) {
-				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
-				return
-			}
-			ctx := context.WithValue(r.Context(), dependenciesContextKey{}, dependencies)
-			result := executeGraphQLQuery(w, r.WithContext(ctx), params)
-			body, err := json.MarshalIndent(result, "", "  ")
-			if err != nil {
-				localizedHTTPError(w, r, http.StatusInternalServerError, "errors.server_error")
-				return
-			}
-			render(w, r, params.Query, string(body))
-		default:
+		if r.Method != http.MethodGet {
 			localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 			return
 		}
+		render(w, r, "{ health { status version mode uptime } }", "Run a query to see results.")
 	}
 }
 
@@ -385,7 +398,7 @@ func graphQLQueryReadOnly(query string) bool {
 
 // QueryHandler returns an HTTP handler for GraphQL POST requests and read-only GET queries.
 // It is registered at both GraphQL API paths per AI.md PART 14.
-func QueryHandler(cfg *config.Config, dependencies ...Dependencies) http.HandlerFunc {
+func QueryHandler(cfg *config.ServerConfig, dependencies ...Dependencies) http.HandlerFunc {
 	if len(dependencies) > 0 {
 		return QueryHandlerWithDependencies(cfg, dependencies[0])
 	}
@@ -401,27 +414,16 @@ type Dependencies struct {
 	RelatedSearches   func(context.Context, string, int) ([]string, error)
 	Widgets           *widget.Manager
 	API               *api.Handler
-	ServerInfo        func() api.InfoResponse
-	GeoIPLookup       func(string) (api.GeoIPLookupResponse, error)
-	OperatorStatus    func(*http.Request) (interface{}, error)
-	OperatorConfig    func(*http.Request) (interface{}, error)
 	Preferences       func() interface{}
-	SavePreferences   func() interface{}
 	EngineInventory   func() []api.EngineInfo
 	ThumbnailRewriter func(string) string
 	StartedAt         time.Time
 }
 
 type (
-	dependenciesContextKey          struct{}
-	graphqlRequestContextKey        struct{}
-	graphqlResponseWriterContextKey struct{}
+	dependenciesContextKey   struct{}
+	graphqlRequestContextKey struct{}
 )
-
-func responseWriterFromContext(ctx context.Context) http.ResponseWriter {
-	writer, _ := ctx.Value(graphqlResponseWriterContextKey{}).(http.ResponseWriter)
-	return writer
-}
 
 func requestFromContext(ctx context.Context) *http.Request {
 	request, _ := ctx.Value(graphqlRequestContextKey{}).(*http.Request)
@@ -429,7 +431,13 @@ func requestFromContext(ctx context.Context) *http.Request {
 }
 
 // QueryHandlerWithDependencies serves GraphQL against the running application services.
-func QueryHandlerWithDependencies(cfg *config.Config, dependencies Dependencies) http.HandlerFunc {
+func QueryHandlerWithDependencies(cfg *config.ServerConfig, dependencies Dependencies) http.HandlerFunc {
+	return QueryHandlerWithRenderer(cfg, dependencies, nil)
+}
+
+// QueryHandlerWithRenderer serves GraphQL API requests and the native HTML form
+// submission used by the server-rendered explorer.
+func QueryHandlerWithRenderer(cfg *config.ServerConfig, dependencies Dependencies, render func(http.ResponseWriter, *http.Request, string, string)) http.HandlerFunc {
 	if dependencies.StartedAt.IsZero() {
 		dependencies.StartedAt = time.Now()
 	}
@@ -441,8 +449,43 @@ func QueryHandlerWithDependencies(cfg *config.Config, dependencies Dependencies)
 		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
 		if r.Method != http.MethodPost && r.Method != http.MethodGet {
 			localizedHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/x-www-form-urlencoded") {
+			if render == nil {
+				localizedHTTPError(w, r, http.StatusUnsupportedMediaType, "errors.bad_request")
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxGraphQLRequestBytes)
+			if err := r.ParseForm(); err != nil {
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					localizedHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.bad_request")
+					return
+				}
+				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+				return
+			}
+			params := GraphQLRequest{Query: r.FormValue("query")}
+			if !graphQLQueryReadOnly(params.Query) {
+				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+				return
+			}
+			if cost, depth, ok := graphQLQueryCost(params.Query); ok && (cost > maxGraphQLQueryFields || depth > maxGraphQLQueryDepth) {
+				localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+				return
+			}
+			ctx := context.WithValue(r.Context(), dependenciesContextKey{}, dependencies)
+			result := executeGraphQLQuery(w, r.WithContext(ctx), params)
+			body, err := json.MarshalIndent(output.SanitizeJSON(result, mode.IsAppModeProd()), "", "  ")
+			if err != nil {
+				localizedHTTPError(w, r, http.StatusInternalServerError, "errors.server_error")
+				return
+			}
+			render(w, r, params.Query, string(body))
 			return
 		}
 		ctx := context.WithValue(r.Context(), dependenciesContextKey{}, dependencies)

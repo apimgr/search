@@ -4,17 +4,49 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/database"
 	_ "modernc.org/sqlite"
 )
 
-func newTestScheduler(db *sql.DB, nodeID string) *Scheduler {
-	return newScheduler(db, nil, db, nodeID)
+var schedulerTestDatabasePaths sync.Map
+
+func openSchedulerTestDB(t *testing.T) (*sql.DB, error) {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "scheduler.db")
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	schedulerTestDatabasePaths.Store(db, dsn)
+	t.Cleanup(func() { schedulerTestDatabasePaths.Delete(db) })
+	return db, nil
+}
+
+func newTestScheduler(t *testing.T, db *sql.DB, nodeID string) *Scheduler {
+	t.Helper()
+	dsn, exists := schedulerTestDatabasePaths.Load(db)
+	if !exists {
+		t.Fatal("scheduler test database path is unavailable")
+	}
+	databaseManager, err := database.NewDB(&database.DatabaseConfig{Driver: "sqlite", DSN: dsn.(string)})
+	if err != nil {
+		t.Fatalf("open instrumented scheduler test database: %v", err)
+	}
+	s := NewSchedulerWithDB(databaseManager, nodeID)
+	t.Cleanup(func() {
+		s.Close()
+		if err := databaseManager.Close(); err != nil {
+			t.Errorf("close instrumented scheduler test database: %v", err)
+		}
+	})
+	return s
 }
 
 func TestRegisteredTaskIDsAreSorted(t *testing.T) {
@@ -29,15 +61,150 @@ func TestRegisteredTaskIDsAreSorted(t *testing.T) {
 	}
 }
 
+func TestSchedulerHealthUsesHeartbeatAndShortestEnabledInterval(t *testing.T) {
+	s := NewScheduler(nil, "health-test")
+	if err := s.Register(&Task{ID: "health.fast", Name: "Fast", Schedule: "@every 1m", Enabled: true, Run: func(context.Context) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Register(&Task{ID: "health.disabled", Name: "Disabled", Schedule: "@every 1s", Enabled: false, Skippable: true, Run: func(context.Context) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+	s.lastHeartbeat.Store(now.Add(-2 * time.Minute).UnixNano())
+	if !s.Healthy(now) {
+		t.Fatal("scheduler should be healthy at twice the shortest enabled interval")
+	}
+	s.lastHeartbeat.Store(now.Add(-2*time.Minute - time.Second).UnixNano())
+	if s.Healthy(now) {
+		t.Fatal("scheduler should be unhealthy after twice the shortest enabled interval")
+	}
+	s.mu.Lock()
+	s.running = false
+	s.mu.Unlock()
+	if s.Healthy(now) {
+		t.Fatal("stopped scheduler should be unhealthy")
+	}
+	s.Close()
+}
+
+func TestRunNowAndWaitExecutesAndPersistsHistory(t *testing.T) {
+	db, err := openSchedulerTestDB(t)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	var ran atomic.Bool
+	s := newTestScheduler(t, db, "cli:1234")
+	if err := s.Register(&Task{
+		ID: "manual.test", Name: "Manual test", Schedule: "@hourly", TaskType: TaskTypeGlobal,
+		Skippable: true, Enabled: true, Run: func(context.Context) error { ran.Store(true); return nil },
+	}); err != nil {
+		t.Fatalf("register task: %v", err)
+	}
+	if err := s.RunNowAndWait("manual.test"); err != nil {
+		t.Fatalf("RunNowAndWait(): %v", err)
+	}
+	if !ran.Load() {
+		t.Fatal("RunNowAndWait() returned before the task ran")
+	}
+	task, err := s.GetTask("manual.test")
+	if err != nil {
+		t.Fatalf("GetTask(): %v", err)
+	}
+	if task.LastStatus != string(StatusSuccess) || task.RunCount != 1 {
+		t.Fatalf("task state = status %q, run_count %d; want success, 1", task.LastStatus, task.RunCount)
+	}
+	var historyCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM scheduler_history WHERE task_id = ?`, "manual.test").Scan(&historyCount); err != nil {
+		t.Fatalf("read execution history: %v", err)
+	}
+	if historyCount != 1 {
+		t.Fatalf("history rows = %d, want 1", historyCount)
+	}
+}
+
+func TestSchedulerTaskMetricsCallbacksRecordExecutionResult(t *testing.T) {
+	s := NewScheduler(nil, "metrics-test")
+	defer s.Close()
+	var started []string
+	var ended []struct {
+		task     string
+		duration time.Duration
+		err      error
+	}
+	s.SetTaskMetricsFuncs(
+		func(task string) { started = append(started, task) },
+		func(task string, duration time.Duration, err error) {
+			ended = append(ended, struct {
+				task     string
+				duration time.Duration
+				err      error
+			}{task: task, duration: duration, err: err})
+		},
+	)
+
+	for _, test := range []struct {
+		id  TaskID
+		run func(context.Context) error
+		bad bool
+	}{
+		{id: "metrics.success", run: func(context.Context) error { return nil }},
+		{id: "metrics.failure", run: func(context.Context) error { return errors.New("task failed") }, bad: true},
+	} {
+		if err := s.Register(&Task{ID: test.id, Name: string(test.id), Schedule: "@hourly", Enabled: true, RetryDisabled: true, Run: test.run}); err != nil {
+			t.Fatalf("register %s: %v", test.id, err)
+		}
+		err := s.RunNowAndWait(test.id)
+		if test.bad && err == nil {
+			t.Fatalf("RunNowAndWait(%s) succeeded, want failure", test.id)
+		}
+		if !test.bad && err != nil {
+			t.Fatalf("RunNowAndWait(%s): %v", test.id, err)
+		}
+	}
+
+	if len(started) != 2 || len(ended) != 2 {
+		t.Fatalf("metrics callbacks: starts=%v ends=%v, want two paired executions", started, ended)
+	}
+	for i, want := range []TaskID{"metrics.success", "metrics.failure"} {
+		if started[i] != string(want) || ended[i].task != string(want) {
+			t.Errorf("callback task at index %d = start %q/end %q, want %q", i, started[i], ended[i].task, want)
+		}
+		if ended[i].duration < 0 {
+			t.Errorf("callback duration for %s = %s, want non-negative", want, ended[i].duration)
+		}
+		if (ended[i].err != nil) != (i == 1) {
+			t.Errorf("callback error for %s = %v, want error=%t", want, ended[i].err, i == 1)
+		}
+	}
+}
+
+func TestIPBlockCleanupIsRequiredEveryMinute(t *testing.T) {
+	s := NewScheduler(nil, "test")
+	s.RegisterBuiltinTasks(&TaskHandlers{IPBlockCleanup: func(context.Context) error { return nil }})
+	task, err := s.GetTask(TaskIPBlockCleanup)
+	if err != nil {
+		t.Fatalf("get required IP block cleanup task: %v", err)
+	}
+	if task.Schedule != "@every 1m" || task.Skippable || !task.Enabled {
+		t.Fatalf("IP block cleanup = schedule %q, skippable %t, enabled %t; want @every 1m, required, enabled", task.Schedule, task.Skippable, task.Enabled)
+	}
+	s.Close()
+}
+
 func TestBackupHourlyDisabledStatePersistsAcrossSchedulerRestart(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	defer db.Close()
 
 	handlers := &TaskHandlers{BackupHourly: func(context.Context) error { return nil }}
-	first := newTestScheduler(db, "node1")
+	first := newTestScheduler(t, db, "node1")
 	first.RegisterBuiltinTasks(handlers)
 	var persisted bool
 	if err := db.QueryRow(`SELECT enabled FROM scheduler_tasks WHERE id = ?`, TaskBackupHourly).Scan(&persisted); err != nil {
@@ -47,7 +214,7 @@ func TestBackupHourlyDisabledStatePersistsAcrossSchedulerRestart(t *testing.T) {
 		t.Fatal("backup_hourly persisted enabled, want disabled by default")
 	}
 
-	restarted := newTestScheduler(db, "node1")
+	restarted := newTestScheduler(t, db, "node1")
 	restarted.RegisterBuiltinTasks(handlers)
 	hourly, err := restarted.GetTask(TaskBackupHourly)
 	if err != nil {
@@ -58,8 +225,127 @@ func TestBackupHourlyDisabledStatePersistsAcrossSchedulerRestart(t *testing.T) {
 	}
 }
 
+func TestSchedulerRecoversAbandonedRunningTaskAsInterrupted(t *testing.T) {
+	db, err := openSchedulerTestDB(t)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	handler := &TaskHandlers{BackupDaily: func(context.Context) error { return nil }}
+	first := newTestScheduler(t, db, "node1")
+	first.RegisterBuiltinTasks(handler)
+	if _, err := db.Exec(`UPDATE scheduler_tasks SET last_status = 'running', last_error = 'preserve me', fail_count = 4, locked_by = 'node1', locked_at = ? WHERE id = ?`, time.Now().Add(-3*time.Hour), TaskBackupDaily); err != nil {
+		t.Fatalf("seed running task: %v", err)
+	}
+
+	restarted := newTestScheduler(t, db, "node2")
+	restarted.RegisterBuiltinTasks(handler)
+	restarted.recoverAbandonedRuns()
+	task, err := restarted.GetTask(TaskBackupDaily)
+	if err != nil {
+		t.Fatalf("get recovered task: %v", err)
+	}
+	if task.LastStatus != string(StatusInterrupted) {
+		t.Fatalf("last status = %q, want interrupted", task.LastStatus)
+	}
+	if task.LastError != "preserve me" || task.FailCount != 4 {
+		t.Fatalf("recovery changed prior error/failure count: error=%q fail_count=%d", task.LastError, task.FailCount)
+	}
+	if task.NextRun.After(time.Now().Add(time.Second)) {
+		t.Fatalf("next run = %s, want immediately due", task.NextRun)
+	}
+}
+
+func TestSchedulerNormalizesUnknownStatusesOnlyAfterLockOwnershipCheck(t *testing.T) {
+	db, err := openSchedulerTestDB(t)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+	s := newTestScheduler(t, db, "node1")
+	for _, id := range []TaskID{"legacy.own", "legacy.remote"} {
+		if err := s.Register(&Task{ID: id, Name: string(id), Schedule: "@hourly", Enabled: true, Run: func(context.Context) error { return nil }}); err != nil {
+			t.Fatalf("register %s: %v", id, err)
+		}
+	}
+	remoteLock := time.Now()
+	for _, seed := range []struct {
+		id       string
+		lockedBy string
+		lockedAt time.Time
+	}{
+		{id: "legacy.own", lockedBy: "node1", lockedAt: remoteLock},
+		{id: "legacy.remote", lockedBy: "node2", lockedAt: remoteLock},
+	} {
+		if _, err := db.Exec(`UPDATE scheduler_tasks SET last_status = 'retrying', last_error = 'keep this', fail_count = 3, locked_by = ?, locked_at = ? WHERE id = ?`, seed.lockedBy, seed.lockedAt, seed.id); err != nil {
+			t.Fatalf("seed %s: %v", seed.id, err)
+		}
+	}
+	s.recoverAbandonedRuns()
+
+	var ownStatus, ownError, ownLock string
+	var ownFailures int
+	if err := db.QueryRow(`SELECT last_status, last_error, fail_count, COALESCE(locked_by, '') FROM scheduler_tasks WHERE id = 'legacy.own'`).Scan(&ownStatus, &ownError, &ownFailures, &ownLock); err != nil {
+		t.Fatalf("read locally owned legacy task: %v", err)
+	}
+	if ownStatus != string(StatusInterrupted) || ownError != "keep this" || ownFailures != 3 || ownLock != "" {
+		t.Errorf("locally owned normalization = status %q, error %q, failures %d, lock %q", ownStatus, ownError, ownFailures, ownLock)
+	}
+	var remoteStatus, remoteLockOwner string
+	if err := db.QueryRow(`SELECT last_status, locked_by FROM scheduler_tasks WHERE id = 'legacy.remote'`).Scan(&remoteStatus, &remoteLockOwner); err != nil {
+		t.Fatalf("read remotely locked legacy task: %v", err)
+	}
+	if remoteStatus != "retrying" || remoteLockOwner != "node2" {
+		t.Errorf("live remote task changed: status %q, lock %q", remoteStatus, remoteLockOwner)
+	}
+}
+
+func TestMarkInterruptedTasksPreservesFailureMetadata(t *testing.T) {
+	task := &Task{ID: "test.interrupted", LastStatus: StatusRunning, LastError: "prior error", FailCount: 2}
+	s := &Scheduler{tasks: map[TaskID]*Task{task.ID: task}}
+	s.markInterruptedTasks()
+	if task.LastStatus != StatusInterrupted {
+		t.Fatalf("last status = %q, want interrupted", task.LastStatus)
+	}
+	if task.LastError != "prior error" || task.FailCount != 2 {
+		t.Fatalf("interruption changed prior error/failure count: error=%q fail_count=%d", task.LastError, task.FailCount)
+	}
+}
+
+func TestSchedulerLockLeaseUsesTaskTimeoutAndMinimum(t *testing.T) {
+	if got := schedulerLockLease(&Task{Timeout: time.Minute}); got != 10*time.Minute {
+		t.Fatalf("short task lock lease = %s, want 10m minimum", got)
+	}
+	if got := schedulerLockLease(&Task{Timeout: 90 * time.Minute}); got != 3*time.Hour {
+		t.Fatalf("long task lock lease = %s, want twice task timeout", got)
+	}
+}
+
+func TestSchedulerAttachesDatabaseAfterStartupAndPersistsTasks(t *testing.T) {
+	manager, err := database.NewDatabaseManager(&database.DatabaseConfig{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 1, MaxIdle: 1})
+	if err != nil {
+		t.Fatalf("create database manager: %v", err)
+	}
+	defer manager.Close()
+
+	sched := NewSchedulerWithDB(nil, "node1")
+	if err := sched.Register(&Task{ID: "test.reconnected", Name: "Reconnected", Schedule: "@every 1h", Run: func(context.Context) error { return nil }, Enabled: true}); err != nil {
+		t.Fatalf("register task: %v", err)
+	}
+	if err := sched.AttachDatabase(manager.ServerDB()); err != nil {
+		t.Fatalf("attach database: %v", err)
+	}
+	var name string
+	if err := manager.ServerDB().QueryRow(context.Background(), `SELECT name FROM scheduler_tasks WHERE id = ?`, "test.reconnected").Scan(&name); err != nil {
+		t.Fatalf("read persisted scheduler task: %v", err)
+	}
+	if name != "Reconnected" {
+		t.Fatalf("persisted task name = %q, want Reconnected", name)
+	}
+}
+
 func TestSchedulerInitRenamesLegacyTaskColumnsWithoutLosingState(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +363,7 @@ func TestSchedulerInitRenamesLegacyTaskColumnsWithoutLosingState(t *testing.T) {
 		t.Fatalf("insert legacy task row: %v", err)
 	}
 
-	_ = newTestScheduler(db, "node1")
+	_ = newTestScheduler(t, db, "node1")
 	columns, err := db.Query(`PRAGMA table_info(scheduler_tasks)`)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +403,7 @@ func TestSchedulerInitRenamesLegacyTaskColumnsWithoutLosingState(t *testing.T) {
 }
 
 func TestSchedulerInitPreservesLegacyHistoryKeyAndReadsCanonicalFields(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +419,7 @@ func TestSchedulerInitPreservesLegacyHistoryKeyAndReadsCanonicalFields(t *testin
 		t.Fatalf("insert legacy history row: %v", err)
 	}
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	entries, err := s.GetHistory(TaskBackupDaily, 10)
 	if err != nil {
 		t.Fatalf("read migrated history: %v", err)
@@ -169,6 +455,7 @@ func TestTaskIDConstants(t *testing.T) {
 		{TaskBlocklistUpdate, "blocklist_update"},
 		{TaskCVEUpdate, "cve_update"},
 		{TaskTokenCleanup, "token_cleanup"},
+		{TaskIPBlockCleanup, "ip_block_cleanup"},
 		{TaskLogRotation, "log_rotation"},
 		{TaskBackupDaily, "backup_daily"},
 		{TaskBackupHourly, "backup_hourly"},
@@ -193,7 +480,7 @@ func TestTaskStatusConstants(t *testing.T) {
 		{StatusFailed, "failed"},
 		{StatusSkipped, "skipped"},
 		{StatusRunning, "running"},
-		{StatusRetrying, "retrying"},
+		{StatusInterrupted, "interrupted"},
 	}
 
 	for _, tt := range tests {
@@ -1319,13 +1606,13 @@ func TestSchedulerRunStartupTasks(t *testing.T) {
 
 func TestSchedulerCatchUpMissedTasks(t *testing.T) {
 	// Create in-memory SQLite database
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.SetCatchUpWindow(2 * time.Hour)
 
 	ran := make(chan bool, 1)
@@ -1372,13 +1659,13 @@ func TestSchedulerCatchUpMissedTasksNoDatabase(t *testing.T) {
 }
 
 func TestSchedulerCatchUpMissedTasksDisabledTask(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.SetCatchUpWindow(2 * time.Hour)
 
 	task := &Task{
@@ -1414,13 +1701,13 @@ func TestSchedulerCatchUpMissedTasksDisabledTask(t *testing.T) {
 // Database operation tests
 
 func TestSchedulerWithDatabase(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 
 	task := &Task{
 		ID:        "db.test",
@@ -1455,14 +1742,14 @@ func TestSchedulerWithDatabase(t *testing.T) {
 }
 
 func TestSchedulerLoadTaskState(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
 	// First scheduler - create and save state
-	s1 := newTestScheduler(db, "node1")
+	s1 := newTestScheduler(t, db, "node1")
 
 	task := &Task{
 		ID:        "persist.test",
@@ -1482,7 +1769,7 @@ func TestSchedulerLoadTaskState(t *testing.T) {
 	s1.StopTaskScheduler()
 
 	// Second scheduler - should load persisted state
-	s2 := newTestScheduler(db, "node1")
+	s2 := newTestScheduler(t, db, "node1")
 
 	task2 := &Task{
 		ID:        "persist.test",
@@ -1503,13 +1790,13 @@ func TestSchedulerLoadTaskState(t *testing.T) {
 }
 
 func TestSchedulerLoadTaskStateNonSkippable(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 
 	// First register and run a skippable task to create DB state
 	task := &Task{
@@ -1527,7 +1814,7 @@ func TestSchedulerLoadTaskStateNonSkippable(t *testing.T) {
 	s.StopTaskScheduler()
 
 	// Second scheduler with non-skippable version
-	s2 := newTestScheduler(db, "node1")
+	s2 := newTestScheduler(t, db, "node1")
 
 	task2 := &Task{
 		ID:       "nonskip.test",
@@ -1549,13 +1836,13 @@ func TestSchedulerLoadTaskStateNonSkippable(t *testing.T) {
 }
 
 func TestSchedulerSaveTaskStateWithNextRetry(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.StartTaskScheduler()
 
 	task := &Task{
@@ -1580,13 +1867,13 @@ func TestSchedulerSaveTaskStateWithNextRetry(t *testing.T) {
 }
 
 func TestSchedulerGlobalTaskWithLocking(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 
 	ran := make(chan bool, 1)
 	task := &Task{
@@ -1621,13 +1908,13 @@ func TestSchedulerGlobalTaskWithLocking(t *testing.T) {
 }
 
 func TestSchedulerAcquireReleaseLock(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.StartTaskScheduler()
 
 	task := &Task{
@@ -1653,14 +1940,14 @@ func TestSchedulerAcquireReleaseLock(t *testing.T) {
 }
 
 func TestSchedulerLockTakeoverExpired(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
 	// First node
-	s1 := newTestScheduler(db, "node1")
+	s1 := newTestScheduler(t, db, "node1")
 	s1.StartTaskScheduler()
 
 	task := &Task{
@@ -1683,7 +1970,7 @@ func TestSchedulerLockTakeoverExpired(t *testing.T) {
 	s1.StopTaskScheduler()
 
 	// Second node should be able to take over expired lock
-	s2 := newTestScheduler(db, "node2")
+	s2 := newTestScheduler(t, db, "node2")
 	s2.StartTaskScheduler()
 
 	task2 := &Task{
@@ -1705,13 +1992,13 @@ func TestSchedulerLockTakeoverExpired(t *testing.T) {
 }
 
 func TestSchedulerReacquireOwnLock(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.StartTaskScheduler()
 
 	task := &Task{
@@ -1871,7 +2158,7 @@ func TestSchedulerTaskSuccessNoNotification(t *testing.T) {
 }
 
 func TestSchedulerInitDatabaseMigration(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
@@ -1906,7 +2193,7 @@ func TestSchedulerInitDatabaseMigration(t *testing.T) {
 	}
 
 	// Create scheduler - should migrate schema
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.StartTaskScheduler()
 	s.StopTaskScheduler()
 
@@ -1976,13 +2263,13 @@ func TestSchedulerConcurrentOperations(t *testing.T) {
 }
 
 func TestSchedulerLoadTaskStateWithFutureNextRun(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 
 	task := &Task{
 		ID:        "future.test",
@@ -2006,7 +2293,7 @@ func TestSchedulerLoadTaskStateWithFutureNextRun(t *testing.T) {
 	}
 
 	// New scheduler should load the future next_run
-	s2 := newTestScheduler(db, "node1")
+	s2 := newTestScheduler(t, db, "node1")
 
 	task2 := &Task{
 		ID:        "future.test",
@@ -2026,13 +2313,13 @@ func TestSchedulerLoadTaskStateWithFutureNextRun(t *testing.T) {
 }
 
 func TestSchedulerLoadTaskStateWithPastNextRun(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 	s.StartTaskScheduler()
 
 	task := &Task{
@@ -2056,7 +2343,7 @@ func TestSchedulerLoadTaskStateWithPastNextRun(t *testing.T) {
 	s.StopTaskScheduler()
 
 	// New scheduler should recalculate next_run (not use past time)
-	s2 := newTestScheduler(db, "node1")
+	s2 := newTestScheduler(t, db, "node1")
 
 	task2 := &Task{
 		ID:        "past.test",
@@ -2077,13 +2364,13 @@ func TestSchedulerLoadTaskStateWithPastNextRun(t *testing.T) {
 }
 
 func TestSchedulerLoadTaskStateWithAllFields(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := openSchedulerTestDB(t)
 	if err != nil {
 		t.Fatalf("Failed to open database: %v", err)
 	}
 	defer db.Close()
 
-	s := newTestScheduler(db, "node1")
+	s := newTestScheduler(t, db, "node1")
 
 	task := &Task{
 		ID:        "allfields.test",
@@ -2112,7 +2399,7 @@ func TestSchedulerLoadTaskStateWithAllFields(t *testing.T) {
 	}
 
 	// New scheduler should load all fields
-	s2 := newTestScheduler(db, "node1")
+	s2 := newTestScheduler(t, db, "node1")
 
 	task2 := &Task{
 		ID:        "allfields.test",

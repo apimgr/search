@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
 )
 
 // handleServiceWorker serves the service worker at the site root so its scope
@@ -51,9 +51,41 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	// A stale manifest is how an update ships but the installed app still
 	// looks like the previous one.
 	w.Header().Set("Cache-Control", "no-cache")
-	etag := "manifest-" + version.Version
+	etag := "manifest-" + buildAssetStamp()
 	w.Header().Set("ETag", fmt.Sprintf("%q", etag))
 	writeIfNotModified(w, r, etag, data)
+}
+
+// handleFavicon serves the embedded default favicon from the conventional
+// origin-root path required by browsers and AI.md PART 16.
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	if s.config != nil && s.brandingAssets != nil && s.config.Server.Branding.Favicon != "" {
+		favicon, variants := s.brandingAssets.resolveVariants(
+			r.Context(),
+			"server.branding.favicon",
+			s.config.Server.Branding.Favicon,
+			"/static/images/favicon.ico",
+			"favicon",
+		)
+		if variant := variants["32"]; variant != "" {
+			favicon = variant
+		}
+		if favicon != "" && favicon != "/static/images/favicon.ico" {
+			http.Redirect(w, r, favicon, http.StatusFound)
+			return
+		}
+	}
+	data, err := GetStaticFile("images/favicon.ico")
+	if err != nil {
+		http.Error(w, i18n.RequestString(r, "errors.not_found"), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "image/x-icon")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if r.Method != http.MethodHead {
+		writeResponseBytes(w, data)
+	}
 }
 
 // writeIfNotModified implements the conditional GET half of the no-cache +

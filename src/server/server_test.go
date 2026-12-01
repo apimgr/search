@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,27 +11,42 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/net/html"
+
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/health"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/apimgr/search/src/security"
 	"github.com/apimgr/search/src/swagger"
-	"github.com/apimgr/search/src/version"
 	"github.com/go-chi/chi/v5"
 )
 
 type queryCaptureEngine struct {
 	*search.BaseEngine
 	queries chan model.Query
+}
+
+func decodeJSONTestObject(t *testing.T, body string) map[string]any {
+	t.Helper()
+	var value map[string]any
+	if err := json.Unmarshal([]byte(body), &value); err != nil {
+		t.Fatalf("decode JSON response: %v", err)
+	}
+	return value
 }
 
 func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
@@ -47,8 +63,11 @@ func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 		want[operation] = true
 	}
 	debugTemplate := readAITemplateDebugInventory(t)
-	for operation := range debugTemplate {
-		want[operation] = true
+	internalRoutes := make(map[string]bool)
+	for _, route := range server.apiHandler.RegisteredRoutes() {
+		if route.Internal && !route.DebugOnly {
+			internalRoutes[route.Method+" "+route.Path] = true
+		}
 	}
 	registered := make(map[string]bool)
 	var collectRoutes func(chi.Routes, string)
@@ -60,10 +79,16 @@ func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 				continue
 			}
 			path := normalizeRoutePath(fullPath)
+			if strings.HasPrefix(path, "/api/") && strings.HasSuffix(path, ".txt") {
+				path = strings.TrimSuffix(path, ".txt")
+			}
 			if !strings.HasPrefix(path, "/api/") && path != "/mcp" && !strings.HasPrefix(path, "/debug/") {
 				continue
 			}
 			for method := range route.Handlers {
+				if method == http.MethodHead && route.Handlers[http.MethodGet] != nil {
+					continue
+				}
 				if method == "*" {
 					if strings.HasPrefix(path, "/debug/") {
 						registered[http.MethodGet+" "+path] = true
@@ -80,19 +105,19 @@ func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 		}
 	}
 	collectRoutes(server.router, "")
-	spec := swagger.GenerateSpec(server.config, "https://search.example.test")
+	spec := swagger.GenerateSpec(server.config, "https://search.example.test", server.apiHandler.RegisteredRoutes())
 	documented := make(map[string]bool)
 	for path, item := range spec.Paths {
-		if !strings.HasPrefix(path, "/api/") && path != "/mcp" && !strings.HasPrefix(path, "/debug/") {
+		if strings.HasPrefix(path, "/debug/") {
+			t.Errorf("OpenAPI includes internal debug path %s; internal routes are excluded from OpenAPI", path)
 			continue
 		}
-		if strings.HasPrefix(path, "/debug/") {
-			if item.XMountedWhen != "--debug || DEBUG=true || MODE=debug" {
-				t.Errorf("OpenAPI debug path %s x-mounted-when = %q, want debug enable conditions", path, item.XMountedWhen)
-			}
-			if item.Get == nil || len(item.Get.Security) == 0 || item.Get.Security[0]["operatorToken"] == nil {
-				t.Errorf("OpenAPI debug path %s is missing operator bearer security", path)
-			}
+		if !strings.HasPrefix(path, "/api/") && path != "/mcp" {
+			continue
+		}
+		if strings.HasSuffix(path, ".txt") && want[http.MethodGet+" "+strings.TrimSuffix(path, ".txt")] {
+			t.Errorf("API text representation %s must not be a separate OpenAPI route", path)
+			continue
 		}
 		for method, present := range map[string]bool{
 			"GET": item.Get != nil, "POST": item.Post != nil, "PUT": item.Put != nil,
@@ -107,25 +132,316 @@ func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 		if !registered[operation] {
 			t.Errorf("API route drift: %s is present in the AI.md + IDEA.md contract but missing from the router", operation)
 		}
-		if !documented[operation] {
+		if internalRoutes[operation] {
+			if documented[operation] {
+				t.Errorf("INTERNAL route %s must not be present in OpenAPI", operation)
+			}
+		} else if !documented[operation] && !operatorOnlyRoute(server.apiHandler.RegisteredRoutes(), operation) {
 			t.Errorf("API route drift: %s is present in the AI.md + IDEA.md contract but missing from OpenAPI", operation)
 		}
 	}
+	for operation := range debugTemplate {
+		if !registered[operation] {
+			t.Errorf("debug route drift: %s is present in the AI.md contract but missing from the router", operation)
+		}
+		if documented[operation] {
+			t.Errorf("internal debug route %s must not be present in OpenAPI", operation)
+		}
+	}
 	for operation := range registered {
-		if !want[operation] {
+		if strings.HasPrefix(operation, "GET /debug/") {
+			if !debugTemplate[operation] {
+				t.Errorf("debug route drift: %s is registered but missing from AI.md", operation)
+			}
+			continue
+		}
+		if !want[operation] && !internalRoutes[operation] {
 			t.Errorf("API route drift: %s is registered but missing from AI.md and IDEA.md", operation)
 		}
-		if !documented[operation] {
+		if internalRoutes[operation] {
+			if documented[operation] {
+				t.Errorf("INTERNAL route %s must not be present in OpenAPI", operation)
+			}
+		} else if !documented[operation] && !operatorOnlyRoute(server.apiHandler.RegisteredRoutes(), operation) {
 			t.Errorf("API route drift: %s is registered but missing from OpenAPI", operation)
 		}
 	}
 	for operation := range documented {
+		if internalRoutes[operation] {
+			t.Errorf("INTERNAL route %s must not be present in OpenAPI", operation)
+			continue
+		}
 		if !want[operation] {
 			t.Errorf("API route drift: %s is in OpenAPI but missing from AI.md and IDEA.md", operation)
 		}
 		if !registered[operation] {
 			t.Errorf("API route drift: %s is in OpenAPI but missing from the router", operation)
 		}
+	}
+}
+
+func operatorOnlyRoute(routes []swagger.Route, operation string) bool {
+	method, path, ok := strings.Cut(operation, " ")
+	if !ok {
+		return false
+	}
+	for _, route := range routes {
+		if route.Method == method && route.Path == path && (route.Auth == "operator" || route.Auth == "service") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCanonicalRouteRegistryMatchesMountedServerAPISurface(t *testing.T) {
+	s := newTestServer(t)
+	s.config.SetDebug(true)
+	s.Handler()
+
+	want := make(map[string]int)
+	for _, route := range s.apiHandler.RegisteredRoutes() {
+		key := route.Method + " " + route.Path
+		want[key]++
+		if route.Handler == nil {
+			t.Errorf("canonical route %s has no handler", key)
+		}
+		if route.Internal && route.Listed {
+			t.Errorf("internal route %s is listed for public documentation", key)
+		}
+		if strings.HasPrefix(route.Path, "/debug/") && (!route.Internal || !route.DebugOnly || route.Auth != "operator") {
+			t.Errorf("debug route %s has incorrect internal/debug/auth metadata", key)
+		}
+		if strings.Contains(route.Path, "/metrics") && (!route.Internal || route.Auth != "service") {
+			t.Errorf("metrics route %s has incorrect internal/service-auth metadata", key)
+		}
+		if strings.HasPrefix(route.Path, "/server/tor/") && (!route.Internal || route.Auth != "none") {
+			t.Errorf("Tor control route %s has incorrect internal/loopback-auth metadata", key)
+		}
+	}
+	for key, count := range want {
+		if count != 1 {
+			t.Errorf("canonical route %s appears %d times; want exactly once", key, count)
+		}
+	}
+
+	got := make(map[string]int)
+	var collect func(chi.Routes, string)
+	collect = func(routes chi.Routes, prefix string) {
+		for _, route := range routes.Routes() {
+			fullPath := strings.ReplaceAll(prefix+route.Pattern, "/*/", "/")
+			if route.SubRoutes != nil {
+				collect(route.SubRoutes, fullPath)
+				continue
+			}
+			path := normalizeRoutePath(fullPath)
+			for method := range route.Handlers {
+				if method == "*" || method == http.MethodHead {
+					continue
+				}
+				key := method + " " + path
+				if _, registered := want[key]; registered || isCanonicalServerRoutePath(path) {
+					got[key]++
+				}
+			}
+		}
+	}
+	collect(s.router, "")
+	for key := range want {
+		if got[key] != 1 {
+			t.Errorf("canonical route %s mounted %d times; want exactly once", key, got[key])
+		}
+	}
+	for key, count := range got {
+		if _, registered := want[key]; !registered {
+			t.Errorf("server API/internal route %s is mounted %d times without a canonical declaration", key, count)
+		}
+	}
+
+	spec := swagger.GenerateSpec(s.config, "https://search.example.test", s.apiHandler.RegisteredRoutes())
+	for _, route := range s.apiHandler.RegisteredRoutes() {
+		if !route.Listed || route.Internal || route.Auth == "operator" || route.Auth == "service" {
+			continue
+		}
+		item, exists := spec.Paths[route.Path]
+		if !exists {
+			t.Errorf("listed canonical route %s %s is missing from generated OpenAPI", route.Method, route.Path)
+			continue
+		}
+		var included bool
+		switch route.Method {
+		case http.MethodGet:
+			included = item.Get != nil
+		case http.MethodPost:
+			included = item.Post != nil
+		case http.MethodPut:
+			included = item.Put != nil
+		case http.MethodPatch:
+			included = item.Patch != nil
+		case http.MethodDelete:
+			included = item.Delete != nil
+		}
+		if !included {
+			t.Errorf("listed canonical route %s %s has no matching OpenAPI operation", route.Method, route.Path)
+		}
+	}
+}
+
+func isCanonicalServerRoutePath(path string) bool {
+	return strings.HasPrefix(path, "/api/") || path == "/mcp" || strings.HasPrefix(path, "/debug/") ||
+		strings.HasPrefix(path, "/server/tor/") || strings.HasPrefix(path, "/server/metrics") ||
+		strings.HasPrefix(path, "/metrics") || path == "/server/healthz" || path == "/server/healthz.txt" ||
+		path == "/healthz" || path == "/healthz.txt" || path == "/readyz" || path == "/livez"
+}
+
+func TestDebugComponentsPageRequiresOperatorAndRendersGallery(t *testing.T) {
+	server := newTestServer(t)
+	server.config.SetDebug(true)
+	server.config.Server.Token = "component-gallery-test-token"
+	handler := server.Handler()
+
+	unauthorized := httptest.NewRecorder()
+	handler.ServeHTTP(unauthorized, contentNegotiationRequest(http.MethodGet, "/debug/components", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated gallery status = %d, want %d", unauthorized.Code, http.StatusUnauthorized)
+	}
+
+	request := contentNegotiationRequest(http.MethodGet, "/debug/components?theme=light&lang=ar", nil)
+	request.Header.Set("Authorization", "Bearer component-gallery-test-token")
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("User-Agent", "Mozilla/5.0")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("authenticated gallery status = %d, want %d", response.Code, http.StatusOK)
+	}
+	assertServerPageConformance(t, "/debug/components", response.Body.String(), false)
+	assertComponentGalleryCardStructure(t, response.Body.String())
+	for _, marker := range []string{
+		`gallery-dark-ltr-context-heading`, `data-gallery-theme="dark" dir="ltr"`,
+		`gallery-light-ltr-context-heading`, `data-gallery-theme="light" dir="ltr"`,
+		`gallery-dark-rtl-context-heading`, `data-gallery-theme="dark" dir="rtl"`,
+		`gallery-light-rtl-context-heading`, `data-gallery-theme="light" dir="rtl"`,
+		`gallery-dark-ltr-gallery-buttons-heading`, `gallery-light-ltr-gallery-toggle-heading`,
+		`gallery-dark-rtl-gallery-table-heading`, `gallery-light-rtl-gallery-table-heading`,
+		`aria-checked="mixed"`, `btn--block`, `form-group--success`, `badge-production`,
+		`badge-development`, `badge-debug`, `toast-removing`,
+	} {
+		if !strings.Contains(response.Body.String(), marker) {
+			t.Errorf("component gallery is missing %q", marker)
+		}
+	}
+}
+
+func assertComponentGalleryCardStructure(t *testing.T, body string) {
+	t.Helper()
+	document, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("parse component gallery: %v", err)
+	}
+	var samples []*html.Node
+	var gallery *html.Node
+	var findSamples func(*html.Node)
+	findSamples = func(node *html.Node) {
+		if node.Type == html.ElementNode {
+			for _, attr := range node.Attr {
+				if attr.Key == "class" && hasClass(attr.Val, "component-gallery") {
+					gallery = node
+				}
+				if attr.Key == "class" && hasClass(attr.Val, "component-gallery__sample") {
+					samples = append(samples, node)
+				}
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			findSamples(child)
+		}
+	}
+	findSamples(document)
+	if gallery == nil {
+		t.Fatal("component gallery root is missing")
+	}
+	if hasClass(htmlNodeAttribute(gallery, "class"), "container") {
+		t.Error("component gallery must not add a nested page container")
+	}
+	if len(samples) != 4 {
+		t.Fatalf("component gallery has %d sample groups, want 4 theme/direction combinations", len(samples))
+	}
+	for _, sample := range samples {
+		cards := 0
+		for child := sample.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type != html.ElementNode {
+				continue
+			}
+			if child.Data != "section" || !hasClass(htmlNodeAttribute(child, "class"), "section-card") {
+				t.Errorf("component gallery sample child <%s class=%q> is not a sibling section card", child.Data, htmlNodeAttribute(child, "class"))
+				continue
+			}
+			cards++
+			labelID := htmlNodeAttribute(child, "aria-labelledby")
+			var heading *html.Node
+			for descendant := child.FirstChild; descendant != nil; descendant = descendant.NextSibling {
+				if descendant.Type == html.ElementNode && descendant.Data == "h2" {
+					heading = descendant
+					break
+				}
+			}
+			if heading == nil || labelID == "" || htmlNodeAttribute(heading, "id") != labelID {
+				t.Errorf("component gallery card aria-labelledby %q does not match its h2 id %q", labelID, htmlNodeAttribute(heading, "id"))
+			}
+		}
+		if cards == 0 {
+			t.Error("component gallery sample has no sibling section cards")
+		}
+	}
+}
+
+func htmlNodeAttribute(node *html.Node, name string) string {
+	if node == nil {
+		return ""
+	}
+	for _, attr := range node.Attr {
+		if attr.Key == name {
+			return attr.Val
+		}
+	}
+	return ""
+}
+
+func TestGraphQLDocsFormUsesNativeGETQuery(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+
+	pageRequest := contentNegotiationRequest(http.MethodGet, "/server/docs/graphql", nil)
+	pageRequest.Header.Set("Accept", "text/html")
+	pageResponse := httptest.NewRecorder()
+	handler.ServeHTTP(pageResponse, pageRequest)
+	if pageResponse.Code != http.StatusOK {
+		t.Fatalf("GraphQL docs GET status = %d, want %d", pageResponse.Code, http.StatusOK)
+	}
+	if !strings.Contains(pageResponse.Body.String(), `method="GET" action="/api/v1/server/graphql"`) {
+		t.Fatal("GraphQL docs form does not use a native GET query against the versioned API endpoint")
+	}
+	if !strings.Contains(pageResponse.Body.String(), `src="/static/js/docs-graphql.js`) {
+		t.Fatal("GraphQL docs page does not load the self-hosted explorer module")
+	}
+
+	queryRequest := contentNegotiationRequest(http.MethodGet, "/api/v1/server/graphql?query=%7B+health+%7B+status+version+%7D+%7D", nil)
+	queryRequest.Header.Set("Accept", "application/json")
+	queryResponse := httptest.NewRecorder()
+	handler.ServeHTTP(queryResponse, queryRequest)
+	if queryResponse.Code != http.StatusOK {
+		t.Fatalf("GraphQL API GET query status = %d, want %d: %s", queryResponse.Code, http.StatusOK, queryResponse.Body.String())
+	}
+	if !strings.Contains(queryResponse.Header().Get("Content-Type"), "application/json") || !strings.Contains(queryResponse.Body.String(), `"data"`) {
+		t.Fatal("GraphQL native GET query did not return the JSON GraphQL response")
+	}
+
+	pagePost := contentNegotiationRequest(http.MethodPost, "/server/docs/graphql", strings.NewReader("query=%7B+health+%7B+status+%7D+%7D"))
+	pagePost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	pagePostResponse := httptest.NewRecorder()
+	handler.ServeHTTP(pagePostResponse, pagePost)
+	if pagePostResponse.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GraphQL docs POST status = %d, want %d", pagePostResponse.Code, http.StatusMethodNotAllowed)
 	}
 }
 
@@ -139,7 +455,7 @@ func TestWellKnownHandlersRejectNonReadMethods(t *testing.T) {
 		"/.well-known/llms.txt",
 		"/.well-known/change-password",
 	} {
-		request := httptest.NewRequest(http.MethodPost, path, nil)
+		request := contentNegotiationRequest(http.MethodPost, path, nil)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusMethodNotAllowed {
@@ -151,8 +467,65 @@ func TestWellKnownHandlersRejectNonReadMethods(t *testing.T) {
 	}
 }
 
+func TestServerHEADParityForRenderedPages(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	paths := []string{
+		"/server/about",
+		"/server/privacy",
+		"/server/help",
+		"/server/terms",
+		"/server/security",
+		"/server/security/policy",
+		"/server/security/thanks",
+		"/server/preferences",
+		"/server/preferences/sync/import?theme=light&lang=en",
+		"/server/docs/swagger",
+	}
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			getRequest := contentNegotiationRequest(http.MethodGet, path, nil)
+			getResponse := httptest.NewRecorder()
+			handler.ServeHTTP(getResponse, getRequest)
+
+			headRequest := contentNegotiationRequest(http.MethodHead, path, nil)
+			headResponse := httptest.NewRecorder()
+			handler.ServeHTTP(headResponse, headRequest)
+
+			if headResponse.Code != getResponse.Code {
+				t.Errorf("HEAD status = %d, GET = %d", headResponse.Code, getResponse.Code)
+			}
+			for _, name := range []string{"Content-Type", "Cache-Control", "Location", "ETag", "Last-Modified", "Referrer-Policy"} {
+				if got, want := headResponse.Header().Get(name), getResponse.Header().Get(name); got != want {
+					t.Errorf("HEAD %s = %q, GET = %q", name, got, want)
+				}
+			}
+			if got, want := headResponse.Header().Get("Content-Length"), strconv.Itoa(getResponse.Body.Len()); got != want {
+				t.Errorf("HEAD Content-Length = %q, want GET representation length %q", got, want)
+			}
+			if headResponse.Body.Len() != 0 {
+				t.Errorf("HEAD body length = %d, want 0", headResponse.Body.Len())
+			}
+			if cookies := headResponse.Header().Values("Set-Cookie"); len(cookies) != 0 {
+				t.Errorf("HEAD set cookies: %#v", cookies)
+			}
+		})
+	}
+}
+
+func TestRequestMethodForLogPreservesHeadMethod(t *testing.T) {
+	getRequest := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	if got := requestMethodForLog(getRequest); got != http.MethodGet {
+		t.Fatalf("GET method for logs = %q, want GET", got)
+	}
+	clonedHead := getRequest.Clone(context.WithValue(getRequest.Context(), headOnlyContextKey{}, true))
+	if got := requestMethodForLog(clonedHead); got != http.MethodHead {
+		t.Fatalf("cloned HEAD method for logs = %q, want HEAD", got)
+	}
+}
+
 func TestReportDatabaseStatusRequiresConsecutiveFailuresAndResets(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Notifications.DatabaseError.Enabled = true
 	cfg.Server.Notifications.DatabaseError.Failures = 3
 	s := &Server{config: cfg}
@@ -173,21 +546,19 @@ func TestReportDatabaseStatusRequiresConsecutiveFailuresAndResets(t *testing.T) 
 	}
 }
 
-func TestDatabaseCheckScheduleUsesConfiguredInterval(t *testing.T) {
-	if got := databaseCheckSchedule("30s"); got != "@every 30s" {
-		t.Errorf("databaseCheckSchedule(30s) = %q", got)
+func TestNotificationChecksUseSchedulerTaskSchedules(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	if got, want := cfg.Server.Scheduler.Tasks.DatabaseCheck.Schedule, "@every 1m"; got != want {
+		t.Errorf("database_check schedule = %q, want %q", got, want)
 	}
-	if got := databaseCheckSchedule(""); got != "@every 1m" {
-		t.Errorf("databaseCheckSchedule(empty) = %q", got)
-	}
-	if got := databaseCheckSchedule("invalid"); got != "@every 1m" {
-		t.Errorf("databaseCheckSchedule(invalid) = %q", got)
+	if got, want := cfg.Server.Scheduler.Tasks.DiskCheck.Schedule, "@every 5m"; got != want {
+		t.Errorf("disk_check schedule = %q, want %q", got, want)
 	}
 }
 
 func TestStaticOfflinePageRouteIsRemoved(t *testing.T) {
 	server := newTestServer(t)
-	request := httptest.NewRequest(http.MethodGet, "/offline.html", nil)
+	request := contentNegotiationRequest(http.MethodGet, "/offline.html", nil)
 	response := httptest.NewRecorder()
 	server.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound {
@@ -250,12 +621,30 @@ func TestHealthResponseSerializesRegisteredChecksAndStatsInOrder(t *testing.T) {
 	}
 }
 
+func TestSanitizedHealthResponseRetainsRegisteredChecksAndStats(t *testing.T) {
+	response := HealthResponse{
+		Checks: ChecksInfo{Extra: []health.Check{{Key: "engine_duckduckgo", Status: "ok"}}},
+		Stats:  StatsInfo{Extra: []health.Stat{{Key: "engines_total", Value: 12}}},
+	}
+	recorder := httptest.NewRecorder()
+	respondJSON(recorder, http.StatusOK, response)
+	var health map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &health); err != nil {
+		t.Fatalf("decode sanitized health response: %v", err)
+	}
+	checks := health["checks"].(map[string]any)
+	stats := health["stats"].(map[string]any)
+	if checks["engine_duckduckgo"] != "ok" || stats["engines_total"] != float64(12) {
+		t.Errorf("sanitized health response lost registered checks/stats: %#v", health)
+	}
+}
+
 func TestFrontendHealthTextGoldenSectionOrder(t *testing.T) {
 	manager, err := i18n.DefaultManager()
 	if err != nil {
 		t.Fatalf("i18n.DefaultManager(): %v", err)
 	}
-	s := &Server{config: config.DefaultConfig(), i18nManager: manager}
+	s := &Server{config: config.DefaultServerConfig(), i18nManager: manager}
 	response := &HealthResponse{
 		Project: ProjectInfo{Name: "Search", Tagline: "Private"}, Status: "healthy", Version: "1.2.3",
 		Features: FeaturesInfo{Tor: TorInfo{Status: "disabled"}, I2P: I2PInfo{Status: "disabled"}},
@@ -265,7 +654,29 @@ func TestFrontendHealthTextGoldenSectionOrder(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.respondHealthText(w, response)
 	body := w.Body.String()
-	assertTextOrder(t, body, "Status:", "Version:", "Checked:", "Features", "Component Status", "GeoIP Country", "Server Statistics", "Engines total")
+	assertTextOrder(t, body, "Status:", "Version:", "Checked:", "Features", "Component Status", "Check: geoip_country", "Server Statistics", "Stat: engines_total")
+}
+
+func TestFrontendHealthTextUsesTranslatedGenericLabels(t *testing.T) {
+	manager, err := i18n.DefaultManager()
+	if err != nil {
+		t.Fatalf("i18n.DefaultManager(): %v", err)
+	}
+	s := &Server{config: config.DefaultServerConfig(), i18nManager: manager}
+	response := &HealthResponse{
+		Project: ProjectInfo{Name: "Search"}, Status: "healthy",
+		Features: FeaturesInfo{Tor: TorInfo{Status: "disabled"}, I2P: I2PInfo{Status: "disabled"}},
+		Checks:   ChecksInfo{Database: "ok", Cache: "ok", Disk: "ok", Scheduler: "ok", Extra: []health.Check{{Key: "blocklist_custom_feed", Status: "degraded"}}},
+		Stats:    StatsInfo{Extra: []health.Stat{{Key: "engines_healthy", Value: 1}}},
+	}
+	w := httptest.NewRecorder()
+	s.respondHealthText(w, response, "en")
+	body := w.Body.String()
+	for _, expected := range []string{"Check: blocklist_custom_feed: degraded", "Stat: engines_healthy: 1"} {
+		if !strings.Contains(body, expected) {
+			t.Errorf("health text omitted generic translated label %q: %s", expected, body)
+		}
+	}
 }
 
 func assertTextOrder(t *testing.T, body string, markers ...string) {
@@ -285,9 +696,17 @@ func TestDynamicHealthDegradationDoesNotMarkUnhealthy(t *testing.T) {
 	if critical || !degraded {
 		t.Fatalf("aggregateDynamicHealth() = (%v, %v), want (false, true)", critical, degraded)
 	}
+	critical, degraded = aggregateDynamicHealth([]health.Check{{Key: "engines", Critical: true, Status: "degraded"}})
+	if critical || !degraded {
+		t.Fatalf("partially healthy critical aggregate = (%v, %v), want (false, true)", critical, degraded)
+	}
 	critical, degraded = aggregateDynamicHealth([]health.Check{{Key: "engines", Critical: true, Status: "error"}})
 	if !critical || degraded {
 		t.Fatalf("critical error aggregateDynamicHealth() = (%v, %v), want (true, false)", critical, degraded)
+	}
+	critical, degraded = aggregateDynamicHealth([]health.Check{{Key: "geoip_city", Status: "error"}})
+	if critical || !degraded {
+		t.Fatalf("unavailable noncritical dataset = (%v, %v), want (false, true)", critical, degraded)
 	}
 	critical, degraded = aggregateDynamicHealth([]health.Check{{Key: "blocklist_ads", Status: "degraded"}})
 	if critical || !degraded {
@@ -323,7 +742,7 @@ func TestNVDHealthUses48HourFreshnessWindow(t *testing.T) {
 
 func TestHealthRegistryRebuildsDynamicBlocklistSources(t *testing.T) {
 	manager := security.NewBlocklistManagerWithSecurityDir(t.TempDir(), t.TempDir(), []security.BlocklistSource{{Name: "old_feed", URL: "https://example.test/old", Type: "cidr", Enabled: true}})
-	s := &Server{config: config.DefaultConfig(), blocklistManager: manager}
+	s := &Server{config: config.DefaultServerConfig(), blocklistManager: manager}
 	s.rebuildHealthRegistry()
 	if !hasHealthCheck(s.currentHealthRegistry().Checks(), "blocklist_old_feed") {
 		t.Fatal("initial blocklist source was not registered")
@@ -346,7 +765,7 @@ func hasHealthCheck(checks []health.Check, key string) bool {
 }
 
 func TestHealthBuildDateIsRFC3339UTCWholeSecond(t *testing.T) {
-	s := &Server{config: config.DefaultConfig(), startTime: time.Now()}
+	s := &Server{config: config.DefaultServerConfig(), startTime: time.Now()}
 	health := s.buildHealthInfo()
 	parsed, err := time.Parse(time.RFC3339, health.Build.Date)
 	if err != nil {
@@ -368,10 +787,15 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 		"lang: 'en', dir: 'ltr'",
 		"offline-strings.json",
 		"Object.assign({}, DEFAULT_STRINGS",
-		"offlineFallbackResponse()",
+		"async function offlineFallbackResponse(request)",
 		"if (response.redirected || response.type === 'opaqueredirect')",
 		"response.headers.get('X-Offline-Cache') === 'public'",
-		"cache.delete(request)",
+		"async function pageCacheKey(request)",
+		"const theme = values.theme || 'dark'",
+		"const language = values.lang || request.headers.get('Accept-Language') || ''",
+		"const consent = values.cookie_consent || ''",
+		"async function deletePageCacheVariants(cache, request)",
+		"await deletePageCacheVariants(cache, request)",
 	} {
 		if !strings.Contains(workerText, marker) {
 			t.Errorf("service worker offline fallback missing shared-shell marker %q", marker)
@@ -379,6 +803,64 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 	}
 	if strings.Contains(workerText, "'/offline.html'") {
 		t.Error("service worker precaches a static offline page")
+	}
+}
+
+func TestServiceWorkerLeavesGraphQLAndMCPEndpointsUnintercepted(t *testing.T) {
+	worker, err := GetStaticFile("sw.js")
+	if err != nil {
+		t.Fatalf("GetStaticFile(sw.js): %v", err)
+	}
+	workerText := string(worker)
+	for _, marker := range []string{
+		"const API_PATH_ALIASES = new Set(['/graphql', '/api/graphql', '/mcp', '/api/mcp'])",
+		"if (url.pathname.startsWith('/api/') || API_PATH_ALIASES.has(url.pathname))",
+	} {
+		if !strings.Contains(workerText, marker) {
+			t.Errorf("service worker is missing network-only API rule %q", marker)
+		}
+	}
+	if strings.Contains(workerText, "self.addEventListener('sync'") {
+		t.Fatal("service worker queues background actions not defined in IDEA.md")
+	}
+}
+
+func TestServiceWorkerCachesGeneratedStylesheetsNetworkFirst(t *testing.T) {
+	worker, err := GetStaticFile("sw.js")
+	if err != nil {
+		t.Fatalf("GetStaticFile(sw.js): %v", err)
+	}
+	workerText := string(worker)
+	assetStart := strings.Index(workerText, "const STATIC_ASSETS = [")
+	if assetStart < 0 {
+		t.Fatal("service worker is missing the static asset list")
+	}
+	assetEnd := strings.Index(workerText[assetStart:], "]; ")
+	if assetEnd < 0 {
+		assetEnd = strings.Index(workerText[assetStart:], "];\n")
+	}
+	if assetEnd < 0 {
+		t.Fatal("service worker static asset list is unterminated")
+	}
+	staticAssets := workerText[assetStart : assetStart+assetEnd]
+	for _, path := range []string{"/static/css/runtime.css", "/static/css/swagger-theme.css", "/static/css/graphql-theme.css"} {
+		if strings.Contains(staticAssets, "'"+path+"'") {
+			t.Errorf("generated stylesheet %s must not be precached", path)
+		}
+	}
+	start := strings.Index(workerText, "if (['/static/css/runtime.css'")
+	if start < 0 {
+		t.Fatal("service worker is missing the generated stylesheet cache strategy")
+	}
+	end := strings.Index(workerText[start:], "// Static assets: cache-first")
+	if end < 0 {
+		t.Fatal("generated stylesheet strategy is not bounded before the static asset strategy")
+	}
+	strategy := workerText[start : start+end]
+	for _, marker := range []string{"fetchWithTimeout(request)", "putBoundedCacheResponse(cache, request, clone, true)", "caches.match(request)", "status: 504"} {
+		if !strings.Contains(strategy, marker) {
+			t.Errorf("generated stylesheet strategy is missing %q", marker)
+		}
 	}
 }
 
@@ -420,7 +902,7 @@ func readAITemplateDebugInventory(t *testing.T) map[string]bool {
 	for _, section := range sections {
 		start, end := -1, -1
 		for index, line := range lines {
-			if strings.TrimSpace(line) == section.start {
+			if strings.HasPrefix(strings.TrimSpace(line), section.start) {
 				start = index + 1
 				continue
 			}
@@ -522,7 +1004,97 @@ func readAITemplateAPIInventory(t *testing.T) map[string]bool {
 			}
 		}
 	}
+	for operation := range readAITemplateRouteTables(t, lines) {
+		method, path, _ := strings.Cut(operation, " ")
+		if strings.HasPrefix(path, "/api/") || path == "/mcp" {
+			template[method+" "+path] = true
+		}
+	}
 	return template
+}
+
+func readAITemplateRouteTables(t *testing.T, lines []string) map[string]bool {
+	t.Helper()
+	operations := make(map[string]bool)
+	inCodeFence := false
+	for index, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inCodeFence = !inCodeFence
+			continue
+		}
+		if inCodeFence || !strings.HasPrefix(trimmed, "|") {
+			continue
+		}
+		header := strings.Split(trimmed, "|")
+		pathColumn, methodColumn := -1, -1
+		for columnIndex, cell := range header {
+			name := strings.ToLower(strings.Trim(strings.TrimSpace(cell), "`* "))
+			switch name {
+			case "endpoint", "path", "route":
+				pathColumn = columnIndex
+			case "method", "methods":
+				methodColumn = columnIndex
+			}
+		}
+		if pathColumn < 0 || methodColumn < 0 || index+2 >= len(lines) {
+			continue
+		}
+		preamble := strings.ToLower(strings.Join(lines[max(0, index-3):index], " "))
+		if strings.Contains(preamble, "illustrative example") || strings.Contains(preamble, "generic rest row") {
+			continue
+		}
+		for rowIndex := index + 2; rowIndex < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[rowIndex]), "|"); rowIndex++ {
+			cells := strings.Split(strings.TrimSpace(lines[rowIndex]), "|")
+			if pathColumn >= len(cells) || methodColumn >= len(cells) {
+				continue
+			}
+			pathCell := strings.TrimSpace(cells[pathColumn])
+			if !strings.HasPrefix(pathCell, "`") || !strings.HasSuffix(pathCell, "`") || strings.Count(pathCell, "`") != 2 {
+				continue
+			}
+			path := strings.Trim(pathCell, "`")
+			if !strings.HasPrefix(path, "/") {
+				continue
+			}
+			methodCell := strings.Trim(strings.TrimSpace(cells[methodColumn]), "`* ")
+			methodCell = strings.ReplaceAll(methodCell, "/", ",")
+			validMethods := true
+			var methods []string
+			for _, method := range strings.Split(methodCell, ",") {
+				method = strings.ToUpper(strings.TrimSpace(method))
+				switch method {
+				case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+					methods = append(methods, method)
+				default:
+					validMethods = false
+				}
+			}
+			if !validMethods || len(methods) == 0 {
+				continue
+			}
+			path = strings.ReplaceAll(path, "/api/{api_version}", "/api/v1")
+			if path == "/api/v1/" || path == "/api/v1" || strings.HasSuffix(path, "/{resource}") {
+				continue
+			}
+			paths := []string{path}
+			if open := strings.Index(path, "["); open >= 0 {
+				close := strings.Index(path[open:], "]")
+				if close < 0 || open == 0 {
+					continue
+				}
+				close += open
+				paths = []string{path[:open] + path[close+1:], path[:open] + path[open+1:close] + path[close+1:]}
+			}
+			for _, expandedPath := range paths {
+				expandedPath = normalizeRoutePath(expandedPath)
+				for _, method := range methods {
+					operations[method+" "+expandedPath] = true
+				}
+			}
+		}
+	}
+	return operations
 }
 
 func parseRouteTable(lines []string, methodColumn, pathColumn int) map[string]bool {
@@ -550,6 +1122,9 @@ func parseRouteTable(lines []string, methodColumn, pathColumn int) map[string]bo
 				}
 				path = strings.ReplaceAll(path, "/api/{api_version}", "/api/v1")
 				path = normalizeRoutePath(path)
+				if path == "/api/v1" || path == "/api/v1/" || strings.HasSuffix(path, "/{resource}") {
+					continue
+				}
 				operations[method+" "+path] = true
 			}
 		}
@@ -558,19 +1133,16 @@ func parseRouteTable(lines []string, methodColumn, pathColumn int) map[string]bo
 }
 
 func normalizeRoutePath(path string) string {
-	path = strings.ReplaceAll(path, "/engines/*", "/engines/{engine_id}")
-	path = strings.ReplaceAll(path, "/widgets/*", "/widgets/{widget_id}")
-	path = strings.ReplaceAll(path, "/direct/*", "/direct/{type}/{term}")
 	path = strings.ReplaceAll(path, "/alerts/*", "/alerts/{token}")
 	return path
 }
 
-func (e *queryCaptureEngine) Search(_ context.Context, query *model.Query) ([]model.Result, error) {
+func (e *queryCaptureEngine) Search(_ context.Context, query *model.Query) ([]model.SearchResult, error) {
 	select {
 	case e.queries <- *query:
 	default:
 	}
-	return []model.Result{{Title: "Fixture", URL: "https://example.test/", Engine: e.Name(), Category: query.Category}}, nil
+	return []model.SearchResult{{Title: "Fixture", URL: "https://example.test/", Engine: e.Name(), Category: query.Category}}, nil
 }
 
 func TestHandleSearchForwardsAdvancedFilters(t *testing.T) {
@@ -616,7 +1188,8 @@ func TestHandleSearchAcceptJSONOverridesHTTPTool(t *testing.T) {
 	if contentType := recorder.Header().Get("Content-Type"); !strings.Contains(contentType, "application/json") {
 		t.Fatalf("Content-Type = %q, want application/json", contentType)
 	}
-	if !strings.Contains(recorder.Body.String(), `"ok":true`) {
+	payload := decodeJSONTestObject(t, recorder.Body.String())
+	if ok, _ := payload["ok"].(bool); !ok {
 		t.Fatalf("JSON response missing success envelope: %s", recorder.Body.String())
 	}
 }
@@ -634,8 +1207,32 @@ func TestHandleHomeAcceptJSON(t *testing.T) {
 	if contentType := recorder.Header().Get("Content-Type"); !strings.Contains(contentType, "application/json") {
 		t.Fatalf("Content-Type = %q, want application/json", contentType)
 	}
-	if !strings.Contains(recorder.Body.String(), `"ok":true`) {
+	payload := decodeJSONTestObject(t, recorder.Body.String())
+	if ok, _ := payload["ok"].(bool); !ok {
 		t.Fatalf("JSON response missing success envelope: %s", recorder.Body.String())
+	}
+	homepage, ok := payload["data"].(map[string]interface{})
+	if !ok || len(homepage) != 3 || homepage["title"] != "search" || homepage["description"] != "Search the web privately with search." {
+		t.Fatalf("homepage data = %#v, want canonical defaults", payload["data"])
+	}
+	sections, ok := homepage["sections"].([]interface{})
+	if !ok || sections == nil || len(sections) != 0 {
+		t.Fatalf("homepage sections = %#v, want an empty array", homepage["sections"])
+	}
+}
+
+func TestHomepageHTMLUsesLocalizedHomepageModel(t *testing.T) {
+	server := newTestServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Accept-Language", "fr")
+	request.Header.Set("User-Agent", "Mozilla/5.0")
+	response := httptest.NewRecorder()
+	server.handleHome(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("home status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if !strings.Contains(response.Body.String(), "Recherchez le Web en privé avec search.") {
+		t.Fatal("HTML homepage did not render the request-localized homepage description")
 	}
 }
 
@@ -650,6 +1247,9 @@ func TestPublicHomeHasSkipLinksForMainAndNavigation(t *testing.T) {
 		t.Fatalf("home status = %d, want %d", response.Code, http.StatusOK)
 	}
 	body := response.Body.String()
+	if !strings.Contains(body, `<h1 class="page-title">search</h1>`) {
+		t.Fatal("HTML homepage does not render the canonical homepage title")
+	}
 	mainSkip := strings.Index(body, `href="#main-content" class="skip-link"`)
 	navigationSkip := strings.Index(body, `href="#navigation" class="skip-link"`)
 	navigationTarget := strings.Index(body, `id="navigation"`)
@@ -664,7 +1264,7 @@ func TestPublicHomeHasSkipLinksForMainAndNavigation(t *testing.T) {
 // Tests for Middleware
 
 func TestNewMiddleware(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	mw := NewMiddleware(cfg, nil)
 
 	if mw == nil {
@@ -714,13 +1314,12 @@ func TestChain(t *testing.T) {
 }
 
 func TestMiddlewareSecurityHeaders(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.Headers.XFrameOptions = "DENY"
 	cfg.Server.Security.Headers.XContentTypeOptions = "nosniff"
 	cfg.Server.Security.Headers.XXSSProtection = "1; mode=block"
 	cfg.Server.Security.Headers.ReferrerPolicy = "strict-origin-when-cross-origin"
 	cfg.Server.Security.Headers.ContentSecurityPolicy = "default-src 'self'"
-	cfg.Server.Security.Headers.PermissionsPolicy = "geolocation=()"
 	cfg.Server.SSL.Enabled = true
 	cfg.Server.Security.HSTS.Enabled = true
 	cfg.Server.Security.HSTS.MaxAgeSeconds = 63072000
@@ -756,8 +1355,9 @@ func TestMiddlewareSecurityHeaders(t *testing.T) {
 	if rec.Header().Get("Content-Security-Policy") != "default-src 'self'" {
 		t.Errorf("Content-Security-Policy = %q", rec.Header().Get("Content-Security-Policy"))
 	}
-	if rec.Header().Get("Permissions-Policy") != "geolocation=()" {
-		t.Errorf("Permissions-Policy = %q", rec.Header().Get("Permissions-Policy"))
+	const wantPermissionsPolicy = "accelerometer=(), camera=(), display-capture=(), geolocation=(self), gyroscope=(), hid=(), idle-detection=(), magnetometer=(), microphone=(), midi=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=(), autoplay=(self), encrypted-media=(self), fullscreen=(self), payment=(self), picture-in-picture=(self), publickey-credentials-get=(self), storage-access=(self)"
+	if got := rec.Header().Get("Permissions-Policy"); got != wantPermissionsPolicy {
+		t.Errorf("Permissions-Policy = %q, want %q", got, wantPermissionsPolicy)
 	}
 	// HSTS should be set when SSL is enabled
 	if !strings.Contains(rec.Header().Get("Strict-Transport-Security"), "max-age=") {
@@ -765,8 +1365,33 @@ func TestMiddlewareSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestMiddlewareReportingHeadersUseCanonicalEndpoints(t *testing.T) {
+	cfg := &config.ServerConfig{}
+	cfg.Server.Security.NEL.Enabled = true
+	cfg.Server.Security.NEL.MaxAgeSeconds = 10886400
+	cfg.Server.Security.NEL.IncludeSubDomains = true
+	cfg.Server.Security.NEL.SampleRate = 1
+	mw := NewMiddleware(cfg, nil)
+	req := httptest.NewRequest(http.MethodGet, "http://internal/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-Host", "public.example.test")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	recorder := httptest.NewRecorder()
+	mw.SecurityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(recorder, req)
+
+	if got, want := recorder.Header().Get("Reporting-Endpoints"), `default="https://public.example.test/api/v1/server/reports/default", nel="https://public.example.test/api/v1/server/reports/nel"`; got != want {
+		t.Errorf("Reporting-Endpoints = %q, want %q", got, want)
+	}
+	if got := recorder.Header().Get("Report-To"); !strings.Contains(got, `"group":"nel"`) || !strings.Contains(got, `"url":"https://public.example.test/api/v1/server/reports/nel"`) {
+		t.Errorf("Report-To = %q, want the dedicated NEL reporting group", got)
+	}
+	if got := recorder.Header().Get("NEL"); !strings.Contains(got, `"report_to":"nel"`) {
+		t.Errorf("NEL = %q, want report_to nel", got)
+	}
+}
+
 func TestMiddlewareSecurityHeadersAppendsConfiguredFrameSources(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.Headers.ContentSecurityPolicy = "default-src 'self'; frame-src 'self'; object-src 'none'"
 	cfg.Web.CSP.FrameSrcExtra = "https://www.youtube-nocookie.com"
 	middleware := NewMiddleware(cfg, nil)
@@ -783,7 +1408,7 @@ func TestMiddlewareSecurityHeadersAppendsConfiguredFrameSources(t *testing.T) {
 // .onion:{virtual_port} to the plain HTTP server port, so upgrade-insecure-requests
 // (CSP) and HSTS would break every form submission and link on the .onion site.
 func TestMiddlewareSecurityHeadersOnion(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.Headers.ContentSecurityPolicy = "default-src 'self'; upgrade-insecure-requests; report-uri /csp"
 	cfg.Server.SSL.Enabled = true
 	cfg.Server.Security.HSTS.Enabled = true
@@ -800,6 +1425,7 @@ func TestMiddlewareSecurityHeadersOnion(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/search?q=test", nil)
 	req.Host = "5covb6tx42jiro3mdyseh5hclaynislnxlt2h7oqxptgidovzvl3cyqd.onion"
+	req = httputil.WithOverlayURLContext(req, "5covb6tx42jiro3mdyseh5hclaynislnxlt2h7oqxptgidovzvl3cyqd.onion", "", false)
 	rec := httptest.NewRecorder()
 
 	wrapped.ServeHTTP(rec, req)
@@ -814,8 +1440,8 @@ func TestMiddlewareSecurityHeadersOnion(t *testing.T) {
 
 func TestMiddlewareCORS(t *testing.T) {
 	t.Run("wildcard_policy", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.Web.CORS = "*"
+		cfg := &config.ServerConfig{}
+		cfg.Web.CORS = "*"
 		mw := NewMiddleware(cfg, nil)
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -837,8 +1463,8 @@ func TestMiddlewareCORS(t *testing.T) {
 	})
 
 	t.Run("specific_origin_matched", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.Web.CORS = "https://example.com"
+		cfg := &config.ServerConfig{}
+		cfg.Web.CORS = "https://example.com"
 		mw := NewMiddleware(cfg, nil)
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -860,8 +1486,8 @@ func TestMiddlewareCORS(t *testing.T) {
 	})
 
 	t.Run("specific_origin_not_matched", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.Web.CORS = "https://example.com"
+		cfg := &config.ServerConfig{}
+		cfg.Web.CORS = "https://example.com"
 		mw := NewMiddleware(cfg, nil)
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -880,8 +1506,8 @@ func TestMiddlewareCORS(t *testing.T) {
 	})
 
 	t.Run("preflight_methods_and_headers", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Server.Web.CORS = "*"
+		cfg := &config.ServerConfig{}
+		cfg.Web.CORS = "*"
 		mw := NewMiddleware(cfg, nil)
 
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -892,7 +1518,7 @@ func TestMiddlewareCORS(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, version.APIPrefix+"/search", nil)
 		req.Header.Set("Origin", "https://app.example.com")
 		req.Header.Set("Access-Control-Request-Method", "POST")
-		req.Header.Set("Access-Control-Request-Headers", "Content-Type, X-Api-Key")
+		req.Header.Set("Access-Control-Request-Headers", "Content-Type, X-CSRF-Token")
 		rec := httptest.NewRecorder()
 		wrapped.ServeHTTP(rec, req)
 
@@ -904,12 +1530,13 @@ func TestMiddlewareCORS(t *testing.T) {
 		if !strings.Contains(methods, "POST") {
 			t.Errorf("preflight: Access-Control-Allow-Methods missing %q (got %q)", "POST", methods)
 		}
-		// rs/cors v1.11+ echoes the requested headers (not a wildcard).
+		// rs/cors v1.11+ echoes requested headers from the explicit allow-list.
 		allowedHeaders := rec.Header().Get("Access-Control-Allow-Headers")
-		for _, h := range []string{"Content-Type", "X-Api-Key"} {
-			if !strings.Contains(strings.ToLower(allowedHeaders), strings.ToLower(h)) {
-				t.Errorf("preflight: Access-Control-Allow-Headers missing %q (got %q)", h, allowedHeaders)
-			}
+		if !strings.Contains(strings.ToLower(allowedHeaders), "content-type") {
+			t.Errorf("preflight: Access-Control-Allow-Headers missing Content-Type (got %q)", allowedHeaders)
+		}
+		if strings.Contains(strings.ToLower(allowedHeaders), "x-api-key") {
+			t.Errorf("preflight: ignored X-Api-Key must not be allowed by native routes (got %q)", allowedHeaders)
 		}
 		if rec.Header().Get("Access-Control-Max-Age") != "86400" {
 			t.Errorf("preflight: Access-Control-Max-Age = %q, want 86400", rec.Header().Get("Access-Control-Max-Age"))
@@ -917,9 +1544,10 @@ func TestMiddlewareCORS(t *testing.T) {
 	})
 }
 
-func TestMiddlewareCORSDisabled(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Server.Web.CORS = ""
+func TestMiddlewareCORSDefaultAllowsAllOrigins(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := &config.ServerConfig{}
+	cfg.Web.CORS = ""
 	mw := NewMiddleware(cfg, nil)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -934,14 +1562,33 @@ func TestMiddlewareCORSDisabled(t *testing.T) {
 
 	wrapped.ServeHTTP(rec, req)
 
-	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Error("CORS disabled: Access-Control-Allow-Origin must not be set when cors is empty string")
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("default CORS origin = %q, want *", got)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Errorf("wildcard CORS credentials = %q, want absent", got)
+	}
+}
+
+func TestMiddlewareCORSExplicitlyDisabled(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	cfg.Server.CORS.AllowedOrigins = []string{""}
+	mw := NewMiddleware(cfg, nil)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("OK"))
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "https://example.com")
+	rec := httptest.NewRecorder()
+	mw.CORS(handler).ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("disabled CORS origin = %q, want absent", got)
 	}
 }
 
 func TestMCPOriginAllowlistUsesResolvedOriginsWithoutWildcard(t *testing.T) {
 	t.Setenv("DOMAIN", "")
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.CORS.AllowedOrigins = []string{"https://allowed.example"}
 	middleware := NewMiddleware(cfg, nil)
 	middleware.learnedCORS["https://learned.example"] = struct{}{}
@@ -974,33 +1621,27 @@ func TestMCPOriginAllowlistUsesResolvedOriginsWithoutWildcard(t *testing.T) {
 
 func TestNewRateLimiter(t *testing.T) {
 	cfg := &config.RateLimitConfig{
-		Enabled:     true,
 		Read:        config.RateLimitEndpointConfig{Requests: 60, Window: 60},
 		GlobalBurst: 10,
 	}
 	rl := NewRateLimiter(cfg)
+	defer rl.Close()
 
 	if rl == nil {
 		t.Fatal("NewRateLimiter() returned nil")
 	}
-	if rl.rate != 60 {
-		t.Errorf("rate = %d, want 60", rl.rate)
-	}
-	if rl.burst != 10 {
-		t.Errorf("burst = %d, want 10", rl.burst)
-	}
-	if !rl.enabled {
-		t.Error("enabled should be true")
+	if rl.config.GlobalBurst != 10 {
+		t.Errorf("global burst = %d, want 10", rl.config.GlobalBurst)
 	}
 }
 
 func TestRateLimiterAllow(t *testing.T) {
 	cfg := &config.RateLimitConfig{
-		Enabled:     true,
 		Read:        config.RateLimitEndpointConfig{Requests: 60, Window: 60},
 		GlobalBurst: 3,
 	}
 	rl := NewRateLimiter(cfg)
+	defer rl.Close()
 
 	// First few requests should be allowed (up to burst)
 	for i := 0; i < 3; i++ {
@@ -1020,19 +1661,20 @@ func TestRateLimiterAllow(t *testing.T) {
 	}
 }
 
-func TestRateLimiterDisabled(t *testing.T) {
+func TestRateLimiterAlwaysOn(t *testing.T) {
 	cfg := &config.RateLimitConfig{
-		Enabled:     false,
 		Read:        config.RateLimitEndpointConfig{Requests: 60, Window: 60},
 		GlobalBurst: 3,
 	}
 	rl := NewRateLimiter(cfg)
-
-	// All requests should be allowed when disabled
-	for i := 0; i < 100; i++ {
+	defer rl.Close()
+	for i := 0; i < 3; i++ {
 		if !rl.Allow("192.168.1.1") {
-			t.Errorf("Request %d should be allowed when rate limiting is disabled", i+1)
+			t.Fatalf("request %d unexpectedly limited", i+1)
 		}
+	}
+	if rl.Allow("192.168.1.1") {
+		t.Fatal("rate limiter allowed a request after the configured global burst")
 	}
 }
 
@@ -1105,7 +1747,7 @@ func TestGetClientIP(t *testing.T) {
 // Tests for CSRF Middleware
 
 func TestNewCSRFMiddleware(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	csrf := NewCSRFMiddleware(cfg)
 
 	if csrf == nil {
@@ -1117,8 +1759,9 @@ func TestNewCSRFMiddleware(t *testing.T) {
 }
 
 func TestCSRFGenerateToken(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	csrf := NewCSRFMiddleware(cfg)
+	setTestCSRFSecret(csrf)
 
 	token1 := csrf.GenerateToken()
 	token2 := csrf.GenerateToken()
@@ -1126,9 +1769,9 @@ func TestCSRFGenerateToken(t *testing.T) {
 	if token1 == "" {
 		t.Error("GenerateToken() returned empty string")
 	}
-	// 32 bytes hex encoded
-	if len(token1) != 64 {
-		t.Errorf("Token length = %d, want 64", len(token1))
+	decoded, err := base64.RawURLEncoding.DecodeString(token1)
+	if err != nil || len(decoded) != 64 || len(token1) != 86 {
+		t.Errorf("Token encoding length = %d, decoded length = %d, want 86 and 64", len(token1), len(decoded))
 	}
 	if token1 == token2 {
 		t.Error("Tokens should be unique")
@@ -1136,10 +1779,11 @@ func TestCSRFGenerateToken(t *testing.T) {
 }
 
 func TestCSRFIssueTokenReusesTokenWithinResponse(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.CSRF.Enabled = true
 	cfg.Server.Security.CSRF.CookieName = "csrf_token"
 	csrf := NewCSRFMiddleware(cfg)
+	setTestCSRFSecret(csrf)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	response := httptest.NewRecorder()
 	first := csrf.IssueToken(response, req)
@@ -1153,12 +1797,13 @@ func TestCSRFIssueTokenReusesTokenWithinResponse(t *testing.T) {
 }
 
 func TestCSRFValidateToken(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.CSRF.Enabled = true
 	cfg.Server.Security.CSRF.CookieName = "csrf_token"
 	cfg.Server.Security.CSRF.HeaderName = "X-CSRF-Token"
 	cfg.Server.Security.CSRF.FieldName = "csrf_token"
 	csrf := NewCSRFMiddleware(cfg)
+	setTestCSRFSecret(csrf)
 
 	token := csrf.GenerateToken()
 
@@ -1205,8 +1850,71 @@ func TestCSRFValidateToken(t *testing.T) {
 	}
 }
 
+func TestCSRFOwnerBindingAndCanonicalEncoding(t *testing.T) {
+	key := []byte(strings.Repeat("k", 32))
+	token, err := generateSignedCSRFToken(key, "owner-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !validSignedCSRFToken(key, token, "owner-one") {
+		t.Fatal("token did not validate for its owner context")
+	}
+	if validSignedCSRFToken(key, token, "owner-two") {
+		t.Fatal("token validated for a different owner context")
+	}
+	if validSignedCSRFToken(key, token+"=", "owner-one") {
+		t.Fatal("padded token validated; CSRF encoding must be canonical unpadded base64url")
+	}
+	tampered := []byte(token)
+	if tampered[0] == 'A' {
+		tampered[0] = 'B'
+	} else {
+		tampered[0] = 'A'
+	}
+	if validSignedCSRFToken(key, string(tampered), "owner-one") {
+		t.Fatal("tampered token validated")
+	}
+}
+
+func TestCSRFRejectsCrossOriginRequests(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Security.CSRF.Enabled = true
+	csrf := NewCSRFMiddleware(cfg)
+	setTestCSRFSecret(csrf)
+	token := csrf.GenerateToken()
+
+	request := httptest.NewRequest(http.MethodPost, "http://search.example.test/form", nil)
+	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: token})
+	request.Header.Set("X-CSRF-Token", token)
+	request.Header.Set("Origin", "https://attacker.example")
+	if csrf.ValidateToken(request) {
+		t.Fatal("cross-origin request validated with a matching CSRF token")
+	}
+
+	request.Header.Set("Origin", "http://search.example.test")
+	if !csrf.ValidateToken(request) {
+		t.Fatal("same-origin request with a valid CSRF token was rejected")
+	}
+
+	request.Header.Set("Origin", "null")
+	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	if !csrf.ValidateToken(request) {
+		t.Fatal("opaque origin with same-origin Fetch Metadata and a valid token was rejected")
+	}
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	if csrf.ValidateToken(request) {
+		t.Fatal("opaque origin with cross-site Fetch Metadata was accepted")
+	}
+}
+
+func setTestCSRFSecret(csrf *CSRFMiddleware) {
+	csrf.secretMu.Lock()
+	csrf.secretKey = []byte(strings.Repeat("test-csrf-secret-key-", 2))[:32]
+	csrf.secretMu.Unlock()
+}
+
 func TestCSRFValidateTokenDisabled(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Security.CSRF.Enabled = false
 	csrf := NewCSRFMiddleware(cfg)
 
@@ -1242,11 +1950,54 @@ func TestResponseWriter(t *testing.T) {
 	}
 }
 
+func TestDebugBodyPreviewRedactsSecretsAndBoundsCapture(t *testing.T) {
+	body := []byte(`{"query":"cats","nested":{"access_token":"hidden","public":"shown"}}`)
+	preview := safeDebugBody(body, "application/json")
+	if strings.Contains(preview, "hidden") || !strings.Contains(preview, "[redacted]") || !strings.Contains(preview, "cats") {
+		t.Fatalf("safeDebugBody() = %q; expected secret redaction and ordinary fields", preview)
+	}
+
+	form := safeDebugBody([]byte("q=cats&password=hidden&api_key=hidden"), "application/x-www-form-urlencoded")
+	if strings.Contains(form, "hidden") || !strings.Contains(form, "%5Bredacted%5D") {
+		t.Fatalf("safeDebugBody(form) = %q; expected secret redaction", form)
+	}
+
+	writer := &responseWriter{ResponseWriter: httptest.NewRecorder(), statusCode: http.StatusOK, captureLimit: 4}
+	if _, err := writer.Write([]byte("abcdef")); err != nil {
+		t.Fatal(err)
+	}
+	if string(writer.capturedBody) != "abcd" || !writer.bodyTruncated {
+		t.Fatalf("captured response = %q, truncated=%t; want bounded preview", writer.capturedBody, writer.bodyTruncated)
+	}
+}
+
+func TestDebugHeadersExcludeCredentials(t *testing.T) {
+	headers := http.Header{
+		"Content-Type":  {"application/json"},
+		"User-Agent":    {"0123456789"},
+		"Authorization": {"Bearer hidden"},
+		"Cookie":        {"session=hidden"},
+		"Set-Cookie":    {"session=hidden"},
+	}
+	preview := safeDebugHeaders(headers, false, 4)
+	if _, exists := preview["Content-Type"]; !exists {
+		t.Fatal("safeDebugHeaders() omitted Content-Type")
+	}
+	for _, sensitive := range []string{"Authorization", "Cookie", "Set-Cookie"} {
+		if _, exists := preview[sensitive]; exists {
+			t.Fatalf("safeDebugHeaders() retained %s", sensitive)
+		}
+	}
+	if got := preview["User-Agent"][0]; got != "0123[truncated]" {
+		t.Fatalf("safeDebugHeaders() User-Agent preview = %q, want capped value", got)
+	}
+}
+
 // Tests for Recovery middleware
 
 func TestMiddlewareRecovery(t *testing.T) {
-	cfg := &config.Config{
-		Server: config.ServerConfig{
+	cfg := &config.ServerConfig{
+		Server: config.ServerSettings{
 			Mode: "production",
 		},
 	}
@@ -1271,7 +2022,7 @@ func TestMiddlewareRecovery(t *testing.T) {
 }
 
 func TestRecoveryHTMLUsesDependencyFreeFallback(t *testing.T) {
-	cfg := &config.Config{Server: config.ServerConfig{Mode: "production"}}
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Mode: "production"}}
 	mw := NewMiddleware(cfg, nil)
 	wrapped := mw.Recovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("localized recovery test")
@@ -1294,10 +2045,53 @@ func TestRecoveryHTMLUsesDependencyFreeFallback(t *testing.T) {
 			t.Errorf("recovery response depends on forbidden value %q", forbidden)
 		}
 	}
+	if !strings.HasSuffix(body, "</html>\n") {
+		t.Error("recovery HTML must end with exactly one newline")
+	}
+}
+
+func TestRecoveryJSONUsesSanitizedErrorEnvelope(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Accept", "application/json")
+	recorder := httptest.NewRecorder()
+	writeRecoveryHTMLStatus(recorder, request, http.StatusInternalServerError)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json", got)
+	}
+	for _, expected := range []string{`"ok": false`, `"error": "SERVER_ERROR"`, `"message": "Internal Server Error"`} {
+		if !strings.Contains(recorder.Body.String(), expected) {
+			t.Errorf("recovery JSON missing %s: %s", expected, recorder.Body.String())
+		}
+	}
+}
+
+func TestRenderTemplateFailureUsesConstantEnglishFallback(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/?lang=de", nil)
+	rec := httptest.NewRecorder()
+	(&Server{}).renderTemplateFailure(rec, req, http.StatusNotFound)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`<html lang="en">`, "<title>404 Not Found</title>", "<h1>404 Not Found</h1>", `href="/">Home</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("constant fallback missing %q: %s", want, body)
+		}
+	}
+	for _, forbidden := range []string{"lang=\"de\"", "theme-", "public.css", "Interner Fehler", "Something went wrong"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("constant fallback depends on forbidden value %q: %s", forbidden, body)
+		}
+	}
 }
 
 func TestRecoveryJSONUsesDependencyFreeFallback(t *testing.T) {
-	cfg := &config.Config{Server: config.ServerConfig{Mode: "production"}}
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Mode: "production"}}
 	mw := NewMiddleware(cfg, nil)
 	wrapped := mw.Recovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("json recovery test")
@@ -1309,17 +2103,19 @@ func TestRecoveryJSONUsesDependencyFreeFallback(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
 	}
-	for _, want := range []string{`"ok":false`, `"error":"SERVER_ERROR"`, `"message":"Internal Server Error"`} {
-		if !strings.Contains(rec.Body.String(), want) {
-			t.Errorf("JSON fallback missing %q: %s", want, rec.Body.String())
-		}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode JSON fallback: %v", err)
+	}
+	if payload["ok"] != false || payload["error"] != "SERVER_ERROR" || payload["message"] != "Internal Server Error" {
+		t.Errorf("JSON fallback = %#v", payload)
 	}
 }
 
 // Tests for RequestID middleware
 
 func TestMiddlewareRequestID(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	mw := NewMiddleware(cfg, nil)
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1411,6 +2207,32 @@ func TestURLNormalizeMiddleware(t *testing.T) {
 				if rec.Code != http.StatusOK {
 					t.Errorf("Status = %d, want %d", rec.Code, http.StatusOK)
 				}
+			}
+		})
+	}
+}
+
+func TestURLNormalizeMiddlewareCollapsesRepeatedSlashesWithoutRedirect(t *testing.T) {
+	tests := []struct {
+		path string
+		want string
+	}{
+		{path: "/a//b///c", want: "/a/b/c"},
+		{path: "///", want: "/"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.ReplaceAll(tt.path, "/", "_"), func(t *testing.T) {
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(r.URL.Path))
+			})
+			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
+			rec := httptest.NewRecorder()
+			URLNormalizeMiddleware(next).ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if got := rec.Body.String(); got != tt.want {
+				t.Fatalf("normalized path = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -1622,6 +2444,7 @@ func TestMetrics(t *testing.T) {
 
 	// Test RecordSchedulerTask
 	t.Run("RecordSchedulerTask", func(t *testing.T) {
+		m.RecordSchedulerTaskStart("cleanup")
 		m.RecordSchedulerTask("cleanup", "success", 2*time.Second)
 	})
 
@@ -1863,7 +2686,7 @@ func TestGetTheme(t *testing.T) {
 
 func TestNewPageDataResolvesLanguageFromQueryAndSetsCookie(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en", "de", "ar"}),
 	}
 
@@ -1898,7 +2721,7 @@ func TestNewPageDataResolvesLanguageFromQueryAndSetsCookie(t *testing.T) {
 
 func TestNewPageDataInvalidLanguageQueryFallsBackToDefault(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en", "de"}),
 	}
 
@@ -1923,7 +2746,7 @@ func TestNewPageDataInvalidLanguageQueryFallsBackToDefault(t *testing.T) {
 
 func TestHandleLocaleServesRequestedLanguage(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en", "de"}),
 	}
 
@@ -1945,7 +2768,7 @@ func TestHandleLocaleServesRequestedLanguage(t *testing.T) {
 
 func TestHandleLocaleFallsBackToDefaultLanguage(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en", "de"}),
 	}
 
@@ -1964,7 +2787,7 @@ func TestHandleLocaleFallsBackToDefaultLanguage(t *testing.T) {
 
 func TestHandleLocaleRejectsInvalidPath(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en", "de"}),
 	}
 
@@ -1984,10 +2807,8 @@ func TestRenderDirectAnswerFallbackUsesLocalizedRecoveryResponse(t *testing.T) {
 		t.Fatalf("DefaultManager() error = %v", err)
 	}
 
-	s := &Server{
-		config:      &config.Config{},
-		i18nManager: manager,
-	}
+	cfg := config.DefaultServerConfig()
+	s := &Server{config: cfg, i18nManager: manager, renderer: NewTemplateRenderer(cfg, manager)}
 
 	req := httptest.NewRequest(http.MethodGet, "/direct/wiki/Python?lang=de", nil)
 	rec := httptest.NewRecorder()
@@ -2246,36 +3067,10 @@ func TestVisibleLength(t *testing.T) {
 	}
 }
 
-func TestFormatBannerURL(t *testing.T) {
-	tests := []struct {
-		name    string
-		host    string
-		port    int
-		isHTTPS bool
-		want    string
-	}{
-		{"http_80", "localhost", 80, false, "http://localhost"},
-		{"https_443", "localhost", 443, true, "https://localhost"},
-		{"http_custom", "localhost", 8080, false, "http://localhost:8080"},
-		{"https_custom", "localhost", 8443, true, "https://localhost:8443"},
-		{"port_443_as_http", "localhost", 443, false, "https://localhost"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := formatBannerURL(tt.host, tt.port, tt.isHTTPS)
-			if got != tt.want {
-				t.Errorf("formatBannerURL(%q, %d, %v) = %q, want %q",
-					tt.host, tt.port, tt.isHTTPS, got, tt.want)
-			}
-		})
-	}
-}
-
 // Tests for ssl.go
 
 func TestSSLManagerStruct(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	sm := NewSSLManager(cfg)
 
 	if sm == nil {
@@ -2287,7 +3082,7 @@ func TestSSLManagerStruct(t *testing.T) {
 }
 
 func TestGetTLSConfigDisabled(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.SSL.Enabled = false
 
 	sm := NewSSLManager(cfg)
@@ -2301,7 +3096,7 @@ func TestGetTLSConfigDisabled(t *testing.T) {
 }
 
 func TestGetTLSConfigEnabled(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.SSL.Enabled = true
 
 	sm := NewSSLManager(cfg)
@@ -2321,7 +3116,7 @@ func TestGetTLSConfigEnabled(t *testing.T) {
 }
 
 func TestGetCertificatePaths(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.SSL.CertFile = "/custom/cert.pem"
 	cfg.Server.SSL.KeyFile = "/custom/key.pem"
 
@@ -2337,7 +3132,7 @@ func TestGetCertificatePaths(t *testing.T) {
 }
 
 func TestHasValidCertificateNone(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.SSL.CertFile = "/nonexistent/cert.pem"
 	cfg.Server.SSL.KeyFile = "/nonexistent/key.pem"
 
@@ -2454,8 +3249,41 @@ func TestParseLogLevel(t *testing.T) {
 	}
 }
 
+func TestEffectiveServerLogLevelUsesModeDefaultsAndExplicitSetting(t *testing.T) {
+	previousMode := mode.GetCurrentAppMode().String()
+	t.Cleanup(func() { mode.SetAppMode(previousMode) })
+
+	production := config.DefaultServerConfig()
+	mode.SetAppMode("production")
+	if got := effectiveServerLogLevel(production); got != "info" {
+		t.Fatalf("production default log level = %q, want info", got)
+	}
+
+	development := config.DefaultServerConfig()
+	development.Server.Mode = "development"
+	mode.SetAppMode("development")
+	if got := effectiveServerLogLevel(development); got != "debug" {
+		t.Fatalf("development default log level = %q, want debug", got)
+	}
+
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  mode: development\n  logs:\n    level: info\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	explicit, err := config.LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
+	}
+	if !explicit.IsLogsLevelExplicit() {
+		t.Fatal("merged server.logs.level was not marked explicit")
+	}
+	if got := effectiveServerLogLevel(explicit); got != "info" {
+		t.Fatalf("explicit development log level = %q, want info", got)
+	}
+}
+
 func TestNewLogger(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "text"
 
@@ -2472,7 +3300,7 @@ func TestNewLogger(t *testing.T) {
 }
 
 func TestLoggerSetLevel(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "info"
 	l := NewLogger(cfg)
 
@@ -2483,7 +3311,7 @@ func TestLoggerSetLevel(t *testing.T) {
 }
 
 func TestLoggerWithField(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	l := NewLogger(cfg)
 	l2 := l.WithField("key", "value")
 
@@ -2500,7 +3328,7 @@ func TestLoggerWithField(t *testing.T) {
 }
 
 func TestLoggerWithFields(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	l := NewLogger(cfg)
 	l2 := l.WithFields(map[string]interface{}{"a": 1, "b": "two"})
 
@@ -2516,7 +3344,7 @@ func TestLoggerWithFields(t *testing.T) {
 }
 
 func TestLoggerWithFieldsInheritance(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	l := NewLogger(cfg)
 	l = l.WithField("original", true)
 	l2 := l.WithFields(map[string]interface{}{"new": "field"})
@@ -2531,7 +3359,7 @@ func TestLoggerWithFieldsInheritance(t *testing.T) {
 }
 
 func TestLoggerDebugBelowLevelSuppressed(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "info"
 	l := NewLogger(cfg)
 
@@ -2547,7 +3375,7 @@ func TestLoggerDebugBelowLevelSuppressed(t *testing.T) {
 }
 
 func TestLoggerInfoWritesOutput(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "text"
 	l := NewLogger(cfg)
@@ -2567,7 +3395,7 @@ func TestLoggerInfoWritesOutput(t *testing.T) {
 }
 
 func TestLoggerWarnWritesOutput(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "text"
 	l := NewLogger(cfg)
@@ -2584,7 +3412,7 @@ func TestLoggerWarnWritesOutput(t *testing.T) {
 }
 
 func TestLoggerErrorIncludesCallerInfo(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "text"
 	l := NewLogger(cfg)
@@ -2603,7 +3431,7 @@ func TestLoggerErrorIncludesCallerInfo(t *testing.T) {
 }
 
 func TestLoggerJSONFormat(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "json"
 	l := NewLogger(cfg)
@@ -2626,7 +3454,7 @@ func TestLoggerJSONFormat(t *testing.T) {
 }
 
 func TestLoggerRequestLogger(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Logs.Level = "debug"
 	cfg.Server.Logs.Format = "text"
 	l := NewLogger(cfg)
@@ -2647,7 +3475,7 @@ func TestLoggerRequestLogger(t *testing.T) {
 }
 
 func TestLoggerRotateNoFile(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	l := NewLogger(cfg)
 	// No file configured — Rotate should be a no-op returning nil
 	if err := l.Rotate(); err != nil {
@@ -2656,7 +3484,7 @@ func TestLoggerRotateNoFile(t *testing.T) {
 }
 
 func TestLoggerClose(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	l := NewLogger(cfg)
 	// No file — Close should return nil
 	if err := l.Close(); err != nil {
@@ -2773,7 +3601,7 @@ func TestJsonMarshalNilInput(t *testing.T) {
 }
 
 func TestHandleLivez(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/livez", nil)
 	w := httptest.NewRecorder()
 
@@ -2791,7 +3619,7 @@ func TestHandleLivez(t *testing.T) {
 }
 
 func TestHandleReadyzWithoutRequiredScheduler(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	w := httptest.NewRecorder()
 
@@ -2807,7 +3635,7 @@ func TestHandleReadyzWithoutRequiredScheduler(t *testing.T) {
 }
 
 func TestHandleReadyzMaintenance(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.MaintenanceMode = true
 	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/readyz", nil)
@@ -2824,7 +3652,7 @@ func TestHandleReadyzMaintenance(t *testing.T) {
 }
 
 func TestHandleNotFoundAPIPath(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/missing", nil)
 	w := httptest.NewRecorder()
 
@@ -2840,13 +3668,14 @@ func TestHandleNotFoundAPIPath(t *testing.T) {
 	if !strings.Contains(body, "NOT_FOUND") {
 		t.Errorf("handleNotFound() API body = %q, missing NOT_FOUND", body)
 	}
-	if !strings.Contains(body, `"ok":false`) {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(body), &payload); err != nil || payload["ok"] != false {
 		t.Errorf("handleNotFound() API body = %q, missing ok:false", body)
 	}
 }
 
 func TestHandleNotFoundNonAPIPath(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/missing-page", nil)
 	w := httptest.NewRecorder()
 
@@ -2859,7 +3688,7 @@ func TestHandleNotFoundNonAPIPath(t *testing.T) {
 }
 
 func TestHandleAutocompleteEmptyQuery(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/autocomplete?q=", nil)
 	w := httptest.NewRecorder()
 
@@ -2869,14 +3698,14 @@ func TestHandleAutocompleteEmptyQuery(t *testing.T) {
 		t.Errorf("handleAutocomplete() empty query status = %d, want %d", w.Code, http.StatusOK)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `"ok":true`) {
+	if ok, _ := decodeJSONTestObject(t, body)["ok"].(bool); !ok {
 		t.Errorf("handleAutocomplete() empty query body = %q, missing ok:true", body)
 	}
 }
 
 func TestHandleAutocompleteNoAPIHandler(t *testing.T) {
 	// When apiHandler is nil and query is present, fall back to empty suggestions
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/autocomplete?q=golang", nil)
 	w := httptest.NewRecorder()
 
@@ -2888,7 +3717,7 @@ func TestHandleAutocompleteNoAPIHandler(t *testing.T) {
 }
 
 func TestRespondHealthJSONHealthy(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	health := &HealthResponse{Status: "healthy", Version: "1.0.0"}
 	w := httptest.NewRecorder()
 
@@ -2906,7 +3735,7 @@ func TestRespondHealthJSONHealthy(t *testing.T) {
 }
 
 func TestRespondHealthJSONUnhealthy(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	health := &HealthResponse{Status: "unhealthy"}
 	w := httptest.NewRecorder()
 
@@ -2918,7 +3747,7 @@ func TestRespondHealthJSONUnhealthy(t *testing.T) {
 }
 
 func TestRespondHealthJSONMaintenance(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	health := &HealthResponse{Status: "maintenance"}
 	w := httptest.NewRecorder()
 
@@ -2934,7 +3763,7 @@ func TestRespondHealthText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("i18n.DefaultManager(): %v", err)
 	}
-	s := &Server{config: &config.Config{}, i18nManager: manager}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: manager}
 	health := &HealthResponse{
 		Status:  "healthy",
 		Version: "1.0.0",
@@ -2964,7 +3793,7 @@ func TestRespondHealthText(t *testing.T) {
 }
 
 func TestRespondHealthTextUnhealthy(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	health := &HealthResponse{Status: "unhealthy"}
 	w := httptest.NewRecorder()
 
@@ -2976,7 +3805,7 @@ func TestRespondHealthTextUnhealthy(t *testing.T) {
 }
 
 func TestBuildHealthInfoMinimal(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	s := &Server{
 		config:      cfg,
@@ -2995,16 +3824,116 @@ func TestBuildHealthInfoMinimal(t *testing.T) {
 	if health.Mode != "production" {
 		t.Errorf("buildHealthInfo() mode = %q, want 'production'", health.Mode)
 	}
-	if health.Checks.Database != "ok" {
-		t.Errorf("buildHealthInfo() checks.database = %q, want 'ok'", health.Checks.Database)
+	if health.Checks.Database != "error" {
+		t.Errorf("buildHealthInfo() checks.database = %q, want 'error' without a cached probe", health.Checks.Database)
 	}
 	if health.Checks.Scheduler != "error" {
 		t.Errorf("buildHealthInfo() checks.scheduler = %q, want 'error' when required scheduler is absent", health.Checks.Scheduler)
 	}
+	if health.Stats.ActiveConns < 1 {
+		t.Errorf("buildHealthInfo() active_connections = %d, want at least 1 for the health request", health.Stats.ActiveConns)
+	}
+}
+
+func TestBuildHealthInfoReadsCachedCoreChecks(t *testing.T) {
+	calls := 0
+	registry := health.NewRegistry()
+	for _, key := range []string{"database", "cache", "disk", "scheduler"} {
+		if err := registry.RegisterCore(key, true, func() string {
+			calls++
+			return "ok"
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{config: config.DefaultServerConfig(), healthRegistry: registry, startTime: time.Now()}
+	first := s.buildHealthInfo()
+	if calls != 0 {
+		t.Fatalf("health request ran core probes: calls=%d", calls)
+	}
+	if first.Checks.Database != "error" {
+		t.Fatalf("initial cached database status = %q, want error", first.Checks.Database)
+	}
+	registry.RefreshCore()
+	s.refreshHealthResponseSnapshot()
+	second := s.buildHealthInfo()
+	if calls != 4 {
+		t.Fatalf("core probe calls after scheduled refresh = %d, want 4", calls)
+	}
+	if second.Checks.Database != "ok" || second.Checks.Cache != "ok" || second.Checks.Disk != "ok" || second.Checks.Scheduler != "ok" {
+		t.Fatalf("health request did not expose refreshed core snapshot: %#v", second.Checks)
+	}
+	s.config.Server.Mode = "debug"
+	third := s.buildHealthInfo()
+	if third.Mode != second.Mode || third.Timestamp != second.Timestamp || third.Features.GeoIP != second.Features.GeoIP {
+		t.Fatalf("health response changed within the snapshot window: before=%#v after=%#v", second, third)
+	}
+}
+
+func TestHealthSnapshotKeepsCacheProbeFailureDuringCounterFallback(t *testing.T) {
+	registry := health.NewRegistry()
+	for _, key := range []string{"database", "cache", "disk", "scheduler"} {
+		status := "ok"
+		if key == "cache" {
+			status = "error"
+		}
+		if err := registry.RegisterCore(key, true, func() string { return status }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registry.RegisterStat("cache_fallback", func() int64 { return 1 }); err != nil {
+		t.Fatal(err)
+	}
+	registry.RefreshCore()
+	server := &Server{config: config.DefaultServerConfig(), healthRegistry: registry, startTime: time.Now()}
+	server.refreshHealthResponseSnapshot()
+
+	snapshot := server.HealthSnapshot()
+	if snapshot.Checks.Cache != "error" {
+		t.Fatalf("cache check = %q, want error while configured cache probe fails", snapshot.Checks.Cache)
+	}
+	if !snapshot.CacheFallback {
+		t.Fatal("cache fallback state was not preserved")
+	}
+}
+
+func TestBuildHealthInfoMarksConfigurationMigrationFailureDegraded(t *testing.T) {
+	registry := health.NewRegistry()
+	for _, key := range []string{"database", "cache", "disk", "scheduler"} {
+		if err := registry.RegisterCore(key, true, func() string { return "ok" }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry.RefreshCore()
+	cfg := config.DefaultServerConfig()
+	cfg.MarkConfigurationMigrationDegraded()
+	s := &Server{config: cfg, healthRegistry: registry, startTime: time.Now()}
+	s.refreshHealthResponseSnapshot()
+	response := s.buildHealthInfo()
+	if response.Status != "degraded" {
+		t.Fatalf("health status = %q, want degraded after config migration failure", response.Status)
+	}
+}
+
+func TestProbeHealthDiskCreatesAndRemovesProbeFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := probeHealthDisk(dir); err != nil {
+		t.Fatalf("probeHealthDisk(%q): %v", dir, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%q): %v", dir, err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("disk probe left temporary entries: %#v", entries)
+	}
+	if err := probeHealthDisk(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("probeHealthDisk succeeded for a missing data directory")
+	}
 }
 
 func TestBuildHealthInfoMaintenanceMode(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.MaintenanceMode = true
 	s := &Server{
 		config:      cfg,
@@ -3017,6 +3946,24 @@ func TestBuildHealthInfoMaintenanceMode(t *testing.T) {
 	if health.Status != "maintenance" {
 		t.Errorf("buildHealthInfo() maintenance status = %q, want 'maintenance'", health.Status)
 	}
+	if health.Maintenance == nil {
+		t.Fatal("buildHealthInfo() maintenance details are absent")
+	}
+	if health.Maintenance.Reason != "operator" || health.Maintenance.SelfHealing.Enabled || health.Maintenance.SelfHealing.Exhausted {
+		t.Errorf("manual maintenance details = %#v", health.Maintenance)
+	}
+	if health.Maintenance.SelfHealing.LastAttempt != nil || health.Maintenance.SelfHealing.NextAttempt != nil {
+		t.Errorf("manual maintenance attempt timestamps = %#v, want null timestamps", health.Maintenance.SelfHealing)
+	}
+
+	data, err := json.Marshal(health)
+	if err != nil {
+		t.Fatalf("json.Marshal(health): %v", err)
+	}
+	body := string(data)
+	if !strings.Contains(body, `"maintenance":{"reason":"operator"`) || !strings.Contains(body, `"last_attempt":null`) || !strings.Contains(body, `"next_attempt":null`) {
+		t.Errorf("maintenance health JSON is missing its canonical fields: %s", body)
+	}
 }
 
 func TestContactHoneypotSilentlyAcceptsWithoutDelivery(t *testing.T) {
@@ -3024,7 +3971,7 @@ func TestContactHoneypotSilentlyAcceptsWithoutDelivery(t *testing.T) {
 	previousCaptcha := s.config.Server.Pages.Contact.Captcha
 	previousMinFillSeconds := s.config.Server.Pages.Contact.Antispam.MinFillSeconds
 	s.config.Server.Pages.Contact.Captcha = "simple"
-	s.config.Update(func(cfg *config.ServerConfig) { cfg.Pages.Contact.Antispam.MinFillSeconds = 0 })
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) { cfg.Pages.Contact.Antispam.MinFillSeconds = 0 })
 	t.Cleanup(func() {
 		s.config.Server.Pages.Contact.Captcha = previousCaptcha
 		s.config.Server.Pages.Contact.Antispam.MinFillSeconds = previousMinFillSeconds
@@ -3066,10 +4013,11 @@ func TestContactCaptchaOnlyAppearsAfterSignedFailureMarker(t *testing.T) {
 }
 
 func TestGetCSRFToken(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Security.CSRF.Enabled = true
 	cfg.Server.Security.CSRF.CookieName = "csrf_token"
 	s := &Server{config: cfg, csrf: NewCSRFMiddleware(cfg)}
+	s.csrf.secretKey = []byte("0123456789abcdef0123456789abcdef")
 
 	// First render: no request cookie, so a fresh token is minted and set on w.
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -3137,7 +4085,7 @@ func TestValidateOperatorToken(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
+			cfg := &config.ServerConfig{}
 			cfg.Server.Token = tt.configToken
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tt.headerToken != "" {
@@ -3173,7 +4121,7 @@ func TestRequireOperator(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
+			cfg := &config.ServerConfig{}
 			cfg.Server.Token = tt.token
 			s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 
@@ -3197,7 +4145,7 @@ func TestRequireOperator(t *testing.T) {
 }
 
 func TestRequireOperatorSetsWWWAuthenticate(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Token = "secret"
 	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 
@@ -3216,10 +4164,10 @@ func TestRequireOperatorSetsWWWAuthenticate(t *testing.T) {
 }
 
 func TestRequireOperatorPadsFailedAuthTiming(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Token = "expected-token"
 	s := &Server{config: cfg}
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
 	recorder := httptest.NewRecorder()
 	started := time.Now()
 	s.RequireOperator(func(http.ResponseWriter, *http.Request) {})(recorder, req)
@@ -3329,7 +4277,7 @@ func TestSplitCSVParam(t *testing.T) {
 }
 
 func TestAlertEngineOptionsNilRegistry(t *testing.T) {
-	s := &Server{config: &config.Config{}, registry: nil}
+	s := &Server{config: &config.ServerConfig{}, registry: nil}
 	opts := s.alertEngineOptions([]string{"google"})
 	if len(opts) != 0 {
 		t.Errorf("alertEngineOptions() with nil registry = %v, want empty slice", opts)
@@ -3338,7 +4286,7 @@ func TestAlertEngineOptionsNilRegistry(t *testing.T) {
 
 func TestHandleAlertNewNilManager(t *testing.T) {
 	s := &Server{
-		config:       &config.Config{},
+		config:       &config.ServerConfig{},
 		i18nManager:  i18n.NewManager("en", []string{"en"}),
 		alertManager: nil,
 	}
@@ -3354,7 +4302,7 @@ func TestHandleAlertNewNilManager(t *testing.T) {
 
 func TestHandleAlertNewMethodNotAllowed(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en"}),
 	}
 	r := httptest.NewRequest(http.MethodPost, "/alerts/new", nil)
@@ -3369,7 +4317,7 @@ func TestHandleAlertNewMethodNotAllowed(t *testing.T) {
 
 func TestHandleAlertsNilManager(t *testing.T) {
 	s := &Server{
-		config:       &config.Config{},
+		config:       &config.ServerConfig{},
 		i18nManager:  i18n.NewManager("en", []string{"en"}),
 		alertManager: nil,
 	}
@@ -3386,7 +4334,7 @@ func TestHandleAlertsNilManager(t *testing.T) {
 
 func TestHandleAlertsMethodNotAllowed(t *testing.T) {
 	s := &Server{
-		config:      &config.Config{},
+		config:      &config.ServerConfig{},
 		i18nManager: i18n.NewManager("en", []string{"en"}),
 	}
 	r := httptest.NewRequest(http.MethodGet, "/alerts", nil)
@@ -3401,7 +4349,7 @@ func TestHandleAlertsMethodNotAllowed(t *testing.T) {
 
 func TestHandleAlertActionNilManager(t *testing.T) {
 	s := &Server{
-		config:       &config.Config{},
+		config:       &config.ServerConfig{},
 		i18nManager:  i18n.NewManager("en", []string{"en"}),
 		alertManager: nil,
 	}
@@ -3430,6 +4378,23 @@ func TestRespondJSON(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "value") {
 		t.Errorf("respondJSON() body = %q, missing expected value", w.Body.String())
+	}
+}
+
+func TestRespondJSONAppliesPublicOutputSanitization(t *testing.T) {
+	w := httptest.NewRecorder()
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":   true,
+		"data": map[string]string{"target_url": "https://search.example/path?token=raw-secret&keep=1", "message": "path /root/private/file from 10.0.0.4"},
+	})
+	body := w.Body.String()
+	for _, forbidden := range []string{"raw-secret", "/root/private/file", "10.0.0.4"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("response contains unsanitized value %q: %s", forbidden, body)
+		}
+	}
+	if !strings.Contains(body, "keep=1") {
+		t.Errorf("response removed non-sensitive URL query: %s", body)
 	}
 }
 
@@ -3490,7 +4455,7 @@ func TestRespondError(t *testing.T) {
 		t.Errorf("respondError() status = %d, want %d", w.Code, http.StatusBadRequest)
 	}
 	body := w.Body.String()
-	if !strings.Contains(body, `"ok":false`) {
+	if ok, _ := decodeJSONTestObject(t, body)["ok"].(bool); ok {
 		t.Errorf("respondError() body = %q, missing ok:false", body)
 	}
 	if !strings.Contains(body, "something went wrong") {
@@ -3536,10 +4501,51 @@ func TestDebugVarsRedactsProcessArguments(t *testing.T) {
 	}
 }
 
+func TestDebugVarsUsesFixedExpvarAllowlist(t *testing.T) {
+	filtered, err := json.Marshal(allowDebugVariableFields(map[string]any{
+		"cmdline":        []string{"search"},
+		"uptime_seconds": 12.0,
+		"memory": map[string]any{
+			"alloc":          100,
+			"heap_alloc":     90,
+			"operator_token": "must not appear",
+		},
+		"operator_token": "must not appear",
+		"db_dsn":         "must not appear",
+		"memstats":       map[string]any{"operator_token": "must not appear"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]any
+	if err := json.Unmarshal(filtered, &values); err != nil {
+		t.Fatal(err)
+	}
+	if len(values) != 3 || values["cmdline"] == nil || values["uptime_seconds"] != 12.0 {
+		t.Fatalf("allowlisted expvar values = %#v", values)
+	}
+	if _, exists := values["operator_token"]; exists {
+		t.Fatal("expvar output exposed an undeclared variable")
+	}
+	if _, exists := values["db_dsn"]; exists {
+		t.Fatal("expvar output exposed an undeclared DSN")
+	}
+	if _, exists := values["memstats"]; exists {
+		t.Fatal("expvar output exposed unlisted runtime variable fields")
+	}
+	memory, ok := values["memory"].(map[string]any)
+	if !ok || memory["alloc"] != float64(100) {
+		t.Fatalf("memory stats = %#v, want fixed public counters", values["memory"])
+	}
+	if _, exists := memory["operator_token"]; exists {
+		t.Fatal("memory stats exposed an undeclared field")
+	}
+}
+
 // Tests for debug.go handlers
 
 func TestHandleDebugMemory(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/debug/memory", nil)
 	w := httptest.NewRecorder()
 
@@ -3558,7 +4564,7 @@ func TestHandleDebugMemory(t *testing.T) {
 }
 
 func TestHandleDebugGoroutines(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/debug/goroutines", nil)
 	w := httptest.NewRecorder()
 
@@ -3577,7 +4583,7 @@ func TestHandleDebugGoroutines(t *testing.T) {
 }
 
 func TestHandleDebugCacheNil(t *testing.T) {
-	s := &Server{config: &config.Config{}, cache: nil}
+	s := &Server{config: &config.ServerConfig{}, cache: nil}
 	r := httptest.NewRequest(http.MethodGet, "/debug/cache", nil)
 	w := httptest.NewRecorder()
 
@@ -3586,13 +4592,14 @@ func TestHandleDebugCacheNil(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("handleDebugCache() nil status = %d, want %d", w.Code, http.StatusOK)
 	}
-	if !strings.Contains(w.Body.String(), `"enabled":false`) {
+	data, _ := decodeJSONTestObject(t, w.Body.String())["data"].(map[string]any)
+	if enabled, ok := data["enabled"].(bool); !ok || enabled {
 		t.Errorf("handleDebugCache() nil body = %q, want enabled:false", w.Body.String())
 	}
 }
 
 func TestHandleDebugDBNil(t *testing.T) {
-	s := &Server{config: &config.Config{}, db: nil}
+	s := &Server{config: &config.ServerConfig{}, db: nil}
 	r := httptest.NewRequest(http.MethodGet, "/debug/db", nil)
 	w := httptest.NewRecorder()
 
@@ -3601,13 +4608,14 @@ func TestHandleDebugDBNil(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("handleDebugDB() nil status = %d, want %d", w.Code, http.StatusOK)
 	}
-	if !strings.Contains(w.Body.String(), `"enabled":false`) {
+	data, _ := decodeJSONTestObject(t, w.Body.String())["data"].(map[string]any)
+	if enabled, ok := data["enabled"].(bool); !ok || enabled {
 		t.Errorf("handleDebugDB() nil body = %q, want enabled:false", w.Body.String())
 	}
 }
 
 func TestHandleDebugSchedulerNil(t *testing.T) {
-	s := &Server{config: &config.Config{}, scheduler: nil}
+	s := &Server{config: &config.ServerConfig{}, scheduler: nil}
 	r := httptest.NewRequest(http.MethodGet, "/debug/scheduler", nil)
 	w := httptest.NewRecorder()
 
@@ -3616,13 +4624,14 @@ func TestHandleDebugSchedulerNil(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("handleDebugScheduler() nil status = %d, want %d", w.Code, http.StatusOK)
 	}
-	if !strings.Contains(w.Body.String(), `"enabled":false`) {
+	data, _ := decodeJSONTestObject(t, w.Body.String())["data"].(map[string]any)
+	if enabled, ok := data["enabled"].(bool); !ok || enabled {
 		t.Errorf("handleDebugScheduler() nil body = %q, want enabled:false", w.Body.String())
 	}
 }
 
 func TestHandleDebugConfig(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	s := &Server{config: cfg}
 	r := httptest.NewRequest(http.MethodGet, "/debug/config", nil)
@@ -3641,12 +4650,12 @@ func TestHandleDebugConfig(t *testing.T) {
 func TestRegisterDebugRoutesDebugFalse(t *testing.T) {
 	// When debug mode is off, no debug routes are registered
 	// We verify by checking the config flag is used
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	s := &Server{config: cfg}
 
 	// isDebug returns false for production mode with no debug flag
-	if s.config.IsDebug() {
+	if s.config.IsDebugEnabled() {
 		t.Skip("config reports debug mode — skipping non-debug test")
 	}
 	// The method should return without panic when debug is false
@@ -3659,7 +4668,7 @@ func TestRegisterDebugRoutesDebugFalse(t *testing.T) {
 // Tests for opensearch.go
 
 func TestGetBaseURLConfigured(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.BaseURL = "https://search.example.com"
 	s := &Server{config: cfg}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -3671,7 +4680,7 @@ func TestGetBaseURLConfigured(t *testing.T) {
 }
 
 func TestGetBaseURLConfiguredTrailingSlash(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.BaseURL = "https://search.example.com/"
 	s := &Server{config: cfg}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -3683,7 +4692,7 @@ func TestGetBaseURLConfiguredTrailingSlash(t *testing.T) {
 }
 
 func TestGetBaseURLXForwardedProto(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	// Loopback is always a trusted proxy — X-Forwarded-Proto is honored.
 	r.RemoteAddr = "127.0.0.1:1234"
@@ -3697,7 +4706,7 @@ func TestGetBaseURLXForwardedProto(t *testing.T) {
 }
 
 func TestGetBaseURLXForwardedHost(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	// Loopback is always a trusted proxy — X-Forwarded-Host is honored.
 	r.RemoteAddr = "127.0.0.1:1234"
@@ -3711,7 +4720,7 @@ func TestGetBaseURLXForwardedHost(t *testing.T) {
 }
 
 func TestGetBaseURLHTTP(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Host = "localhost:8080"
 
@@ -3722,7 +4731,7 @@ func TestGetBaseURLHTTP(t *testing.T) {
 }
 
 func TestGetBaseURLForwardedHeader(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	// Loopback is always a trusted proxy — Forwarded header is honored.
 	r.RemoteAddr = "127.0.0.1:1234"
@@ -3762,7 +4771,7 @@ func TestValidateNotPrivateProxyInternalSuffixes(t *testing.T) {
 }
 
 func TestHandleOpenSearchBasic(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Title = "Test Search"
 	cfg.Search.OpenSearch.ShortName = "Test"
 	cfg.Search.OpenSearch.Description = "A test search engine"
@@ -3787,7 +4796,7 @@ func TestHandleOpenSearchBasic(t *testing.T) {
 }
 
 func TestHandleOpenSearchCustomName(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Title = "Default Title"
 	s := &Server{config: cfg, i18nManager: i18n.NewManager("en", []string{"en"})}
 
@@ -3803,7 +4812,7 @@ func TestHandleOpenSearchCustomName(t *testing.T) {
 }
 
 func TestHandlePreferencesSave(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodPost, "/server/preferences", nil)
 	w := httptest.NewRecorder()
 
@@ -3812,7 +4821,7 @@ func TestHandlePreferencesSave(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("handlePreferencesSave() status = %d, want %d", w.Code, http.StatusOK)
 	}
-	if !strings.Contains(w.Body.String(), `"ok":true`) {
+	if ok, _ := decodeJSONTestObject(t, w.Body.String())["ok"].(bool); !ok {
 		t.Errorf("handlePreferencesSave() body = %q, missing ok:true", w.Body.String())
 	}
 }
@@ -3898,7 +4907,7 @@ func TestPreferencesPageKeepsSingleFormActionsAndMovesTools(t *testing.T) {
 }
 
 func TestHandleGeneralPreferencesSavePersistsLocalVideoPreviewPreference(t *testing.T) {
-	server := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("search_pref_video_previews_present=1&search_pref_video_previews=0"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1704067200}`)})
@@ -3920,7 +4929,7 @@ func TestHandleGeneralPreferencesSavePersistsLocalVideoPreviewPreference(t *test
 }
 
 func TestHandleGeneralPreferencesSaveResetClearsSiteData(t *testing.T) {
-	server := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("action=reset"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()
@@ -3951,7 +4960,7 @@ func TestHandleGeneralPreferencesSaveResetClearsSiteData(t *testing.T) {
 }
 
 func TestHandleGeneralPreferencesSaveMalformedFormRedirects(t *testing.T) {
-	server := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("%zz"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()
@@ -3963,7 +4972,7 @@ func TestHandleGeneralPreferencesSaveMalformedFormRedirects(t *testing.T) {
 }
 
 func TestHandleGeneralPreferencesSaveDoesNotApplySyncCode(t *testing.T) {
-	server := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en", "fr"})}
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en", "fr"})}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("theme=light&lang=en&consent_form=1&consent_preferences=on&code=theme%3Ddark%26lang%3Dfr"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	response := httptest.NewRecorder()
@@ -3983,7 +4992,7 @@ func TestHandleGeneralPreferencesSaveDoesNotApplySyncCode(t *testing.T) {
 }
 
 func TestHandleBangProxyMissingURL(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/bang-proxy", nil)
 	w := httptest.NewRecorder()
 
@@ -3995,7 +5004,7 @@ func TestHandleBangProxyMissingURL(t *testing.T) {
 }
 
 func TestHandleBangProxyInvalidScheme(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/bang-proxy?url=ftp://example.com/file.txt", nil)
 	w := httptest.NewRecorder()
 
@@ -4007,7 +5016,7 @@ func TestHandleBangProxyInvalidScheme(t *testing.T) {
 }
 
 func TestHandleBangProxyLocalhost(t *testing.T) {
-	s := &Server{config: &config.Config{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	s := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
 	r := httptest.NewRequest(http.MethodGet, "/bang-proxy?url=http://localhost/secret", nil)
 	w := httptest.NewRecorder()
 
@@ -4082,19 +5091,31 @@ func TestApplyEngineConfigurationUsesServerSettings(t *testing.T) {
 	registry := engine.DefaultRegistry()
 	configuredCategories := []string{"science"}
 	applyEngineConfiguration(registry, map[string]config.EngineConfig{
-		"duckduckgo": {Enabled: false, Priority: 10, Categories: []string{"general"}},
-		"google":     {Enabled: true, Priority: 5, Categories: configuredCategories},
+		"duckduckgo": {Priority: 10, Categories: []string{"general"}},
+		"google":     {Priority: 5, Categories: configuredCategories},
 	})
 
-	duckduckgo, err := registry.Get("duckduckgo")
+	for _, registered := range registry.GetAll() {
+		if registered.Name() == "reddit" {
+			if registered.IsEnabled() {
+				t.Error("Reddit was available without its required OAuth credentials")
+			}
+			continue
+		}
+		if !registered.IsEnabled() {
+			t.Errorf("registered engine %q was disabled by partial operator configuration", registered.Name())
+		}
+	}
+
+	duckduckgo, err := registry.GetSearchEngine("duckduckgo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if duckduckgo.IsEnabled() {
-		t.Error("disabled DuckDuckGo configuration left the engine enabled")
+	if !duckduckgo.IsEnabled() || duckduckgo.GetPriority() != 10 {
+		t.Errorf("DuckDuckGo should remain active with configured priority, enabled=%v priority=%d", duckduckgo.IsEnabled(), duckduckgo.GetPriority())
 	}
 
-	google, err := registry.Get("google")
+	google, err := registry.GetSearchEngine("google")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4106,12 +5127,41 @@ func TestApplyEngineConfigurationUsesServerSettings(t *testing.T) {
 		t.Error("engine categories alias the caller's config slice")
 	}
 
-	bing, err := registry.Get("bing")
+	bing, err := registry.GetSearchEngine("bing")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bing.IsEnabled() {
-		t.Error("engine absent from server.yml remained enabled")
+	if !bing.IsEnabled() {
+		t.Error("engine absent from partial server.yml engine settings was disabled")
+	}
+}
+
+func TestApplyEngineConfigurationRequiresRedditCredentials(t *testing.T) {
+	registry := engine.DefaultRegistry()
+	applyEngineConfiguration(registry, map[string]config.EngineConfig{
+		"reddit": {
+			ClientID:        "client-id",
+			ClientSecret:    "client-secret",
+			ContactUsername: "operator",
+		},
+	})
+
+	reddit, err := registry.GetSearchEngine("reddit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reddit.IsEnabled() {
+		t.Fatal("Reddit should become available automatically when OAuth credentials are configured")
+	}
+
+	registry = engine.DefaultRegistry()
+	applyEngineConfiguration(registry, map[string]config.EngineConfig{"reddit": {ClientID: "client-id"}})
+	reddit, err = registry.GetSearchEngine("reddit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reddit.IsEnabled() {
+		t.Fatal("Reddit should remain unavailable until all required OAuth credentials are configured")
 	}
 }
 
@@ -4132,17 +5182,17 @@ func TestApplyEngineCredentialsSetsSettings(t *testing.T) {
 
 	applyEngineCredentials(registry, engines)
 
-	gh, err := registry.Get("github")
+	gh, err := registry.GetSearchEngine("github")
 	if err != nil {
-		t.Fatalf("registry.Get(github) error = %v", err)
+		t.Fatalf("registry.GetSearchEngine(github) error = %v", err)
 	}
 	if got := gh.GetConfig().GetSetting("api_key"); got != "gh-token" {
 		t.Errorf("github api_key = %q, want %q", got, "gh-token")
 	}
 
-	rd, err := registry.Get("reddit")
+	rd, err := registry.GetSearchEngine("reddit")
 	if err != nil {
-		t.Fatalf("registry.Get(reddit) error = %v", err)
+		t.Fatalf("registry.GetSearchEngine(reddit) error = %v", err)
 	}
 	if got := rd.GetConfig().GetSetting("client_id"); got != "cid" {
 		t.Errorf("reddit client_id = %q, want %q", got, "cid")
@@ -4178,9 +5228,9 @@ func TestApplyEngineCredentialsEmptyFieldsLeftUntouched(t *testing.T) {
 
 	applyEngineCredentials(registry, engines)
 
-	gh, err := registry.Get("github")
+	gh, err := registry.GetSearchEngine("github")
 	if err != nil {
-		t.Fatalf("registry.Get(github) error = %v", err)
+		t.Fatalf("registry.GetSearchEngine(github) error = %v", err)
 	}
 	if got := gh.GetConfig().GetSetting("api_key"); got != "" {
 		t.Errorf("github api_key = %q, want empty", got)
@@ -4210,8 +5260,8 @@ func TestServerListenConsumesPreboundListener(t *testing.T) {
 }
 
 func TestReplaceMailerReturnsPreviousMailer(t *testing.T) {
-	first := email.NewMailer(&email.Config{Enabled: true})
-	second := email.NewMailer(&email.Config{Enabled: true})
+	first := email.NewMailer(&email.EmailConfig{Enabled: true})
+	second := email.NewMailer(&email.EmailConfig{Enabled: true})
 	srv := &Server{}
 	if previous := srv.replaceMailer(first); previous != nil {
 		t.Fatalf("first replace returned previous mailer %p, want nil", previous)
@@ -4221,5 +5271,41 @@ func TestReplaceMailerReturnsPreviousMailer(t *testing.T) {
 	}
 	if got := srv.currentMailer(); got != second {
 		t.Fatalf("currentMailer() = %p, want %p", got, second)
+	}
+}
+
+func TestServerLocalizedHTTPErrorOmitsUnusedDetails(t *testing.T) {
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/server/healthz", nil)
+	localizedHTTPError(response, request, http.StatusNotFound, "errors.not_found")
+
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+	if _, exists := payload["details"]; exists {
+		t.Fatal("details must be omitted when there is no structured context")
+	}
+}
+
+func TestHTTPNotAcceptableUsesCanonicalError(t *testing.T) {
+	server := newTestServer(t)
+	request := contentNegotiationRequest(http.MethodGet, "/server/preferences/no-api-pair", nil)
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusNotAcceptable {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNotAcceptable)
+	}
+	var payload struct {
+		OK      bool   `json:"ok"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if payload.OK || payload.Error != "NOT_ACCEPTABLE" || payload.Message == "" {
+		t.Fatalf("response = %+v, want canonical NOT_ACCEPTABLE error", payload)
 	}
 }

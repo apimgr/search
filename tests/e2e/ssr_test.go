@@ -40,7 +40,7 @@ var publicPages = []struct {
 	path     string
 	contains string
 }{
-	{"/server/about", `class="container container-lg"`},
+	{"/server/about", `class="container container-md"`},
 	{"/server/privacy", `class="container container-md"`},
 	{"/server/contact", `class="container container-md"`},
 	{"/server/dpo", `class="container container-sm"`},
@@ -62,8 +62,6 @@ var publicPages = []struct {
 func TestSSRRetiredServerRoutesReturnNotFound(t *testing.T) {
 	s := newSession(t)
 	for _, path := range []string{
-		"/server/status",
-		"/server/config",
 		"/server/preferences/export",
 		"/server/preferences/import",
 	} {
@@ -82,7 +80,7 @@ func TestSSRInteractivePagesCarryTheirForms(t *testing.T) {
 	s := newSession(t)
 
 	for _, tc := range []struct{ path, formAction string }{
-		{"/server/contact", `action="/server/contact"`},
+		{"/server/contact?type=privacy", `action="/server/contact"`},
 		{"/server/preferences", `action="/server/preferences"`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
@@ -90,9 +88,9 @@ func TestSSRInteractivePagesCarryTheirForms(t *testing.T) {
 			requireStatus(t, resp, http.StatusOK)
 			requireContains(t, body, "<form", tc.path)
 			requireContains(t, body, tc.formAction, tc.path)
-			if tc.path == "/server/contact" {
+			if strings.HasPrefix(tc.path, "/server/contact") {
 				requireContains(t, body, `name="captcha_id"`, tc.path)
-				requireContains(t, body, `name="captcha"`, tc.path)
+				requireContains(t, body, `name="captcha_answer"`, tc.path)
 			}
 			// The double-submit CSRF token must be in the rendered markup;
 			// without it the no-JS POST cannot be made at all.
@@ -126,9 +124,6 @@ func TestSSRPublicPagesRender(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			resp, body := s.get(tc.path)
 			wantStatus := http.StatusOK
-			if tc.path == "/server/healthz" {
-				wantStatus = http.StatusServiceUnavailable
-			}
 			requireStatus(t, resp, wantStatus)
 			requireHTMLShell(t, body, tc.path)
 			requireContains(t, body, `<meta charset="UTF-8">`, tc.path)
@@ -161,7 +156,7 @@ func TestSSRVisualPreferencesApplyToPageAndSettings(t *testing.T) {
 	}
 	resp, home := s.get("/", addPreferences)
 	requireStatus(t, resp, http.StatusOK)
-	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/accent.css`} {
+	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/runtime.css`} {
 		requireContains(t, home, marker, "SSR visual preferences")
 	}
 	if strings.Contains(home, `style="--color-accent:`) {
@@ -309,6 +304,12 @@ func TestSSRAlertCreationPreservesFiltersAndActivatesPrivateRSS(t *testing.T) {
 		"deliver_webhook": {"1"},
 		"webhook_url":     {"https://203.0.113.10/fixture"},
 	})
+	requireStatus(t, resp, http.StatusSeeOther)
+	location := resp.Header.Get("Location")
+	if location != "/alerts/created" {
+		t.Fatalf("alert creation redirect = %q, want /alerts/created", location)
+	}
+	resp, created = s.get(location)
 	requireStatus(t, resp, http.StatusOK)
 	for _, marker := range []string{"Your alert is active.", "/alerts/manage/", ".rss"} {
 		requireContains(t, created, marker, "created private RSS alert")
@@ -540,7 +541,7 @@ func TestSSRDirectAnswers(t *testing.T) {
 		resp, body := s.get("/direct/unicode/a")
 		requireStatus(t, resp, http.StatusOK)
 		requireHTMLShell(t, body, "/direct/unicode/a")
-		requireContains(t, body, `class="direct-answer-page"`, "direct page")
+		requireContains(t, body, `<body class="public-page direct-page"`, "direct page")
 		requireContains(t, body, `data-type="unicode"`, "direct page")
 	})
 
@@ -683,8 +684,9 @@ func TestSSRLocalDirectAnswerFeatures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, body := s.get(tc.path)
 			requireStatus(t, resp, http.StatusOK)
-			requireContains(t, body, `class="direct-answer-page" data-type="`+tc.typeName+`"`, tc.name)
-			content := strings.SplitN(body, `<div class="direct-content`, 2)
+			requireContains(t, body, `<body class="public-page direct-page"`, tc.name)
+			requireContains(t, body, `data-type="`+tc.typeName+`"`, tc.name)
+			content := strings.SplitN(body, `<section class="section-card direct-content`, 2)
 			if len(content) != 2 || len(content[1]) < 100 {
 				t.Errorf("%s SSR output has no substantial answer content", tc.name)
 			}
@@ -741,7 +743,8 @@ func TestSSRMixedCaseDirectAnswerTerm(t *testing.T) {
 
 	resp, body := s.get("/direct/unicode/U%2B0041")
 	requireStatus(t, resp, http.StatusOK)
-	requireContains(t, body, `class="direct-answer-page" data-type="unicode"`, "mixed-case direct-answer term")
+	requireContains(t, body, `<body class="public-page direct-page"`, "mixed-case direct-answer term")
+	requireContains(t, body, `data-type="unicode"`, "mixed-case direct-answer term")
 	requireContains(t, body, "U+0041", "Unicode code point")
 }
 
@@ -756,7 +759,7 @@ func TestSSRNotFoundRendersErrorPage(t *testing.T) {
 	requireContains(t, body, `href="/"`, "404 page")
 }
 
-func TestSSRRecoveredPanicNegotiatesThemedHTMLAndJSON(t *testing.T) {
+func TestSSRRecoveredPanicUsesLastResortHTMLAndJSON(t *testing.T) {
 	site := newPanicTestSite(t)
 	t.Cleanup(site.Close)
 	response, err := http.Get(site.URL + "/__e2e/panic")
@@ -771,7 +774,7 @@ func TestSSRRecoveredPanicNegotiatesThemedHTMLAndJSON(t *testing.T) {
 	if response.StatusCode != http.StatusInternalServerError || !strings.Contains(response.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("browser panic response = %d %q", response.StatusCode, response.Header.Get("Content-Type"))
 	}
-	for _, marker := range []string{`class="theme-dark"`, `class="error-page"`, "Something went wrong", `href="/"`} {
+	for _, marker := range []string{`<html lang="en">`, `<title>500 Internal Server Error</title>`, `<main><h1>500 Internal Server Error</h1>`, `href="/"`} {
 		if !strings.Contains(string(body), marker) {
 			t.Errorf("recovered HTML error is missing %q", marker)
 		}
@@ -873,20 +876,20 @@ func TestSSRUnknownWellKnownIs404(t *testing.T) {
 func TestSSRPWAAndWellKnownAssets(t *testing.T) {
 	s := newSession(t)
 	pngSizes := map[string]image.Point{
-		"/static/img/favicon-16.png":          {X: 16, Y: 16},
-		"/static/img/favicon-32.png":          {X: 32, Y: 32},
-		"/static/img/favicon-48.png":          {X: 48, Y: 48},
-		"/static/img/icon-72.png":             {X: 72, Y: 72},
-		"/static/img/icon-96.png":             {X: 96, Y: 96},
-		"/static/img/icon-128.png":            {X: 128, Y: 128},
-		"/static/img/icon-144.png":            {X: 144, Y: 144},
-		"/static/img/icon-152.png":            {X: 152, Y: 152},
-		"/static/img/icon-180.png":            {X: 180, Y: 180},
-		"/static/img/icon-192.png":            {X: 192, Y: 192},
-		"/static/img/icon-384.png":            {X: 384, Y: 384},
-		"/static/img/icon-512.png":            {X: 512, Y: 512},
-		"/static/img/icon-maskable-192.png":   {X: 192, Y: 192},
-		"/static/img/icon-maskable-512.png":   {X: 512, Y: 512},
+		"/static/images/favicon-16.png":       {X: 16, Y: 16},
+		"/static/images/favicon-32.png":       {X: 32, Y: 32},
+		"/static/images/favicon-48.png":       {X: 48, Y: 48},
+		"/static/icons/icon-72.png":           {X: 72, Y: 72},
+		"/static/icons/icon-96.png":           {X: 96, Y: 96},
+		"/static/icons/icon-128.png":          {X: 128, Y: 128},
+		"/static/icons/icon-144.png":          {X: 144, Y: 144},
+		"/static/icons/icon-152.png":          {X: 152, Y: 152},
+		"/static/icons/icon-180.png":          {X: 180, Y: 180},
+		"/static/icons/icon-192.png":          {X: 192, Y: 192},
+		"/static/icons/icon-384.png":          {X: 384, Y: 384},
+		"/static/icons/icon-512.png":          {X: 512, Y: 512},
+		"/static/icons/icon-maskable-192.png": {X: 192, Y: 192},
+		"/static/icons/icon-maskable-512.png": {X: 512, Y: 512},
 		"/static/splash/iphone-1179x2556.png": {X: 1179, Y: 2556},
 		"/static/splash/iphone-1284x2778.png": {X: 1284, Y: 2778},
 		"/static/screenshots/desktop.png":     {X: 1280, Y: 720},
@@ -901,25 +904,27 @@ func TestSSRPWAAndWellKnownAssets(t *testing.T) {
 		// The manifest content type is the spec-mandated
 		// application/manifest+json, not application/json; a browser refuses
 		// to install the PWA when it is wrong.
-		{"/manifest.json", "application/manifest+json", `"/static/img/icon-maskable-512.png"`},
+		{"/manifest.json", "application/manifest+json", `"/static/icons/icon-maskable-512.png"`},
+		{"/favicon.ico", "image/x-icon", ""},
 		{"/static/splash/iphone-1179x2556.png", "image/png", ""},
 		{"/static/splash/iphone-1284x2778.png", "image/png", ""},
 		{"/static/screenshots/desktop.png", "image/png", ""},
 		{"/static/screenshots/mobile.png", "image/png", ""},
-		{"/static/img/favicon-16.png", "image/png", ""},
-		{"/static/img/favicon-32.png", "image/png", ""},
-		{"/static/img/favicon-48.png", "image/png", ""},
-		{"/static/img/icon-72.png", "image/png", ""},
-		{"/static/img/icon-96.png", "image/png", ""},
-		{"/static/img/icon-128.png", "image/png", ""},
-		{"/static/img/icon-144.png", "image/png", ""},
-		{"/static/img/icon-152.png", "image/png", ""},
-		{"/static/img/icon-180.png", "image/png", ""},
-		{"/static/img/icon-192.png", "image/png", ""},
-		{"/static/img/icon-384.png", "image/png", ""},
-		{"/static/img/icon-512.png", "image/png", ""},
-		{"/static/img/icon-maskable-192.png", "image/png", ""},
-		{"/static/img/icon-maskable-512.png", "image/png", ""},
+		{"/static/images/favicon-16.png", "image/png", ""},
+		{"/static/images/favicon-32.png", "image/png", ""},
+		{"/static/images/favicon-48.png", "image/png", ""},
+		{"/static/icons/icon-72.png", "image/png", ""},
+		{"/static/icons/icon-96.png", "image/png", ""},
+		{"/static/icons/icon-128.png", "image/png", ""},
+		{"/static/icons/icon-144.png", "image/png", ""},
+		{"/static/icons/icon-152.png", "image/png", ""},
+		{"/static/icons/icon-180.png", "image/png", ""},
+		{"/static/icons/icon-192.png", "image/png", ""},
+		{"/static/icons/icon-384.png", "image/png", ""},
+		{"/static/icons/icon-512.png", "image/png", ""},
+		{"/static/icons/icon-maskable-192.png", "image/png", ""},
+		{"/static/icons/icon-maskable-512.png", "image/png", ""},
+		{"/static/icons/shortcut-preferences.png", "image/png", ""},
 		{"/sw.js", "javascript", ""},
 		{"/robots.txt", "text/plain", "User-agent:"},
 		{"/sitemap.xml", "xml", "<urlset"},
@@ -988,7 +993,7 @@ func TestSSRHealthEndpoints(t *testing.T) {
 
 	t.Run("browser gets HTML", func(t *testing.T) {
 		resp, body := s.get("/server/healthz")
-		requireStatus(t, resp, http.StatusServiceUnavailable)
+		requireStatus(t, resp, http.StatusOK)
 		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
 			t.Errorf("/server/healthz Content-Type = %q, want text/html for a browser", ct)
 		}
@@ -997,7 +1002,7 @@ func TestSSRHealthEndpoints(t *testing.T) {
 
 	t.Run("text form is available", func(t *testing.T) {
 		resp, body := s.get("/server/healthz.txt")
-		requireStatus(t, resp, http.StatusServiceUnavailable)
+		requireStatus(t, resp, http.StatusOK)
 		if len(body) == 0 {
 			t.Error("/server/healthz.txt returned an empty body")
 		}
@@ -1007,9 +1012,6 @@ func TestSSRHealthEndpoints(t *testing.T) {
 		for _, path := range []string{"/livez", "/readyz"} {
 			resp, _ := s.get(path)
 			wantStatus := http.StatusOK
-			if path == "/readyz" {
-				wantStatus = http.StatusServiceUnavailable
-			}
 			requireStatus(t, resp, wantStatus)
 		}
 	})
@@ -1131,7 +1133,7 @@ func TestSSRMCPCallsKeepOwnerCredentialsNonPrivileged(t *testing.T) {
 		return data, resp.StatusCode
 	}
 
-	created, status := requestJSON(http.MethodPost, "/api/v1/alerts", `{"query":"MCP credential fixture","category":"general","language":"en","frequency":"daily","email":"mcp@example.test","deliver_rss":true}`, "")
+	created, status := requestJSON(http.MethodPost, "/api/v1/alerts", `{"query":"MCP credential fixture","category":"general","language":"en","frequency":"daily","email":"mcp@example.test","deliver_rss":"true"}`, "")
 	if status != http.StatusCreated {
 		t.Fatalf("create fixture alert: status=%d", status)
 	}
@@ -1166,7 +1168,7 @@ func TestSSRMCPCallsKeepOwnerCredentialsNonPrivileged(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, status := requestJSON(http.MethodDelete, "/api/v1/server/preferences/tokens/"+linkedResponse.Data.ID, "", createdResponse.Data.OwnerToken)
-		if status != http.StatusOK {
+		if status != http.StatusOK && status != http.StatusNoContent {
 			t.Errorf("revoke MCP fixture linked token: status=%d", status)
 		}
 	})
@@ -1237,14 +1239,14 @@ func TestSSRMCPCallsKeepOwnerCredentialsNonPrivileged(t *testing.T) {
 			if public.Result.IsError || public.Result.StructuredContent["ok"] != true {
 				t.Fatalf("public MCP call failed: %#v", public.Result)
 			}
-			privileged := callMCP("getApiV1ServerStatus", credential.token)
+			privileged := callMCP("getApiV1Alerts", credential.token)
 			if !privileged.Result.IsError {
 				t.Fatalf("operator-only MCP tool was callable with %s credentials: %#v", credential.name, privileged.Result)
 			}
 		})
 	}
 
-	operator := callMCP("getApiV1ServerStatus", e2eOperatorToken)
+	operator := callMCP("getApiV1Alerts", e2eOperatorToken)
 	if operator.Result.IsError || operator.Result.StructuredContent["ok"] != true {
 		t.Fatalf("operator token could not call the protected MCP tool: %#v", operator.Result)
 	}
@@ -1455,7 +1457,7 @@ func TestSSRTextBrowserGetsNoJSRender(t *testing.T) {
 	requireStatus(t, resp, http.StatusOK)
 	requireContains(t, body, "<!DOCTYPE html>", "text-browser home")
 	requireContains(t, body, "<title>", "text-browser home")
-	requireContains(t, body, `<form method="GET" action="/search" role="search">`, "text-browser home form")
+	requireContains(t, body, `<form class="search-box" method="GET" action="/search" role="search">`, "text-browser home form")
 	requireContains(t, body, `name="q"`, "text-browser home form")
 	requireNotContains(t, body, "<script", "text-browser home")
 

@@ -87,7 +87,7 @@ func (h *ConvertHandler) HandleInstantQuery(ctx context.Context, query string) (
 		Type:  AnswerTypeConvert,
 		Query: query,
 		Title: "Unit Conversion",
-		Content: fmt.Sprintf("<div class=\"conversion-result\">%s %s = <strong>%s %s</strong></div>",
+		Content: fmt.Sprintf("<div class=\"conversion-result\">%s %s = <strong class=\"instant-answer-emphasis\">%s %s</strong></div>",
 			formatNumber(value), fromUnit, formatNumber(result), toUnit),
 		Data: map[string]interface{}{
 			"value":    value,
@@ -233,7 +233,7 @@ func (h *ConvertHandler) handleBareUnit(ctx context.Context, query string) (*Ans
 		Type:  AnswerTypeConvert,
 		Query: query,
 		Title: "Unit Conversion",
-		Content: fmt.Sprintf("<div class=\"conversion-result\">%s %s = <strong>%s %s</strong></div>",
+		Content: fmt.Sprintf("<div class=\"conversion-result\">%s %s = <strong class=\"instant-answer-emphasis\">%s %s</strong></div>",
 			formatNumber(value), fromUnit, formatNumber(result), toUnit),
 		Data: map[string]interface{}{
 			"value":    value,

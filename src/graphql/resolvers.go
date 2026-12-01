@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apimgr/search/src/alert"
 	"github.com/apimgr/search/src/api"
-	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/model"
@@ -35,6 +34,7 @@ func resolveSearch(p graphql.ResolveParams) (interface{}, error) {
 	}
 	queryText, _ := p.Args["q"].(string)
 	query := model.NewQuery(queryText)
+	query.PerPage = 250
 	if category, ok := p.Args["category"].(string); ok && category != "" {
 		query.Category = model.ParseCategory(category)
 	}
@@ -48,8 +48,8 @@ func resolveSearch(p graphql.ResolveParams) (interface{}, error) {
 		query.Language = language
 	}
 	if limit, ok := p.Args["limit"].(int); ok {
-		if limit < 1 || limit > 100 {
-			return nil, errors.New("limit must be between 1 and 100")
+		if limit < 1 || limit > 250 {
+			return nil, errors.New("limit must be between 1 and 250")
 		}
 		query.PerPage = limit
 	}
@@ -171,48 +171,6 @@ func resolvePreferences(p graphql.ResolveParams) (interface{}, error) {
 	return resolver(), nil
 }
 
-func resolveOperatorStatus(p graphql.ResolveParams) (interface{}, error) {
-	resolver := dependenciesFromContext(p.Context).OperatorStatus
-	request := requestFromContext(p.Context)
-	if resolver == nil || request == nil {
-		return nil, errors.New("operator authorization is unavailable")
-	}
-	return resolver(request)
-}
-
-func resolveOperatorConfig(p graphql.ResolveParams) (interface{}, error) {
-	resolver := dependenciesFromContext(p.Context).OperatorConfig
-	request := requestFromContext(p.Context)
-	if resolver == nil || request == nil {
-		return nil, errors.New("operator authorization is unavailable")
-	}
-	return resolver(request)
-}
-
-func resolveGeoIPLookup(p graphql.ResolveParams) (interface{}, error) {
-	lookup := dependenciesFromContext(p.Context).GeoIPLookup
-	if lookup == nil {
-		return nil, errors.New("GeoIP lookup is unavailable")
-	}
-	ip, _ := p.Args["ip"].(string)
-	if ip == "" {
-		request := requestFromContext(p.Context)
-		if request == nil {
-			return nil, errors.New("request is unavailable for caller IP lookup")
-		}
-		ip = httputil.GetClientIP(request)
-	}
-	return lookup(ip)
-}
-
-func resolveServerInfo(p graphql.ResolveParams) (interface{}, error) {
-	info := dependenciesFromContext(p.Context).ServerInfo
-	if info == nil {
-		return nil, errors.New("server info is unavailable")
-	}
-	return info(), nil
-}
-
 func resolveHealth(p graphql.ResolveParams) (interface{}, error) {
 	dependencies := dependenciesFromContext(p.Context)
 	if dependencies.API != nil {
@@ -267,7 +225,7 @@ func resolveDirectAnswer(p graphql.ResolveParams) (interface{}, error) {
 			"description": answer.Description, "content": answer.Content,
 			"source": answer.Source, "sourceUrl": answer.SourceURL,
 			"cacheTtlSeconds": int(answer.CacheTTL.Seconds()), "found": answer.Error == "",
-			"details": answer.Data,
+			"details": output.AllowAnswerFields("direct", string(answer.Type), answer.Data),
 		},
 	}, nil
 }
@@ -278,7 +236,7 @@ func resolveInstant(p graphql.ResolveParams) (interface{}, error) {
 		return nil, errors.New("instant answer service is unavailable")
 	}
 	query, _ := p.Args["q"].(string)
-	answer, err := dependencies.Instant.Process(p.Context, query)
+	answer, err := dependencies.Instant.GenerateInstantAnswer(p.Context, query)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +248,7 @@ func resolveInstant(p graphql.ResolveParams) (interface{}, error) {
 	return map[string]interface{}{"ok": true, "data": map[string]interface{}{
 		"query": answer.Query, "type": string(answer.Type), "title": answer.Title,
 		"content": answer.Content, "source": answer.Source, "found": true,
-		"details": answer.Data,
+		"details": output.AllowAnswerFields("instant", string(answer.Type), answer.Data),
 	}}, nil
 }
 
@@ -385,171 +343,6 @@ func resolveEngine(params graphql.ResolveParams) (interface{}, error) {
 	return nil, nil
 }
 
-func graphQLAlertError(err error) error {
-	switch {
-	case errors.Is(err, alert.ErrNotFound), errors.Is(err, alert.ErrInvalidToken):
-		return errors.New("alert not found")
-	case errors.Is(err, alert.ErrInvalidInput), errors.Is(err, alert.ErrEmailRequired):
-		return errors.New(err.Error())
-	case strings.Contains(err.Error(), "operator token") || strings.Contains(err.Error(), "operator authorization"):
-		return errors.New("operator authorization required")
-	default:
-		return errors.New("alert operation failed")
-	}
-}
-
-func resolveAlerts(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("alert service is unavailable")
-	}
-	items, err := deps.API.AlertListForGraphQL(p.Context, request)
-	if err != nil {
-		return nil, graphQLAlertError(err)
-	}
-	return items, nil
-}
-
-func resolveAlert(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("alert service is unavailable")
-	}
-	token, _ := p.Args["manageToken"].(string)
-	item, err := deps.API.AlertGetForGraphQL(p.Context, request, token)
-	if err != nil {
-		return nil, graphQLAlertError(err)
-	}
-	if writer := responseWriterFromContext(p.Context); writer != nil {
-		writer.Header().Set("Cache-Control", "no-store")
-	}
-	return item, nil
-}
-
-func resolveAlertFeed(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	if deps.API == nil {
-		return nil, errors.New("alert service is unavailable")
-	}
-	token, _ := p.Args["rssToken"].(string)
-	feed, err := deps.API.AlertFeedForGraphQL(p.Context, token)
-	if err != nil {
-		return nil, graphQLAlertError(err)
-	}
-	return map[string]interface{}{"items": feed.Items, "feedUrl": feed.FeedURL}, nil
-}
-
-func graphQLSchedulerError(err error) error {
-	if strings.Contains(err.Error(), "operator token") || strings.Contains(err.Error(), "operator authorization") {
-		return errors.New("operator authorization required")
-	}
-	return errors.New("scheduler operation failed")
-}
-
-func resolveSchedulerTasks(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("scheduler service is unavailable")
-	}
-	result, err := deps.API.SchedulerTasksForGraphQL(request)
-	if err != nil {
-		return nil, graphQLSchedulerError(err)
-	}
-	return result, nil
-}
-
-func resolveSchedulerTask(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("scheduler service is unavailable")
-	}
-	id, _ := p.Args["task"].(string)
-	result, err := deps.API.SchedulerTaskForGraphQL(request, id)
-	if err != nil {
-		return nil, graphQLSchedulerError(err)
-	}
-	return result, nil
-}
-
-func resolveSchedulerHistory(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("scheduler service is unavailable")
-	}
-	id, _ := p.Args["task"].(string)
-	result, err := deps.API.SchedulerHistoryForGraphQL(request, id)
-	if err != nil {
-		return nil, graphQLSchedulerError(err)
-	}
-	return result, nil
-}
-
-func graphQLGeoIPPresetError(err error) error {
-	if strings.Contains(err.Error(), "operator token") || strings.Contains(err.Error(), "operator authorization") {
-		return errors.New("operator authorization required")
-	}
-	if err.Error() == "preset not found" {
-		return errors.New("preset not found")
-	}
-	return errors.New("GeoIP preset operation failed")
-}
-
-func resolveGeoIPPresets(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("GeoIP preset service is unavailable")
-	}
-	result, err := deps.API.GeoIPPresetsForGraphQL(request)
-	if err != nil {
-		return nil, graphQLGeoIPPresetError(err)
-	}
-	return result, nil
-}
-
-func resolveGeoIPPreset(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("GeoIP preset service is unavailable")
-	}
-	name, _ := p.Args["name"].(string)
-	result, err := deps.API.GeoIPPresetForGraphQL(request, name)
-	if err != nil {
-		return nil, graphQLGeoIPPresetError(err)
-	}
-	return result, nil
-}
-
-func resolveOwnerTokenOperation(p graphql.ResolveParams, operation string) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("owner token service is unavailable")
-	}
-	id, _ := p.Args["id"].(string)
-	input, _ := p.Args["input"].(map[string]interface{})
-	result, err := deps.API.OwnerTokenForGraphQL(p.Context, request, operation, id, input)
-	if err != nil {
-		return nil, errors.New("owner token operation failed; primary bearer authorization is required")
-	}
-	if operation == "revealPrimary" || operation == "rotatePrimary" || operation == "create" || operation == "reveal" || operation == "rotate" {
-		if writer := responseWriterFromContext(p.Context); writer != nil {
-			writer.Header().Set("Cache-Control", "no-store")
-		}
-	}
-	return result, nil
-}
-
-func resolveOwnerTokens(p graphql.ResolveParams) (interface{}, error) {
-	return resolveOwnerTokenOperation(p, "list")
-}
-
 func resolveServerPage(p graphql.ResolveParams) (interface{}, error) {
 	deps := dependenciesFromContext(p.Context)
 	request := requestFromContext(p.Context)
@@ -577,18 +370,17 @@ func resolveContactInfo(p graphql.ResolveParams) (interface{}, error) {
 	return contact, nil
 }
 
-func resolveFavicon(p graphql.ResolveParams) (interface{}, error) {
+func resolvePreferenceTools(p graphql.ResolveParams) (interface{}, error) {
 	deps := dependenciesFromContext(p.Context)
 	request := requestFromContext(p.Context)
 	if deps.API == nil || request == nil {
-		return nil, errors.New("favicon service is unavailable")
+		return nil, errors.New("search tools are unavailable")
 	}
-	target, _ := p.Args["url"].(string)
-	result, err := deps.API.FaviconForGraphQL(p.Context, request, target)
+	tools, err := deps.API.PreferencesToolsForGraphQL(p.Context, request)
 	if err != nil {
-		return nil, errors.New("favicon is unavailable")
+		return nil, errors.New("search tools are unavailable")
 	}
-	return result, nil
+	return tools, nil
 }
 
 func resolveExportPreferences(p graphql.ResolveParams) (interface{}, error) {

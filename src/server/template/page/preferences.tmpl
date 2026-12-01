@@ -1,358 +1,360 @@
 {{define "content"}}
 <div class="container container-sm">
-    <header class="page-header">
-        <h1 class="page-title">{{t "preferences.title"}}</h1>
-        <p class="page-lead">{{t "preferences.subtitle"}}</p>
-    </header>
+  <header class="page-header">
+    <h1 class="page-title">{{t "preferences.title"}}</h1>
+    <p class="page-lead">{{t "preferences.subtitle"}}</p>
+    {{if eq .PrivacySignal "gpc"}}<p class="notice notice-info" role="status">{{t "privacy.gpc_signal_notice"}}</p>{{else if eq .PrivacySignal "dnt"}}<p class="notice notice-info" role="status">{{t "privacy.dnt_signal_notice"}}</p>{{end}}
+  </header>
 
-    <form action="/server/preferences" method="POST" id="general-settings" class="preferences-form">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <form action="/server/preferences" method="POST" id="general-settings" class="preferences-form">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
     <section class="section-card preferences-section" data-preference-tab="privacy" aria-labelledby="cookie-preferences-heading">
-        <h2 id="cookie-preferences-heading">{{t "privacy.cookies_heading"}}</h2>
-        <p>{{t "privacy.cookies_intro"}}</p>
-            <input type="hidden" name="consent_form" value="1">
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="checkbox" checked disabled aria-label="{{t "privacy.session_cookie_label"}}">
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    <span class="toggle-label">{{t "privacy.session_cookie_label"}} ({{t "common.enabled"}})</span>
-                </label>
-                <p>{{t "privacy.session_cookie_description"}}</p>
-            </div>
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="checkbox" id="consent-preferences" name="consent_preferences" value="on" form="general-settings" role="switch" aria-checked="{{if .ConsentPreferences}}true{{else}}false{{end}}" {{if .ConsentPreferences}}checked{{end}}>
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    <span class="toggle-label">{{t "privacy.preference_cookie_label"}}</span>
-                </label>
-                <p>{{t "privacy.preference_cookie_description"}}</p>
-            </div>
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="checkbox" id="consent-analytics" name="consent_analytics" value="on" form="general-settings" role="switch" aria-checked="{{if .ConsentAnalytics}}true{{else}}false{{end}}" {{if .ConsentAnalytics}}checked{{end}}>
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    <span class="toggle-label">{{t "privacy.analytics_heading"}}</span>
-                </label>
-                <p>{{if .Config.Server.Tracking.Type}}{{tf "privacy.analytics_provider" "provider" .Config.Server.Tracking.Type}}{{else}}{{t "privacy.analytics_none"}}{{end}}</p>
-            </div>
+      <h2 class="section-card-title" id="cookie-preferences-heading">{{t "privacy.cookies_heading"}}</h2>
+      <p>{{t "privacy.cookies_intro"}}</p>
+      <input type="hidden" name="consent_form" value="1">
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="checkbox" checked disabled aria-label="{{t "privacy.session_cookie_label"}}">
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">{{t "privacy.session_cookie_label"}} ({{t "common.enabled"}})</span>
+        </label>
+        <p>{{t "privacy.session_cookie_description"}}</p>
+      </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="checkbox" id="consent-preferences" name="consent_preferences" value="on" form="general-settings" role="switch" aria-checked="{{if .ConsentPreferences}}true{{else}}false{{end}}" {{if .ConsentPreferences}}checked{{end}}>
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">{{t "privacy.preference_cookie_label"}}</span>
+        </label>
+        <p>{{t "privacy.preference_cookie_description"}}</p>
+      </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="checkbox" id="consent-analytics" name="consent_analytics" value="on" form="general-settings" role="switch" aria-checked="{{if .ConsentAnalytics}}true{{else}}false{{end}}" {{if .ConsentAnalytics}}checked{{end}}>
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">{{t "privacy.analytics_heading"}}</span>
+        </label>
+        <p>{{if .Config.Server.Tracking.Type}}{{tf "privacy.analytics_provider" "provider" .Config.Server.Tracking.Type}}{{else}}{{t "privacy.analytics_none"}}{{end}}</p>
+      </div>
     </section>
 
     <section class="section-card preferences-section ccpa-section" data-preference-tab="privacy" aria-labelledby="ccpa-preferences-heading">
-        <h2 id="ccpa-preferences-heading">{{t "privacy.ccpa_opt_out_heading"}}</h2>
-        {{if .DataSold}}
-        <p>{{t "privacy.ccpa_opt_out_description"}}</p>
-        {{if .CCPAOptedOut}}<p class="ccpa-status">{{t "privacy.ccpa_opt_out_status_active"}}</p>{{end}}
-        <label class="toggle"><input type="checkbox" name="ccpa_opt_out" value="on" form="general-settings" {{if .CCPAOptedOut}}checked{{end}}><span>{{t "privacy.ccpa_opt_out_button"}}</span></label>
-        {{else}}
-        <p>{{t "privacy.ccpa_no_sell_notice"}}</p>
-        {{end}}
+      <h2 class="section-card-title" id="ccpa-preferences-heading">{{t "privacy.ccpa_opt_out_heading"}}</h2>
+      {{if .DataSold}}
+      <p>{{t "privacy.ccpa_opt_out_description"}}</p>
+      {{if .CCPAOptedOut}}<p class="ccpa-status">{{t "privacy.ccpa_opt_out_status_active"}}</p>{{end}}
+      <label class="toggle"><input type="checkbox" name="ccpa_opt_out" value="on" form="general-settings" {{if .CCPAOptedOut}}checked{{end}}><span>{{t "privacy.ccpa_opt_out_button"}}</span></label>
+      {{else}}
+      <p>{{t "privacy.ccpa_no_sell_notice"}}</p>
+      {{end}}
     </section>
 
     <section class="section-card preferences-section" id="preferences-settings-section" aria-labelledby="appearance-heading">
-        <h2 id="appearance-heading">{{t "preferences.appearance_heading"}}</h2>
-            <div class="form-group">
-                <label for="theme">{{t "preferences.theme"}}</label>
-                <select class="form-input" id="theme" name="theme">
-                    <option value="dark" {{if eq .Prefs.Theme "dark"}}selected{{end}}>{{t "preferences.theme_dark"}}</option>
-                    <option value="light" {{if eq .Prefs.Theme "light"}}selected{{end}}>{{t "preferences.theme_light"}}</option>
-                    <option value="auto" {{if eq .Prefs.Theme "auto"}}selected{{end}}>{{t "preferences.theme_auto"}}</option>
-                </select>
-            </div>
+      <h2 class="section-card-title" id="appearance-heading">{{t "preferences.appearance_heading"}}</h2>
+      <div class="form-group">
+        <label for="theme" class="form-label">{{t "preferences.theme"}}</label>
+        <select class="form-input" id="theme" name="theme">
+          <option value="dark" {{if eq .Prefs.Theme "dark"}}selected{{end}}>{{t "preferences.theme_dark"}}</option>
+          <option value="light" {{if eq .Prefs.Theme "light"}}selected{{end}}>{{t "preferences.theme_light"}}</option>
+          <option value="auto" {{if eq .Prefs.Theme "auto"}}selected{{end}}>{{t "preferences.theme_auto"}}</option>
+        </select>
+      </div>
 
-            <div id="language" class="form-group">
-                <label for="lang">{{t "preferences.language"}}</label>
-                <select class="form-input" id="lang" name="lang">
-                    <option value="" {{if not .LangPinned}}selected{{end}}>{{tf "preferences.language_automatic" "language" .LangName}}</option>
-                    {{range .AvailableLanguages}}<option value="{{.Code}}" lang="{{.Code}}" {{if and $.LangPinned (eq $.Lang .Code)}}selected{{end}}>{{.NativeName}}</option>{{end}}
-                </select>
-            </div>
+      <div id="language" class="form-group">
+        <label for="lang" class="form-label">{{t "preferences.language"}}</label>
+        <select class="form-input" id="lang" name="lang">
+          <option value="" {{if not .LangPinned}}selected{{end}}>{{tf "preferences.language_automatic" "language" .LangName}}</option>
+          {{range .AvailableLanguages}}<option value="{{.Code}}" lang="{{.Code}}" {{if and $.LangPinned (eq $.Lang .Code)}}selected{{end}}>{{.NativeName}}</option>{{end}}
+        </select>
+      </div>
     </section>
 
     <section class="section-card" aria-labelledby="application-preferences-heading">
-        <h2 id="application-preferences-heading">{{t "preferences.application_heading"}}</h2>
+      <h2 class="section-card-title" id="application-preferences-heading">{{t "preferences.application_heading"}}</h2>
 
-            <div class="form-group">
-                <label for="font-size">{{t "preferences.font_size"}}</label>
-                <select class="form-input" id="font-size" name="search_pref_font_size">
-                    <option value="small" {{if eq .Prefs.FontSize "small"}}selected{{end}}>{{t "preferences.font_size_small"}}</option>
-                    <option value="medium" {{if eq .Prefs.FontSize "medium"}}selected{{end}}>{{t "preferences.font_size_medium"}}</option>
-                    <option value="large" {{if eq .Prefs.FontSize "large"}}selected{{end}}>{{t "preferences.font_size_large"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="font-size" class="form-label">{{t "preferences.font_size"}}</label>
+        <select class="form-input" id="font-size" name="search_pref_font_size">
+          <option value="small" {{if eq .Prefs.FontSize "small"}}selected{{end}}>{{t "preferences.font_size_small"}}</option>
+          <option value="medium" {{if eq .Prefs.FontSize "medium"}}selected{{end}}>{{t "preferences.font_size_medium"}}</option>
+          <option value="large" {{if eq .Prefs.FontSize "large"}}selected{{end}}>{{t "preferences.font_size_large"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="results-density">{{t "preferences.results_density"}}</label>
-                <select class="form-input" id="results-density" name="search_pref_results_density">
-                    <option value="compact" {{if eq .Prefs.ResultsDensity "compact"}}selected{{end}}>{{t "preferences.density_compact"}}</option>
-                    <option value="comfortable" {{if eq .Prefs.ResultsDensity "comfortable"}}selected{{end}}>{{t "preferences.density_comfortable"}}</option>
-                    <option value="spacious" {{if eq .Prefs.ResultsDensity "spacious"}}selected{{end}}>{{t "preferences.density_spacious"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="results-density" class="form-label">{{t "preferences.results_density"}}</label>
+        <select class="form-input" id="results-density" name="search_pref_results_density">
+          <option value="compact" {{if eq .Prefs.ResultsDensity "compact"}}selected{{end}}>{{t "preferences.density_compact"}}</option>
+          <option value="comfortable" {{if eq .Prefs.ResultsDensity "comfortable"}}selected{{end}}>{{t "preferences.density_comfortable"}}</option>
+          <option value="spacious" {{if eq .Prefs.ResultsDensity "spacious"}}selected{{end}}>{{t "preferences.density_spacious"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="accent-color">{{t "preferences.accent_color"}}</label>
-                <input class="form-input" type="color" id="accent-color" name="search_pref_accent_color" value="{{if .Prefs.AccentColor}}{{.Prefs.AccentColor}}{{else}}#8250df{{end}}">
-            </div>
+      <div class="form-group">
+        <label for="accent-color" class="form-group-label">{{t "preferences.accent_color"}}</label>
+        <input class="input" type="color" id="accent-color" name="search_pref_accent_color" value="{{if .Prefs.AccentColor}}{{.Prefs.AccentColor}}{{else}}#8250df{{end}}">
+      </div>
 
-            <div class="form-group">
-                <label for="default-category">{{t "preferences.default_category_label"}}</label>
-                <select class="form-input" id="default-category" name="search_pref_category">
-                    <option value="general" {{if eq .Prefs.DefaultCategory "general"}}selected{{end}}>{{t "preferences.default_category_general"}}</option>
-                    <option value="images" {{if eq .Prefs.DefaultCategory "images"}}selected{{end}}>{{t "search.categories.images"}}</option>
-                    <option value="videos" {{if eq .Prefs.DefaultCategory "videos"}}selected{{end}}>{{t "search.categories.videos"}}</option>
-                    <option value="news" {{if eq .Prefs.DefaultCategory "news"}}selected{{end}}>{{t "search.categories.news"}}</option>
-                    <option value="maps" {{if eq .Prefs.DefaultCategory "maps"}}selected{{end}}>{{t "search.categories.maps"}}</option>
-                    <option value="files" {{if eq .Prefs.DefaultCategory "files"}}selected{{end}}>{{t "search.categories.files"}}</option>
-                    <option value="music" {{if eq .Prefs.DefaultCategory "music"}}selected{{end}}>{{t "preferences.default_category_music"}}</option>
-                    <option value="science" {{if eq .Prefs.DefaultCategory "science"}}selected{{end}}>{{t "search.categories.science"}}</option>
-                    <option value="it" {{if eq .Prefs.DefaultCategory "it"}}selected{{end}}>{{t "search.categories.it"}}</option>
-                    <option value="social" {{if eq .Prefs.DefaultCategory "social"}}selected{{end}}>{{t "search.categories.social"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="default-category" class="form-label">{{t "preferences.default_category_label"}}</label>
+        <select class="form-input" id="default-category" name="search_pref_category">
+          <option value="general" {{if eq .Prefs.DefaultCategory "general"}}selected{{end}}>{{t "preferences.default_category_general"}}</option>
+          <option value="images" {{if eq .Prefs.DefaultCategory "images"}}selected{{end}}>{{t "help.categories.images.label"}}</option>
+          <option value="videos" {{if eq .Prefs.DefaultCategory "videos"}}selected{{end}}>{{t "help.categories.videos.label"}}</option>
+          <option value="news" {{if eq .Prefs.DefaultCategory "news"}}selected{{end}}>{{t "help.categories.news.label"}}</option>
+          <option value="maps" {{if eq .Prefs.DefaultCategory "maps"}}selected{{end}}>{{t "help.categories.maps.label"}}</option>
+          <option value="files" {{if eq .Prefs.DefaultCategory "files"}}selected{{end}}>{{t "help.categories.files.label"}}</option>
+          <option value="music" {{if eq .Prefs.DefaultCategory "music"}}selected{{end}}>{{t "preferences.default_category_music"}}</option>
+          <option value="science" {{if eq .Prefs.DefaultCategory "science"}}selected{{end}}>{{t "help.categories.science.label"}}</option>
+          <option value="it" {{if eq .Prefs.DefaultCategory "it"}}selected{{end}}>{{t "help.categories.it.label"}}</option>
+          <option value="social" {{if eq .Prefs.DefaultCategory "social"}}selected{{end}}>{{t "help.categories.social.label"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="safe-search">{{t "search.safe_search"}}</label>
-                <select class="form-input" id="safe-search" name="search_pref_safe_search">
-                    <option value="0" {{if eq .Prefs.SafeSearch "0"}}selected{{end}}>{{t "search.safe_search_off"}}</option>
-                    <option value="1" {{if eq .Prefs.SafeSearch "1"}}selected{{end}}>{{t "search.safe_search_moderate"}}</option>
-                    <option value="2" {{if eq .Prefs.SafeSearch "2"}}selected{{end}}>{{t "search.safe_search_strict"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="safe-search" class="form-label">{{t "search.safe_search"}}</label>
+        <select class="form-input" id="safe-search" name="search_pref_safe_search">
+          <option value="0" {{if eq .Prefs.SafeSearch "0"}}selected{{end}}>{{t "search.safe_search_off"}}</option>
+          <option value="1" {{if eq .Prefs.SafeSearch "1"}}selected{{end}}>{{t "search.safe_search_moderate"}}</option>
+          <option value="2" {{if eq .Prefs.SafeSearch "2"}}selected{{end}}>{{t "search.safe_search_strict"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="units">{{t "preferences.units_label"}}</label>
-                <select class="form-input" id="units" name="search_pref_units">
-                    <option value="metric" {{if eq .Prefs.Units "metric"}}selected{{end}}>{{t "preferences.units_metric"}}</option>
-                    <option value="imperial" {{if eq .Prefs.Units "imperial"}}selected{{end}}>{{t "preferences.units_imperial"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="units" class="form-label">{{t "preferences.units_label"}}</label>
+        <select class="form-input" id="units" name="search_pref_units">
+          <option value="metric" {{if eq .Prefs.Units "metric"}}selected{{end}}>{{t "preferences.units_metric"}}</option>
+          <option value="imperial" {{if eq .Prefs.Units "imperial"}}selected{{end}}>{{t "preferences.units_imperial"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="weather-units">{{t "preferences.weather_units"}}</label>
-                <select class="form-input" id="weather-units" name="search_pref_weather_units">
-                    <option value="auto" {{if eq .Prefs.WeatherUnits "auto"}}selected{{end}}>{{t "preferences.weather_units_global"}}</option>
-                    <option value="metric" {{if eq .Prefs.WeatherUnits "metric"}}selected{{end}}>{{t "preferences.units_metric"}}</option>
-                    <option value="imperial" {{if eq .Prefs.WeatherUnits "imperial"}}selected{{end}}>{{t "preferences.units_imperial"}}</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="weather-units" class="form-label">{{t "preferences.weather_units"}}</label>
+        <select class="form-input" id="weather-units" name="search_pref_weather_units">
+          <option value="auto" {{if eq .Prefs.WeatherUnits "auto"}}selected{{end}}>{{t "preferences.weather_units_global"}}</option>
+          <option value="metric" {{if eq .Prefs.WeatherUnits "metric"}}selected{{end}}>{{t "preferences.units_metric"}}</option>
+          <option value="imperial" {{if eq .Prefs.WeatherUnits "imperial"}}selected{{end}}>{{t "preferences.units_imperial"}}</option>
+        </select>
+      </div>
 
-            <div class="form-group">
-                <label for="results-per-page">{{t "preferences.results_per_page"}}</label>
-                <select class="form-input" id="results-per-page" name="search_pref_results_per_page">
-                    <option value="10" {{if eq .Prefs.ResultsPerPage "10"}}selected{{end}}>10</option>
-                    <option value="20" {{if eq .Prefs.ResultsPerPage "20"}}selected{{end}}>20</option>
-                    <option value="30" {{if eq .Prefs.ResultsPerPage "30"}}selected{{end}}>30</option>
-                    <option value="50" {{if eq .Prefs.ResultsPerPage "50"}}selected{{end}}>50</option>
-                    <option value="100" {{if eq .Prefs.ResultsPerPage "100"}}selected{{end}}>100</option>
-                </select>
-            </div>
+      <div class="form-group">
+        <label for="results-per-page" class="form-label">{{t "preferences.results_per_page"}}</label>
+        <select class="form-input" id="results-per-page" name="search_pref_results_per_page">
+          <option value="10" {{if eq .Prefs.ResultsPerPage "10"}}selected{{end}}>10</option>
+          <option value="20" {{if eq .Prefs.ResultsPerPage "20"}}selected{{end}}>20</option>
+          <option value="30" {{if eq .Prefs.ResultsPerPage "30"}}selected{{end}}>30</option>
+          <option value="50" {{if eq .Prefs.ResultsPerPage "50"}}selected{{end}}>50</option>
+          <option value="100" {{if eq .Prefs.ResultsPerPage "100"}}selected{{end}}>100</option>
+        </select>
+      </div>
 
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="hidden" name="search_pref_new_tab_present" value="1">
-                    <input type="checkbox" id="new-tab" name="search_pref_new_tab" value="1" role="switch" aria-checked="{{if .Prefs.NewTab}}true{{else}}false{{end}}" {{if .Prefs.NewTab}}checked{{end}}>
-                    <span class="toggle-track">
-                        <span class="toggle-thumb"></span>
-                    </span>
-                    <span class="toggle-label">{{t "preferences.open_results_new_tab"}}</span>
-                </label>
-            </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="hidden" name="search_pref_new_tab_present" value="1">
+          <input type="checkbox" id="new-tab" name="search_pref_new_tab" value="1" role="switch" aria-checked="{{if .Prefs.NewTab}}true{{else}}false{{end}}" {{if .Prefs.NewTab}}checked{{end}}>
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span class="toggle-label">{{t "preferences.open_results_new_tab"}}</span>
+        </label>
+      </div>
 
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="hidden" name="search_pref_infinite_scroll_present" value="1">
-                    <input type="checkbox" id="infinite-scroll" name="search_pref_infinite_scroll" value="1" role="switch" aria-checked="{{if .Prefs.InfiniteScroll}}true{{else}}false{{end}}" {{if .Prefs.InfiniteScroll}}checked{{end}}>
-                    <span class="toggle-track">
-                        <span class="toggle-thumb"></span>
-                    </span>
-                    <span class="toggle-label">{{t "preferences.infinite_scroll"}}</span>
-                </label>
-            </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="hidden" name="search_pref_infinite_scroll_present" value="1">
+          <input type="checkbox" id="infinite-scroll" name="search_pref_infinite_scroll" value="1" role="switch" aria-checked="{{if .Prefs.InfiniteScroll}}true{{else}}false{{end}}" {{if .Prefs.InfiniteScroll}}checked{{end}}>
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span class="toggle-label">{{t "preferences.infinite_scroll"}}</span>
+        </label>
+      </div>
 
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="hidden" name="search_pref_keyboard_shortcuts_present" value="1">
-                    <input type="checkbox" id="keyboard-shortcuts" name="search_pref_keyboard_shortcuts" value="1" role="switch" aria-checked="{{if .Prefs.KeyboardShortcuts}}true{{else}}false{{end}}" {{if .Prefs.KeyboardShortcuts}}checked{{end}}>
-                    <span class="toggle-track">
-                        <span class="toggle-thumb"></span>
-                    </span>
-                    <span class="toggle-label">{{t "accessibility.keyboard_shortcuts_title"}}</span>
-                </label>
-            </div>
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="hidden" name="search_pref_save_history_present" value="1">
-                    <input type="checkbox" id="save-history" name="search_pref_save_history" value="1" role="switch" aria-checked="{{if .Prefs.SaveHistory}}true{{else}}false{{end}}" {{if .Prefs.SaveHistory}}checked{{end}}>
-                    <span class="toggle-track">
-                        <span class="toggle-thumb"></span>
-                    </span>
-                    <span class="toggle-label">{{t "preferences.save_history"}}</span>
-                </label>
-            </div>
-            <div class="form-group toggle-group">
-                <label class="toggle">
-                    <input type="hidden" name="search_pref_video_previews_present" value="1">
-                    <input type="checkbox" id="video-previews" name="search_pref_video_previews" value="1" role="switch" aria-checked="{{if .Prefs.VideoPreviews}}true{{else}}false{{end}}" {{if .Prefs.VideoPreviews}}checked{{end}}>
-                    <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                    <span class="toggle-label">{{t "preferences.video_previews"}}</span>
-                </label>
-            </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="hidden" name="search_pref_keyboard_shortcuts_present" value="1">
+          <input type="checkbox" id="keyboard-shortcuts" name="search_pref_keyboard_shortcuts" value="1" role="switch" aria-checked="{{if .Prefs.KeyboardShortcuts}}true{{else}}false{{end}}" {{if .Prefs.KeyboardShortcuts}}checked{{end}}>
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span class="toggle-label">{{t "accessibility.keyboard_shortcuts_title"}}</span>
+        </label>
+      </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="hidden" name="search_pref_save_history_present" value="1">
+          <input type="checkbox" id="save-history" name="search_pref_save_history" value="1" role="switch" aria-checked="{{if .Prefs.SaveHistory}}true{{else}}false{{end}}" {{if .Prefs.SaveHistory}}checked{{end}}>
+          <span class="toggle-track">
+            <span class="toggle-thumb"></span>
+          </span>
+          <span class="toggle-label">{{t "preferences.save_history"}}</span>
+        </label>
+      </div>
+      <div class="form-group toggle-group">
+        <label class="toggle">
+          <input type="hidden" name="search_pref_video_previews_present" value="1">
+          <input type="checkbox" id="video-previews" name="search_pref_video_previews" value="1" role="switch" aria-checked="{{if .Prefs.VideoPreviews}}true{{else}}false{{end}}" {{if .Prefs.VideoPreviews}}checked{{end}}>
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">{{t "preferences.video_previews"}}</span>
+        </label>
+      </div>
     </section>
 
     <section class="section-card" aria-labelledby="custom-css-heading">
-        <h2 id="custom-css-heading">{{t "preferences.custom_css_heading"}}</h2>
-        <p class="help-text">{{t "preferences.custom_css_help"}}</p>
-        <div class="form-group">
-            <label for="custom-css">{{t "preferences.custom_css_label"}}</label>
-            <textarea class="form-input" id="custom-css" name="search_pref_custom_css" rows="4" maxlength="64" spellcheck="false" autocomplete="off" aria-describedby="custom-css-help">{{.Prefs.CustomCSS}}</textarea>
-            <p class="form-help" id="custom-css-help">{{t "preferences.custom_css_limit"}}</p>
-        </div>
+      <h2 class="section-card-title" id="custom-css-heading">{{t "preferences.custom_css_heading"}}</h2>
+      <p class="help-text">{{t "preferences.custom_css_help"}}</p>
+      <div class="form-group">
+        <label for="custom-css" class="form-label">{{t "preferences.custom_css_label"}}</label>
+        <textarea class="form-input" id="custom-css" name="search_pref_custom_css" rows="4" maxlength="64" spellcheck="false" autocomplete="off" aria-describedby="custom-css-help">{{.Prefs.CustomCSS}}</textarea>
+        <p class="form-help" id="custom-css-help">{{t "preferences.custom_css_limit"}}</p>
+      </div>
     </section>
 
     <section class="section-card preferences-section" data-preference-tab="engines" aria-labelledby="engine-preferences-heading">
-        <h2 id="engine-preferences-heading">{{t "preferences.engines_tab"}}</h2>
-        <p class="help-text">{{t "preferences.engines_help"}}</p>
-        <input type="hidden" name="search_pref_engines_present" value="1" form="general-settings">
-        <input type="hidden" name="search_pref_engine_order_present" value="1" form="general-settings">
-        <input type="hidden" name="search_pref_engine_order" id="search-pref-engine-order" value="{{.Data.engineOrder}}" form="general-settings">
-        <p class="help-text">{{t "preferences.engines_order_help"}}</p>
-        <div class="engine-preference-list" id="engine-preference-list">
-            {{range .Data.preferenceEngines}}
-            {{$engineID := .ID}}{{$engineEnabled := .Enabled}}
-            <fieldset class="engine-preference-item" data-engine-id="{{.ID}}" draggable="{{if .Enabled}}true{{else}}false{{end}}">
-                <legend>{{.Name}}{{if not .Enabled}} ({{t "preferences.engine_operator_disabled"}}){{end}}</legend>
-                <div class="engine-preference-categories">
-                    {{range .Categories}}
-                    <label class="engine-preference-category">
-                        <input type="checkbox" name="search_pref_engine" value="{{$engineID}}:{{.ID}}" form="general-settings" {{if .Checked}}checked{{end}} {{if not $engineEnabled}}disabled{{end}}>
-                        <span>{{t (printf "search.categories.%s" .ID)}}</span>
-                    </label>
-                    {{end}}
-                </div>
-            </fieldset>
+      <h2 class="section-card-title" id="engine-preferences-heading">{{t "preferences.engines_tab"}}</h2>
+      <p class="help-text">{{t "preferences.engines_help"}}</p>
+      <input type="hidden" name="search_pref_engines_present" value="1" form="general-settings">
+      <input type="hidden" name="search_pref_engine_order_present" value="1" form="general-settings">
+      <input type="hidden" name="search_pref_engine_order" id="search-pref-engine-order" value="{{.Data.engineOrder}}" form="general-settings">
+      <p class="help-text">{{t "preferences.engines_order_help"}}</p>
+      <div id="engine-preference-list">
+        {{range .Data.preferenceEngines}}
+        {{$engineID := .ID}}{{$engineEnabled := .Enabled}}
+        <fieldset class="setting-group" data-engine-id="{{.ID}}" draggable="{{if .Enabled}}true{{else}}false{{end}}">
+          <legend>{{.Name}}{{if not .Enabled}} ({{t "preferences.engine_unavailable"}}){{end}}</legend>
+          <div class="form-row">
+            {{range .Categories}}
+            <label class="check">
+              <input class="check-box" type="checkbox" name="search_pref_engine" value="{{$engineID}}:{{.ID}}" form="general-settings" {{if .Checked}}checked{{end}} {{if not $engineEnabled}}disabled{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t (printf "help.categories.%s.label" .ID)}}</span>
+            </label>
             {{end}}
-        </div>
+          </div>
+        </fieldset>
+        {{end}}
+      </div>
     </section>
 
     <section class="section-card preferences-section" data-preference-tab="interface" aria-labelledby="homepage-widgets-heading">
-        <h2 id="homepage-widgets-heading">{{t "preferences.homepage_widgets_heading"}}</h2>
-        <p class="help-text">{{t "preferences.homepage_widgets_help"}}</p>
+      <h2 class="section-card-title" id="homepage-widgets-heading">{{t "preferences.homepage_widgets_heading"}}</h2>
+      <p class="help-text">{{t "preferences.homepage_widgets_help"}}</p>
 
-        {{/* Widget toggles are associated with the general-settings form via
-             the form="general-settings" attribute on each checkbox below,
-             rather than being their own <form>, so there is a single Save
-             action for the whole preferences page (see AI.md PART 16 "Reuse
-             Before Creating") - no-JS clients still submit these fields
-             because the browser includes form-associated controls in the
-             referenced form's POST regardless of DOM position. */}}
-        <div class="widget-toggles" id="widget-toggles">
-                <div class="widget-category">
-                    <h3>{{t "preferences.widget_category_tools"}}</h3>
-                    <div class="widget-toggle-group">
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="clock" form="general-settings" {{if inSlice .EnabledWidgets "clock"}}checked{{end}}>
-                            <span class="widget-icon">🕐</span>
-                            <span class="widget-name">{{t "widgets.clock"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="calculator" form="general-settings" {{if inSlice .EnabledWidgets "calculator"}}checked{{end}}>
-                            <span class="widget-icon">🔢</span>
-                            <span class="widget-name">{{t "widgets.calculator"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="calendar" form="general-settings" {{if inSlice .EnabledWidgets "calendar"}}checked{{end}}>
-                            <span class="widget-icon">📅</span>
-                            <span class="widget-name">{{t "widgets.calendar"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="converter" form="general-settings" {{if inSlice .EnabledWidgets "converter"}}checked{{end}}>
-                            <span class="widget-icon">🔄</span>
-                            <span class="widget-name">{{t "widgets.unit_converter"}}</span>
-                        </label>
-                    </div>
-                </div>
+      {{/* Widget toggles are associated with the general-settings form via
+      the form="general-settings" attribute on each checkbox below,
+      rather than being their own <form>, so there is a single Save
+        action for the whole preferences page (see AI.md PART 16 "Reuse
+        Before Creating") - no-JS clients still submit these fields
+        because the browser includes form-associated controls in the
+        referenced form's POST regardless of DOM position. */}}
+      <div class="stack stack-6" id="widget-toggles">
+        <section class="form-row">
+          <h3>{{t "preferences.widget_category_tools"}}</h3>
+          <div class="form-row">
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="clock" form="general-settings" {{if inSlice .EnabledWidgets "clock"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets.clock"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="calculator" form="general-settings" {{if inSlice .EnabledWidgets "calculator"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets.calculator"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="calendar" form="general-settings" {{if inSlice .EnabledWidgets "calendar"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets.calendar"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="converter" form="general-settings" {{if inSlice .EnabledWidgets "converter"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets.unit_converter"}}</span>
+            </label>
+          </div>
+        </section>
 
-                <div class="widget-category">
-                    <h3>{{t "preferences.widget_category_data"}}</h3>
-                    <div class="widget-toggle-group">
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="weather" form="general-settings" {{if inSlice .EnabledWidgets "weather"}}checked{{end}}>
-                            <span class="widget-icon">🌤️</span>
-                            <span class="widget-name">{{t "widgets.weather"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="news" form="general-settings" {{if inSlice .EnabledWidgets "news"}}checked{{end}}>
-                            <span class="widget-icon">📰</span>
-                            <span class="widget-name">{{t "search.categories.news"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="stocks" form="general-settings" {{if inSlice .EnabledWidgets "stocks"}}checked{{end}}>
-                            <span class="widget-icon">📈</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_stocks"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="crypto" form="general-settings" {{if inSlice .EnabledWidgets "crypto"}}checked{{end}}>
-                            <span class="widget-icon">💰</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_crypto"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="sports" form="general-settings" {{if inSlice .EnabledWidgets "sports"}}checked{{end}}>
-                            <span class="widget-icon">⚽</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_sports"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="rss" form="general-settings" {{if inSlice .EnabledWidgets "rss"}}checked{{end}}>
-                            <span class="widget-icon">📡</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_rss"}}</span>
-                        </label>
-                    </div>
-                </div>
+        <section class="form-row">
+          <h3>{{t "preferences.widget_category_data"}}</h3>
+          <div class="form-row">
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="weather" form="general-settings" {{if inSlice .EnabledWidgets "weather"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets.weather"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="news" form="general-settings" {{if inSlice .EnabledWidgets "news"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "help.categories.news.label"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="stocks" form="general-settings" {{if inSlice .EnabledWidgets "stocks"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_stocks"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="crypto" form="general-settings" {{if inSlice .EnabledWidgets "crypto"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_crypto"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="sports" form="general-settings" {{if inSlice .EnabledWidgets "sports"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_sports"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="rss" form="general-settings" {{if inSlice .EnabledWidgets "rss"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_rss"}}</span>
+            </label>
+          </div>
+        </section>
 
-                <div class="widget-category">
-                    <h3>{{t "preferences.widget_category_user"}}</h3>
-                    <div class="widget-toggle-group">
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="quicklinks" form="general-settings" {{if inSlice .EnabledWidgets "quicklinks"}}checked{{end}}>
-                            <span class="widget-icon">🔗</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_quicklinks"}}</span>
-                        </label>
-                        <label class="widget-toggle">
-                            <input type="checkbox" name="widget" value="notes" form="general-settings" {{if inSlice .EnabledWidgets "notes"}}checked{{end}}>
-                            <span class="widget-icon">📝</span>
-                            <span class="widget-name">{{t "widgets_ui.widget_name_notes"}}</span>
-                        </label>
-                    </div>
-                </div>
-        </div>
+        <section class="form-row">
+          <h3>{{t "preferences.widget_category_user"}}</h3>
+          <div class="form-row">
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="quicklinks" form="general-settings" {{if inSlice .EnabledWidgets "quicklinks"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_quicklinks"}}</span>
+            </label>
+            <label class="check">
+              <input class="check-box" type="checkbox" name="widget" value="notes" form="general-settings" {{if inSlice .EnabledWidgets "notes"}}checked{{end}}>
+              <span class="check-indicator" aria-hidden="true"></span>
+              <span class="check-label">{{t "widgets_ui.widget_name_notes"}}</span>
+            </label>
+          </div>
+        </section>
+      </div>
 
-        <p class="help-text mt-1">
-            {{t "preferences.homepage_widgets_tip"}}
-        </p>
+      <p class="help-text mt-1">
+        {{t "preferences.homepage_widgets_tip"}}
+      </p>
     </section>
 
     <div class="preferences-actions">
-        <a id="cancel-preferences" class="btn btn-secondary" href="{{index .Data "cancelURL"}}">{{t "common.cancel"}}</a>
-        <button type="button" id="reset-prefs" class="btn btn-danger" popovertarget="reset-preferences">{{t "form.reset"}}</button>
-        <button type="submit" id="save-preferences" class="btn btn-primary">{{t "form.save"}}</button>
-        <span id="save-status" class="save-status"></span>
+      <a id="cancel-preferences" class="btn btn-secondary" href="{{index .Data "cancelURL"}}">{{t "common.cancel"}}</a>
+      <button type="button" id="reset-prefs" class="btn btn-danger" popovertarget="reset-preferences">{{t "form.reset"}}</button>
+      <button type="submit" id="save-preferences" class="btn btn-primary">{{t "form.save"}}</button>
+      <span id="save-status" class="save-status"></span>
     </div>
     <div id="reset-preferences" class="preferences-reset-popover popover-panel" popover>
-        <p>{{t "preferences.reset_confirm_title"}}</p>
-        <p>{{t "preferences.reset_everything_warning"}}</p>
-        <button class="btn btn-secondary" type="button" popovertarget="reset-preferences" popovertargetaction="hide">{{t "form.cancel"}}</button>
-        <button class="btn btn-danger" type="submit" form="general-settings" formaction="/server/preferences?action=reset">{{t "preferences.erase_everything"}}</button>
+      <p>{{t "preferences.reset_confirm_title"}}</p>
+      <p>{{t "preferences.reset_everything_warning"}}</p>
+      <button class="btn btn-secondary" type="button" popovertarget="reset-preferences" popovertargetaction="hide">{{t "form.cancel"}}</button>
+      <button class="btn btn-danger" type="submit" form="general-settings" formaction="/server/preferences?action=reset">{{t "preferences.erase_everything"}}</button>
     </div>
-    </form>
+  </form>
 
-    <section class="section-card preferences-hub" aria-labelledby="more-preferences-heading">
-        <h2 id="more-preferences-heading">{{t "preferences.more_title"}}</h2>
-        <ul class="hub-list">
-            {{range index .Data "preferencesPages"}}
-            <li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{t .TitleKey}}</span><span class="hub-desc">{{t .DescriptionKey}}</span></a></li>
-            {{end}}
-        </ul>
-    </section>
+  <section class="section-card preferences-hub" aria-labelledby="more-preferences-heading">
+    <h2 class="section-card-title" id="more-preferences-heading">{{t "preferences.more_title"}}</h2>
+    <ul class="hub-list">
+      {{range index .Data "preferencesPages"}}
+      <li class="hub-item"><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{t .TitleKey}}</span><span class="hub-desc">{{t .DescriptionKey}}</span></a></li>
+      {{end}}
+    </ul>
+  </section>
 </div>
 {{/* Per AI.md PART 16: NO inline CSS/JS - all styles in main.css, scripts in app.js */}}
 {{end}}

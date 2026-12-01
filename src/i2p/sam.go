@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ var samKeyWriteMu sync.Mutex
 var (
 	errSAMInvalidKey     = errors.New("SAM rejected the persisted I2P destination key")
 	errSAMDuplicatedDest = errors.New("SAM destination is already in use")
-	errSAMTooOld          = errors.New("SAM 3.1 or newer is required")
+	errSAMTooOld         = errors.New("SAM 3.1 or newer is required")
 )
 
 // samDestination is a SAMv3 destination pair: the binary destination the
@@ -117,7 +118,7 @@ func writeSAMKeys(keysPath string, priv []byte) (resultErr error) {
 	if err := temp.Chmod(0600); err != nil {
 		return errors.Join(err, temp.Close())
 	}
-	if _, err := fmt.Fprintln(temp, i2pBase64.EncodeToString(priv)); err != nil {
+	if _, err := io.WriteString(temp, i2pBase64.EncodeToString(priv)); err != nil {
 		return errors.Join(err, temp.Close())
 	}
 	if err := temp.Sync(); err != nil {
@@ -135,6 +136,52 @@ func writeSAMKeys(keysPath string, priv []byte) (resultErr error) {
 	dirHandle, err := os.Open(dir)
 	if err != nil {
 		return err
+	}
+	return errors.Join(dirHandle.Sync(), dirHandle.Close())
+}
+
+// writeI2PHostname atomically publishes only the public address derived from
+// the destination. The hostname is intentionally readable by other local
+// processes; private destination material remains in site-keys.dat.
+func writeI2PHostname(hostnamePath, address string) (resultErr error) {
+	if !strings.HasSuffix(address, ".b32.i2p") || len(address) <= len(".b32.i2p") {
+		return fmt.Errorf("invalid I2P hostname")
+	}
+	dir := filepath.Dir(hostnamePath)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("create I2P hostname directory: %w", err)
+	}
+	temp, err := os.CreateTemp(dir, ".hostname-*")
+	if err != nil {
+		return fmt.Errorf("create temporary I2P hostname file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer func() {
+		if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove temporary I2P hostname file: %w", err))
+		}
+	}()
+	if err := temp.Chmod(0644); err != nil {
+		return errors.Join(fmt.Errorf("set I2P hostname permissions: %w", err), temp.Close())
+	}
+	if _, err := temp.WriteString(address); err != nil {
+		return errors.Join(fmt.Errorf("write I2P hostname: %w", err), temp.Close())
+	}
+	if err := temp.Sync(); err != nil {
+		return errors.Join(fmt.Errorf("sync I2P hostname: %w", err), temp.Close())
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close I2P hostname: %w", err)
+	}
+	if err := os.Rename(tempPath, hostnamePath); err != nil {
+		return fmt.Errorf("publish I2P hostname: %w", err)
+	}
+	if err := os.Chmod(hostnamePath, 0644); err != nil {
+		return fmt.Errorf("secure I2P hostname permissions: %w", err)
+	}
+	dirHandle, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("open I2P hostname directory: %w", err)
 	}
 	return errors.Join(dirHandle.Sync(), dirHandle.Close())
 }

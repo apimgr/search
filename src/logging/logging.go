@@ -90,8 +90,6 @@ func reportLoggingError(operation string, err error) {
 
 // Access returns the access logger
 // LogDir returns the directory this manager writes its log files into.
-// The metrics loki service (AI.md PART 20) reads the recent tail of those
-// files to build its Loki-compatible streams.
 func (m *Manager) LogDir() string {
 	return m.logDir
 }
@@ -777,6 +775,16 @@ func redactSensitiveFields(fields map[string]interface{}) map[string]interface{}
 }
 
 func (l *ServerLogger) log(level LogLevel, msg string, fields map[string]interface{}) {
+	l.logWithConsole(level, msg, fields, true)
+}
+
+// LogRecord writes a structured-log record using the configured server log
+// format. The caller controls whether the record is also shown on the console.
+func (l *ServerLogger) LogRecord(level LogLevel, msg string, fields map[string]interface{}, console bool) {
+	l.logWithConsole(level, msg, fields, console)
+}
+
+func (l *ServerLogger) logWithConsole(level LogLevel, msg string, fields map[string]interface{}, console bool) {
 	if level < l.level {
 		return
 	}
@@ -813,7 +821,7 @@ func (l *ServerLogger) log(level LogLevel, msg string, fields map[string]interfa
 		}
 	}
 
-	if l.stdout {
+	if console && l.stdout {
 		fmt.Println(line)
 	}
 	if l.file != nil {
@@ -1352,7 +1360,7 @@ const (
 	SecurityEventSuspicious    SecurityEvent = "SUSPICIOUS"
 	SecurityEventBruteForce    SecurityEvent = "BRUTE_FORCE"
 	SecurityEventInvalidToken  SecurityEvent = "INVALID_TOKEN"
-	SecurityEventCSRFViolation SecurityEvent = "CSRF_VIOLATION"
+	SecurityEventCSRFViolation SecurityEvent = "security.csrf_failure"
 	// SecurityEventSecurityIDInvalid is logged when a `/server/contact?security_id=`
 	// value fails validation, per AI.md PART 11 "Security Reports" — useful for
 	// catching scrape attempts against the rotating token.
@@ -1363,13 +1371,13 @@ const (
 	// vulnerability content.
 	SecurityEventReportReceived SecurityEvent = "security.report_received"
 	SecurityEventReportExported SecurityEvent = "security.report_exported"
-	SecurityEventReportUpdated SecurityEvent = "security.report_updated"
-	// SecurityEventCSPViolation is logged when a browser POSTs a CSP violation,
-	// NEL, or other Reporting-API report to /api/{api_version}/server/reports/*,
-	// per AI.md PART 11 "Reporting API" and "Content Security Policy → Reports
-	// Endpoint". Details carry only the sanitized directive/report type — never
-	// user-controlled report body fields echoed verbatim.
+	SecurityEventReportUpdated  SecurityEvent = "security.report_updated"
+	// SecurityEventCSPViolation is logged when a browser submits a CSP violation
+	// report to /api/{api_version}/server/reports/*, per AI.md PART 11. Details
+	// contain only the sanitized directive and blocked-URI origin/category.
 	SecurityEventCSPViolation SecurityEvent = "security.csp_violation"
+	// SecurityEventBrowserReport records accepted non-CSP Reporting API payloads.
+	SecurityEventBrowserReport SecurityEvent = "security.browser_report"
 )
 
 // SecurityLogger logs security events. Per AI.md PART 11 the default format is
@@ -1633,13 +1641,18 @@ func (l *SecurityLogger) LogInvalidToken(ip, path string) {
 	})
 }
 
-// LogCSRFViolation logs a CSRF violation
-func (l *SecurityLogger) LogCSRFViolation(ip, path string) {
+// LogCSRFViolation logs a CSRF violation with its validation reason.
+func (l *SecurityLogger) LogCSRFViolation(ip, path string, reason ...string) {
+	details := ""
+	if len(reason) > 0 {
+		details = reason[0]
+	}
 	l.Log(SecurityEntry{
 		Timestamp: time.Now(),
 		Event:     SecurityEventCSRFViolation,
 		IP:        ip,
 		Path:      path,
+		Details:   details,
 	})
 }
 
@@ -1669,20 +1682,32 @@ func (l *SecurityLogger) LogReportReceived(ip, trackingID, severity, component s
 	})
 }
 
-// LogCSPViolation logs a browser-emitted report (CSP violation, NEL, deprecation,
-// intervention, crash, or generic Reporting-API) received at one of the public
-// /api/{api_version}/server/reports/* endpoints, per AI.md PART 11 "Reporting API".
-// reportType is the report group/name (e.g. "csp", "nel", "default"); directive is
-// the sanitized violated directive or disposition. Per the privacy rule (PART 11),
-// the caller passes "-" for ip so no client address is ever persisted, and no
-// user-controlled report body fields are echoed into the log.
-func (l *SecurityLogger) LogCSPViolation(ip, reportType, directive string) {
+// LogCSPViolation logs a sanitized CSP violation at the public reports endpoint.
+// reportType is the route group, directive is its token, and blockedURI is the
+// sanitized origin/category. CSP logs omit client IP and raw report fields.
+func (l *SecurityLogger) LogCSPViolation(ip, reportType, directive, blockedURI string) {
 	l.Log(SecurityEntry{
 		Timestamp: time.Now(),
 		Event:     SecurityEventCSPViolation,
 		IP:        ip,
 		Path:      "/server/reports/" + reportType,
-		Details:   fmt.Sprintf("type=%s directive=%s", reportType, directive),
+		Details:   fmt.Sprintf("type=%s directive=%s blocked_uri=%s", reportType, directive, blockedURI),
+	})
+}
+
+// LogBrowserReport records non-CSP Reporting API metadata without payload data.
+func (l *SecurityLogger) LogBrowserReport(ip, reportType, mediaType string, reportCount int) {
+	if reportCount < 0 {
+		reportCount = 0
+	}
+	reportType = sanitizeSecurityLogField(reportType)
+	mediaType = sanitizeSecurityLogField(mediaType)
+	l.Log(SecurityEntry{
+		Timestamp: time.Now(),
+		Event:     SecurityEventBrowserReport,
+		IP:        ip,
+		Path:      "/server/reports/" + reportType,
+		Details:   fmt.Sprintf("type=%s media_type=%s report_count=%d", reportType, mediaType, reportCount),
 	})
 }
 
@@ -1769,6 +1794,7 @@ const (
 	AuditActionServerStopped         AuditAction = "server.stopped"
 	AuditActionMaintenanceEntered    AuditAction = "server.maintenance_entered"
 	AuditActionMaintenanceExited     AuditAction = "server.maintenance_exited"
+	AuditActionSelfHealingExhausted  AuditAction = "server.self_healing_exhausted"
 	AuditActionServerUpdated         AuditAction = "server.updated"
 	AuditActionSchedulerTaskFail     AuditAction = "scheduler.task_failed"
 	AuditActionSchedulerTaskRun      AuditAction = "scheduler.task_manual_run"
@@ -2950,7 +2976,7 @@ func (l *AuditLogger) LogSchedulerTaskFailed(taskName, reason string) {
 		Event:    AuditActionSchedulerTaskFail,
 		Category: AuditCategorySystem,
 		Severity: AuditSeverityError,
-		Actor:    AuditActor{Type: "system", Username: "scheduler"},
+		Actor:    AuditActor{Type: "system"},
 		Target:   &AuditTarget{Type: "task", Name: taskName},
 		Result:   "failure",
 		Reason:   reason,

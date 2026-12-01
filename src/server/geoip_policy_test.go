@@ -1,0 +1,83 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/apimgr/search/src/config"
+)
+
+func TestGeoIPCountryPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		country string
+		found   bool
+		failed  bool
+		config  config.GeoIPConfig
+		want    bool
+	}{
+		{name: "unknown defaults allow", config: config.GeoIPConfig{UnknownBehavior: "allow"}},
+		{name: "unknown explicit deny", config: config.GeoIPConfig{UnknownBehavior: "deny"}, want: true},
+		{name: "lookup failure always fails open", failed: true, config: config.GeoIPConfig{UnknownBehavior: "deny"}},
+		{name: "known denied country", country: "RU", found: true, config: config.GeoIPConfig{DenyCountries: []string{"RU"}}, want: true},
+		{name: "known allowed country", country: "US", found: true, config: config.GeoIPConfig{AllowedCountries: []string{"US"}}},
+		{name: "outside allowlist", country: "CA", found: true, config: config.GeoIPConfig{AllowedCountries: []string{"US"}}, want: true},
+		{name: "unknown behavior is independent of country allowlist", config: config.GeoIPConfig{AllowedCountries: []string{"US"}, UnknownBehavior: "deny"}, want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := geoIPCountryDenied(test.country, test.found, test.failed, test.config); got != test.want {
+				t.Fatalf("geoIPCountryDenied() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestGeoBlockUsesActiveTorHostBehaviorWithoutGeoIPDatabase(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		behavior   string
+		requestHost string
+		wantStatus int
+	}{
+		{name: "explicitly denied active onion host", behavior: "deny", requestHost: "active-example.onion", wantStatus: http.StatusForbidden},
+		{name: "allowed active onion host", behavior: "allow", requestHost: "active-example.onion", wantStatus: http.StatusNoContent},
+		{name: "other host is not classified as tor", behavior: "deny", requestHost: "clearnet.example", wantStatus: http.StatusNoContent},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := config.DefaultServerConfig()
+			cfg.Server.GeoIP.TorBehavior = test.behavior
+			middleware := NewMiddleware(cfg, nil)
+			middleware.SetTorAddressResolver(func() string { return "active-example.onion" })
+			handler := middleware.GeoBlock(nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			request := httptest.NewRequest(http.MethodGet, "http://"+test.requestHost+"/", nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d", response.Code, test.wantStatus)
+			}
+		})
+	}
+}
+
+func TestMiddlewareIsTorHostRequiresExactRuntimeAddress(t *testing.T) {
+	middleware := NewMiddleware(config.DefaultServerConfig(), nil)
+	middleware.SetTorAddressResolver(func() string { return "active-example.onion" })
+	for _, test := range []struct {
+		host string
+		want bool
+	}{
+		{host: "active-example.onion", want: true},
+		{host: "ACTIVE-EXAMPLE.ONION:80", want: true},
+		{host: "other-example.onion", want: false},
+		{host: "active-example.onion.evil", want: false},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "http://"+test.host+"/", nil)
+		if got := middleware.isTorHost(request); got != test.want {
+			t.Errorf("isTorHost(%q) = %t, want %t", test.host, got, test.want)
+		}
+	}
+}

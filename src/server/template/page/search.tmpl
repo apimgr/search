@@ -1,213 +1,255 @@
 {{define "content"}}
-    <div class="container container-lg" data-search-results data-query="{{.Query}}" data-category="{{.Category}}" data-page="{{if .Pagination}}{{.Pagination.CurrentPage}}{{else}}1{{end}}" data-per-page="{{.PerPage}}" data-safe-search="{{.SafeSearch}}" data-lang="{{.Language}}" data-region="{{.Region}}" data-time-range="{{.TimeRange}}" data-time-from="{{.TimeFrom}}" data-time-to="{{.TimeTo}}"{{if .PrefsQuery}} data-prefs="{{.PrefsQuery}}"{{end}}>
-        <header class="page-header">
-            <h1 class="page-title">{{t "search.results_for"}} <q>{{.Query}}</q></h1>
-        </header>
-        <div class="search-actions">
-            <a class="create-alert-link" href="/alerts/new?q={{urlquery .Query}}&category={{.Category}}&safe_search={{.SafeSearch}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}">{{t "alerts.create_title"}}</a>
-        </div>
-        {{/* Category tabs */}}
-        <div class="search-categories">
-        <a href="/search?q={{urlquery .Query}}&category=general&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "general"}} active{{end}}">
-            <span class="cat-icon">🌐</span> {{t "preferences.default_category_general"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=images&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "images"}} active{{end}}">
-            <span class="cat-icon">🖼️</span> {{t "search.categories.images"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=videos&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "videos"}} active{{end}}">
-            <span class="cat-icon">🎥</span> {{t "search.categories.videos"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=news&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "news"}} active{{end}}">
-            <span class="cat-icon">📰</span> {{t "search.categories.news"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=maps&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "maps"}} active{{end}}">
-            <span class="cat-icon">🗺️</span> {{t "search.categories.maps"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=files&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "files"}} active{{end}}">
-            <span class="cat-icon">📁</span> {{t "search.categories.files"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=music&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "music"}} active{{end}}">
-            <span class="cat-icon">🎵</span> {{t "preferences.default_category_music"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=science&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "science"}} active{{end}}">
-            <span class="cat-icon">🔬</span> {{t "search.categories.science"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=it&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "it"}} active{{end}}">
-            <span class="cat-icon">💻</span> {{t "search.categories.it"}}
-        </a>
-        <a href="/search?q={{urlquery .Query}}&category=social&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link{{if eq .Category "social"}} active{{end}}">
-            <span class="cat-icon">💬</span> {{t "search.categories.social"}}
-        </a>
-    </div>
+<div class="container container-lg" data-search-results data-query="{{.Query}}" data-category="{{.Category}}" data-page="{{if .Pagination}}{{.Pagination.CurrentPage}}{{else}}1{{end}}" data-per-page="{{.PerPage}}" data-safe-search="{{.SafeSearch}}" data-lang="{{.Language}}" data-region="{{.Region}}" data-time-range="{{.TimeRange}}" data-time-from="{{.TimeFrom}}" data-time-to="{{.TimeTo}}"{{if .PrefsQuery}} data-prefs="{{.PrefsQuery}}"{{end}}>
+  <header class="page-header">
+    <h1 class="page-title">{{t "search.results_for"}} <q>{{.Query}}</q></h1>
+  </header>
+  <div class="search-actions">
+    <a class="create-alert-link" href="/alerts/new?q={{urlquery .Query}}&category={{.Category}}&safe_search={{.SafeSearch}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}">{{t "alerts.create_title"}}</a>
+  </div>
+  {{/* Category tabs */}}
+  <div class="search-categories">
+    <a href="/search?q={{urlquery .Query}}&category=general&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "general"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🌐</span> {{t "preferences.default_category_general"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=images&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "images"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🖼️</span> {{t "search.categories.images"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=videos&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "videos"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🎥</span> {{t "search.categories.videos"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=news&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "news"}} aria-current="page"{{end}}>
+      <span class="cat-icon">📰</span> {{t "search.categories.news"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=maps&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "maps"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🗺️</span> {{t "search.categories.maps"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=files&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "files"}} aria-current="page"{{end}}>
+      <span class="cat-icon">📁</span> {{t "search.categories.files"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=music&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "music"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🎵</span> {{t "preferences.default_category_music"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=science&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "science"}} aria-current="page"{{end}}>
+      <span class="cat-icon">🔬</span> {{t "search.categories.science"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=it&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "it"}} aria-current="page"{{end}}>
+      <span class="cat-icon">💻</span> {{t "search.categories.it"}}
+    </a>
+    <a href="/search?q={{urlquery .Query}}&category=social&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" class="category-link"{{if eq .Category "social"}} aria-current="page"{{end}}>
+      <span class="cat-icon">💬</span> {{t "search.categories.social"}}
+    </a>
+  </div>
 
-    {{/* Instant Answer Box */}}
-    {{if .InstantAnswer}}
-    <div class="instant-answer-box" data-type="{{.InstantAnswer.Type}}">
-        <div class="instant-answer-header">
-            <span class="instant-answer-title">{{.InstantAnswer.Title}}</span>
-            {{if .InstantAnswer.Source}}
-            <a href="{{.InstantAnswer.SourceURL}}" class="instant-answer-source" target="_blank" rel="noopener noreferrer">{{.InstantAnswer.Source}}</a>
-            {{end}}
+  {{/* Instant Answer Box */}}
+  {{if .InstantAnswer}}
+  <div class="instant-answer-box" data-type="{{.InstantAnswer.Type}}">
+    <div class="instant-answer-header">
+      <span class="instant-answer-title">{{.InstantAnswer.Title}}</span>
+      {{if .InstantAnswer.Source}}
+      <a href="{{.InstantAnswer.SourceURL}}" class="instant-answer-source" target="_blank" rel="noopener noreferrer">{{.InstantAnswer.Source}}</a>
+      {{end}}
+    </div>
+    <div class="instant-answer-content">
+      {{.InstantAnswer.Content | safeHTML}}
+    </div>
+  </div>
+  {{end}}
+
+  {{if .Error}}
+  <div class="search-error">
+    <p>{{.Error}}</p>
+  </div>
+  {{else if .Results}}
+  <div class="search-info">
+    <span class="result-count">{{if eq .TotalResults 1}}{{tf "search.result_count_one" "count" .TotalResults}}{{else}}{{tf "search.result_count_other" "count" .TotalResults}}{{end}}</span>
+    <span class="search-info-sep">·</span>
+    {{if .Engines}}
+    <span class="search-engines">{{if eq (len .Engines) 1}}{{tf "search.engines_used_one" "count" (len .Engines) "engines" (join .Engines ", ")}}{{else}}{{tf "search.engines_used_other" "count" (len .Engines) "engines" (join .Engines ", ")}}{{end}}</span>
+    <span class="search-info-sep">·</span>
+    {{end}}
+    <span class="search-time">{{humanDuration .SearchTime}}</span>
+  </div>
+
+  {{if eq .Category "images"}}
+  {{/* Image Grid Layout */}}
+  <div class="image-results" id="results-container">
+    {{range .Results}}
+    <div class="image-result" data-full-url="{{.URL}}" data-preview-url="{{if .ImageURL}}{{.ImageURL}}{{else}}{{.Thumbnail}}{{end}}" data-image-title="{{.Title}}" data-image-width="{{.ImageWidth}}" data-image-height="{{.ImageHeight}}" data-image-format="{{.ImageFormat}}">
+      <a class="image-result-link" href="{{.URL}}" target="_blank" rel="noopener noreferrer" data-image-preview>
+        <div class="image-thumb-wrap">
+          {{if .Thumbnail}}
+          <img class="image-result-image" src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy">
+          {{end}}
         </div>
-        <div class="instant-answer-content">
-            {{.InstantAnswer.Content | safeHTML}}
-        </div>
+      </a>
+      <div class="image-result-info">
+        <a href="{{.URL}}" class="image-title" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
+        <div class="image-source">{{.Engine}}</div>
+        <details class="result-details">
+          <summary class="result-details-summary"><span class="result-details-more">{{t "search.show_more"}}</span><span class="result-details-less">{{t "search.show_less"}}</span></summary>
+          <dl class="result-details-list">
+            {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{t "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
+            {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
+            {{if .Author}}<div class="result-detail"><dt class="result-detail-label">{{t "search.author_label"}}</dt><dd class="result-detail-value">{{.Author}}</dd></div>{{end}}
+            {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
+            {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
+            {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
+            {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
+            <div class="result-detail result-detail-url"><dt class="result-detail-label">{{t "search.destination_url"}}</dt><dd class="result-detail-value"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a></dd></div>
+          </dl>
+        </details>
+      </div>
     </div>
     {{end}}
-
-    {{if .Error}}
-    <div class="search-error">
-        <p>{{.Error}}</p>
+  </div>
+  <dialog id="image-preview-dialog" class="image-preview-dialog" aria-labelledby="image-preview-title">
+    <header class="image-preview-header">
+      <h2 class="image-preview-title" id="image-preview-title" data-image-preview-title>{{t "search.image_preview"}}</h2>
+      <form method="dialog"><button type="submit" class="btn-secondary" aria-label="{{t "common.close"}}">{{t "common.close"}}</button></form>
+    </header>
+    <figure class="image-preview-figure">
+      <img class="image-preview-image" data-image-preview-image alt="">
+      <figcaption class="image-preview-caption" data-image-preview-dimensions></figcaption>
+    </figure>
+    <div class="image-preview-actions">
+      <a class="image-preview-link" href="#" target="_blank" rel="noopener noreferrer" data-image-preview-source>{{t "search.image_visit_source"}}</a>
+      <a class="image-preview-link" href="#" download data-image-preview-download>{{t "search.image_download"}}</a>
     </div>
-    {{else if .Results}}
-    <div class="search-info">
-        <span class="result-count">{{if eq .TotalResults 1}}{{tf "search.result_count_one" "count" .TotalResults}}{{else}}{{tf "search.result_count_other" "count" .TotalResults}}{{end}}</span>
-        <span class="search-info-sep">·</span>
-        {{if .Engines}}
-        <span class="search-engines">{{if eq (len .Engines) 1}}{{tf "search.engines_used_one" "count" (len .Engines) "engines" (join .Engines ", ")}}{{else}}{{tf "search.engines_used_other" "count" (len .Engines) "engines" (join .Engines ", ")}}{{end}}</span>
-        <span class="search-info-sep">·</span>
-        {{end}}
-        <span class="search-time">{{humanDuration .SearchTime}}</span>
-    </div>
-
-    {{if eq .Category "images"}}
-    {{/* Image Grid Layout */}}
-    <div class="image-results" id="results-container">
-        {{range .Results}}
-        <div class="image-result" data-full-url="{{.URL}}" data-preview-url="{{if .ImageURL}}{{.ImageURL}}{{else}}{{.Thumbnail}}{{end}}" data-image-title="{{.Title}}" data-image-width="{{.ImageWidth}}" data-image-height="{{.ImageHeight}}" data-image-format="{{.ImageFormat}}">
-            <a href="{{.URL}}" target="_blank" rel="noopener noreferrer" data-image-preview>
-                <div class="image-thumb-wrap">
-                    {{if .Thumbnail}}
-                    <img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy">
-                    {{end}}
-                </div>
-            </a>
-            <div class="image-result-info">
-                <a href="{{.URL}}" class="image-title" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
-                <div class="image-source">{{.Engine}}</div>
-            </div>
+  </dialog>
+  {{else if eq .Category "videos"}}
+  {{/* Video Grid Layout */}}
+  <div class="video-results" id="results-container">
+    {{range .Results}}
+    <div class="video-result" data-video-embed="{{.EmbedURL}}" data-video-preview-url="{{.PreviewURL}}" data-video-duration="{{.Duration}}">
+      <a href="{{.URL}}" class="video-thumbnail-link" target="_blank" rel="noopener noreferrer">
+        <div class="video-thumbnail-container">
+          {{if .Thumbnail}}
+          <img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy" class="video-thumbnail">
+          {{end}}
+          <div class="video-play-overlay">
+            <svg class="play-icon" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z"/>
+            </svg>
+          </div>
+          {{if .Duration}}
+          <span class="video-duration">{{formatVideoDuration .Duration}}</span>
+          {{end}}
         </div>
-        {{end}}
-    </div>
-    <dialog id="image-preview-dialog" class="image-preview-dialog" aria-labelledby="image-preview-title">
-        <header class="image-preview-header">
-            <h2 id="image-preview-title" data-image-preview-title>{{t "search.image_preview"}}</h2>
-            <form method="dialog"><button type="submit" class="btn-secondary" aria-label="{{t "common.close"}}">{{t "common.close"}}</button></form>
-        </header>
-        <figure class="image-preview-figure">
-            <img data-image-preview-image alt="">
-            <figcaption data-image-preview-dimensions></figcaption>
-        </figure>
-        <div class="image-preview-actions">
-            <a href="#" target="_blank" rel="noopener noreferrer" data-image-preview-source>{{t "search.image_visit_source"}}</a>
-            <a href="#" download data-image-preview-download>{{t "search.image_download"}}</a>
+      </a>
+      <div class="video-info">
+        <h3 class="video-title">
+          <a class="result-link video-title-link" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
+        </h3>
+        <div class="video-meta">
+          <span class="video-meta-item video-engine">{{.Engine}}</span>
+          {{if .ViewCount}}
+          <span class="video-meta-item video-views">{{tf "search.views_count" "count" (formatViewCount .ViewCount)}}</span>
+          {{end}}
+          {{if .Author}}
+          <span class="video-meta-item video-author">{{.Author}}</span>
+          {{end}}
         </div>
-    </dialog>
-    {{else if eq .Category "videos"}}
-    {{/* Video Grid Layout */}}
-    <div class="video-results" id="results-container">
-        {{range .Results}}
-        <div class="video-result" data-video-embed="{{.EmbedURL}}" data-video-preview-url="{{.PreviewURL}}" data-video-duration="{{.Duration}}">
-            <a href="{{.URL}}" class="video-thumbnail-link" target="_blank" rel="noopener noreferrer">
-                <div class="video-thumbnail-container">
-                    {{if .Thumbnail}}
-                    <img src="{{.Thumbnail}}" alt="{{.Title}}" loading="lazy" class="video-thumbnail">
-                    {{end}}
-                    <div class="video-play-overlay">
-                        <svg class="play-icon" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M8 5v14l11-7z"/>
-                        </svg>
-                    </div>
-                    {{if .Duration}}
-                    <span class="video-duration">{{formatVideoDuration .Duration}}</span>
-                    {{end}}
-                </div>
-            </a>
-            <div class="video-info">
-                <h3 class="video-title">
-                    <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
-                </h3>
-                <div class="video-meta">
-                    <span class="video-engine">{{.Engine}}</span>
-                    {{if .ViewCount}}
-                    <span class="video-views">{{tf "search.views_count" "count" (formatViewCount .ViewCount)}}</span>
-                    {{end}}
-                    {{if .Author}}
-                    <span class="video-author">{{.Author}}</span>
-                    {{end}}
-                </div>
-                {{if .Content}}
-                <p class="video-description">{{.Content}}</p>
-                {{end}}
-            </div>
-        </div>
+        {{if .Content}}
+        <p class="video-description">{{.Content}}</p>
         {{end}}
-    </div>
-    {{else}}
-    {{/* Standard Results List */}}
-    <div class="results-list" id="results-container">
-        {{range .Results}}
-        <article class="result-item">
-            <div class="result-favicon">
-                <img src="{{$.APIBasePath}}/favicon?url={{.URL}}"
-                     alt=""
-                     loading="lazy"
-                     data-favicon-fallback>
-                <span class="favicon-placeholder hidden">{{slice (printf "%s" .Title) 0 1}}</span>
-            </div>
-            <div class="result-body">
-                <h3 class="result-title">
-                    <a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
-                </h3>
-                <div class="result-url">
-                    <span class="result-url-text">{{.URL}}</span>
-                </div>
-                <p class="result-description">{{.Content}}</p>
-                <div class="result-meta">
-                    <span class="result-engine">{{.Engine}}</span>
-                    {{if not (.PublishedAt.IsZero)}}
-                    <span class="result-date">{{formatSearchDate .PublishedAt}}</span>
-                    {{end}}
-                </div>
-            </div>
-        </article>
-        {{end}}
+        <details class="result-details">
+          <summary class="result-details-summary"><span class="result-details-more">{{t "search.show_more"}}</span><span class="result-details-less">{{t "search.show_less"}}</span></summary>
+          <dl class="result-details-list">
+            {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{t "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
+            {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
+            {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
+            {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
+            <div class="result-detail result-detail-url"><dt class="result-detail-label">{{t "search.destination_url"}}</dt><dd class="result-detail-value"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a></dd></div>
+          </dl>
+        </details>
+      </div>
     </div>
     {{end}}
-
-    {{/* Infinite Scroll Trigger */}}
-    <div class="infinite-scroll-trigger" id="scroll-trigger"></div>
-    <div class="loading-more hidden" id="loading-indicator">
-        <div class="loading-spinner"></div>
-        <span>{{t "search.loading_more_results"}}</span>
-    </div>
-    <div class="end-of-results hidden" id="end-indicator">
-        {{t "search.no_more_results"}}
-    </div>
-
-    {{if and .Pagination (gt .Pagination.TotalPages 1)}}
-    <nav class="pagination" aria-label="{{t "search.pagination_label"}}">
-        {{if .Pagination.HasPrev}}
-        <a class="page-link pagination-prev" href="/search?q={{urlquery .Query}}&category={{.Category}}&page={{.Pagination.PrevPage}}&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" rel="prev">{{t "common.previous"}}</a>
+  </div>
+  {{else}}
+  {{/* Standard Results List */}}
+  <div class="results-list" id="results-container">
+    {{range .Results}}
+    <article class="result-item">
+      <div class="result-favicon">
+        <span class="result-favicon-placeholder">{{slice (printf "%s" .Title) 0 1}}</span>
+      </div>
+      <div class="result-body">
+        <h3 class="result-title">
+          <a class="result-link" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Title}}</a>
+        </h3>
+        <div class="result-url">
+          <span class="result-url-text">{{.URL}}</span>
+        </div>
+        <p class="result-description">{{.Content}}</p>
+        <div class="result-meta">
+          <span class="result-engine">{{.Engine}}</span>
+          {{if not (.PublishedAt.IsZero)}}
+          <span class="result-date">{{formatSearchDate .PublishedAt}}</span>
+          {{end}}
+        </div>
+        {{if or .URL .Author .Category .Language (gt .DuplicateCount 1) .FileType (gt .FileSize 0) .ImageFormat (gt .ImageWidth 0) (gt .ImageHeight 0) (gt .Duration 0) (gt .ViewCount 0)}}
+        <details class="result-details">
+          <summary class="result-details-summary"><span class="result-details-more">{{t "search.show_more"}}</span><span class="result-details-less">{{t "search.show_less"}}</span></summary>
+          <dl class="result-details-list">
+            {{if .Author}}<div class="result-detail"><dt class="result-detail-label">{{t "search.author_label"}}</dt><dd class="result-detail-value">{{.Author}}</dd></div>{{end}}
+            {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{t "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
+            {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{t "search.category"}}</dt><dd class="result-detail-value">{{t (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
+            {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{t "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
+            {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{t "search.source_label"}}</dt><dd class="result-detail-value">{{.DuplicateCount}}</dd></div>{{end}}
+            {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
+            {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
+            {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
+            {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{t "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
+            {{if gt .Duration 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.video_duration"}}</dt><dd class="result-detail-value">{{formatVideoDuration .Duration}}</dd></div>{{end}}
+            {{if gt .ViewCount 0}}<div class="result-detail"><dt class="result-detail-label">{{t "search.views_label"}}</dt><dd class="result-detail-value">{{tf "search.views_count" "count" (formatViewCount .ViewCount)}}</dd></div>{{end}}
+            <div class="result-detail result-detail-url"><dt class="result-detail-label">{{t "search.destination_url"}}</dt><dd class="result-detail-value"><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.URL}}</a></dd></div>
+          </dl>
+        </details>
         {{end}}
-        {{range .Pagination.Pages}}
-        <a class="page-link{{if eq . $.Pagination.CurrentPage}} current{{end}}" href="/search?q={{urlquery $.Query}}&category={{$.Category}}&page={{.}}&per_page={{$.PerPage}}&safe_search={{$.SafeSearch}}{{if $.FilterQuery}}&{{$.FilterQuery}}{{end}}{{if $.PrefsQuery}}&prefs={{urlquery $.PrefsQuery}}{{end}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
-        {{end}}
-        {{if .Pagination.HasNext}}
-        <a class="page-link pagination-next" href="/search?q={{urlquery .Query}}&category={{.Category}}&page={{.Pagination.NextPage}}&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" rel="next">{{t "common.next"}}</a>
-        {{end}}
-    </nav>
+      </div>
+    </article>
     {{end}}
+  </div>
+  {{end}}
 
-    {{else}}
-    <div class="results-list" id="results-container" aria-live="polite"></div>
-    <div class="empty-state">
-        <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-        <h2 class="empty-state-title">{{tf "search.no_results_for" "query" .Query}}</h2>
-        <p class="empty-state-message">{{t "search.no_results_hint"}}</p>
-        <a class="btn btn-secondary" href="/search?q={{urlquery .Query}}">{{t "common.clear"}}</a>
-    </div>
+  {{/* Infinite Scroll Trigger */}}
+  <div class="infinite-scroll-trigger" id="scroll-trigger"></div>
+  <div class="loading-more hidden" id="loading-indicator">
+    <div class="loading-spinner"></div>
+    <span>{{t "search.loading_more_results"}}</span>
+  </div>
+  <div class="end-of-results hidden" id="end-indicator">
+    {{t "search.no_more_results"}}
+  </div>
+
+  {{if and .Pagination (gt .Pagination.TotalPages 1)}}
+  <nav class="pagination" aria-label="{{t "search.pagination_label"}}">
+    {{if .Pagination.HasPrev}}
+    <a class="page-link pagination-prev" href="/search?q={{urlquery .Query}}&category={{.Category}}&page={{.Pagination.PrevPage}}&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" rel="prev">{{t "common.previous"}}</a>
     {{end}}
+    {{range .Pagination.Pages}}
+    <a class="page-link{{if eq . $.Pagination.CurrentPage}} current{{end}}" href="/search?q={{urlquery $.Query}}&category={{$.Category}}&page={{.}}&per_page={{$.PerPage}}&safe_search={{$.SafeSearch}}{{if $.FilterQuery}}&{{$.FilterQuery}}{{end}}{{if $.PrefsQuery}}&prefs={{urlquery $.PrefsQuery}}{{end}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
+    {{end}}
+    {{if .Pagination.HasNext}}
+    <a class="page-link pagination-next" href="/search?q={{urlquery .Query}}&category={{.Category}}&page={{.Pagination.NextPage}}&per_page={{.PerPage}}&safe_search={{.SafeSearch}}{{if .FilterQuery}}&{{.FilterQuery}}{{end}}{{if .PrefsQuery}}&prefs={{urlquery .PrefsQuery}}{{end}}" rel="next">{{t "common.next"}}</a>
+    {{end}}
+  </nav>
+  {{end}}
+
+  {{else}}
+  <div class="results-list" id="results-container" aria-live="polite"></div>
+  <div class="empty-state">
+    <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <h2 class="empty-state-title">{{tf "search.no_results_for" "query" .Query}}</h2>
+    <p class="empty-state-message">{{t "search.no_results_hint"}}</p>
+    <a class="btn btn-secondary" href="/search?q={{urlquery .Query}}">{{t "common.clear"}}</a>
+  </div>
+  {{end}}
 </div>
 {{/* Per AI.md PART 16: NO inline JS - all scripts in app.js */}}
 {{end}}

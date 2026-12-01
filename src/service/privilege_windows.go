@@ -23,10 +23,15 @@ func isElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-// canEscalate returns true when UAC elevation is available (process is not already elevated).
-// Per AI.md PART 7: on Windows, any non-elevated interactive process can request UAC elevation.
+// canEscalate returns true only when an unelevated process has an interactive
+// Windows desktop where the UAC prompt can be shown.
 func canEscalate() bool {
-	return !isElevated()
+	return !isElevated() && hasInteractiveDesktop()
+}
+
+func hasInteractiveDesktop() bool {
+	session := strings.TrimSpace(os.Getenv("SESSIONNAME"))
+	return session != "" && !strings.EqualFold(session, "Services")
 }
 
 // execElevated re-executes the current binary with UAC elevation via ShellExecute.
@@ -46,10 +51,17 @@ func execElevated() error {
 	return cmd.Run()
 }
 
+func reExecCurrentProcessWithPrivileges() error {
+	return execElevated()
+}
+
 // detectPrivilegeEscalationMethod returns "runas" on Windows (UAC elevation).
 // Per AI.md PART 24: Windows uses ShellExecute runas for UAC.
 func detectPrivilegeEscalationMethod() string {
-	return "runas"
+	if canEscalate() {
+		return "runas"
+	}
+	return "none"
 }
 
 // DropPrivileges is a no-op on Windows (different security model).

@@ -5,6 +5,8 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -14,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/term"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/apimgr/search/src/client/gui"
 	"github.com/apimgr/search/src/client/path"
 	"github.com/apimgr/search/src/client/setup"
+	"github.com/apimgr/search/src/client/surface"
 	"github.com/apimgr/search/src/client/tui"
 	clientupdate "github.com/apimgr/search/src/client/update"
 	"github.com/apimgr/search/src/common/display"
@@ -30,17 +32,11 @@ import (
 )
 
 var (
-	// Build info - set via -ldflags at build time
-	// Per AI.md PART 25: LDFLAGS must include Version, CommitID, BuildEpoch, OfficialSite
-	// BuildDate is NOT embedded - it is derived from BuildEpoch in init()
-	ProjectName = "search"
-	Version     = "dev"
-	CommitID    = "unknown"
-	// BuildDate is derived from BuildEpoch in init(); "N/A" when BuildEpoch is unset
-	BuildDate = "N/A"
-	// BuildEpoch is the Unix build timestamp (seconds, UTC) set via -ldflags; "0" when unset
-	BuildEpoch = "0"
-	// Empty default — real value injected at build time via -ldflags from site.txt
+	ProjectName  = "search"
+	Version      = "devel"
+	CommitID     = "N/A"
+	BuildDate    = "N/A"
+	BuildEpoch   = "0"
 	OfficialSite = ""
 
 	cfgFile string
@@ -60,26 +56,36 @@ var (
 	updateFlag string
 	timeout    int
 	debugMode  bool
+	showHelp   bool
+	showVersion bool
 	page       int
 	limit      int
 
 	apiClient *api.Client
+	runtimeInitializer func() error
+	auditRecorder func(string, map[string]string) error
 )
 
-// buildEpoch parses the embedded BuildEpoch ldflag; 0 when unset or invalid.
-func buildEpoch() int64 {
-	n, err := strconv.ParseInt(BuildEpoch, 10, 64)
-	if err != nil {
-		return 0
-	}
-	return n
+// SetRuntimeInitializer installs the main package's logger/cache initializer.
+// It runs after flags and cli.yml have been parsed, before command execution.
+func SetRuntimeInitializer(initializer func() error) {
+	runtimeInitializer = initializer
 }
 
-// init derives BuildDate (RFC 3339 UTC) from the embedded BuildEpoch.
-func init() {
-	if n := buildEpoch(); n > 0 {
-		BuildDate = time.Unix(n, 0).UTC().Format("2006-01-02T15:04:05Z")
-	}
+// SetAuditRecorder installs the CLI audit writer from the main package.
+func SetAuditRecorder(recorder func(string, map[string]string) error) {
+	auditRecorder = recorder
+}
+
+// SetBuildInfo applies metadata embedded in the CLI binary's main package.
+func SetBuildInfo(version, commitID, buildEpoch, buildDate, officialSite string) {
+	Version = version
+	CommitID = commitID
+	BuildEpoch = buildEpoch
+	BuildDate = buildDate
+	OfficialSite = officialSite
+	api.ProjectName = ProjectName
+	api.Version = version
 }
 
 // command describes a CLI command in the stdlib-flag command tree.
@@ -147,7 +153,7 @@ func newRootCommand() *command {
 	fs.StringVar(&token, "token", "", "API token")
 	fs.StringVar(&tokenFile, "token-file", "", "read token from file")
 	fs.StringVar(&userCtx, "user", "", "user or org context (@user, +org, or auto-detect)")
-	fs.StringVar(&output, "output", "table", "output format: table, json, yaml, plain, csv")
+	fs.StringVar(&output, "output", "", "output format: table, json, plain")
 	// Per AI.md PART 8: --color {auto|yes|no} (not --no-color bool); NO_COLOR env is also respected
 	fs.StringVar(&colorMode, "color", "auto", "color output: auto, yes, no")
 	// Per AI.md PART 8: --shell flag for shell completions (mirrors server binary)
@@ -158,7 +164,11 @@ func newRootCommand() *command {
 	fs.IntVar(&timeout, "timeout", 0, "request timeout in seconds")
 	fs.BoolVar(&debugMode, "debug", false, "enable debug output")
 	fs.IntVar(&page, "page", 1, "page number")
-	fs.IntVar(&limit, "limit", 10, "results per page")
+	fs.IntVar(&limit, "limit", 20, "results per page")
+	fs.BoolVar(&showHelp, "help", false, "show help")
+	fs.BoolVar(&showHelp, "h", false, "show help")
+	fs.BoolVar(&showVersion, "version", false, "show version")
+	fs.BoolVar(&showVersion, "v", false, "show version")
 	c.flags = fs
 
 	// Command-local flags: -h/--help and -v/--version.
@@ -195,20 +205,17 @@ func (c *command) addCommand(name string, sub *command) {
 // turns --version into a failure.
 func versionString() string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s %s (%s) built %s\n", getBinaryName(), Version, CommitID, BuildDate)
+	sb.WriteString(localizedCLITextf("{binary} {version} ({commit})", "binary", getBinaryName(), "version", Version, "commit", CommitID) + "\n")
+	sb.WriteString(localizedCLITextf("Built: {date}", "date", BuildDate) + "\n")
+	sb.WriteString(localizedCLITextf("Go: {version}", "version", runtime.Version()) + "\n")
+	sb.WriteString(localizedCLITextf("OS/Arch: {os}/{arch}", "os", runtime.GOOS, "arch", runtime.GOARCH) + "\n")
 
 	serverAddr, _ := resolveServerAddress()
-	sb.WriteString("\n")
-	if serverAddr == "" {
-		sb.WriteString(localizedCLIText("Server: not configured") + "\n")
-	} else {
+	if serverAddr != "" {
+		sb.WriteString("\n")
 		sb.WriteString(localizedCLITextf("Server: {address}", "address", serverAddr) + "\n")
 		sb.WriteString(localizedCLITextf("Server Version: {version}", "version", serverVersionLine(serverAddr)) + "\n")
 	}
-
-	sb.WriteString("\n" + localizedCLIText("Build Info:") + "\n")
-	sb.WriteString("  " + localizedCLITextf("Go: {version}", "version", runtime.Version()) + "\n")
-	sb.WriteString("  " + localizedCLITextf("OS/Arch: {os}/{arch}", "os", runtime.GOOS, "arch", runtime.GOARCH) + "\n")
 	return sb.String()
 }
 
@@ -218,10 +225,14 @@ func versionString() string {
 func serverVersionLine(serverAddr string) string {
 	api.ProjectName = ProjectName
 	api.Version = Version
-	c := api.NewClient(serverAddr, getToken(), versionProbeTimeout)
+	tokenValue, tokenErr := getToken()
+	if tokenErr != nil {
+		return localizedCLIText("unavailable")
+	}
+	c := api.NewClient(serverAddr, tokenValue, versionProbeTimeout)
 	remote, err := c.GetVersion()
 	if err != nil || remote == "" {
-		return "unavailable"
+		return localizedCLIText("unavailable")
 	}
 	return localizedCLITextf("{version} ({compatibility})", "version", remote, "compatibility", compatibilityVerdict(Version, remote))
 }
@@ -236,16 +247,16 @@ const versionProbeTimeout = 3
 // "compatible" because the API surface is unchanged.
 func compatibilityVerdict(local, remote string) string {
 	if local == remote {
-		return "compatible"
+		return localizedCLIText("compatible")
 	}
 	if local == "dev" || remote == "dev" {
-		return "unverified"
+		return localizedCLIText("unverified")
 	}
 	l, r := parseSemver(local), parseSemver(remote)
 	if l[0] != r[0] || l[1] != r[1] {
-		return "incompatible"
+		return localizedCLIText("incompatible")
 	}
-	return "compatible"
+	return localizedCLIText("compatible")
 }
 
 // parseSemver splits a "major.minor.patch" string into its numeric parts.
@@ -266,24 +277,24 @@ func parseSemver(v string) [3]int {
 
 // runInteractive selects the native GUI or terminal UI from display mode.
 func runInteractive() error {
-	env := display.Detect()
-	mode := env.GetMode()
+	env := display.DetectDisplayEnv()
+	mode := env.DetectDisplayMode()
 	override := strings.ToLower(strings.TrimSpace(clicfg.GetString("display.mode")))
 	switch override {
 	case "", "auto":
 	case "gui":
-		mode = display.ModeGUI
+		mode = display.DisplayModeGUI
 	case "tui":
-		mode = display.ModeTUI
+		mode = display.DisplayModeTUI
 	default:
 		return fmt.Errorf("%s", localizedCLITextf("invalid display.mode {mode} in cli.yml; use auto, gui, or tui", "mode", override))
 	}
 	switch mode {
-	case display.ModeGUI:
+	case display.DisplayModeGUI:
 		if !env.HasDisplay || env.IsSSH || env.IsMosh {
-		return fmt.Errorf("%s", localizedCLIText("GUI mode requires a local display"))
+			return fmt.Errorf("%s", localizedCLIText("GUI mode requires a local display"))
 		}
-		if gui.Available() {
+		if gui.IsGUIAvailable() {
 			return runGUI()
 		}
 		if override == "gui" {
@@ -293,7 +304,7 @@ func runInteractive() error {
 			return runTUI()
 		}
 		return fmt.Errorf("%s", localizedCLIText("native GUI support is not included in this build"))
-	case display.ModeTUI:
+	case display.DisplayModeTUI:
 		if !env.IsTerminal {
 			return fmt.Errorf("%s", localizedCLIText("TUI mode requires an interactive terminal"))
 		}
@@ -302,14 +313,14 @@ func runInteractive() error {
 		}
 		return runTUI()
 	default:
-		return fmt.Errorf("%s", localizedCLIText("no search query provided"))
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("no search query provided"))
 	}
 }
 
 // runGUI initializes the API client and opens the native application.
 func runGUI() error {
 	if err := initClient(); err != nil {
-		return fmt.Errorf("failed to initialize client: %w", err)
+		return fmt.Errorf("%s: %w", localizedCLIText("failed to initialize client"), err)
 	}
 	return gui.Launch(apiClient)
 }
@@ -319,7 +330,7 @@ func runGUI() error {
 func runTUI() error {
 	// Initialize client before launching TUI
 	if err := initClient(); err != nil {
-		return fmt.Errorf("failed to initialize client: %w", err)
+		return fmt.Errorf("%s: %w", localizedCLIText("failed to initialize client"), err)
 	}
 	return tui.RunTUIApp(apiClient, clicfg.GetString("tui.theme"), debugMode)
 }
@@ -335,7 +346,7 @@ func runSearch(query string) error {
 
 	result, err := apiClient.Search(query, page, limit)
 	if err != nil {
-		return fmt.Errorf("search failed: %w", err)
+		return fmt.Errorf("%s: %w", localizedCLIText("search failed"), err)
 	}
 
 	rows := make([][]string, 0, len(result.Results))
@@ -354,8 +365,8 @@ func runSearch(query string) error {
 		Headers: []string{"TITLE", "URL", "SCORE"},
 		Rows:    rows,
 		Plain:   plain,
-		Footer: fmt.Sprintf("Total: %d results (page %d of %d)",
-			result.Pagination.Total, result.Pagination.Page, result.Pagination.Pages),
+		Footer: localizedCLITextf("Total: {total} results (page {page} of {pages})",
+			"total", result.Pagination.Total, "page", result.Pagination.Page, "pages", result.Pagination.Pages),
 	})
 }
 
@@ -370,16 +381,24 @@ func initClient() error {
 		// Per AI.md PART 32: run the first-run wizard when nothing is
 		// configured; a headless environment cannot prompt and must error.
 		if err := setup.EnsureConfigured(); err != nil {
-			return fmt.Errorf("%w: no server configured (%v)", ErrConfiguration, err)
+			return fmt.Errorf("%w: %s (%v)", ErrConfiguration, localizedCLIText("no server configured; set server.primary in cli.yml or run the setup wizard"), err)
 		}
 		serverAddr, shouldSave = resolveServerAddress()
 		if serverAddr == "" {
-			return fmt.Errorf("%w: no server configured; run %s to complete setup", ErrConfiguration, getBinaryName())
+			return fmt.Errorf("%w: %s", ErrConfiguration, localizedCLITextf("no server configured; set server.primary in cli.yml or run '{binary}' to complete setup", "binary", getBinaryName()))
 		}
 	}
 
 	// Per AI.md PART 32 line 41436-41469: Token sources (priority order)
-	tokenVal := getToken()
+	tokenVal, err := getToken()
+	if err != nil {
+		return localizedFailure{message: surface.Text("client.api.token_file_failed"), cause: err}
+	}
+	if token != "" {
+		if err := saveTokenFlagIfUnset(); err != nil {
+			return localizedFailure{message: localizedClientSetupText("persist_failed"), cause: err}
+		}
+	}
 
 	// Timeout resolution (highest to lowest): --timeout flag → SEARCH_SERVER_TIMEOUT env → server.timeout config → default.
 	// Per AI.md PART 32: env var mapping {PROJECT_NAME}_SERVER_TIMEOUT.
@@ -410,7 +429,9 @@ func initClient() error {
 
 	// Per AI.md PART 32 line 42834: Save --server flag to config if empty
 	if shouldSave {
-		saveServerToConfig(serverAddr)
+		if err := saveServerToConfig(serverAddr); err != nil {
+			return localizedFailure{message: localizedClientSetupText("persist_failed"), cause: err}
+		}
 	}
 
 	// Per AI.md PART 32: check the configured server version before issuing commands.
@@ -429,31 +450,126 @@ func runClientUpdate(action string) error {
 	}
 	info, err := apiClient.Autodiscover()
 	if err != nil {
-		return fmt.Errorf("check client update: %w", err)
+			return fmt.Errorf("%s: %w", localizedCLIText("check client update"), err)
 	}
 	latest, ok := info.CLIVersions[api.CurrentPlatform()]
 	if !ok || latest.Version == "" {
-		return fmt.Errorf("no client update is available for %s", api.CurrentPlatform())
+		return fmt.Errorf("%s", localizedCLITextf("no client update is available for {platform}", "platform", api.CurrentPlatform()))
 	}
 	if !versionLessThan(Version, latest.Version) {
 		if _, err := fmt.Fprintln(os.Stdout, localizedCLITextf("{binary} is up to date ({version}).", "binary", getBinaryName(), "version", Version)); err != nil {
-			return fmt.Errorf("write client update status: %w", err)
+			return fmt.Errorf("%s: %w", localizedCLIText("write client update status"), err)
 		}
 		return nil
 	}
 	if action == "check" {
 		if _, err := fmt.Fprintln(os.Stdout, localizedCLITextf("Update available: {current} → {latest}", "current", Version, "latest", latest.Version)); err != nil {
-			return fmt.Errorf("write client update status: %w", err)
+			return fmt.Errorf("%s: %w", localizedCLIText("write client update status"), err)
 		}
 		return nil
 	}
-	quiet := clicfg.GetBool("update.auto") && !term.IsTerminal(int(os.Stdin.Fd()))
-	return installClientUpdate(latest, quiet)
+	return installClientUpdate(latest, false)
+}
+
+type updateCompletionMarker struct {
+	OldVersion string `json:"old_version"`
+	NewVersion string `json:"new_version"`
+	OSArch     string `json:"os_arch"`
+}
+
+func updateCompletionMarkerPath() (string, error) {
+	dataDir, err := path.DataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dataDir, "client-update-pending.json"), nil
+}
+
+func writeUpdateCompletionMarker(oldVersion, newVersion, osArch string) (string, error) {
+	markerPath, err := updateCompletionMarkerPath()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(markerPath), 0700); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(updateCompletionMarker{OldVersion: oldVersion, NewVersion: newVersion, OSArch: osArch})
+	if err != nil {
+		return "", err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(markerPath), ".client-update-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tempPath := temp.Name()
+	defer func() {
+		if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) {
+			slog.Warn("failed to remove client update marker temp file", "error", err)
+		}
+	}()
+	if err := temp.Chmod(0600); err != nil {
+		_ = temp.Close()
+		return "", err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return "", err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return "", err
+	}
+	if err := temp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tempPath, markerPath); err != nil {
+		return "", err
+	}
+	return markerPath, nil
+}
+
+func consumeUpdateCompletionMarker() error {
+	markerPath, err := updateCompletionMarkerPath()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(markerPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var marker updateCompletionMarker
+	if err := json.Unmarshal(data, &marker); err != nil {
+		if removeErr := os.Remove(markerPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			return errors.Join(err, removeErr)
+		}
+		return nil
+	}
+	if marker.NewVersion != Version {
+		return nil
+	}
+	if err := recordCLIEvent("cli.update_completed", map[string]string{"old_version": marker.OldVersion, "new_version": marker.NewVersion, "os_arch": marker.OSArch}); err != nil {
+		return err
+	}
+	return os.Remove(markerPath)
+}
+
+func recordCLIEvent(event string, fields map[string]string) error {
+	if auditRecorder == nil {
+		return nil
+	}
+	return auditRecorder(event, fields)
 }
 
 func installClientUpdate(latest api.CLIBinaryInfo, quiet bool) error {
 	if latest.SHA256 == "" {
-		return fmt.Errorf("server did not provide a SHA-256 checksum for client update %s", latest.Version)
+		return fmt.Errorf("%s", localizedCLITextf("server did not provide a SHA-256 checksum for client update {version}", "version", latest.Version))
+	}
+	markerPath, err := writeUpdateCompletionMarker(Version, latest.Version, api.CurrentPlatform())
+	if err != nil {
+		return localizedFailure{message: localizedCLIText("client update could not be installed because of a local file error"), cause: err}
 	}
 	assetName := ProjectName + "-cli-" + api.CurrentPlatform()
 	if runtime.GOOS == "windows" {
@@ -464,12 +580,44 @@ func installClientUpdate(latest api.CLIBinaryInfo, quiet bool) error {
 	}
 	installedPath, err := clientupdate.DownloadAndInstall(context.Background(), apiClient.HTTPClient, apiClient.BaseURL, apiClient.Token, assetName, latest.SHA256)
 	if err != nil {
-		return err
+		if removeErr := os.Remove(markerPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			slog.Warn("failed to clear pending client update marker", "error", removeErr)
+		}
+		if errors.Is(err, clientupdate.ErrInvalidArtifact) {
+			if auditErr := recordCLIEvent("cli.update_checksum_invalid", map[string]string{"current_version": Version, "new_version": latest.Version, "os_arch": api.CurrentPlatform()}); auditErr != nil {
+				slog.Error("failed to record CLI update audit event", "event", "cli.update_checksum_invalid", "error", auditErr)
+			}
+		}
+		return localizedClientUpdateFailure(err)
 	}
 	if !quiet {
 		fmt.Fprintln(os.Stderr, localizedCLITextf("Client update installed; restarting {binary}.", "binary", getBinaryName()))
 	}
-	return clientupdate.Restart(installedPath)
+	if err := clientupdate.Restart(installedPath); err != nil {
+		if errors.Is(err, clientupdate.ErrRestartStarted) {
+			return err
+		}
+		if removeErr := os.Remove(markerPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			slog.Warn("failed to clear pending client update marker", "error", removeErr)
+		}
+		return localizedFailure{message: localizedCLIText("client update restart failed"), cause: err}
+	}
+	return nil
+}
+
+func localizedClientUpdateFailure(err error) error {
+	message := "client update failed"
+	switch {
+	case errors.Is(err, clientupdate.ErrConnection):
+		return localizedFailure{message: api.ErrConnection.Error(), cause: err}
+	case errors.Is(err, clientupdate.ErrInvalidArtifact):
+		message = "client update could not be verified"
+	case errors.Is(err, clientupdate.ErrPermission), errors.Is(err, os.ErrPermission):
+		message = "you do not have permission to replace the installed client"
+	case errors.Is(err, clientupdate.ErrIO):
+		message = "client update could not be installed because of a local file error"
+	}
+	return localizedFailure{message: localizedCLIText(message), cause: err}
 }
 
 // resolveServerAddress resolves server address with priority order.
@@ -510,10 +658,13 @@ func resolveServerAddress() (string, bool) {
 
 // saveServerToConfig saves server address to config file
 // Per AI.md PART 32 line 42834: Save --server to server.primary
-func saveServerToConfig(serverAddr string) {
-	clicfg.Set("server.primary", serverAddr)
-	configPath, _ := path.ConfigFile()
-	_ = clicfg.WriteConfigAs(configPath)
+func saveServerToConfig(serverAddr string) error {
+	clicfg.SetCLIConfigValue("server.primary", serverAddr)
+	configPath, err := path.ConfigFile()
+	if err != nil {
+		return err
+	}
+	return clicfg.WriteConfigAs(configPath)
 }
 
 // backgroundAutodiscover performs autodiscovery and checks for CLI updates.
@@ -531,8 +682,25 @@ func backgroundAutodiscover() error {
 	// Per AI.md PART 32: check cli_min_version — refuse further requests if too old
 	if info.CLIMinVersion != "" && Version != "dev" {
 		if versionLessThan(Version, info.CLIMinVersion) {
+			platformKey := api.CurrentPlatform()
+			if latest, ok := info.CLIVersions[platformKey]; ok && latest.Version != "" && versionLessThan(Version, latest.Version) {
+				if clicfg.GetBool("update.auto") && !term.IsTerminal(int(os.Stdin.Fd())) {
+					return installClientUpdate(latest, true)
+				}
+				if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())) {
+					fmt.Fprintln(os.Stderr, localizedCLITextf("A newer version of {binary} is available: {latest} (you have {current}). Run '{binary} --update yes' to upgrade.", "binary", getBinaryName(), "latest", latest.Version, "current", Version))
+					fmt.Fprint(os.Stderr, localizedCLIText("Install this update now? [y/N] "))
+					answer, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
+					if readErr == nil && (strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")) {
+						return installClientUpdate(latest, false)
+					}
+				}
+			}
 			msg := localizedCLITextf("this CLI is too old; the server requires {version} — run '{binary} --update yes' to upgrade.",
 				"version", info.CLIMinVersion, "binary", getBinaryName())
+			if auditErr := recordCLIEvent("cli.update_forced", map[string]string{"current_version": Version, "minimum_version": info.CLIMinVersion}); auditErr != nil {
+				slog.Error("failed to record CLI update audit event", "event", "cli.update_forced", "error", auditErr)
+			}
 			return fmt.Errorf("%w: %s", ErrClientUpdateRequired, msg)
 		}
 	}
@@ -544,13 +712,16 @@ func backgroundAutodiscover() error {
 	platformKey := api.CurrentPlatform()
 	if latest, ok := info.CLIVersions[platformKey]; ok {
 		if versionLessThan(Version, latest.Version) {
+			if clicfg.GetBool("update.auto") && !term.IsTerminal(int(os.Stdin.Fd())) {
+				return installClientUpdate(latest, true)
+			}
 			fmt.Fprintln(os.Stderr, localizedCLITextf("A newer version of {binary} is available: {latest} (you have {current}). Run '{binary} --update yes' to upgrade.",
 				"binary", getBinaryName(), "latest", latest.Version, "current", Version))
 			if term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())) {
 				fmt.Fprint(os.Stderr, localizedCLIText("Install this update now? [y/N] "))
 				answer, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
 				if readErr != nil && len(answer) == 0 {
-					return fmt.Errorf("read update confirmation: %w", readErr)
+					return fmt.Errorf("%s: %w", localizedCLIText("read update confirmation"), readErr)
 				}
 				if strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes") {
 					return installClientUpdate(latest, false)
@@ -578,44 +749,73 @@ func versionLessThan(a, b string) bool {
 
 // getToken returns the API token following PART 32 priority order
 // Per AI.md PART 32 line 41436-41469
-func getToken() string {
+func getToken() (string, error) {
 	// 1. --token flag (explicit)
 	if token != "" {
-		return token
+		return token, nil
 	}
 
 	// 2. --token-file flag (file path)
 	if tokenFile != "" {
-		if data, err := os.ReadFile(tokenFile); err == nil {
-			return strings.TrimSpace(string(data))
+		data, err := os.ReadFile(tokenFile)
+		if err != nil {
+			return "", err
 		}
+		return strings.TrimSpace(string(data)), nil
 	}
 
 	// 3. Environment variable: SEARCH_TOKEN
 	if envToken := os.Getenv("SEARCH_TOKEN"); envToken != "" {
-		return envToken
+		return envToken, nil
 	}
 
-	// 4. Config file: cli.yml -> auth.token
+	// 4. Configured token files are an alternative to storing the credential in
+	// cli.yml and therefore precede auth.token at the same config priority.
+	if configuredTokenFile := clicfg.GetString("auth.token_file"); configuredTokenFile != "" {
+		data, err := os.ReadFile(configuredTokenFile)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+
+	// 5. Config file: cli.yml -> auth.token
 	if cfgToken := clicfg.GetString("auth.token"); cfgToken != "" {
-		return cfgToken
+		return cfgToken, nil
 	}
 	// Legacy key retained for existing client configurations.
 	if cfgToken := clicfg.GetString("server.token"); cfgToken != "" {
-		return cfgToken
+		return cfgToken, nil
 	}
 
-	// 5. Default token file: {config_dir}/token
+	// Existing user token files remain a final fallback when no explicit source
+	// is configured; a present but unreadable credential must not be ignored.
 	configDir, _ := path.ConfigDir()
 	if configDir != "" {
 		tokenPath := filepath.Join(configDir, "token")
 		if data, err := os.ReadFile(tokenPath); err == nil {
-			return strings.TrimSpace(string(data))
+			return strings.TrimSpace(string(data)), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
 		}
 	}
 
 	// No token (anonymous access if allowed)
-	return ""
+	return "", nil
+}
+
+// saveTokenFlagIfUnset persists an explicit --token only when no configured
+// token source already takes precedence. Environment values are never saved.
+func saveTokenFlagIfUnset() error {
+	if clicfg.GetString("auth.token") != "" || clicfg.GetString("auth.token_file") != "" {
+		return nil
+	}
+	clicfg.SetCLIConfigValue("auth.token", token)
+	configFile, err := clicfg.ConfigFilePath()
+	if err != nil {
+		return err
+	}
+	return clicfg.WriteConfigAs(configFile)
 }
 
 // ExecuteClientCLI is the CLI entry point. It parses os.Args, applies global
@@ -628,6 +828,9 @@ func ExecuteClientCLI() error {
 // executeArgs runs the command tree against the provided argument slice.
 // It is separated from ExecuteClientCLI so behavior can be exercised in tests.
 func executeArgs(args []string) error {
+	page, limit = 1, 20
+	output = ""
+	showHelp, showVersion = false, false
 	for index, arg := range args {
 		if arg == "--lang" && index+1 < len(args) {
 			langFlag = args[index+1]
@@ -635,31 +838,43 @@ func executeArgs(args []string) error {
 			langFlag = strings.TrimPrefix(arg, "--lang=")
 		}
 	}
-	// Detect -h/--help and -v/--version before flag parsing so they work in any
-	// position, mirroring the previous cobra short-flag handling.
-	for _, a := range args {
-		switch a {
-		case "-h", "--help":
-			printRootHelp()
-			return nil
-		case "-v", "--version":
-			// Load config first so the extended output can report the
-			// configured server and its version per AI.md PART 32.
-			initConfig()
-			fmt.Print(versionString())
-			return nil
+	if err := rootCmd.flags.Parse(args); err != nil {
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("invalid command-line arguments"))
+	}
+
+	// Parse flags before touching client state, then load configuration and
+	// initialize runtime services in the specified startup order.
+	if err := initConfig(); err != nil {
+		return err
+	}
+	if runtimeInitializer != nil {
+		if err := runtimeInitializer(); err != nil {
+			return err
 		}
 	}
-
-	if err := rootCmd.flags.Parse(args); err != nil {
-		return fmt.Errorf("%w: %v", ErrUsage, err)
+	if err := consumeUpdateCompletionMarker(); err != nil {
+		return localizedFailure{message: localizedCLIText("client update failed"), cause: err}
 	}
-
-	// Initialize configuration (defaults, file, color, lang).
-	initConfig()
+	if handled, err := HandleShellFlag(append([]string{"search-cli"}, args...)); handled {
+		return err
+	}
+	if showHelp {
+		printRootHelp()
+		return nil
+	}
+	if showVersion {
+		fmt.Print(versionString())
+		return nil
+	}
+	if hasLongFlag(args, "output") && !supportedOutputFormat(output) {
+		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("--output must be table, json, or plain"))
+	}
+	if err := applyPaginationDefaults(args); err != nil {
+		return err
+	}
 	if updateFlag != "" {
 		if updateFlag != "check" && updateFlag != "yes" {
-			return fmt.Errorf("%w: --update must be check or yes", ErrUsage)
+			return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("--update must be check or yes"))
 		}
 		return runClientUpdate(updateFlag)
 	}
@@ -674,6 +889,47 @@ func executeArgs(args []string) error {
 	}
 
 	return rootCmd.run(rest)
+}
+
+func applyPaginationDefaults(args []string) error {
+	for _, setting := range []struct {
+		flagName string
+		envName  string
+		key      string
+		fallback int
+		value    *int
+	}{
+		{flagName: "page", envName: "SEARCH_PAGE", key: "defaults.page", fallback: 1, value: &page},
+		{flagName: "limit", envName: "SEARCH_LIMIT", key: "defaults.limit", fallback: 20, value: &limit},
+	} {
+		if hasLongFlag(args, setting.flagName) {
+			continue
+		}
+		if raw := strings.TrimSpace(os.Getenv(setting.envName)); raw != "" {
+			parsed, err := strconv.Atoi(raw)
+			if err != nil || parsed < 1 {
+				return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("{variable} must be a positive integer", "variable", setting.envName))
+			}
+			*setting.value = parsed
+			continue
+		}
+		configured := clicfg.GetInt(setting.key)
+		if configured < 1 {
+			configured = setting.fallback
+		}
+		*setting.value = configured
+	}
+	return nil
+}
+
+func hasLongFlag(args []string, name string) bool {
+	flagName := "--" + name
+	for _, arg := range args {
+		if arg == flagName || strings.HasPrefix(arg, flagName+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // printRootHelp prints the root command usage and flag descriptions.
@@ -705,12 +961,7 @@ func printRootHelp() {
 
 // initConfig sets defaults, loads the config file, and applies lang/color.
 // Per AI.md PART 32: CLI Startup Sequence (NON-NEGOTIABLE).
-func initConfig() {
-	// Ensure all CLI directories exist with correct permissions.
-	if err := path.EnsureDirs(); err != nil {
-		fmt.Fprintf(os.Stderr, "%s %v\n", localizedCLIText("Warning: failed to create CLI directories:"), err)
-	}
-
+func initConfig() error {
 	// Per AI.md PART 8: apply --lang flag (set env so i18n layer picks it up).
 	if langFlag != "" {
 		if err := os.Setenv("SEARCH_LANG", langFlag); err != nil {
@@ -721,17 +972,26 @@ func initConfig() {
 		}
 	}
 
+	// Ensure all CLI directories exist with correct permissions after parsing
+	// the arguments and before reading or writing any client files.
+	if err := path.EnsureDirs(); err != nil {
+		return localizedFailure{message: surface.Text("client.init.directories_failed"), cause: errors.Join(ErrConfiguration, err)}
+	}
+
 	if cfgFile != "" {
 		// Resolve config path (handles relative/absolute paths and extensions).
 		resolvedPath, err := path.ResolveConfigPath(cfgFile)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s %v\n", localizedCLIText("Warning: invalid config path:"), err)
+			return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
 		} else {
 			clicfg.SetConfigFile(resolvedPath)
 		}
 	} else {
 		// Per AI.md PART 32 line 40579: Config at ~/.config/apimgr/search/cli.yml.
-		configDir, _ := path.ConfigDir()
+		configDir, err := path.ConfigDir()
+		if err != nil {
+			return localizedFailure{message: surface.Text("client.init.directories_failed"), cause: errors.Join(ErrConfiguration, err)}
+		}
 		clicfg.AddConfigPath(configDir)
 		clicfg.SetConfigName("cli")
 		clicfg.SetConfigType("yaml")
@@ -760,6 +1020,8 @@ func initConfig() {
 	clicfg.SetDefault("output.pager", "auto")
 	clicfg.SetDefault("output.quiet", false)
 	clicfg.SetDefault("output.verbose", false)
+	clicfg.SetDefault("defaults.page", 1)
+	clicfg.SetDefault("defaults.limit", 20)
 
 	// TUI preferences defaults.
 	clicfg.SetDefault("display.mode", "auto")
@@ -771,8 +1033,8 @@ func initConfig() {
 	// Logging defaults - Per AI.md PART 32 lines 42749-42755.
 	clicfg.SetDefault("logging.level", "warn")
 	clicfg.SetDefault("logging.file", "")
-	clicfg.SetDefault("logging.max_size", 10)
-	clicfg.SetDefault("logging.max_files", 5)
+	clicfg.SetDefault("logging.rotate", "weekly,50MB")
+	clicfg.SetDefault("logging.keep", "none")
 
 	// Cache defaults - Per AI.md PART 32 lines 42756-42760.
 	clicfg.SetDefault("cache.enabled", true)
@@ -782,8 +1044,23 @@ func initConfig() {
 	// Debug default.
 	clicfg.SetDefault("debug", false)
 
-	if err := clicfg.ReadInConfig(); err != nil {
+	if err := clicfg.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		slog.Debug("failed to read CLI configuration", "error", err)
+		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
+	}
+	configPath, err := clicfg.ConfigFilePath()
+	if err != nil {
+		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
+	}
+	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+		if _, err := clicfg.CreateConfigIfMissing(configPath); err != nil {
+			return localizedFailure{message: surface.Text("client.init.config_create_failed"), cause: err}
+		}
+		if err := clicfg.ReadInConfig(); err != nil {
+			return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
+		}
+	} else if err != nil {
+		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
 	}
 
 	// Apply color after loading cli.yml so config output.color participates in
@@ -793,6 +1070,7 @@ func initConfig() {
 	// Per AI.md PART 32: apply --debug/SEARCH_DEBUG priority chain.
 	// Debug mode enables verbose request/response tracing and TUI resize logging.
 	applyDebugMode()
+	return nil
 }
 
 func getBinaryName() string {
@@ -809,7 +1087,19 @@ func getOutputFormat() string {
 	if envFormat := os.Getenv("SEARCH_OUTPUT_FORMAT"); envFormat != "" {
 		return strings.TrimSpace(envFormat)
 	}
-	return clicfg.GetString("output.format")
+	if configured := strings.TrimSpace(clicfg.GetString("output.format")); configured != "" {
+		return configured
+	}
+	return "table"
+}
+
+func supportedOutputFormat(format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "table", "json", "plain":
+		return true
+	default:
+		return false
+	}
 }
 
 // applyColorMode applies the NO_COLOR/--color priority chain per AI.md PART 8.

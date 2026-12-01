@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/apimgr/search/src/client/clicfg"
 )
@@ -16,10 +18,10 @@ import (
 
 func TestLogConfigStruct(t *testing.T) {
 	cfg := LogConfig{
-		Level:    "debug",
-		File:     "/var/log/cli.log",
-		MaxSize:  10,
-		MaxFiles: 5,
+		Level:  "debug",
+		File:   "/var/log/cli.log",
+		Rotate: "weekly,50MB",
+		Keep:   "none",
 	}
 
 	if cfg.Level != "debug" {
@@ -28,20 +30,17 @@ func TestLogConfigStruct(t *testing.T) {
 	if cfg.File != "/var/log/cli.log" {
 		t.Errorf("File = %q", cfg.File)
 	}
-	if cfg.MaxSize != 10 {
-		t.Errorf("MaxSize = %d, want 10", cfg.MaxSize)
-	}
-	if cfg.MaxFiles != 5 {
-		t.Errorf("MaxFiles = %d, want 5", cfg.MaxFiles)
+	if cfg.Rotate != "weekly,50MB" || cfg.Keep != "none" {
+		t.Errorf("rotation = %q/%q, want weekly,50MB/none", cfg.Rotate, cfg.Keep)
 	}
 }
 
 func TestGetLogConfig(t *testing.T) {
 	clicfg.Reset()
-	clicfg.Set("logging.level", "error")
-	clicfg.Set("logging.file", "/tmp/test.log")
-	clicfg.Set("logging.max_size", 20)
-	clicfg.Set("logging.max_files", 10)
+	clicfg.SetCLIConfigValue("logging.level", "error")
+	clicfg.SetCLIConfigValue("logging.file", "/tmp/test.log")
+	clicfg.SetCLIConfigValue("logging.rotate", "daily,20MB")
+	clicfg.SetCLIConfigValue("logging.keep", "2")
 
 	cfg := GetLogConfig()
 
@@ -51,11 +50,8 @@ func TestGetLogConfig(t *testing.T) {
 	if cfg.File != "/tmp/test.log" {
 		t.Errorf("File = %q", cfg.File)
 	}
-	if cfg.MaxSize != 20 {
-		t.Errorf("MaxSize = %d, want 20", cfg.MaxSize)
-	}
-	if cfg.MaxFiles != 10 {
-		t.Errorf("MaxFiles = %d, want 10", cfg.MaxFiles)
+	if cfg.Rotate != "daily,20MB" || cfg.Keep != "2" {
+		t.Errorf("rotation = %q/%q, want daily,20MB/2", cfg.Rotate, cfg.Keep)
 	}
 }
 
@@ -71,8 +67,11 @@ func TestGetLogConfigDefaults(t *testing.T) {
 	if cfg.File != "" {
 		t.Errorf("File = %q, want empty", cfg.File)
 	}
-	if cfg.MaxSize != 0 {
-		t.Errorf("MaxSize = %d, want 0", cfg.MaxSize)
+	if cfg.Rotate != "" {
+		t.Errorf("Rotate = %q, want empty", cfg.Rotate)
+	}
+	if cfg.Keep != "" {
+		t.Errorf("Keep = %q, want empty", cfg.Keep)
 	}
 }
 
@@ -86,10 +85,10 @@ func TestInitLogging(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "debug")
-	clicfg.Set("logging.max_size", 10)
-	clicfg.Set("logging.max_files", 5)
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
+	clicfg.SetCLIConfigValue("logging.rotate", "weekly,50MB")
+	clicfg.SetCLIConfigValue("logging.keep", "none")
 
 	err := InitLogging()
 	if err != nil {
@@ -103,6 +102,29 @@ func TestInitLogging(t *testing.T) {
 	}
 }
 
+func TestInitLoggingWritesReadableText(t *testing.T) {
+	logger = nil
+	loggerOnce = sync.Once{}
+	clicfg.Reset()
+
+	logFile := filepath.Join(t.TempDir(), "test.log")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "info")
+
+	if err := InitLogging(); err != nil {
+		t.Fatalf("InitLogging() error = %v", err)
+	}
+	Logger().Info("readable event", "answer", 42)
+
+	contents, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read CLI log: %v", err)
+	}
+	if !strings.Contains(string(contents), "msg=\"readable event\"") || !strings.Contains(string(contents), "answer=42") {
+		t.Fatalf("CLI log is not readable text: %q", contents)
+	}
+}
+
 func TestInitLoggingDefaultLevel(t *testing.T) {
 	// Reset state
 	logger = nil
@@ -111,7 +133,7 @@ func TestInitLoggingDefaultLevel(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.file", logFile)
 	// No level set - should default to warn
 
 	err := InitLogging()
@@ -132,8 +154,8 @@ func TestInitLoggingLevels(t *testing.T) {
 
 			tempDir := t.TempDir()
 			logFile := filepath.Join(tempDir, "test.log")
-			clicfg.Set("logging.file", logFile)
-			clicfg.Set("logging.level", level)
+			clicfg.SetCLIConfigValue("logging.file", logFile)
+			clicfg.SetCLIConfigValue("logging.level", level)
 
 			err := InitLogging()
 			if err != nil {
@@ -151,8 +173,8 @@ func TestInitLoggingUnknownLevel(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "unknown")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "unknown")
 
 	err := InitLogging()
 	if err != nil {
@@ -172,7 +194,7 @@ func TestInitLoggingWithTilde(t *testing.T) {
 
 	tempSubDir := "test-cli-log-" + filepath.Base(t.TempDir())
 	logPath := "~/" + tempSubDir + "/test.log"
-	clicfg.Set("logging.file", logPath)
+	clicfg.SetCLIConfigValue("logging.file", logPath)
 
 	err := InitLogging()
 	if err != nil {
@@ -183,7 +205,7 @@ func TestInitLoggingWithTilde(t *testing.T) {
 	os.RemoveAll(filepath.Join(home, tempSubDir))
 }
 
-func TestInitLoggingDefaultMaxValues(t *testing.T) {
+func TestInitLoggingDefaultRotation(t *testing.T) {
 	// Reset state
 	logger = nil
 	loggerOnce = sync.Once{}
@@ -191,12 +213,93 @@ func TestInitLoggingDefaultMaxValues(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	// No max_size or max_files set - should use defaults
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	// No rotation policy set - should use the specified defaults.
 
 	err := InitLogging()
 	if err != nil {
 		t.Fatalf("InitLogging() error = %v", err)
+	}
+}
+
+func TestCLILogRotationWeeklyBoundaryIsUTCMonday(t *testing.T) {
+	previousSunday := time.Date(2026, time.November, 22, 23, 59, 59, 0, time.UTC)
+	followingMonday := time.Date(2026, time.November, 23, 0, 0, 0, 0, time.UTC)
+	if weekStartUTC(previousSunday).Equal(weekStartUTC(followingMonday)) {
+		t.Fatal("Sunday and following Monday must start different UTC weeks")
+	}
+	if got := weekStartUTC(followingMonday); !got.Equal(followingMonday) {
+		t.Fatalf("weekStartUTC(Monday) = %s, want %s", got, followingMonday)
+	}
+}
+
+func TestCLILogRotationUsesSizeBeforeWeeklyBoundary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cli.log")
+	w, err := newCLILogWriter(path, "weekly,1MB", "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.file.Close()
+	if err := w.file.Truncate(1024 * 1024); err != nil {
+		t.Fatal(err)
+	}
+	info, err := w.file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.rotationDue(info, 1, time.Now().UTC()) {
+		t.Fatal("size trigger should rotate before the weekly boundary")
+	}
+	if w.maxBytes != 1024*1024 {
+		t.Fatalf("maxBytes = %d, want %d", w.maxBytes, 1024*1024)
+	}
+}
+
+func TestCLILogKeepNoneDeletesRotatedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cli.log")
+	w, err := newCLILogWriter(path, "weekly,50MB", "none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("entry\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.rotate(); err != nil {
+		t.Fatal(err)
+	}
+	defer w.file.Close()
+	matches, err := filepath.Glob(path + ".*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("rotated logs = %v, want none retained", matches)
+	}
+}
+
+func TestCLILogRetentionPolicies(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{value: "7d", want: 7 * 24 * time.Hour},
+		{value: "2w", want: 14 * 24 * time.Hour},
+		{value: "1m", want: 30 * 24 * time.Hour},
+	} {
+		got, err := retentionAge(test.value)
+		if err != nil || got != test.want {
+			t.Errorf("retentionAge(%q) = %v, %v; want %v", test.value, got, err, test.want)
+		}
+	}
+}
+
+func TestCLIAuditLineHasUTCEventFields(t *testing.T) {
+	line := formatCLIAuditLine("cli.update_forced", map[string]string{"minimum_version": "1.2.3", "current_version": "1.0.0"})
+	if !strings.Contains(line, "timestamp=") || !strings.Contains(line, "Z event=cli.update_forced") {
+		t.Fatalf("audit line lacks UTC timestamp/event: %q", line)
+	}
+	if !strings.Contains(line, `current_version="1.0.0"`) || !strings.Contains(line, `minimum_version="1.2.3"`) {
+		t.Fatalf("audit line lacks version fields: %q", line)
 	}
 }
 
@@ -210,7 +313,7 @@ func TestLoggerReturnsInstance(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.file", logFile)
 
 	_ = InitLogging()
 	l := Logger()
@@ -244,8 +347,8 @@ func TestLogDebug(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "debug")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
 
 	_ = InitLogging()
 
@@ -261,8 +364,8 @@ func TestLogInfo(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "info")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "info")
 
 	_ = InitLogging()
 
@@ -278,8 +381,8 @@ func TestLogWarn(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "warn")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "warn")
 
 	_ = InitLogging()
 
@@ -295,8 +398,8 @@ func TestLogError(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "error")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "error")
 
 	_ = InitLogging()
 
@@ -327,8 +430,8 @@ func TestLogFunctionsWithMultipleArgs(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "debug")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
 
 	_ = InitLogging()
 
@@ -483,8 +586,8 @@ func TestConcurrentLogging(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "debug")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
 
 	_ = InitLogging()
 
@@ -519,8 +622,8 @@ func TestInitLoggingOnce(t *testing.T) {
 
 	tempDir := t.TempDir()
 	logFile := filepath.Join(tempDir, "test.log")
-	clicfg.Set("logging.file", logFile)
-	clicfg.Set("logging.level", "debug")
+	clicfg.SetCLIConfigValue("logging.file", logFile)
+	clicfg.SetCLIConfigValue("logging.level", "debug")
 
 	// Call multiple times
 	err1 := InitLogging()

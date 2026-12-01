@@ -1,9 +1,11 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +22,22 @@ type ResultCache struct {
 	staleTTL time.Duration
 	hits     atomic.Int64
 	misses   atomic.Int64
+	metrics  CacheMetrics
+}
+
+// CacheMetrics is the bounded metrics surface used for search result caching.
+type CacheMetrics interface {
+	RecordCacheHit(cache string)
+	RecordCacheMiss(cache string)
+}
+
+// BackendStats returns the configured backend's current size and cumulative
+// eviction count for metrics collection. A nil backend is treated as disabled.
+func (c *ResultCache) BackendStats(ctx context.Context) (*cache.Stats, error) {
+	if c == nil || c.backend == nil {
+		return nil, nil
+	}
+	return c.backend.Stats(ctx)
 }
 
 type cachedSearchResults struct {
@@ -41,19 +59,32 @@ func NewResultCache(backend cache.Cache, ttl time.Duration) *ResultCache {
 	}
 }
 
+// SetMetrics attaches cache outcome metrics. The cache name is always the
+// fixed "search" label; keys and query values are never exported.
+func (c *ResultCache) SetMetrics(metrics CacheMetrics) {
+	c.metrics = metrics
+}
+
 // Get retrieves cached results for a key.
-func (c *ResultCache) Get(key string) *model.SearchResults {
+func (c *ResultCache) GetCachedSearchResults(key string) *model.SearchResults {
 	results, _, err := c.get(cacheKey(key))
 	if err != nil {
+		slog.Debug("search result cache read failed", "error", err)
 		c.misses.Add(1)
+		if c.metrics != nil {
+			c.metrics.RecordCacheMiss("search")
+		}
 		return nil
 	}
 	c.hits.Add(1)
+	if c.metrics != nil {
+		c.metrics.RecordCacheHit("search")
+	}
 	return results
 }
 
 // Set stores results in the cache with the configured TTL.
-func (c *ResultCache) Set(key string, results *model.SearchResults) {
+func (c *ResultCache) StoreSearchResults(key string, results *model.SearchResults) {
 	if c.backend == nil || results == nil {
 		return
 	}
@@ -64,20 +95,29 @@ func (c *ResultCache) Set(key string, results *model.SearchResults) {
 	}
 	data, err := json.Marshal(entry)
 	if err != nil {
+		slog.Warn("failed to encode search results for cache", "error", err)
 		return
 	}
 
-	_ = c.backend.Set(context.Background(), cacheKey(key), data, c.ttl)
-	_ = c.backend.Set(context.Background(), staleCacheKey(key), data, c.staleTTL)
+	if err := c.backend.SetCacheValue(context.Background(), cacheKey(key), data, c.ttl); err != nil {
+		slog.Debug("failed to write search results cache entry", "error", err)
+	}
+	if err := c.backend.SetCacheValue(context.Background(), staleCacheKey(key), data, c.staleTTL); err != nil {
+		slog.Debug("failed to write stale search results cache entry", "error", err)
+	}
 }
 
 // Delete removes an item from the cache.
-func (c *ResultCache) Delete(key string) {
+func (c *ResultCache) DeleteCachedSearchResults(key string) {
 	if c.backend == nil {
 		return
 	}
-	_ = c.backend.Delete(context.Background(), cacheKey(key))
-	_ = c.backend.Delete(context.Background(), staleCacheKey(key))
+	if err := c.backend.DeleteCacheValue(context.Background(), cacheKey(key)); err != nil {
+		slog.Debug("failed to delete search results cache entry", "error", err)
+	}
+	if err := c.backend.DeleteCacheValue(context.Background(), staleCacheKey(key)); err != nil {
+		slog.Debug("failed to delete stale search results cache entry", "error", err)
+	}
 }
 
 // Clear removes all search result cache entries.
@@ -85,7 +125,9 @@ func (c *ResultCache) Clear() {
 	if c.backend == nil {
 		return
 	}
-	_ = c.backend.Clear(context.Background(), "search:*")
+	if err := c.backend.Clear(context.Background(), "search:*"); err != nil {
+		slog.Warn("failed to clear search result cache", "error", err)
+	}
 	c.hits.Store(0)
 	c.misses.Store(0)
 }
@@ -130,11 +172,47 @@ func (c *ResultCache) Ping(ctx context.Context) error {
 	return c.backend.Ping(ctx)
 }
 
+// Probe validates the configured backend with the canonical healthz:probe key.
+func (c *ResultCache) Probe(ctx context.Context) (err error) {
+	if c == nil || c.backend == nil {
+		return nil
+	}
+	const key = "healthz:probe"
+	value := []byte("search-health-probe")
+	if err := c.backend.SetCacheValue(ctx, key, value, time.Second); err != nil {
+		return err
+	}
+	defer func() {
+		if cleanupErr := c.backend.DeleteCacheValue(ctx, key); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	actual, err := c.backend.GetCacheValue(ctx, key)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(actual, value) {
+		return errors.New("cache probe value mismatch")
+	}
+	return nil
+}
+
 // GetStale retrieves the longer-lived fallback copy of cached results.
 func (c *ResultCache) GetStale(key string) (*model.SearchResults, time.Duration) {
 	results, savedAt, err := c.get(staleCacheKey(key))
-	if err != nil {
+	if err != nil || results == nil {
+		if err != nil {
+			slog.Debug("stale search result cache read failed", "error", err)
+		}
+		c.misses.Add(1)
+		if c.metrics != nil {
+			c.metrics.RecordCacheMiss("search")
+		}
 		return nil, 0
+	}
+	c.hits.Add(1)
+	if c.metrics != nil {
+		c.metrics.RecordCacheHit("search")
 	}
 
 	return results, time.Since(savedAt)
@@ -145,13 +223,14 @@ func (c *ResultCache) get(key string) (*model.SearchResults, time.Time, error) {
 		return nil, time.Time{}, errors.New("cache disabled")
 	}
 
-	data, err := c.backend.Get(context.Background(), key)
+	data, err := c.backend.GetCacheValue(context.Background(), key)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 
 	var entry cachedSearchResults
 	if err := json.Unmarshal(data, &entry); err == nil && entry.Results != nil {
+		entry.Results.SanitizeResults()
 		return entry.Results, entry.SavedAt, nil
 	}
 
@@ -159,6 +238,7 @@ func (c *ResultCache) get(key string) (*model.SearchResults, time.Time, error) {
 	if err := json.Unmarshal(data, &results); err != nil {
 		return nil, time.Time{}, err
 	}
+	results.SanitizeResults()
 
 	return &results, time.Time{}, nil
 }

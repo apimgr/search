@@ -269,7 +269,7 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 		Query: query,
 		Title: i18n.T(lang, "instant.timezone_time_in", cases.Title(language.Und, cases.NoLower).String(location)),
 		Content: fmt.Sprintf(`<div class="timezone-result">
-<div class="time-display"><strong>%s</strong></div>
+<div class="time-display"><strong class="instant-answer-emphasis">%s</strong></div>
 <div class="date-display">%s</div>
 <div class="timezone-info">%s (%s)</div>
 <div class="offset-info"><small>%s</small></div>
@@ -311,7 +311,7 @@ func renderWorldClock(at time.Time, lang string) (string, []map[string]string) {
 	content.WriteString(escapeHTML(i18n.T(lang, "instant.timezone_world_clock")))
 	content.WriteString(`"><h3>`)
 	content.WriteString(escapeHTML(i18n.T(lang, "instant.timezone_world_clock")))
-	content.WriteString(`</h3><ul>`)
+	content.WriteString(`</h3><ul class="world-clock-list">`)
 	for _, city := range worldClockLocations {
 		location, err := time.LoadLocation(city.timezone)
 		if err != nil {
@@ -319,13 +319,13 @@ func renderWorldClock(at time.Time, lang string) (string, []map[string]string) {
 		}
 		cityTime := at.In(location)
 		zone, offset := cityTime.Zone()
-		content.WriteString(`<li><strong>`)
+		content.WriteString(`<li><strong class="instant-answer-emphasis">`)
 		content.WriteString(escapeHTML(city.name))
-		content.WriteString(`</strong> <time datetime="`)
+		content.WriteString(`</strong> <time class="world-clock-time" datetime="`)
 		content.WriteString(cityTime.Format(time.RFC3339))
 		content.WriteString(`">`)
 		content.WriteString(cityTime.Format("Mon 3:04 PM"))
-		content.WriteString(`</time> <span>`)
+		content.WriteString(`</time> <span class="world-clock-zone">`)
 		content.WriteString(escapeHTML(zone))
 		content.WriteString(`</span></li>`)
 		rows = append(rows, map[string]string{
@@ -417,9 +417,9 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 		Query: query,
 		Title: i18n.T(lang, "instant.timezone_conversion_title"),
 		Content: fmt.Sprintf(`<div class="timezone-conversion">
-<div class="from-time"><strong>%s</strong> %s (%s)</div>
+<div class="from-time"><strong class="instant-answer-emphasis">%s</strong> %s (%s)</div>
 <div class="arrow">=</div>
-<div class="to-time"><strong>%s</strong> %s (%s)%s</div>
+<div class="to-time"><strong class="instant-answer-emphasis">%s</strong> %s (%s)%s</div>
 </div>`,
 			sourceTime.Format("3:04 PM"),
 			fromZone,

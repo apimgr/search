@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/instant"
 	"github.com/apimgr/search/src/model"
 )
@@ -152,11 +154,23 @@ func TestItoa(t *testing.T) {
 
 // ---------- nojs.go: noJSMinimalCSS ----------
 
-// TestNoJSMinimalCSS confirms a non-empty style block is returned.
+// TestNoJSMinimalCSS confirms no-JS pages load the shared project stylesheets.
 func TestNoJSMinimalCSS(t *testing.T) {
-	css := noJSMinimalCSS()
-	if !strings.Contains(css, "<style>") || !strings.Contains(css, "</style>") {
-		t.Errorf("noJSMinimalCSS() missing <style> tags: %q", css)
+	stylesheet := noJSMinimalCSS()
+	if strings.Count(stylesheet, `rel="stylesheet"`) != 3 ||
+		!strings.Contains(stylesheet, `/static/css/common.css`) ||
+		!strings.Contains(stylesheet, `/static/css/components.css`) ||
+		!strings.Contains(stylesheet, `/static/css/public.css`) ||
+		strings.Contains(stylesheet, `/static/css/nojs.css`) {
+		t.Errorf("noJSMinimalCSS() missing external stylesheet link: %q", stylesheet)
+	}
+	for _, path := range []string{"common.css", "components.css", "public.css"} {
+		if !strings.Contains(stylesheet, path+"?v="+buildAssetStamp()) {
+			t.Errorf("noJSMinimalCSS() link for %s is missing the current asset stamp: %q", path, stylesheet)
+		}
+	}
+	if strings.Contains(stylesheet, "<style") {
+		t.Errorf("noJSMinimalCSS() returned inline CSS: %q", stylesheet)
 	}
 }
 
@@ -168,7 +182,7 @@ func TestRenderJSONSearchResults(t *testing.T) {
 	results := &model.SearchResults{
 		Query:        "golang",
 		TotalResults: 2,
-		Results: []model.Result{
+		Results: []model.SearchResult{
 			{Title: "Go", URL: "https://go.dev"},
 		},
 	}
@@ -179,7 +193,7 @@ func TestRenderJSONSearchResults(t *testing.T) {
 		t.Errorf("Content-Type = %q, want application/json", ct)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `"ok":true`) {
+	if ok, _ := decodeJSONTestObject(t, body)["ok"].(bool); !ok {
 		t.Errorf("body missing ok:true; got %s", body)
 	}
 	if !strings.Contains(body, "golang") {
@@ -199,7 +213,7 @@ func TestRenderNoJSSearch_NoResults(t *testing.T) {
 		PageData: PageData{Lang: "en"},
 		Query:    "nothing",
 		Category: "general",
-		Results:  []model.Result{},
+		Results:  []model.SearchResult{},
 	}
 	s.renderNoJSSearch(rec, req, data)
 
@@ -207,6 +221,7 @@ func TestRenderNoJSSearch_NoResults(t *testing.T) {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
+	assertHTMLTagIndentation(t, body)
 	if !strings.Contains(body, "<!DOCTYPE html>") {
 		t.Error("expected DOCTYPE html in no-js search output")
 	}
@@ -229,8 +244,8 @@ func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 		Query:        "go",
 		Category:     "general",
 		TotalResults: 3,
-		Results: []model.Result{
-			{Title: "Go Language", URL: "https://go.dev", Domain: "go.dev", Content: "The Go programming language"},
+		Results: []model.SearchResult{
+			{Title: "Go Language", URL: "https://go.dev/path?full=destination", Domain: "go.dev", Content: "The Go programming language", Author: "Go team", Language: "en", Category: model.CategoryGeneral, DuplicateCount: 2},
 		},
 		Pagination: &Pagination{
 			CurrentPage: 2,
@@ -245,8 +260,35 @@ func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 	s.renderNoJSSearch(rec, req, data)
 
 	body := rec.Body.String()
+	assertHTMLTagIndentation(t, body)
 	if !strings.Contains(body, "Go Language") {
 		t.Error("expected result title in output")
+	}
+	for _, detail := range []string{`<details class="result-details">`, "Go team", "go.dev", "https://go.dev/path?full=destination", "Show more", "Show less"} {
+		if !strings.Contains(body, detail) {
+			t.Errorf("no-JS search details are missing %q", detail)
+		}
+	}
+	for _, required := range []string{
+		`<h1 class="page-title">`,
+		`<header class="site-header">`,
+		`<div class="site-header-actions">`,
+		`<form action="/theme" method="POST" class="theme-toggle-form">`,
+		`name="csrf_token"`,
+		`class="site-header-link theme-button"`,
+		`class="header-search"`,
+		`class="header-search-input input"`,
+		`class="header-search-btn btn btn-primary"`,
+		`href="#main-content" class="skip-link"`,
+		`href="#navigation" class="skip-link"`,
+		`id="main-content" class="container"`,
+		`class="result-item"`,
+		`class="result-title"`,
+		`href="/server/privacy"`,
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("no-JS search page is missing shared page markup %q", required)
+		}
 	}
 	if !strings.Contains(body, `rel="prev"`) {
 		t.Error("expected prev pagination link")
@@ -269,7 +311,7 @@ func TestRenderNoJSSearch_QueryTitleEscaped(t *testing.T) {
 		PageData: PageData{Lang: "en"},
 		Query:    "<script>",
 		Category: "general",
-		Results:  []model.Result{},
+		Results:  []model.SearchResult{},
 	}
 	s.renderNoJSSearch(rec, req, data)
 
@@ -298,7 +340,7 @@ func TestRenderNoJSSearchShowsInstantAnswerAndSameOriginThumbnail(t *testing.T) 
 		PageData: PageData{Lang: "en"},
 		Query:    "wiki test",
 		Category: "general",
-		Results: []model.Result{{
+		Results: []model.SearchResult{{
 			Title: "Result", URL: "https://example.org", Thumbnail: "/image-proxy?url=https%3A%2F%2Fimages.example%2Fa.png",
 		}},
 		InstantAnswer: &instant.Answer{Type: instant.AnswerTypeWiki, Title: "Test article", Content: "Summary"},
@@ -310,6 +352,29 @@ func TestRenderNoJSSearchShowsInstantAnswerAndSameOriginThumbnail(t *testing.T) 
 	}
 }
 
+func TestRenderNoJSSearchTemplateEscapesDynamicHTMLAndRejectsUnsafeURLs(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/search?q=%3Cscript%3E", nil)
+	rec := httptest.NewRecorder()
+	data := &SearchPageData{
+		PageData: PageData{Lang: "en"},
+		Query:    "<script>", Category: "general",
+		Results:       []model.SearchResult{{Title: "<img src=x onerror=alert(1)>", URL: "javascript:alert(1)", Content: "<script>alert(1)</script>"}},
+		InstantAnswer: &instant.Answer{Title: "<script>title</script>", Content: `<p>safe</p><script>alert(1)</script>`},
+	}
+	s.renderNoJSSearch(rec, req, data)
+	body := rec.Body.String()
+	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "<img src=x") {
+		t.Fatalf("unescaped dynamic markup found in no-JS template output: %s", body)
+	}
+	if !strings.Contains(body, "&lt;img src=x onerror=alert(1)&gt;") {
+		t.Errorf("expected result title to be HTML-escaped: %s", body)
+	}
+	if strings.Contains(body, `href="javascript:`) {
+		t.Errorf("unsafe result URL was emitted: %s", body)
+	}
+}
+
 // ---------- nojs.go: renderNoJSHome ----------
 
 // TestRenderNoJSHome_Basic confirms the home page renders with title and search form.
@@ -318,34 +383,66 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	data := &PageData{Lang: "en"}
+	data := &PageData{
+		Lang: "en",
+		Homepage: api.HomepageResponse{
+			Title:       "Search home",
+			Description: "Homepage description",
+			Sections: []api.HomepageSection{{
+				ID:    "resources",
+				Title: "Resources",
+				Items: []api.HomepageItem{{ID: "help", Label: "Help", URL: "/server/help"}},
+			}},
+		},
+	}
 	s.renderNoJSHome(rec, req, data)
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
+	assertHTMLTagIndentation(t, body)
 	if !strings.Contains(body, "<!DOCTYPE html>") {
 		t.Error("expected DOCTYPE html in no-js home output")
 	}
 	if !strings.Contains(body, `action="/search"`) {
 		t.Error("expected search form action")
 	}
-	if !strings.Contains(body, `href="/about"`) {
+	for _, value := range []string{"Search home", "Homepage description", "Resources", `href="/server/help">Help</a>`} {
+		if !strings.Contains(body, value) {
+			t.Errorf("no-JS homepage is missing homepage model value %q", value)
+		}
+	}
+	for _, required := range []string{
+		`class="page-title"`,
+		`<header class="site-header">`,
+		`<div class="site-header-actions">`,
+		`<form action="/theme" method="POST" class="theme-toggle-form">`,
+		`class="site-header-link theme-button"`,
+		`<footer class="site-footer">`,
+		`href="#main-content" class="skip-link"`,
+		`href="#navigation" class="skip-link"`,
+		`id="main-content" class="container"`,
+		`id="navigation"`,
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("no-JS home is missing accessible shared markup %q", required)
+		}
+	}
+	if !strings.Contains(body, `href="/server/about"`) {
 		t.Error("expected about link in footer")
+	}
+	if !strings.Contains(body, `href="/server/privacy"`) {
+		t.Error("expected canonical privacy link in footer")
 	}
 }
 
 // TestRenderNoJSHome_TaglineRendered confirms the tagline appears when configured.
 func TestRenderNoJSHome_TaglineRendered(t *testing.T) {
 	s := newTestServer(t)
-	origTagline := s.config.Server.Branding.Tagline
-	s.config.Server.Branding.Tagline = "Search without JavaScript"
-	t.Cleanup(func() { s.config.Server.Branding.Tagline = origTagline })
-
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
-	s.renderNoJSHome(rec, req, &PageData{Lang: "en"})
+	s.renderNoJSHome(rec, req, &PageData{Lang: "en", Homepage: api.HomepageResponse{Title: "search", Description: "Search without JavaScript"}})
 
 	body := rec.Body.String()
 	if !strings.Contains(body, "Search without JavaScript") {
@@ -360,7 +457,7 @@ func TestRenderNoJSHome_TaglineRendered(t *testing.T) {
 func TestRenderHTMLToText_UnknownTemplateFallsBack(t *testing.T) {
 	s := newTestServer(t)
 	rec := httptest.NewRecorder()
-	s.renderHTMLToText(rec, "definitely-does-not-exist-template", nil)
+	s.renderHTMLToText(context.Background(), rec, "definitely-does-not-exist-template", nil)
 
 	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/plain") {
 		t.Errorf("Content-Type = %q, want text/plain", ct)

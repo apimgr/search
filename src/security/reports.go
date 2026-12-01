@@ -95,9 +95,9 @@ func StorePreviousEncryptionKey(ctx context.Context, db *database.DB, currentKey
 		return fmt.Errorf("wrap previous encryption key: %w", err)
 	}
 	table := database.ServerTableName(db, "app_secrets")
-	return db.Write(ctx, func(tx *sql.Tx) error {
+	return db.Write(ctx, func(tx database.Tx) error {
 		for _, item := range []struct{ name, value string }{{database.SecretEncryptionKeyPrevious, wrapped}, {database.SecretEncryptionKeyPreviousUntil, expires}} {
-			if _, err := database.ExecContext(ctx, tx, fmt.Sprintf(`INSERT INTO %s (name,value,created_at,rotated_at) VALUES (?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(name) DO UPDATE SET value=excluded.value,rotated_at=CURRENT_TIMESTAMP`, table), item.name, item.value); err != nil {
+			if _, err := database.ExecContext(ctx, tx, fmt.Sprintf(`INSERT INTO %s (name,value,updated_at) VALUES (?,?,strftime('%%Y-%%m-%%dT%%H:%%M:%%fZ','now')) ON CONFLICT(name) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, table), item.name, item.value); err != nil {
 				return fmt.Errorf("store %s: %w", item.name, err)
 			}
 		}
@@ -120,7 +120,7 @@ func ReencryptAESReportData(ctx context.Context, db *database.DB, currentKey, pr
 			body, contact []byte
 			alg           string
 		}
-		err := db.Write(ctx, func(tx *sql.Tx) error {
+		err := db.Write(ctx, func(tx database.Tx) error {
 			rows, err := database.QueryContext(ctx, tx, database.TimeoutBulk, fmt.Sprintf(`SELECT tracking_id,body_enc,body_alg,contact_enc FROM %s WHERE tracking_id>? AND (body_alg=? OR contact_enc IS NOT NULL) ORDER BY tracking_id LIMIT 500`, table), cursor, EncryptionMethodAESGCM)
 			if err != nil {
 				return err
@@ -147,7 +147,7 @@ func ReencryptAESReportData(ctx context.Context, db *database.DB, currentKey, pr
 		if len(pending) == 0 {
 			return total, nil
 		}
-		err = db.Write(ctx, func(tx *sql.Tx) error {
+		err = db.Write(ctx, func(tx database.Tx) error {
 			for _, item := range pending {
 				cursor = item.id
 				body := item.body
@@ -263,7 +263,7 @@ func MigrateLegacyReportPlaintext(ctx context.Context, db *database.DB, encrypti
 		alg, summary, endpoint string
 	}
 	var migrated int
-	err = db.Write(ctx, func(tx *sql.Tx) error {
+	err = db.Write(ctx, func(tx database.Tx) error {
 		legacyBodyCondition := "0"
 		if columns["encrypted_body"] {
 			legacyBodyCondition = "(encrypted_body IS NOT NULL AND body_enc = encrypted_body)"
@@ -397,7 +397,7 @@ func MigrateSecurityThanks(ctx context.Context, db *database.DB) (int, error) {
 	reports := database.ServerTableName(db, "security_reports")
 	thanks := database.ServerTableName(db, "security_thanks")
 	inserted := 0
-	err := db.Write(ctx, func(tx *sql.Tx) error {
+	err := db.Write(ctx, func(tx database.Tx) error {
 		rows, err := database.QueryContext(ctx, tx, database.TimeoutReport, fmt.Sprintf(`SELECT r.tracking_id,r.credit_pref,r.credit_name,r.severity,COALESCE(date(r.closed_at),date(r.created_at),date('now'))
 			FROM %s r LEFT JOIN %s t ON t.tracking_id=r.tracking_id
 			WHERE r.status='disclosed' AND r.credit_pref<>'no' AND t.tracking_id IS NULL
@@ -546,7 +546,7 @@ func InsertReport(ctx context.Context, db *database.DB, report Report) error {
 // ReencryptPGPReportBodiesTx moves every PGP-encrypted report body to newPublic
 // inside the caller's key-rotation transaction. Contact ciphertext is AES-GCM
 // and is intentionally untouched.
-func ReencryptPGPReportBodiesTx(ctx context.Context, tx *sql.Tx, db *database.DB, oldKey *crypto.Key, newPublic string) (int, error) {
+func ReencryptPGPReportBodiesTx(ctx context.Context, tx database.Tx, db *database.DB, oldKey *crypto.Key, newPublic string) (int, error) {
 	table := database.ServerTableName(db, "security_reports")
 	rows, err := database.QueryContext(ctx, tx, database.TimeoutBulk, fmt.Sprintf("SELECT tracking_id, body_enc FROM %s WHERE body_alg = ?", table), EncryptionMethodPGP)
 	if err != nil {
@@ -591,13 +591,13 @@ func ReencryptPGPReportBodiesTx(ctx context.Context, tx *sql.Tx, db *database.DB
 // ReportStatus is the researcher-visible status of a report per AI.md
 // PART 11 Public Pages table.
 type ReportStatus struct {
-	TrackingID      string
-	Status          string
+	TrackingID        string
+	Status            string
 	ResearcherComment string
-	DisclosureDate string
-	ReportTokenHash string
-	ClosedAt        *time.Time
-	LastAccessDate  string
+	DisclosureDate    string
+	ReportTokenHash   string
+	ClosedAt          *time.Time
+	LastAccessDate    string
 }
 
 // LookupReportStatus fetches the researcher-visible status fields for a
@@ -614,7 +614,13 @@ func LookupReportStatus(ctx context.Context, db *database.DB, trackingID string)
 		return nil, err
 	}
 	if lastAccessDate != nil {
-		status.LastAccessDate = *lastAccessDate
+		status.LastAccessDate = strings.TrimSpace(*lastAccessDate)
+		if len(status.LastAccessDate) >= len("2006-01-02") {
+			date := status.LastAccessDate[:len("2006-01-02")]
+			if _, err := time.Parse("2006-01-02", date); err == nil {
+				status.LastAccessDate = date
+			}
+		}
 	}
 	if closedAt != nil && *closedAt != "" {
 		if parsed, err := time.Parse(time.RFC3339, *closedAt); err == nil {
@@ -630,7 +636,7 @@ func LookupReportStatus(ctx context.Context, db *database.DB, trackingID string)
 // per UTC calendar day, atomically across concurrent requests.
 func RecordReportStatusAccess(ctx context.Context, db *database.DB, trackingID, accessDate string) (bool, error) {
 	table := database.ServerTableName(db, "security_reports")
-	query := fmt.Sprintf("UPDATE %s SET token_last_used = ? WHERE tracking_id = ? AND (token_last_used IS NULL OR token_last_used <> ?)", table)
+	query := fmt.Sprintf("UPDATE %s SET token_last_used = ? WHERE tracking_id = ? AND (token_last_used IS NULL OR DATE(token_last_used) <> DATE(?))", table)
 	result, err := db.Exec(ctx, query, accessDate, trackingID, accessDate)
 	if err != nil {
 		return false, fmt.Errorf("record security report status access: %w", err)
@@ -654,7 +660,7 @@ func DeleteClosedReportsBefore(ctx context.Context, db *database.DB, cutoff time
 	var total int64
 	for {
 		var deleted int64
-		err := db.Write(ctx, func(tx *sql.Tx) error {
+		err := db.Write(ctx, func(tx database.Tx) error {
 			query := fmt.Sprintf("DELETE FROM %s WHERE tracking_id IN (SELECT tracking_id FROM %s WHERE closed_at IS NOT NULL AND datetime(closed_at) < datetime(?) ORDER BY closed_at LIMIT 500)", table, table)
 			result, err := database.ExecContext(ctx, tx, query, cutoff.UTC().Format(time.RFC3339))
 			if err != nil {

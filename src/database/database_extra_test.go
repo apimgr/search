@@ -75,7 +75,7 @@ func TestInitSchema_WithReadyDB(t *testing.T) {
 
 // TestNewDB_SQLiteInMemoryExtra verifies NewDB works with in-memory SQLite DSN.
 func TestNewDB_SQLiteInMemoryExtra(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:   "sqlite",
 		DSN:      ":memory:",
 		MaxOpen:  1,
@@ -98,7 +98,7 @@ func TestNewDB_SQLiteInMemoryExtra(t *testing.T) {
 
 // TestNewDB_UnsupportedDriverExtra verifies NewDB returns an error for unknown drivers.
 func TestNewDB_UnsupportedDriverExtra(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:   "nosuchdb",
 		DSN:      "dsn",
 		Lifetime: 60,
@@ -113,7 +113,7 @@ func TestNewDB_UnsupportedDriverExtra(t *testing.T) {
 // PingContext both succeed even for an unreachable DSN because the driver defers the
 // actual network connection until the first real query. NewDB therefore returns no error.
 func TestNewDB_LibSQLBadDSN(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:   "libsql",
 		DSN:      "libsql://nonexistent.invalid/db",
 		Lifetime: 60,

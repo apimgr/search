@@ -3,8 +3,13 @@ package server
 import (
 	"encoding/json"
 	"io"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+
+	"github.com/apimgr/search/src/swagger"
 )
 
 // maxReportBodyBytes caps the size of a browser-emitted report body. Reports are
@@ -16,23 +21,6 @@ const maxReportBodyBytes = 64 * 1024
 // security.log, per the Output Sanitization Pipeline truncation rule (PART 11).
 const maxReportDirectiveLen = 200
 
-// registerReportRoutes registers the public browser-report endpoints advertised by
-// the CSP report-uri/report-to, Reporting-Endpoints, Report-To, and NEL headers
-// (see middleware.go SecurityHeaders and config.go default CSP). Per AI.md PART 11
-// "Reporting API (Modern + Legacy)" and "Content Security Policy → Reports Endpoint"
-// every browser-emitted report — CSP, NEL, deprecation, intervention, crash, and the
-// generic default group — shares the same public, per-IP rate-limited endpoint shape:
-// /api/{api_version}/server/reports/{name}. Without these handlers the browser's
-// violation POSTs return 404 while the headers still advertise the endpoints.
-func (s *Server) registerReportRoutes(prefix string) {
-	// Named groups advertised by the headers. The catch-all covers any other
-	// report group a browser may target (deprecation, intervention, crash).
-	s.router.Post(prefix+"/server/reports/csp", s.handleBrowserReport)
-	s.router.Post(prefix+"/server/reports/nel", s.handleBrowserReport)
-	s.router.Post(prefix+"/server/reports/default", s.handleBrowserReport)
-	s.router.Post(prefix+"/server/reports/{name}", s.handleBrowserReport)
-}
-
 // handleBrowserReport ingests a CSP violation / NEL / Reporting-API report.
 // Per AI.md PART 11 "Reports Endpoint":
 //   - accepts application/csp-report (legacy) and application/reports+json (Reporting API)
@@ -43,19 +31,190 @@ func (s *Server) registerReportRoutes(prefix string) {
 // Privacy is the product (PART 11): the client IP is never persisted — "-" is logged.
 func (s *Server) handleBrowserReport(w http.ResponseWriter, r *http.Request) {
 	reportType := reportGroupFromPath(r.URL.Path)
+	if name := swagger.BoundPathParam(r, "name"); name != "" {
+		reportType = name
+	}
+	if reportType != "csp" && reportType != "nel" && reportType != "default" {
+		localizedHTTPError(w, r, http.StatusNotFound, "errors.not_found")
+		return
+	}
+	mediaType, _, mediaErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaErr != nil || !supportedReportMediaType(reportType, mediaType) {
+		localizedHTTPError(w, r, http.StatusUnsupportedMediaType, "errors.bad_request")
+		return
+	}
 
 	// Bound the body: public, unauthenticated endpoint.
-	body, _ := io.ReadAll(io.LimitReader(r.Body, maxReportBodyBytes))
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, maxReportBodyBytes+1))
+	if readErr != nil || len(body) > maxReportBodyBytes {
+		body = nil
+	}
 
-	directive := extractReportDirective(r.Header.Get("Content-Type"), body)
-
-	if s.logManager != nil {
-		// IP is deliberately "-" — never log client addresses (PART 11 privacy rule).
-		s.logManager.Security().LogCSPViolation("-", reportType, directive)
+	parsedReport := parseBrowserReport(mediaType, body)
+	if s.logManager != nil && parsedReport.valid {
+		if parsedReport.cspCount > 0 {
+			// CSP reports never persist client addresses or report URLs beyond origin/category.
+			s.logManager.Security().LogCSPViolation("-", safeReportType(reportType), parsedReport.directive, parsedReport.blockedURI)
+		}
+		if parsedReport.otherCount > 0 {
+			trustedProxies := []string(nil)
+			if s.config != nil {
+				trustedProxies = s.config.Server.TrustedProxies.Additional
+			}
+			s.logManager.Security().LogBrowserReport(getClientIP(r, trustedProxies), safeReportType(reportType), mediaType, parsedReport.otherCount)
+		}
 	}
 
 	// 204 with no body — user-controlled report fields are never echoed back.
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type parsedBrowserReport struct {
+	valid      bool
+	cspCount   int
+	otherCount int
+	directive  string
+	blockedURI string
+}
+
+func parseBrowserReport(mediaType string, body []byte) parsedBrowserReport {
+	if len(body) == 0 {
+		return parsedBrowserReport{}
+	}
+	if mediaType == "application/csp-report" {
+		var report struct {
+			CSPReport map[string]json.RawMessage `json:"csp-report"`
+		}
+		if err := json.Unmarshal(body, &report); err != nil || report.CSPReport == nil {
+			return parsedBrowserReport{}
+		}
+		return parsedBrowserReport{
+			valid: true, cspCount: 1,
+			directive:  firstReportString(report.CSPReport, "effective-directive", "violated-directive"),
+			blockedURI: sanitizeReportBlockedURI(firstReportString(report.CSPReport, "blocked-uri")),
+		}
+	}
+	var reports []struct {
+		Type string                     `json:"type"`
+		Body map[string]json.RawMessage `json:"body"`
+	}
+	if err := json.Unmarshal(body, &reports); err != nil || reports == nil {
+		return parsedBrowserReport{}
+	}
+	parsed := parsedBrowserReport{valid: true}
+	for _, report := range reports {
+		if strings.TrimSpace(report.Type) == "" || report.Body == nil {
+			return parsedBrowserReport{}
+		}
+		if report.Type == "csp-violation" || report.Type == "csp" {
+			parsed.cspCount++
+			if parsed.directive == "" {
+				parsed.directive = firstReportString(report.Body, "effectiveDirective", "violatedDirective")
+				parsed.blockedURI = sanitizeReportBlockedURI(firstReportString(report.Body, "blockedURL", "blockedURI"))
+			}
+			continue
+		}
+		parsed.otherCount++
+	}
+	if parsed.cspCount > 0 && parsed.directive == "" {
+		parsed.directive = "-"
+	}
+	return parsed
+}
+
+func firstReportString(values map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		var value string
+		if err := json.Unmarshal(values[key], &value); err == nil && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return "-"
+}
+
+func supportedReportMediaType(reportType, mediaType string) bool {
+	if reportType == "csp" {
+		return mediaType == "application/csp-report"
+	}
+	return (reportType == "nel" || reportType == "default") && mediaType == "application/reports+json"
+}
+
+func safeReportType(value string) string {
+	if value == "" || len(value) > 64 {
+		return "other"
+	}
+	for _, character := range value {
+		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') && character != '_' && character != '-' {
+			return "other"
+		}
+	}
+	return value
+}
+
+func extractReportBlockedURI(contentType string, body []byte) string {
+	if len(body) == 0 {
+		return "other"
+	}
+	if strings.Contains(contentType, "application/csp-report") {
+		var report struct {
+			CSPReport struct {
+				BlockedURI string `json:"blocked-uri"`
+			} `json:"csp-report"`
+		}
+		if err := json.Unmarshal(body, &report); err == nil {
+			return sanitizeReportBlockedURI(report.CSPReport.BlockedURI)
+		}
+		return "other"
+	}
+	var reports []struct {
+		Type string `json:"type"`
+		Body struct {
+			BlockedURL string `json:"blockedURL"`
+			BlockedURI string `json:"blockedURI"`
+		} `json:"body"`
+	}
+	if err := json.Unmarshal(body, &reports); err == nil {
+		for _, report := range reports {
+			if report.Type == "csp-violation" || report.Type == "csp" {
+				return sanitizeReportBlockedURI(firstNonEmpty(report.Body.BlockedURL, report.Body.BlockedURI))
+			}
+		}
+	}
+	return "other"
+}
+
+func sanitizeReportBlockedURI(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "other"
+	}
+	lowerValue := strings.ToLower(value)
+	for _, category := range []string{"data:", "blob:"} {
+		if strings.HasPrefix(lowerValue, category) {
+			return category
+		}
+	}
+	if lowerValue == "inline" || lowerValue == "eval" {
+		return lowerValue
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || (strings.ToLower(parsed.Scheme) != "http" && strings.ToLower(parsed.Scheme) != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return "other"
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	hostname := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	if port == "80" && scheme == "http" || port == "443" && scheme == "https" {
+		port = ""
+	}
+	host := hostname
+	if strings.Contains(hostname, ":") {
+		host = "[" + hostname + "]"
+	}
+	if port != "" {
+		host = net.JoinHostPort(hostname, port)
+	}
+	return scheme + "://" + host
 }
 
 // reportGroupFromPath returns the trailing report-group name from a
@@ -137,6 +296,9 @@ func truncateDirective(d string) string {
 		}
 		return rn
 	}, d)
+	if fields := strings.Fields(d); len(fields) > 0 {
+		d = fields[0]
+	}
 	if len(d) > maxReportDirectiveLen {
 		return d[:maxReportDirectiveLen]
 	}

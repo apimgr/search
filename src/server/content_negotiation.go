@@ -2,17 +2,18 @@ package server
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/httputil"
-	"github.com/apimgr/search/src/common/i18n"
+	"golang.org/x/net/html"
 )
 
 func (s *Server) contentNegotiationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/locales/") || strings.HasSuffix(r.URL.Path, ".xml") || r.URL.Path == "/robots.txt" || r.URL.Path == "/llms.txt" {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/server/metrics") || r.URL.Path == "/metrics" || strings.HasPrefix(r.URL.Path, "/metrics/") || strings.HasPrefix(r.URL.Path, "/.well-known/") || strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/locales/") || strings.HasSuffix(r.URL.Path, ".xml") || r.URL.Path == "/robots.txt" || r.URL.Path == "/llms.txt" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -31,9 +32,9 @@ func (s *Server) contentNegotiationMiddleware(next http.Handler) http.Handler {
 
 		format := httputil.GetPreferredFormat(r)
 		if format == "application/json" {
-			apiPath, ok := frontendAPIPath(r.URL.Path)
+			apiPath, ok := s.frontendAPIPath(r.URL.Path)
 			if !ok {
-				http.Error(w, i18n.RequestString(r, "errors.not_acceptable"), http.StatusNotAcceptable)
+				localizedHTTPError(w, r, http.StatusNotAcceptable, "errors.not_acceptable")
 				return
 			}
 			clone := r.Clone(r.Context())
@@ -44,6 +45,27 @@ func (s *Server) contentNegotiationMiddleware(next http.Handler) http.Handler {
 			clone.Header = r.Header.Clone()
 			clone.Header.Set("Accept", "application/json")
 			s.router.ServeHTTP(w, clone)
+			return
+		}
+
+		if format != "text/plain" && httputil.IsTextBrowser(r) {
+			capture := &frontendResponseCapture{header: make(http.Header)}
+			next.ServeHTTP(capture, r)
+			body := capture.body.Bytes()
+			contentType := strings.ToLower(capture.header.Get("Content-Type"))
+			if contentType == "" && len(body) > 0 {
+				probe := body
+				if len(probe) > 512 {
+					probe = probe[:512]
+				}
+				contentType = strings.ToLower(http.DetectContentType(probe))
+				capture.header.Set("Content-Type", contentType)
+			}
+			if strings.HasPrefix(contentType, "text/html") {
+				body = stripHTMLScripts(body)
+				body = []byte(indentHTMLResponse(string(body)))
+			}
+			copyFrontendResponse(w, capture, body)
 			return
 		}
 
@@ -76,6 +98,58 @@ func (s *Server) contentNegotiationMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// stripHTMLScripts creates the text-browser HTML variant from the fully
+// server-rendered page. Forms, links, and content remain in the response;
+// scripts are omitted because these clients cannot execute JavaScript.
+func stripHTMLScripts(source []byte) []byte {
+	tokenizer := html.NewTokenizer(bytes.NewReader(source))
+	tokenizer.SetMaxBuf(len(source) + 1)
+	var result bytes.Buffer
+	inScript := false
+	for {
+		tokenType := tokenizer.Next()
+		raw := tokenizer.Raw()
+		token := tokenizer.Token()
+		switch tokenType {
+		case html.ErrorToken:
+			if tokenizer.Err() == io.EOF {
+				return result.Bytes()
+			}
+			return source
+		case html.StartTagToken, html.SelfClosingTagToken:
+			if strings.EqualFold(token.Data, "script") {
+				if tokenType == html.StartTagToken {
+					inScript = true
+				}
+				continue
+			}
+		case html.EndTagToken:
+			if strings.EqualFold(token.Data, "script") {
+				inScript = false
+				continue
+			}
+		}
+		if !inScript {
+			_, _ = result.Write(raw)
+		}
+	}
+}
+
+func (s *Server) frontendAPIPath(path string) (string, bool) {
+	if apiPath, ok := frontendAPIPath(path); ok {
+		return apiPath, true
+	}
+	if s == nil || s.config == nil {
+		return "", false
+	}
+	switch {
+	case path == "/healthz" && s.config.Server.Healthz.Root.Enabled:
+		return api.APIPrefix + "/server/healthz", true
+	default:
+		return "", false
+	}
+}
+
 func addFrontendVary(header http.Header) {
 	for _, wanted := range []string{"Accept", "User-Agent"} {
 		present := false
@@ -94,8 +168,6 @@ func addFrontendVary(header http.Header) {
 
 func frontendAPIPath(path string) (string, bool) {
 	switch path {
-	case "/":
-		return api.APIPrefix + "/info", true
 	case "/search":
 		return api.APIPrefix + "/search", true
 	case "/server/preferences/sync/import":

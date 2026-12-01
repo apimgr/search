@@ -21,7 +21,7 @@ func TestLogConsentUpdatedRecordsPolicyVersionAndAnonymizedAddress(t *testing.T)
 		}
 	})
 
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Privacy.Consent.Policy.Version = "2026-01"
 	s := &Server{config: cfg, logManager: logManager}
 	r := httptest.NewRequest("POST", "/server/consent", nil)

@@ -94,6 +94,13 @@ func luhnValid(value string) bool {
 	return sum%10 == 0
 }
 
+func feedQueryLess(a, b feedQuery) bool {
+	if !a.At.Equal(b.At) {
+		return a.At.After(b.At)
+	}
+	return url.QueryEscape(a.Query) < url.QueryEscape(b.Query)
+}
+
 func (s *Server) recordFeedQuery(query string, at time.Time) {
 	query = strings.TrimSpace(query)
 	if !safeFeedQuery(query) {
@@ -104,11 +111,12 @@ func (s *Server) recordFeedQuery(query string, at time.Time) {
 	for i := range s.feedQueries {
 		if s.feedQueries[i].Query == query {
 			s.feedQueries[i].At = at
-			sort.Slice(s.feedQueries, func(a, b int) bool { return s.feedQueries[a].At.After(s.feedQueries[b].At) })
+			sort.Slice(s.feedQueries, func(a, b int) bool { return feedQueryLess(s.feedQueries[a], s.feedQueries[b]) })
 			return
 		}
 	}
 	s.feedQueries = append(s.feedQueries, feedQuery{Query: query, At: at})
+	sort.Slice(s.feedQueries, func(a, b int) bool { return feedQueryLess(s.feedQueries[a], s.feedQueries[b]) })
 	if len(s.feedQueries) > 200 {
 		s.feedQueries = s.feedQueries[:200]
 	}
@@ -118,7 +126,7 @@ func (s *Server) feedEntries() []feedQuery {
 	s.feedQueriesMu.RLock()
 	defer s.feedQueriesMu.RUnlock()
 	items := append([]feedQuery(nil), s.feedQueries...)
-	sort.Slice(items, func(i, j int) bool { return items[i].At.After(items[j].At) })
+	sort.Slice(items, func(i, j int) bool { return feedQueryLess(items[i], items[j]) })
 	limit := s.config.Server.SEO.Feed.MaxItems
 	if limit < 1 || limit > 200 {
 		limit = 50

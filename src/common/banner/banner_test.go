@@ -5,7 +5,7 @@ import (
 )
 
 func TestConfigStruct(t *testing.T) {
-	cfg := Config{
+	bannerConfig := BannerConfig{
 		AppName:   "search",
 		Version:   "1.0.0",
 		Mode:      "production",
@@ -17,14 +17,14 @@ func TestConfigStruct(t *testing.T) {
 		SMTPStatus:  "Configured",
 	}
 
-	if cfg.AppName != "search" {
-		t.Errorf("AppName = %q, want %q", cfg.AppName, "search")
+	if bannerConfig.AppName != "search" {
+		t.Errorf("AppName = %q, want %q", bannerConfig.AppName, "search")
 	}
-	if cfg.Version != "1.0.0" {
-		t.Errorf("Version = %q, want %q", cfg.Version, "1.0.0")
+	if bannerConfig.Version != "1.0.0" {
+		t.Errorf("Version = %q, want %q", bannerConfig.Version, "1.0.0")
 	}
-	if len(cfg.URLs) != 1 {
-		t.Errorf("URLs length = %d, want 1", len(cfg.URLs))
+	if len(bannerConfig.URLs) != 1 {
+		t.Errorf("URLs length = %d, want 1", len(bannerConfig.URLs))
 	}
 }
 
@@ -298,11 +298,11 @@ func TestPrint(t *testing.T) {
 	// Test that Print doesn't panic with various configs
 	tests := []struct {
 		name string
-		cfg  Config
+		bannerConfig  BannerConfig
 	}{
 		{
 			name: "basic config",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "test",
 				Version: "1.0.0",
 				URLs:    []string{"http://localhost:8080"},
@@ -310,7 +310,7 @@ func TestPrint(t *testing.T) {
 		},
 		{
 			name: "full config",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "2.0.0",
 				Mode:      "production",
@@ -323,14 +323,14 @@ func TestPrint(t *testing.T) {
 		},
 		{
 			name: "empty config",
-			cfg:  Config{},
+			bannerConfig:  BannerConfig{},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Just verify it doesn't panic
-			Print(tt.cfg)
+			PrintStartupBanner(tt.bannerConfig)
 		})
 	}
 }
@@ -338,11 +338,11 @@ func TestPrint(t *testing.T) {
 func TestPrintFull(t *testing.T) {
 	tests := []struct {
 		name string
-		cfg  Config
+		bannerConfig  BannerConfig
 	}{
 		{
 			name: "full config with all options",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -354,7 +354,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "without ShowSetup",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -366,7 +366,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "without URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -378,7 +378,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "without setup token",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -390,7 +390,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "without SMTPStatus",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -402,7 +402,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "ShowSetup true but no SetupToken",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				URLs:      []string{"http://localhost:8080"},
@@ -411,7 +411,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "multiple URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 				URLs:    []string{"http://localhost:8080", "http://192.168.1.1:8080", "https://example.com"},
@@ -419,7 +419,7 @@ func TestPrintFull(t *testing.T) {
 		},
 		{
 			name: "minimal config",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 			},
@@ -429,7 +429,7 @@ func TestPrintFull(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Just verify it doesn't panic
-			printFull(tt.cfg)
+			printFull(tt.bannerConfig)
 		})
 	}
 }
@@ -437,11 +437,11 @@ func TestPrintFull(t *testing.T) {
 func TestPrintCompact(t *testing.T) {
 	tests := []struct {
 		name string
-		cfg  Config
+		bannerConfig  BannerConfig
 	}{
 		{
-			name: "production mode",
-			cfg: Config{
+			name: "production terminalSizeMode",
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -450,8 +450,8 @@ func TestPrintCompact(t *testing.T) {
 			},
 		},
 		{
-			name: "development mode",
-			cfg: Config{
+			name: "development terminalSizeMode",
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "development",
@@ -460,8 +460,8 @@ func TestPrintCompact(t *testing.T) {
 			},
 		},
 		{
-			name: "empty mode",
-			cfg: Config{
+			name: "empty terminalSizeMode",
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "",
@@ -471,7 +471,7 @@ func TestPrintCompact(t *testing.T) {
 		},
 		{
 			name: "without URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -481,7 +481,7 @@ func TestPrintCompact(t *testing.T) {
 		},
 		{
 			name: "without ShowSetup",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 				Mode:    "production",
@@ -490,7 +490,7 @@ func TestPrintCompact(t *testing.T) {
 		},
 		{
 			name: "ShowSetup without token",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				Mode:      "production",
@@ -500,7 +500,7 @@ func TestPrintCompact(t *testing.T) {
 		},
 		{
 			name: "multiple URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 				Mode:    "production",
@@ -512,7 +512,7 @@ func TestPrintCompact(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Just verify it doesn't panic
-			printCompact(tt.cfg)
+			printCompact(tt.bannerConfig)
 		})
 	}
 }
@@ -520,11 +520,11 @@ func TestPrintCompact(t *testing.T) {
 func TestPrintMinimal(t *testing.T) {
 	tests := []struct {
 		name string
-		cfg  Config
+		bannerConfig  BannerConfig
 	}{
 		{
 			name: "with URLs and setup",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				URLs:      []string{"http://localhost:8080"},
@@ -533,7 +533,7 @@ func TestPrintMinimal(t *testing.T) {
 		},
 		{
 			name: "without URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				URLs:      nil,
@@ -542,7 +542,7 @@ func TestPrintMinimal(t *testing.T) {
 		},
 		{
 			name: "empty URLs slice",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				URLs:      []string{},
@@ -551,7 +551,7 @@ func TestPrintMinimal(t *testing.T) {
 		},
 		{
 			name: "without ShowSetup",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 				URLs:    []string{"http://localhost:8080"},
@@ -559,7 +559,7 @@ func TestPrintMinimal(t *testing.T) {
 		},
 		{
 			name: "ShowSetup without token",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName:   "search",
 				Version:   "1.0.0",
 				URLs:      []string{"http://localhost:8080"},
@@ -568,7 +568,7 @@ func TestPrintMinimal(t *testing.T) {
 		},
 		{
 			name: "minimal config",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				Version: "1.0.0",
 			},
@@ -578,7 +578,7 @@ func TestPrintMinimal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Just verify it doesn't panic
-			printMinimal(tt.cfg)
+			printMinimal(tt.bannerConfig)
 		})
 	}
 }
@@ -586,32 +586,32 @@ func TestPrintMinimal(t *testing.T) {
 func TestPrintMicro(t *testing.T) {
 	tests := []struct {
 		name string
-		cfg  Config
+		bannerConfig  BannerConfig
 	}{
 		{
 			name: "with URLs",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				URLs:    []string{"http://localhost:8080"},
 			},
 		},
 		{
 			name: "without URLs - nil",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				URLs:    nil,
 			},
 		},
 		{
 			name: "without URLs - empty slice",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 				URLs:    []string{},
 			},
 		},
 		{
 			name: "minimal config",
-			cfg: Config{
+			bannerConfig: BannerConfig{
 				AppName: "search",
 			},
 		},
@@ -620,7 +620,7 @@ func TestPrintMicro(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Just verify it doesn't panic
-			printMicro(tt.cfg)
+			printMicro(tt.bannerConfig)
 		})
 	}
 }
@@ -872,47 +872,47 @@ func TestBoxWidth(t *testing.T) {
 
 func TestPrintFullEdgeCases(t *testing.T) {
 
-	cfg := Config{
+	bannerConfig := BannerConfig{
 		AppName: "search",
 		Version: "1.0.0",
 		URLs:    []string{"http://localhost:8080"},
 	}
-	printFull(cfg)
+	printFull(bannerConfig)
 
-	cfg = Config{
+	bannerConfig = BannerConfig{
 		AppName: "search",
 		Version: "1.0.0",
 		URLs:    []string{},
 	}
-	printFull(cfg)
+	printFull(bannerConfig)
 
 	// Test nil URLs slice
-	cfg = Config{
+	bannerConfig = BannerConfig{
 		AppName: "search",
 		Version: "1.0.0",
 		URLs:    nil,
 	}
-	printFull(cfg)
+	printFull(bannerConfig)
 }
 
 func TestPrintCompactEdgeCases(t *testing.T) {
 	// Test with nil URLs
-	cfg := Config{
+	bannerConfig := BannerConfig{
 		AppName: "search",
 		Version: "1.0.0",
 		Mode:    "production",
 		URLs:    nil,
 	}
-	printCompact(cfg)
+	printCompact(bannerConfig)
 
-	// Test other mode values (not production or development)
-	cfg = Config{
+	// Test other terminalSizeMode values (not production or development)
+	bannerConfig = BannerConfig{
 		AppName: "search",
 		Version: "1.0.0",
 		Mode:    "testing",
 		URLs:    []string{"http://localhost:8080"},
 	}
-	printCompact(cfg)
+	printCompact(bannerConfig)
 }
 
 func TestCenterArtWithNilInput(t *testing.T) {
@@ -951,16 +951,16 @@ func TestGetArtWidthEdgeCases(t *testing.T) {
 func TestPrintDispatcher(t *testing.T) {
 	// Test Print with various configurations to ensure no panics
 	// and proper dispatch (even though terminal size is fixed in test env)
-	configs := []Config{
+	configs := []BannerConfig{
 		{AppName: "app1", Version: "1.0"},
 		{AppName: "app2", Version: "2.0", URLs: []string{"http://localhost:8080"}},
 		{},
 	}
 
-	for _, cfg := range configs {
+	for _, bannerConfig := range configs {
 		// Print calls terminal.GetSize() and dispatches appropriately
 		// In Docker/CI, this will typically dispatch to printFull
-		Print(cfg)
+		PrintStartupBanner(bannerConfig)
 	}
 }
 
@@ -968,7 +968,7 @@ func TestPrintDispatcher(t *testing.T) {
 // regardless of terminal size. This compensates for Print's dependency on
 // terminal.GetSize() which can't be mocked without source modification.
 func TestAllPrintFunctionsDirectly(t *testing.T) {
-	cfg := Config{
+	bannerConfig := BannerConfig{
 		AppName:   "test",
 		Version:   "1.0.0",
 		Mode:      "production",
@@ -983,50 +983,50 @@ func TestAllPrintFunctionsDirectly(t *testing.T) {
 	// Exercise all print functions directly to ensure full coverage
 	// regardless of what terminal.GetSize() returns
 	t.Run("printFull", func(t *testing.T) {
-		printFull(cfg)
+		printFull(bannerConfig)
 	})
 
 	t.Run("printCompact", func(t *testing.T) {
-		printCompact(cfg)
+		printCompact(bannerConfig)
 	})
 
 	t.Run("printMinimal", func(t *testing.T) {
-		printMinimal(cfg)
+		printMinimal(bannerConfig)
 	})
 
 	t.Run("printMicro", func(t *testing.T) {
-		printMicro(cfg)
+		printMicro(bannerConfig)
 	})
 }
 
 // TestPrintVariations ensures comprehensive testing of all print variations
 func TestPrintVariations(t *testing.T) {
-	// Test printCompact with no mode (exercises different branch)
+	// Test printCompact with no terminalSizeMode (exercises different branch)
 	t.Run("compact_no_mode", func(t *testing.T) {
-		cfg := Config{
+		bannerConfig := BannerConfig{
 			AppName: "app",
 			Version: "1.0",
 			URLs:    []string{"http://localhost"},
 		}
-		printCompact(cfg)
+		printCompact(bannerConfig)
 	})
 
 	// Test printMinimal with no setup (exercises different branch)
 	t.Run("minimal_no_setup", func(t *testing.T) {
-		cfg := Config{
+		bannerConfig := BannerConfig{
 			AppName: "app",
 			Version: "1.0",
 			URLs:    []string{"http://localhost"},
 		}
-		printMinimal(cfg)
+		printMinimal(bannerConfig)
 	})
 
 	// Test printMicro with version only
 	t.Run("micro_version_only", func(t *testing.T) {
-		cfg := Config{
+		bannerConfig := BannerConfig{
 			AppName: "app",
 			Version: "1.0",
 		}
-		printMicro(cfg)
+		printMicro(bannerConfig)
 	})
 }

@@ -5,12 +5,13 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 func TestTrustedProxyDNSNamesResolveAndRefresh(t *testing.T) {
@@ -36,18 +37,30 @@ func TestTrustedProxyDNSNamesResolveAndRefresh(t *testing.T) {
 		return []net.IP{current}, nil
 	}
 	SetAdditionalTrustedProxies([]string{"proxy.example.test"})
-	if lookups != 1 { t.Fatalf("startup DNS lookups = %d, want 1", lookups) }
-	if !isTrustedProxy("203.0.113.10:8443") { t.Fatal("startup-resolved proxy address was not trusted") }
+	if lookups != 1 {
+		t.Fatalf("startup DNS lookups = %d, want 1", lookups)
+	}
+	if !isTrustedProxy("203.0.113.10:8443") {
+		t.Fatal("startup-resolved proxy address was not trusted")
+	}
 
 	now = now.Add(trustedProxyDNSRefresh + time.Second)
 	current = net.ParseIP("203.0.113.11")
-	if isTrustedProxy("203.0.113.10:8443") { t.Fatal("stale DNS address remained trusted after refresh interval") }
-	if !isTrustedProxy("203.0.113.11:8443") { t.Fatal("refreshed DNS address was not trusted") }
-	if lookups != 2 { t.Fatalf("DNS lookups after refresh = %d, want 2", lookups) }
+	if isTrustedProxy("203.0.113.10:8443") {
+		t.Fatal("stale DNS address remained trusted after refresh interval")
+	}
+	if !isTrustedProxy("203.0.113.11:8443") {
+		t.Fatal("refreshed DNS address was not trusted")
+	}
+	if lookups != 2 {
+		t.Fatalf("DNS lookups after refresh = %d, want 2", lookups)
+	}
 
 	trustedProxyLookupIP = func(context.Context, string) ([]net.IP, error) { return nil, errors.New("name unavailable") }
 	SetAdditionalTrustedProxies([]string{"unavailable.example.test"})
-	if isTrustedProxy("203.0.113.12:8443") { t.Fatal("unresolved DNS proxy name trusted an unrelated address") }
+	if isTrustedProxy("203.0.113.12:8443") {
+		t.Fatal("unresolved DNS proxy name trusted an unrelated address")
+	}
 }
 
 func TestProjectName(t *testing.T) {
@@ -431,6 +444,18 @@ func TestGetPortFromRequest(t *testing.T) {
 				t.Errorf("GetPortFromRequest() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGetURLVarsUsesForwardedPortBeforeForwardedHostPort(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "http://internal.example.test/path", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
+	request.Header.Set("X-Forwarded-Host", "public.example.test:9090")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-Port", "8443")
+	proto, host, port := GetURLVars(request)
+	if proto != "https" || host != "public.example.test" || port != "8443" {
+		t.Fatalf("GetURLVars() = (%q, %q, %q), want (https, public.example.test, 8443)", proto, host, port)
 	}
 }
 
@@ -942,6 +967,50 @@ func TestGetHostFromRequestAdditionalHeaders(t *testing.T) {
 			got := GetHostFromRequest(req)
 			if got != tt.want {
 				t.Errorf("GetHostFromRequest() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetProtoAndPortFromAdditionalTrustedProxyHeaders(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		frontEnd   string
+		realPort   string
+		wantProto  string
+		wantPort   string
+	}{
+		{
+			name: "trusted Microsoft HTTPS and nginx port",
+			remoteAddr: "127.0.0.1:1234", frontEnd: "On", realPort: "8443",
+			wantProto: "https", wantPort: "8443",
+		},
+		{
+			name: "untrusted forwarded compatibility headers ignored",
+			remoteAddr: "8.8.8.8:1234", frontEnd: "on", realPort: "8443",
+			wantProto: "http", wantPort: "80",
+		},
+		{
+			name: "trusted Front-End-Https off",
+			remoteAddr: "127.0.0.1:1234", frontEnd: "off", wantProto: "http", wantPort: "80",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "http://example.test/path", nil)
+			request.RemoteAddr = test.remoteAddr
+			if test.frontEnd != "" {
+				request.Header.Set("Front-End-Https", test.frontEnd)
+			}
+			if test.realPort != "" {
+				request.Header.Set("X-Real-Port", test.realPort)
+			}
+			if got := GetProtoFromRequest(request); got != test.wantProto {
+				t.Errorf("GetProtoFromRequest() = %q, want %q", got, test.wantProto)
+			}
+			if got := GetPortFromRequest(request); got != test.wantPort {
+				t.Errorf("GetPortFromRequest() = %q, want %q", got, test.wantPort)
 			}
 		})
 	}

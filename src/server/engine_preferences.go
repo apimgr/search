@@ -140,7 +140,7 @@ func encodeEnginePreferenceMask(registry *engine.Registry, selected []string) st
 	selectedSet := make(map[string]bool, len(selected))
 	for _, value := range selected {
 		engineName, categoryName, found := strings.Cut(value, ":")
-		if found && strings.TrimSpace(engineName) != "" && model.ParseCategory(categoryName).IsValid() {
+		if found && strings.TrimSpace(engineName) != "" && model.ParseCategory(categoryName).IsCategoryValid() {
 			selectedSet[strings.ToLower(engineName)+":"+strings.ToLower(categoryName)] = true
 		}
 	}

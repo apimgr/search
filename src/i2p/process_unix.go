@@ -6,8 +6,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"time"
 	"syscall"
+	"time"
 )
 
 func signalI2PD(cmd *exec.Cmd) error {

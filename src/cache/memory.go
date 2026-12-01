@@ -9,11 +9,15 @@ import (
 
 // MemoryCache implements Cache interface using in-memory storage
 type MemoryCache struct {
-	mu         sync.RWMutex
-	items      map[string]*cacheItem
-	maxSize    int
-	defaultTTL time.Duration
-	stats      Stats
+	mu          sync.RWMutex
+	items       map[string]*cacheItem
+	maxSize     int
+	defaultTTL  time.Duration
+	stats       Stats
+	cleanupStop chan struct{}
+	cleanupOnce sync.Once
+	cleanupWG   sync.WaitGroup
+	diagnostic   DiagnosticObserver
 }
 
 // cacheItem represents a cached item
@@ -32,9 +36,10 @@ func NewMemoryCache(maxSize int, defaultTTL time.Duration) *MemoryCache {
 	}
 
 	c := &MemoryCache{
-		items:      make(map[string]*cacheItem),
-		maxSize:    maxSize,
-		defaultTTL: defaultTTL,
+		items:       make(map[string]*cacheItem),
+		maxSize:     maxSize,
+		defaultTTL:  defaultTTL,
+		cleanupStop: make(chan struct{}),
 		stats: Stats{
 			Backend:   "memory",
 			Connected: true,
@@ -42,6 +47,7 @@ func NewMemoryCache(maxSize int, defaultTTL time.Duration) *MemoryCache {
 	}
 
 	// Start cleanup goroutine
+	c.cleanupWG.Add(1)
 	go c.cleanup()
 
 	return c
@@ -49,24 +55,47 @@ func NewMemoryCache(maxSize int, defaultTTL time.Duration) *MemoryCache {
 
 // cleanup periodically removes expired items
 func (c *MemoryCache) cleanup() {
+	defer c.cleanupWG.Done()
 	ticker := time.NewTicker(1 * time.Minute)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		c.mu.Lock()
-		now := time.Now()
-		for key, item := range c.items {
-			if now.After(item.expiresAt) {
-				delete(c.items, key)
+	for {
+		select {
+		case <-ticker.C:
+			c.mu.Lock()
+			now := time.Now()
+			for key, item := range c.items {
+				if now.After(item.expiresAt) {
+					delete(c.items, key)
+				}
 			}
+			c.stats.Keys = int64(len(c.items))
+			c.mu.Unlock()
+		case <-c.cleanupStop:
+			return
 		}
-		c.stats.Keys = int64(len(c.items))
-		c.mu.Unlock()
+	}
+}
+
+// SetDiagnosticObserver installs a callback for debug-only cache events.
+func (c *MemoryCache) SetDiagnosticObserver(observer DiagnosticObserver) {
+	c.mu.Lock()
+	c.diagnostic = observer
+	c.mu.Unlock()
+}
+
+func (c *MemoryCache) reportDiagnostic(operation, outcome string, started time.Time, evictions int64) {
+	c.mu.RLock()
+	observer := c.diagnostic
+	c.mu.RUnlock()
+	if observer != nil {
+		observer(operation, outcome, time.Since(started), evictions)
 	}
 }
 
 // Get retrieves a value from the cache
-func (c *MemoryCache) Get(ctx context.Context, key string) ([]byte, error) {
+func (c *MemoryCache) GetCacheValue(ctx context.Context, key string) ([]byte, error) {
+	started := time.Now()
 	c.mu.RLock()
 	item, exists := c.items[key]
 	c.mu.RUnlock()
@@ -75,6 +104,7 @@ func (c *MemoryCache) Get(ctx context.Context, key string) ([]byte, error) {
 		c.mu.Lock()
 		c.stats.Misses++
 		c.mu.Unlock()
+		c.reportDiagnostic("get", "miss", started, 0)
 		return nil, fmt.Errorf("key not found: %s", key)
 	}
 
@@ -84,24 +114,27 @@ func (c *MemoryCache) Get(ctx context.Context, key string) ([]byte, error) {
 		c.stats.Misses++
 		c.stats.Keys = int64(len(c.items))
 		c.mu.Unlock()
+		c.reportDiagnostic("get", "miss", started, 0)
 		return nil, fmt.Errorf("key expired: %s", key)
 	}
 
 	c.mu.Lock()
 	c.stats.Hits++
 	c.mu.Unlock()
+	c.reportDiagnostic("get", "hit", started, 0)
 
 	return item.value, nil
 }
 
 // Set stores a value in the cache with TTL
-func (c *MemoryCache) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+func (c *MemoryCache) SetCacheValue(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	started := time.Now()
 	if ttl <= 0 {
 		ttl = c.defaultTTL
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	previousEvictions := c.stats.Evictions
 
 	// Evict oldest items if at capacity
 	if len(c.items) >= c.maxSize {
@@ -113,6 +146,9 @@ func (c *MemoryCache) Set(ctx context.Context, key string, value []byte, ttl tim
 		expiresAt: time.Now().Add(ttl),
 	}
 	c.stats.Keys = int64(len(c.items))
+	evictions := c.stats.Evictions - previousEvictions
+	c.mu.Unlock()
+	c.reportDiagnostic("set", "stored", started, evictions)
 
 	return nil
 }
@@ -149,26 +185,31 @@ func (c *MemoryCache) evictOldest() {
 	for _, ke := range oldest {
 		delete(c.items, ke.key)
 	}
+	c.stats.Evictions += int64(len(oldest))
 }
 
 // Delete removes a value from the cache
-func (c *MemoryCache) Delete(ctx context.Context, key string) error {
+func (c *MemoryCache) DeleteCacheValue(ctx context.Context, key string) error {
+	started := time.Now()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	delete(c.items, key)
 	c.stats.Keys = int64(len(c.items))
+	c.mu.Unlock()
+	c.reportDiagnostic("delete", "deleted", started, 0)
 
 	return nil
 }
 
 // Exists checks if a key exists in the cache
 func (c *MemoryCache) Exists(ctx context.Context, key string) (bool, error) {
+	started := time.Now()
 	c.mu.RLock()
 	item, exists := c.items[key]
 	c.mu.RUnlock()
 
 	if !exists {
+		c.reportDiagnostic("exists", "miss", started, 0)
 		return false, nil
 	}
 
@@ -177,20 +218,24 @@ func (c *MemoryCache) Exists(ctx context.Context, key string) (bool, error) {
 		delete(c.items, key)
 		c.stats.Keys = int64(len(c.items))
 		c.mu.Unlock()
+		c.reportDiagnostic("exists", "miss", started, 0)
 		return false, nil
 	}
 
+	c.reportDiagnostic("exists", "hit", started, 0)
 	return true, nil
 }
 
 // Clear removes all keys matching a pattern
 func (c *MemoryCache) Clear(ctx context.Context, pattern string) error {
+	started := time.Now()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	if pattern == "*" {
 		c.items = make(map[string]*cacheItem)
 		c.stats.Keys = 0
+		c.mu.Unlock()
+		c.reportDiagnostic("clear", "cleared", started, 0)
 		return nil
 	}
 
@@ -218,12 +263,16 @@ func (c *MemoryCache) Clear(ctx context.Context, pattern string) error {
 		}
 	}
 	c.stats.Keys = int64(len(c.items))
+	c.mu.Unlock()
+	c.reportDiagnostic("clear", "cleared", started, 0)
 
 	return nil
 }
 
-// Close closes the cache (no-op for memory cache)
+// Close stops cache cleanup and releases cached values.
 func (c *MemoryCache) Close() error {
+	c.cleanupOnce.Do(func() { close(c.cleanupStop) })
+	c.cleanupWG.Wait()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

@@ -74,7 +74,7 @@ func TestContactCaptchaVerifierRejectsMissingCredentialsAndUnknownProvider(t *te
 }
 
 func TestConfiguredProviderUsesLocalCaptchaForOnionRequests(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Pages.Contact.Captcha = "recaptcha"
 	cfg.Server.Pages.Contact.CaptchaSiteKey = "public-site-key"
 	cfg.Server.Pages.Contact.CaptchaSecret = "private-secret-key"
@@ -88,7 +88,7 @@ func TestConfiguredProviderUsesLocalCaptchaForOnionRequests(t *testing.T) {
 }
 
 func TestConfiguredProviderAcceptsLocalFallbackOnClearnet(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Pages.Contact.Captcha = "recaptcha"
 	cfg.Server.Pages.Contact.CaptchaSiteKey = "public-site-key"
 	cfg.Server.Pages.Contact.CaptchaSecret = "private-secret-key"
@@ -101,7 +101,7 @@ func TestConfiguredProviderAcceptsLocalFallbackOnClearnet(t *testing.T) {
 }
 
 func TestContactCaptchaChallengesAreHashedOneUseAndInRange(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	s := &Server{config: cfg, dbManager: newTestServer(t).dbManager}
 	for range 20 {
 		request := httptest.NewRequest(http.MethodGet, "/server/contact", nil)
@@ -128,7 +128,7 @@ func TestContactCaptchaChallengesAreHashedOneUseAndInRange(t *testing.T) {
 }
 
 func TestContactCaptchaWrongAttemptConsumesChallenge(t *testing.T) {
-	s := &Server{config: config.DefaultConfig(), dbManager: newTestServer(t).dbManager}
+	s := &Server{config: config.DefaultServerConfig(), dbManager: newTestServer(t).dbManager}
 	request := httptest.NewRequest(http.MethodGet, "/server/contact", nil)
 	request.Header.Set("Accept-Language", "en")
 	id, answer := issueTestContactCaptcha(t, s, request)

@@ -1,16 +1,16 @@
 {{define "public"}}
 <!DOCTYPE html>
 {{/* Per AI.md PART 31: Dynamic lang and dir for RTL support */}}
-<html lang="{{default "en" .Lang}}" dir="{{default "ltr" .Dir}}" class="theme-{{default "dark" .Theme}} font-size-{{default "medium" .Prefs.FontSize}} results-density-{{default "comfortable" .Prefs.ResultsDensity}}" data-theme-mode="{{default "dark" .ThemeMode}}" data-api-base="{{.APIBasePath}}">
-<head>
+<html lang="{{default "en" .Lang}}" dir="{{default "ltr" .Dir}}" class="theme-{{default "dark" .Theme}} font-size-{{default "medium" .Prefs.FontSize}} results-density-{{default "comfortable" .Prefs.ResultsDensity}}" data-theme-mode="{{default "dark" .ThemeMode}}" data-api-base="{{.APIBasePath}}" data-build="{{buildStamp}}">
+  <head>
     {{template "head" .}}
     {{block "extra_head" .}}{{end}}
     {{/* Per AI.md PART 16: analytics only when server.tracking is configured AND
-         the visitor's cookie_consent grants the analytics category. Empty
-         TrackingHTML renders nothing — no third-party script is fetched. */}}
+    the visitor's cookie_consent grants the analytics category. Empty
+    TrackingHTML renders nothing — no third-party script is fetched. */}}
     {{if .TrackingHTML}}{{.TrackingHTML}}{{end}}
-</head>
-<body class="public-page {{.Page}}-page">
+  </head>
+  <body class="public-page {{.Page}}-page" data-toast-duration="{{.Config.Server.Notifications.WebUI.Duration}}" data-toast-warning-duration="{{.Config.Server.Notifications.WebUI.WarningDuration}}">
     {{if .TrackingNoscriptHTML}}{{.TrackingNoscriptHTML}}{{end}}
     {{/* Skip link for keyboard navigation - WCAG 2.1 AA */}}
     <a href="#main-content" class="skip-link">{{t "accessibility.skip_to_main_content"}}</a>
@@ -29,33 +29,23 @@
 
     {{/* Public navigation */}}
     {{template "public/nav" .}}
-    <dialog class="pwa-install-dialog" id="pwa-install-dialog" aria-labelledby="pwa-install-title">
-        <header class="mobile-preferences-header">
-            <h2 id="pwa-install-title">{{t "pwa.install_title"}}</h2>
-            <form method="dialog"><button type="submit" class="btn-secondary" aria-label="{{t "common.close"}}">×</button></form>
-        </header>
-        <ol>
-            <li>{{t "pwa.ios_share"}} <img src="{{asset "/static/img/ios-share.svg"}}" width="20" height="20" alt="{{t "pwa.ios_share"}}"></li>
-            <li>{{t "pwa.ios_add_to_home"}}</li>
-            <li>{{t "pwa.ios_add"}}</li>
-        </ol>
-    </dialog>
     <main id="main-content" class="main-content" role="main">
-        {{/* Flash messages */}}
-        {{if .Flash}}
-        <div class="flash flash-{{.Flash.Type}}" role="alert">
-            {{.Flash.Message}}
-            <button class="flash-close" aria-label="{{t "common.close"}}">&times;</button>
-        </div>
-        {{end}}
+      {{/* Flash messages */}}
+      {{if .Flash}}
+      <div class="flash flash-{{.Flash.Type}}" role="alert">
+        {{.Flash.Message}}
+        <button class="flash-close" aria-label="{{t "common.close"}}">&times;</button>
+      </div>
+      {{end}}
 
-        {{/* Main content area */}}
-        {{block "content" .}}{{end}}
+      {{/* Main content area */}}
+      {{block "content" .}}{{end}}
+      {{template "public/pwa_install" .}}
     </main>
 
     {{/* Body-level siblings keep fixed drawer and scrim viewport-relative, per AI.md PART 16. */}}
     <nav class="nav-panel" id="nav-panel" aria-label="{{t "accessibility.keyboard_navigation_heading"}}">
-        <a href="/" class="nav-panel-link{{if eq .Page "home"}} active{{end}}"{{if eq .Page "home"}} aria-current="page"{{end}}>{{t "nav.home"}}</a>
+      <a href="/" class="nav-link"{{if eq .Page "home"}} aria-current="page"{{end}}>{{t "nav.home"}}</a>
     </nav>
     <label for="nav-toggle" class="nav-overlay" aria-label="{{t "accessibility.close_menu"}}"></label>
 
@@ -64,6 +54,6 @@
 
     {{template "scripts" .}}
     {{block "extra_scripts" .}}{{end}}
-</body>
+  </body>
 </html>
 {{end}}

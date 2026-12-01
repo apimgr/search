@@ -13,7 +13,23 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/mode"
 )
+
+func effectiveServerLogLevel(cfg *config.ServerConfig) string {
+	if cfg == nil {
+		return "info"
+	}
+	currentMode := mode.GetCurrentAppMode()
+	if currentMode == mode.Debug || ((cfg.IsAppModeDevelopment() || currentMode == mode.Development) && !cfg.IsLogsLevelExplicit()) {
+		return "debug"
+	}
+	level := strings.TrimSpace(cfg.Server.Logs.Level)
+	if level == "" {
+		return "info"
+	}
+	return level
+}
 
 // LogLevel represents logging levels
 type LogLevel int
@@ -64,7 +80,7 @@ func ParseLogLevel(s string) LogLevel {
 
 // Logger provides structured logging
 type Logger struct {
-	config      *config.Config
+	config      *config.ServerConfig
 	level       LogLevel
 	output      io.Writer
 	file        *os.File
@@ -75,7 +91,7 @@ type Logger struct {
 }
 
 // NewLogger creates a new logger
-func NewLogger(cfg *config.Config) *Logger {
+func NewLogger(cfg *config.ServerConfig) *Logger {
 	l := &Logger{
 		config:      cfg,
 		level:       ParseLogLevel(cfg.Server.Logs.Level),

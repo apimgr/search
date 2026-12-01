@@ -7,6 +7,266 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 (function() {
     'use strict';
 
+    const nativeFetch = window.fetch.bind(window);
+    const FETCH_TIMEOUT_MS = 30000;
+    const RECOVERY_FLAG = 'search_recovered';
+    const renderedBuildStamp = document.documentElement.dataset.build || '';
+    const BOOT_RECOVERY_TIMEOUT_MS = 10000;
+    let pendingBuildStamp = '';
+    let buildReloadScheduled = false;
+    let activeFetches = 0;
+    let reconnectBanner = null;
+    let bootRecoveryTimer = window.setTimeout(recoverStalledBoot, BOOT_RECOVERY_TIMEOUT_MS);
+
+    function completeInitialRender() {
+        if (bootRecoveryTimer) window.clearTimeout(bootRecoveryTimer);
+        bootRecoveryTimer = 0;
+    }
+
+    function recoverStalledBoot() {
+        var recovered = false;
+        var recoveryStorageAvailable = true;
+        try { recovered = sessionStorage.getItem(RECOVERY_FLAG) !== null; } catch { recoveryStorageAvailable = false; }
+        if (!recoveryStorageAvailable) {
+            renderBootFailure();
+            return;
+        }
+        if (recovered) {
+            renderBootFailure();
+            return;
+        }
+        try {
+            sessionStorage.setItem(RECOVERY_FLAG, 'true');
+        } catch {
+            renderBootFailure();
+            return;
+        }
+        var cleanup = [];
+        if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            cleanup.push(navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                return Promise.all(registrations.map(function(registration) { return registration.unregister(); }));
+            }).catch(function(error) {
+                console.warn('Unable to clear service worker registrations during boot recovery', error);
+            }));
+        }
+        if (window.caches && window.caches.keys) {
+            cleanup.push(window.caches.keys().then(function(keys) {
+                return Promise.all(keys.map(function(key) { return window.caches.delete(key); }));
+            }).catch(function(error) {
+                console.warn('Unable to clear Cache API entries during boot recovery', error);
+            }));
+        }
+        var reloaded = false;
+        var reload = function() {
+            if (reloaded) return;
+            reloaded = true;
+            window.location.reload();
+        };
+        window.setTimeout(reload, 2000);
+        Promise.all(cleanup).then(reload, reload);
+    }
+
+    function renderBootFailure() {
+        var defaults = {
+            title: 'Offline',
+            heading: 'You are offline',
+            message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+            reload: 'Reload page',
+            lang: 'en',
+            dir: 'ltr'
+        };
+        var meta = function(name, fallback) {
+            var element = document.querySelector('meta[name="' + name + '"]');
+            return element ? element.content : fallback;
+        };
+        var strings = window.OFFLINE_STRINGS || {
+            title: meta('offline-title', defaults.title),
+            heading: meta('offline-heading', defaults.heading),
+            message: meta('offline-message', defaults.message),
+            reload: meta('offline-reload', defaults.reload),
+            lang: document.documentElement.lang || defaults.lang,
+            dir: document.documentElement.dir || defaults.dir
+        };
+        document.documentElement.lang = strings.lang || defaults.lang;
+        document.documentElement.dir = strings.dir || defaults.dir;
+        document.title = strings.title || defaults.title;
+        var main = document.createElement('main');
+        var heading = document.createElement('h1');
+        heading.textContent = strings.heading || defaults.heading;
+        var message = document.createElement('p');
+        message.textContent = strings.message || defaults.message;
+        var reload = document.createElement('a');
+        reload.href = window.location.href;
+        reload.textContent = strings.reload || defaults.reload;
+        main.append(heading, message, reload);
+        document.body.replaceChildren(main);
+    }
+
+    function waitForRetry(delayMs) {
+        return new Promise(function(resolve) { window.setTimeout(resolve, delayMs); });
+    }
+
+    function retryAfterMilliseconds(response) {
+        var value = response.headers.get('Retry-After');
+        if (!value) return 0;
+        var seconds = Number(value);
+        if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+        var timestamp = Date.parse(value);
+        return Number.isNaN(timestamp) ? 0 : Math.max(0, timestamp - Date.now());
+    }
+
+    function showReconnectBanner() {
+        if (reconnectBanner || !document.body) return;
+        reconnectBanner = document.createElement('div');
+        reconnectBanner.className = 'update-banner';
+        reconnectBanner.dataset.reconnecting = 'true';
+        reconnectBanner.setAttribute('role', 'status');
+        reconnectBanner.setAttribute('aria-live', 'polite');
+        var message = document.createElement('span');
+        message.className = 'update-banner-text';
+        message.textContent = t('pwa.reconnecting', 'Reconnecting to the server…');
+        reconnectBanner.appendChild(message);
+        document.body.appendChild(reconnectBanner);
+    }
+
+    function clearReconnectBanner() {
+        if (!reconnectBanner) return;
+        reconnectBanner.remove();
+        reconnectBanner = null;
+    }
+
+    function hasDirtyForm() {
+        return Array.from(document.forms).some(function(form) {
+            return Array.from(form.elements).some(function(field) {
+                if (field.disabled || field.type === 'submit' || field.type === 'button' || field.type === 'reset') return false;
+                if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
+                if (field.tagName === 'SELECT') return Array.from(field.options).some(function(option) { return option.selected !== option.defaultSelected; });
+                return typeof field.value === 'string' && field.value !== field.defaultValue;
+            });
+        });
+    }
+
+    function setRecoveredBuild(stamp) {
+        try { sessionStorage.setItem(RECOVERY_FLAG, stamp); } catch (error) { /* reload guard unavailable */ }
+    }
+
+    function readRecoveredBuild() {
+        try { return sessionStorage.getItem(RECOVERY_FLAG) || ''; } catch (error) { return ''; }
+    }
+
+    if (readRecoveredBuild() === renderedBuildStamp) {
+        try { sessionStorage.removeItem(RECOVERY_FLAG); } catch (error) { /* session storage unavailable */ }
+    }
+
+    function reloadForBuild(stamp) {
+        if (!stamp || stamp === renderedBuildStamp || readRecoveredBuild() === stamp || buildReloadScheduled) return;
+        buildReloadScheduled = true;
+        var reload = function() {
+            if (activeFetches > 0) {
+                window.setTimeout(reload, 100);
+                return;
+            }
+            if (hasDirtyForm()) {
+                showBuildUpdateNotification(stamp);
+                buildReloadScheduled = false;
+                return;
+            }
+            setRecoveredBuild(stamp);
+            window.location.reload();
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(reload, { timeout: 1500 });
+        } else {
+            window.setTimeout(reload, 100);
+        }
+    }
+
+    function showBuildUpdateNotification(stamp) {
+        if (document.querySelector('[data-build-update]')) return;
+        var banner = document.createElement('div');
+        banner.className = 'update-banner';
+        banner.dataset.buildUpdate = stamp;
+        banner.setAttribute('role', 'status');
+        banner.setAttribute('aria-live', 'polite');
+        var message = document.createElement('span');
+        message.className = 'update-banner-text';
+        message.textContent = t('pwa.update_available', 'A new version is available');
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn update-banner-update';
+        button.textContent = t('pwa.update_now', 'Reload to update');
+        button.addEventListener('click', function() {
+            setRecoveredBuild(stamp);
+            window.location.reload();
+        });
+        banner.append(message, button);
+        document.body.appendChild(banner);
+    }
+
+    async function fetchWithTimeout(input, init) {
+        var options = Object.assign({}, init || {});
+        var method = String(options.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        var originalSignal = options.signal || (input instanceof Request ? input.signal : null);
+        var attempt = 0;
+        var retryDelay = 1000;
+        var maxRetries = method === 'GET' || method === 'HEAD' ? 5 : 0;
+        activeFetches++;
+        try {
+            while (true) {
+                var controller = new AbortController();
+                var abortFromOriginal = function() { controller.abort(); };
+                if (originalSignal) {
+                    if (originalSignal.aborted) controller.abort();
+                    else originalSignal.addEventListener('abort', abortFromOriginal, { once: true });
+                }
+                options.signal = controller.signal;
+                var timeout = window.setTimeout(function() { controller.abort(); }, FETCH_TIMEOUT_MS);
+                try {
+                    var response = await nativeFetch(input, options);
+                    window.clearTimeout(timeout);
+                    if (response.status === 503 && attempt < maxRetries) {
+                        if (response.body) await response.body.cancel();
+                        showReconnectBanner();
+                        var retryAfter = retryAfterMilliseconds(response);
+                        await waitForRetry(Math.max(retryAfter, Math.min(30000, retryDelay + Math.random() * retryDelay * 0.25)));
+                        attempt++;
+                        retryDelay = Math.min(30000, retryDelay * 2);
+                        continue;
+                    }
+                    if (response.status >= 500) showReconnectBanner();
+                    else clearReconnectBanner();
+                    var serverBuild = response.headers.get('X-Build');
+                    if (serverBuild && serverBuild !== renderedBuildStamp) pendingBuildStamp = serverBuild;
+                    return response;
+                } catch (error) {
+                    window.clearTimeout(timeout);
+                    if (originalSignal && originalSignal.aborted) throw error;
+                    if (attempt >= maxRetries) {
+                        showReconnectBanner();
+                        throw error;
+                    }
+                    showReconnectBanner();
+                    await waitForRetry(retryDelay + Math.random() * retryDelay * 0.25);
+                    attempt++;
+                    retryDelay = Math.min(30000, retryDelay * 2);
+                } finally {
+                    if (originalSignal) originalSignal.removeEventListener('abort', abortFromOriginal);
+                }
+            }
+        } finally {
+            activeFetches--;
+            if (pendingBuildStamp) {
+                var stamp = pendingBuildStamp;
+                pendingBuildStamp = '';
+                if (activeFetches === 0) reloadForBuild(stamp);
+            }
+        }
+    }
+
+    // All application fetches share bounded requests, safe GET retry, and build recovery.
+    window.fetchWithTimeout = fetchWithTimeout;
+    window.fetch = fetchWithTimeout;
+
     // ========================================================================
     // THEME MANAGEMENT
     // ========================================================================
@@ -47,7 +307,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             dir: document.documentElement.dir || 'ltr',
             title: metaContent('offline-title', 'Offline'),
             heading: metaContent('offline-heading', 'You are offline'),
-            message: metaContent('offline-message', 'This page could not be loaded and no cached copy is available. Check your connection and try again.')
+            message: metaContent('offline-message', 'This page could not be loaded and no cached copy is available. Check your connection and try again.'),
+            reload: metaContent('offline-reload', 'Reload page')
         };
         if (!('caches' in window) || typeof window.Response !== 'function') return;
         caches.open('search-offline-strings').then(function(cache) {
@@ -73,7 +334,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     }
 
     function loadClientTranslations() {
-        return fetch('/locales/' + encodeURIComponent(getClientLanguage()) + '.json', {
+        return fetchWithTimeout('/locales/' + encodeURIComponent(getClientLanguage()) + '.json', {
             headers: {
                 'Accept': 'application/json'
             }
@@ -96,15 +357,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!match) return null;
         try { return JSON.parse(decodeURIComponent(match[1])); }
         catch (e) { return null; }
-    }
-
-    function writeConsentCookie(consent) {
-        document.cookie = 'cookie_consent=' + encodeURIComponent(JSON.stringify(consent)) +
-            '; path=/; max-age=31536000; SameSite=Lax';
-    }
-
-    function clearCookie(name) {
-        document.cookie = name + '=; path=/; max-age=0; SameSite=Lax';
     }
 
     function isPreferenceCookie(name) {
@@ -389,7 +641,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     const navPanel = document.getElementById('nav-panel');
     const navToggle = document.querySelector('.nav-toggle');
     const navLinks = document.querySelector('.nav-links');
-    const navActions = document.querySelector('.header-actions');
+    const navActions = document.querySelector('.site-header-actions');
 
     function navFocusableElements() {
         if (!navPanel) return [];
@@ -403,7 +655,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         const linksRect = navLinks.getBoundingClientRect();
         const actionsRect = navActions.getBoundingClientRect();
         const overflow = navLinks.scrollWidth > navLinks.clientWidth + 1 || linksRect.right > actionsRect.left;
-        document.documentElement.classList.toggle('nav-collapsed', wide && overflow);
+        document.documentElement.classList.toggle('is-nav-collapsed', wide && overflow);
     }
 
     let navMeasureFrame = 0;
@@ -423,7 +675,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         navCheckbox.addEventListener('change', function() {
             const open = navCheckbox.checked;
             if (navToggle) navToggle.setAttribute('aria-expanded', String(open));
-            document.querySelectorAll('.main-content, .footer, .subheader, [data-site-banner]').forEach(function(element) {
+            document.querySelectorAll('.main-content, .site-footer, .subheader, [data-site-banner]').forEach(function(element) {
                 element.inert = open;
             });
             if (open) {
@@ -478,7 +730,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             srAnnouncer.setAttribute('role', 'status');
             srAnnouncer.setAttribute('aria-live', 'polite');
             srAnnouncer.setAttribute('aria-atomic', 'true');
-            srAnnouncer.className = 'sr-only';
+            srAnnouncer.className = 'visually-hidden';
             srAnnouncer.id = 'sr-announcer';
             document.body.appendChild(srAnnouncer);
         }
@@ -634,63 +886,30 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     // ========================================================================
     // COOKIE CONSENT
     // ========================================================================
-    function saveAndApplyConsent(consent) {
-        writeConsentCookie(consent);
-        if (!consent.preferences) {
-            ['theme', 'lang', 'search_widgets', 'search_pref_category', 'search_pref_safe_search',
-                'search_pref_results_per_page', 'search_pref_units', 'search_pref_new_tab',
-                'search_pref_infinite_scroll', 'search_pref_keyboard_shortcuts', 'search_pref_save_history',
-                'search_pref_video_previews', 'search_pref_font_size', 'search_pref_results_density',
-                'search_pref_accent_color', 'search_pref_engines', 'search_pref_engine_order', 'search_pref_weather_units', 'preferencesEnabled'].forEach(clearCookie);
-        }
-        var banner = document.getElementById('cookie-consent');
-        if (banner) banner.remove();
-        applyConsent(consent);
-    }
-
-    function applyConsent(consent) {
-        if (consent.analytics) {
-            loadTracking();
-        }
-    }
-
-    function loadTracking() {
-        // Opt-in analytics only — placeholder for when server.tracking is configured
-    }
-
     function initCCPA() {
-        var banner = document.getElementById('cookie-consent');
-        var dataSold = banner && banner.dataset.sold === 'true';
-        if (dataSold) {
-            var doNotSell = /(?:^|;\s*)ccpa_opt_out=true/.test(document.cookie);
-            if (doNotSell) {
-                applyCCPAOptOut();
-            }
-        }
         document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) {
             form.addEventListener('submit', function(event) {
-                if (form.elements.optout && form.elements.optout.value === 'true') {
-                    event.preventDefault();
-                    ccpaDoNotSell();
-                }
+                event.preventDefault();
+                submitServerOwnedForm(form);
             });
         });
     }
 
-    function ccpaDoNotSell() {
-        applyCCPAOptOut();
-        var consent = {
-            essential: true,
-            preferences: false,
-            analytics: false,
-            timestamp: Date.now(),
-            ccpaOptOut: true
-        };
-        saveAndApplyConsent(consent);
-    }
-
-    function applyCCPAOptOut() {
-        document.cookie = 'ccpa_opt_out=true; path=/; max-age=31536000';
+    function submitServerOwnedForm(form) {
+        fetchWithTimeout(form.action, {
+            method: 'POST',
+            body: new FormData(form),
+            credentials: 'same-origin',
+            headers: { 'Accept': 'text/html' }
+        }).then(function(response) {
+            if (!response.ok) {
+                form.submit();
+                return;
+            }
+            window.location.reload();
+        }).catch(function() {
+            form.submit();
+        });
     }
 
     // ========================================================================
@@ -715,10 +934,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (button) {
                 const originalText = button.textContent;
                 button.textContent = t('common.copied', 'Copied!');
-                button.classList.add('copied');
+                button.classList.add('is-copied');
                 setTimeout(function() {
                     button.textContent = originalText;
-                    button.classList.remove('copied');
+                    button.classList.remove('is-copied');
                 }, 2000);
             }
         }).catch(function(err) {
@@ -1299,7 +1518,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     ];
 
     function initSearchAutocomplete() {
-        var searchInputs = document.querySelectorAll('.search-input, .header-search-input, .nav-search-input');
+        var searchInputs = document.querySelectorAll('.search-input, .header-search-input');
 
         searchInputs.forEach(function(input) {
             setupAutocomplete(input);
@@ -1396,10 +1615,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             var items = dropdown.querySelectorAll('.autocomplete-item');
             items.forEach(function(item, i) {
                 if (i === index) {
-                    item.classList.add('selected');
                     item.setAttribute('aria-selected', 'true');
                 } else {
-                    item.classList.remove('selected');
                     item.setAttribute('aria-selected', 'false');
                 }
             });
@@ -1442,7 +1659,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (query.startsWith('!')) {
                 var bangQuery = query.slice(1).toLowerCase();
                 abortController = new AbortController();
-                fetch(window.location.origin + API_BASE_PATH + '/bangs?search=' + encodeURIComponent(bangQuery), {
+                fetchWithTimeout(window.location.origin + API_BASE_PATH + '/bangs?search=' + encodeURIComponent(bangQuery), {
                     signal: abortController.signal
                 })
                 .then(function(response) {
@@ -1469,7 +1686,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             abortController = new AbortController();
 
             // Fetch from autocomplete API - per AI.md PART 14: use origin prefix
-            fetch(window.location.origin + '/autocomplete?q=' + encodeURIComponent(query), {
+            fetchWithTimeout(window.location.origin + '/autocomplete?q=' + encodeURIComponent(query), {
                 signal: abortController.signal
             })
             .then(function(response) {
@@ -1820,13 +2037,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         // Remove highlight from previous
         if (currentResultIndex >= 0 && currentResultIndex < results.length) {
-            results[currentResultIndex].classList.remove('keyboard-selected');
+            results[currentResultIndex].classList.remove('is-keyboard-selected');
         }
 
         // Highlight new
         currentResultIndex = index;
         if (index >= 0 && index < results.length) {
-            results[index].classList.add('keyboard-selected');
+            results[index].classList.add('is-keyboard-selected');
             results[index].scrollIntoView({ behavior: 'smooth', block: 'center' });
             // Announce for screen readers
             var title = results[index].querySelector('h3, .result-title, a')?.textContent || (t('accessibility.result_fallback', 'Result') + ' ' + (index + 1));
@@ -1843,6 +2060,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         var modal = document.createElement('dialog');
         modal.id = 'keyboard-help-modal';
+        modal.className = 'modal keyboard-help-dialog';
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-labelledby', 'keyboard-help-title');
         var keyboardShortcutsTitle = escapeHtml(t('accessibility.keyboard_shortcuts_title', 'Keyboard Shortcuts'));
@@ -1863,31 +2081,31 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var keyboardHelpShow = escapeHtml(t('accessibility.keyboard_help_show', 'Show this help'));
         var keyboardClose = escapeHtml(t('common.close', 'Close'));
         modal.innerHTML =
-            '<header><h2 id="keyboard-help-title">' + keyboardShortcutsTitle + '</h2></header>' +
+            '<header class="keyboard-help-header"><h2 class="keyboard-help-title" id="keyboard-help-title">' + keyboardShortcutsTitle + '</h2></header>' +
             '<main class="keyboard-help-content">' +
                 '<div class="shortcut-group">' +
-                    '<h3>' + keyboardNavigationHeading + '</h3>' +
-                    '<div class="shortcut"><kbd>j</kbd> / <kbd>k</kbd> <span>' + keyboardNavigationNextPrevious + '</span></div>' +
-                    '<div class="shortcut"><kbd>h</kbd> / <kbd>l</kbd> <span>' + keyboardNavigationPrevNextPage + '</span></div>' +
-                    '<div class="shortcut"><kbd>g</kbd><kbd>g</kbd> <span>' + keyboardNavigationFirstResult + '</span></div>' +
-                    '<div class="shortcut"><kbd>G</kbd> <span>' + keyboardNavigationLastResult + '</span></div>' +
-                    '<div class="shortcut"><kbd>1</kbd>-<kbd>9</kbd> <span>' + keyboardNavigationJumpResult + '</span></div>' +
+                    '<h3 class="shortcut-group-title">' + keyboardNavigationHeading + '</h3>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">j</kbd> / <kbd class="shortcut-key">k</kbd> <span class="shortcut-description">' + keyboardNavigationNextPrevious + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">h</kbd> / <kbd class="shortcut-key">l</kbd> <span class="shortcut-description">' + keyboardNavigationPrevNextPage + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">g</kbd><kbd class="shortcut-key">g</kbd> <span class="shortcut-description">' + keyboardNavigationFirstResult + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">G</kbd> <span class="shortcut-description">' + keyboardNavigationLastResult + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">1</kbd>-<kbd class="shortcut-key">9</kbd> <span class="shortcut-description">' + keyboardNavigationJumpResult + '</span></div>' +
                 '</div>' +
                 '<div class="shortcut-group">' +
-                    '<h3>' + keyboardActionsHeading + '</h3>' +
-                    '<div class="shortcut"><kbd>/</kbd> <span>' + keyboardActionFocusSearch + '</span></div>' +
-                    '<div class="shortcut"><kbd>s</kbd> <span>' + keyboardActionOpenSettings + '</span></div>' +
-                    '<div class="shortcut"><kbd>Enter</kbd> / <kbd>o</kbd> <span>' + keyboardActionOpenSelected + '</span></div>' +
-                    '<div class="shortcut"><kbd>O</kbd> <span>' + keyboardActionOpenNewTab + '</span></div>' +
-                    '<div class="shortcut"><kbd>t</kbd> <span>' + keyboardActionToggleTheme + '</span></div>' +
-                    '<div class="shortcut"><kbd>Esc</kbd> <span>' + keyboardActionClearClose + '</span></div>' +
+                    '<h3 class="shortcut-group-title">' + keyboardActionsHeading + '</h3>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">/</kbd> <span class="shortcut-description">' + keyboardActionFocusSearch + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">s</kbd> <span class="shortcut-description">' + keyboardActionOpenSettings + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">Enter</kbd> / <kbd class="shortcut-key">o</kbd> <span class="shortcut-description">' + keyboardActionOpenSelected + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">O</kbd> <span class="shortcut-description">' + keyboardActionOpenNewTab + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">t</kbd> <span class="shortcut-description">' + keyboardActionToggleTheme + '</span></div>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">Esc</kbd> <span class="shortcut-description">' + keyboardActionClearClose + '</span></div>' +
                 '</div>' +
                 '<div class="shortcut-group">' +
-                    '<h3>' + keyboardHelpHeading + '</h3>' +
-                    '<div class="shortcut"><kbd>?</kbd> <span>' + keyboardHelpShow + '</span></div>' +
+                    '<h3 class="shortcut-group-title">' + keyboardHelpHeading + '</h3>' +
+                    '<div class="shortcut"><kbd class="shortcut-key">?</kbd> <span class="shortcut-description">' + keyboardHelpShow + '</span></div>' +
                 '</div>' +
             '</main>' +
-            '<footer>' +
+            '<footer class="keyboard-help-footer">' +
                 '<button type="button" class="btn btn-primary" data-action="close-help">' + keyboardClose + '</button>' +
             '</footer>';
 
@@ -2057,6 +2275,59 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             return div.innerHTML;
         }
 
+        function formatResultFileSize(bytes) {
+            var size = Number(bytes);
+            if (!Number.isFinite(size) || size <= 0) return '';
+            var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            var unit = 0;
+            while (size >= 1024 && unit < units.length - 1) {
+                size /= 1024;
+                unit += 1;
+            }
+            return new Intl.NumberFormat(undefined, { maximumFractionDigits: unit ? 1 : 0 }).format(size) + ' ' + units[unit];
+        }
+
+        function createResultDetails(result, resultCategory) {
+            var details = [];
+            var isVideo = resultCategory === 'videos';
+            function add(label, value) {
+                if (value === null || value === undefined || value === '') return;
+                details.push('<div class="result-detail"><dt class="result-detail-label">' + escapeHtmlLocal(label) + '</dt><dd class="result-detail-value">' + escapeHtmlLocal(String(value)) + '</dd></div>');
+            }
+
+            add(t('search.domain_label', 'Domain'), result.domain);
+            add(t('search.destination_url', 'Destination URL'), result.url);
+            if (!isVideo) add(t('search.author_label', 'Author'), result.author);
+            add(t('search.language', 'Language'), result.language);
+            if (result.category) {
+                var category = String(result.category);
+                add(t('search.category', 'Category'), t('search.categories.' + category, category));
+            }
+            if (Number(result.duplicate_count) > 1) {
+                add(t('search.source_label', 'Source'), result.duplicate_count);
+            }
+            if (Number(result.image_width) > 0 && Number(result.image_height) > 0) {
+                add(t('search.image_dimensions', 'Image dimensions'), Number(result.image_width) + ' × ' + Number(result.image_height) + ' px');
+            }
+            add(t('search.image_format_label', 'Image format'), result.image_format);
+            add(t('search.file_type_label', 'File type'), result.file_type);
+            var fileSize = formatResultFileSize(result.file_size);
+            add(t('search.file_size_label', 'File size'), fileSize);
+            if (!isVideo && Number(result.duration) > 0) {
+                add(t('search.video_duration', 'Duration'), formatDuration(Number(result.duration)));
+            }
+            if (!isVideo && Number(result.view_count) > 0) {
+                var viewCount = formatViewCount(Number(result.view_count));
+                add(t('search.views_label', 'Views'), viewCount);
+            }
+            if (details.length === 0) return '';
+
+            return '<details class="result-details">' +
+                '<summary class="result-details-summary"><span class="result-details-more">' + escapeHtmlLocal(t('search.show_more', 'Show more')) + '</span><span class="result-details-less">' + escapeHtmlLocal(t('search.show_less', 'Show less')) + '</span></summary>' +
+                '<dl class="result-details-list">' + details.join('') + '</dl>' +
+                '</details>';
+        }
+
         // Create result card HTML based on category
         function createResultCard(result) {
             var firstLetter = result.title ? result.title.charAt(0).toUpperCase() : '?';
@@ -2072,6 +2343,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '<div class="image-result-info">' +
                     '<a href="' + escapeHtmlLocal(result.url) + '" class="image-title" target="_blank" rel="noopener noreferrer">' + escapeHtmlLocal(result.title) + '</a>' +
                     '<div class="image-source">' + escapeHtmlLocal(result.engine) + '</div>' +
+                    createResultDetails(result, category) +
                     '</div></div>';
             }
 
@@ -2089,29 +2361,31 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     (durationStr ? '<span class="video-duration">' + escapeHtmlLocal(durationStr) + '</span>' : '') +
                     '</div></a>' +
                     '<div class="video-info">' +
-                    '<h3 class="video-title"><a href="' + escapeHtmlLocal(result.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtmlLocal(result.title) + '</a></h3>' +
+                    '<h3 class="video-title"><a class="video-title-link" href="' + escapeHtmlLocal(result.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtmlLocal(result.title) + '</a></h3>' +
                     '<div class="video-meta">' +
-                    '<span class="video-engine">' + escapeHtmlLocal(result.engine) + '</span>' +
-                    (viewCountStr ? '<span class="video-views">' + escapeHtmlLocal(viewCountStr) + '</span>' : '') +
-                    (result.author ? '<span class="video-author">' + escapeHtmlLocal(result.author) + '</span>' : '') +
+                    '<span class="video-meta-item video-engine">' + escapeHtmlLocal(result.engine) + '</span>' +
+                    (viewCountStr ? '<span class="video-meta-item video-views">' + escapeHtmlLocal(viewCountStr) + '</span>' : '') +
+                    (result.author ? '<span class="video-meta-item video-author">' + escapeHtmlLocal(result.author) + '</span>' : '') +
                     '</div>' +
                     (result.description ? '<p class="video-description">' + escapeHtmlLocal(result.description) + '</p>' : '') +
                     '</div></div>';
             }
 
             // Standard results
+            var description = result.description || result.content || '';
+            var publishedAt = result.date || result.published_at || '';
             return '<article class="result-item">' +
                 '<div class="result-favicon">' +
-                '<img src="' + API_BASE_PATH + '/favicon?url=' + encodeURIComponent(result.url) + '" alt="" loading="lazy" data-favicon-fallback>' +
-                '<span class="favicon-placeholder hidden">' + escapeHtmlLocal(firstLetter) + '</span>' +
+                '<span class="result-favicon-placeholder">' + escapeHtmlLocal(firstLetter) + '</span>' +
                 '</div>' +
                 '<div class="result-body">' +
-                '<h3 class="result-title"><a href="' + escapeHtmlLocal(result.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtmlLocal(result.title) + '</a></h3>' +
+                '<h3 class="result-title"><a class="result-link" href="' + escapeHtmlLocal(result.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtmlLocal(result.title) + '</a></h3>' +
                 '<div class="result-url"><span class="result-url-text">' + escapeHtmlLocal(result.url) + '</span></div>' +
-                '<p class="result-description">' + escapeHtmlLocal(result.description || '') + '</p>' +
+                (description ? '<p class="result-description">' + escapeHtmlLocal(description) + '</p>' : '') +
+                createResultDetails(result, category) +
                 '<div class="result-meta">' +
                 '<span class="result-engine">' + escapeHtmlLocal(result.engine) + '</span>' +
-                (result.date ? '<span class="result-date">' + escapeHtmlLocal(result.date) + '</span>' : '') +
+                (publishedAt ? '<span class="result-date">' + escapeHtmlLocal(publishedAt) + '</span>' : '') +
                 '</div></div></article>';
         }
 
@@ -2135,7 +2409,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (prefsParam) {
                 apiURL += '&prefs=' + encodeURIComponent(prefsParam);
             }
-            fetch(apiURL)
+            fetchWithTimeout(apiURL)
                 .then(function(response) { return response.json(); })
                 .then(function(data) {
                     if (data.ok && data.data && data.data.results && data.data.results.length > 0) {
@@ -2190,6 +2464,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!container) {
             container = document.createElement('div');
             container.id = 'toast-container';
+            container.className = 'toast-container';
             container.setAttribute('aria-label', t('accessibility.notifications', 'Notifications'));
             document.body.appendChild(container);
         }
@@ -2197,7 +2472,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     }
 
     function visibleToastCount(container) {
-        return container.querySelectorAll('.toast:not(.toast-hiding)').length;
+        return container.querySelectorAll('.toast:not(.toast-removing)').length;
     }
 
     function drainToastQueue(container) {
@@ -2221,14 +2496,14 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         toast._toastTimer = null;
         toast._toastRemaining = Math.max(0, toast._toastRemaining - (Date.now() - toast._toastStartedAt));
         var progress = toast.querySelector('.toast-progress');
-        if (progress) progress.classList.add('toast-progress-paused');
+        if (progress) progress.classList.add('is-paused');
     }
 
     function resumeToastTimer(toast) {
         if (toast._toastDuration <= 0 || toast._toastTimer) return;
         startToastTimer(toast);
         var progress = toast.querySelector('.toast-progress');
-        if (progress) progress.classList.remove('toast-progress-paused');
+        if (progress) progress.classList.remove('is-paused');
     }
 
     function renderToast(pending) {
@@ -2248,11 +2523,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             info: '\u2139'
         };
 
-        const progressClass = pending.duration === 5000 ? 'toast-progress toast-progress-5s' : 'toast-progress';
         toast.innerHTML = '<span class="toast-icon">' + (icons[pending.type] || icons.info) + '</span>' +
                          '<span class="toast-message">' + escapeHtml(pending.message) + '</span>' +
                          '<button class="toast-close" data-action="close-toast" aria-label="' + escapeHtml(t('common.close', 'Close')) + '">&times;</button>' +
-                         (pending.duration > 0 ? '<div class="' + progressClass + '"></div>' : '');
+                         (pending.duration > 0 ? '<div class="toast-progress"></div>' : '');
 
         container.insertBefore(toast, container.firstChild);
 
@@ -2266,19 +2540,25 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         startToastTimer(toast);
 
         requestAnimationFrame(function() {
-            toast.classList.add('toast-visible');
+            toast.classList.add('is-visible');
         });
 
         pending.resolveEl(toast);
     }
 
-    // Show a toast. Returns the toast element (usable with dismissToast()).
-    // duration: ms before auto-dismiss; 0 = manual dismiss only. Defaults per
-    // type when omitted: success/info 3000, warning 5000, error 0.
-    function showToast(message, type, duration) {
+    // Show a toast. The timeout is read from the page's configured defaults;
+    // callers select a type but cannot override its duration.
+    function showToast(message, type) {
         type = type || 'info';
-        const defaults = { success: 3000, error: 0, warning: 5000, info: 3000 };
-        if (duration === undefined) duration = (type in defaults) ? defaults[type] : 3000;
+        const configuredDuration = Number.parseInt(document.body && document.body.dataset.toastDuration, 10);
+        const configuredWarning = Number.parseInt(document.body && document.body.dataset.toastWarningDuration, 10);
+        const defaults = {
+            success: Number.isFinite(configuredDuration) && configuredDuration >= 0 ? configuredDuration * 1000 : 3000,
+            error: 0,
+            warning: Number.isFinite(configuredWarning) && configuredWarning >= 0 ? configuredWarning * 1000 : 5000,
+            info: Number.isFinite(configuredDuration) && configuredDuration >= 0 ? configuredDuration * 1000 : 3000
+        };
+        const duration = (type in defaults) ? defaults[type] : defaults.info;
 
         var toastEl;
         var pending = {
@@ -2299,10 +2579,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     }
 
     function dismissToast(toast) {
-        if (!toast || toast.classList.contains('toast-hiding')) return;
+        if (!toast || toast.classList.contains('toast-removing')) return;
         if (toast._toastTimer) clearTimeout(toast._toastTimer);
-        toast.classList.remove('toast-visible');
-        toast.classList.add('toast-hiding');
+        toast.classList.remove('is-visible');
+        toast.classList.add('toast-removing');
         setTimeout(function() {
             if (toast.parentNode) {
                 toast.parentNode.removeChild(toast);
@@ -2323,7 +2603,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (e.key !== 'Escape') return;
         const container = document.getElementById('toast-container');
         if (!container) return;
-        const topmost = container.querySelector('.toast:not(.toast-hiding)');
+        const topmost = container.querySelector('.toast:not(.toast-removing)');
         if (topmost) dismissToast(topmost);
     });
 
@@ -2335,6 +2615,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!dialog) {
             dialog = document.createElement('dialog');
             dialog.id = 'confirm-dialog';
+            dialog.className = 'modal';
             dialog.setAttribute('role', 'alertdialog');
             dialog.setAttribute('aria-modal', 'true');
             dialog.setAttribute('aria-labelledby', 'confirm-dialog-title');
@@ -2414,6 +2695,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (!dialog) {
                 dialog = document.createElement('dialog');
                 dialog.id = 'prompt-dialog';
+                dialog.className = 'modal';
                 dialog.setAttribute('role', 'dialog');
                 dialog.setAttribute('aria-modal', 'true');
                 dialog.setAttribute('aria-labelledby', 'prompt-dialog-label');
@@ -2475,6 +2757,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (!dialog) {
                 dialog = document.createElement('dialog');
                 dialog.id = 'alert-dialog';
+                dialog.className = 'modal';
                 dialog.setAttribute('role', 'alertdialog');
                 dialog.setAttribute('aria-modal', 'true');
                 dialog.setAttribute('aria-describedby', 'alert-dialog-message');
@@ -2534,14 +2817,14 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 const buttons = form.querySelectorAll('button[type="submit"], input[type="submit"], .search-btn');
                 buttons.forEach(function(btn) {
                     btn.disabled = true;
-                    btn.classList.add('submitting');
+                    btn.setAttribute('aria-busy', 'true');
                 });
 
                 setTimeout(function() {
                     form.dataset.submitting = 'false';
                     buttons.forEach(function(btn) {
                         btn.disabled = false;
-                        btn.classList.remove('submitting');
+                        btn.removeAttribute('aria-busy');
                     });
                 }, 5000);
             });
@@ -2730,6 +3013,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     }
 
     function showInstallButton() {
+        var section = document.querySelector('[data-pwa-install-section]');
+        if (section) {
+            section.hidden = false;
+        }
         document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
             btn.hidden = false;
         });
@@ -2739,6 +3026,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
             btn.hidden = true;
         });
+        var section = document.querySelector('[data-pwa-install-section]');
+        if (section) {
+            section.hidden = true;
+        }
     }
 
     function installApp() {
@@ -2761,6 +3052,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!indicator) {
             indicator = document.createElement('div');
             indicator.id = 'offline-indicator';
+            indicator.className = 'site-banner site-banner-warning';
             indicator.setAttribute('aria-live', 'polite');
             document.body.appendChild(indicator);
         }
@@ -2770,13 +3062,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     function showOfflineIndicator() {
         var indicator = getOfflineIndicator();
         indicator.textContent = t('pwa.offline', 'You are offline. Some features may be unavailable.');
-        indicator.classList.add('visible');
+        indicator.classList.add('is-visible');
     }
 
     function hideOfflineIndicator() {
         var indicator = document.getElementById('offline-indicator');
         if (indicator) {
-            indicator.classList.remove('visible');
+            indicator.classList.remove('is-visible');
         }
     }
 
@@ -2848,7 +3140,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             }
 
             // Theme toggle
-            if (target.matches('.theme-toggle') || target.closest('.theme-toggle')) {
+            if (target.matches('.theme-button') || target.closest('.theme-button')) {
                 e.preventDefault();
                 toggleTheme();
                 return;
@@ -2868,23 +3160,47 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             }
 
             // Copy button with data-copy attribute - per AI.md PART 16
-            if (target.matches('.copy-btn') || target.closest('.copy-btn')) {
-                const btn = target.closest('.copy-btn') || target;
-                const text = btn.dataset.copy || (btn.previousElementSibling ? btn.previousElementSibling.textContent : null);
-                if (text) {
-                    navigator.clipboard.writeText(text).then(function() {
-                        const icon = btn.querySelector('.copy-icon');
-                        if (icon) {
-                            const originalIcon = icon.textContent;
-                            icon.textContent = '✓';
-                            btn.classList.add('copied');
-                            setTimeout(function() {
-                                icon.textContent = originalIcon;
-                                btn.classList.remove('copied');
-                            }, 2000);
-                        }
-                    });
+            if (target.matches('[data-js-copy]') || target.closest('[data-js-copy]')) {
+                const btn = target.closest('[data-js-copy]') || target;
+                const copyTarget = btn.dataset.copyTarget ? document.getElementById(btn.dataset.copyTarget) : null;
+                const text = btn.dataset.copy || (copyTarget && (copyTarget.href || copyTarget.value || copyTarget.textContent)) || (btn.previousElementSibling ? btn.previousElementSibling.textContent : null);
+                if (!text) return;
+
+                const legacyCopy = function() {
+                    const buffer = document.createElement('textarea');
+                    buffer.value = text;
+                    buffer.setAttribute('aria-hidden', 'true');
+                    buffer.tabIndex = -1;
+                    buffer.style.position = 'fixed';
+                    buffer.style.opacity = '0';
+                    document.body.appendChild(buffer);
+                    buffer.select();
+                    let copied = false;
+                    try { copied = document.execCommand('copy'); } catch (error) {}
+                    buffer.remove();
+                    return Promise.resolve(copied);
+                };
+                let copyPromise;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    try {
+                        copyPromise = navigator.clipboard.writeText(text).then(function() { return true; }).catch(legacyCopy);
+                    } catch (error) {
+                        copyPromise = legacyCopy();
+                    }
+                } else {
+                    copyPromise = legacyCopy();
                 }
+                copyPromise.then(function(copied) {
+                    if (!copied) return;
+                    if (!btn.dataset.copyOriginal) btn.dataset.copyOriginal = btn.innerHTML;
+                    btn.setAttribute('aria-live', 'polite');
+                    btn.innerHTML = '✓ ' + escapeHtml(btn.dataset.copiedLabel || t('common.copied', 'Copied!'));
+                    btn.classList.add('is-copied');
+                    setTimeout(function() {
+                        btn.innerHTML = btn.dataset.copyOriginal;
+                        btn.classList.remove('is-copied');
+                    }, 2000);
+                });
                 return;
             }
 
@@ -2934,7 +3250,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             }
 
             // Close nav on outside click
-            const header = document.querySelector('.header');
+            const header = document.querySelector('.site-header');
             if (header && header.classList.contains('nav-open')) {
                 if (!target.closest('.nav-links') && !target.closest('.nav-toggle')) {
                     closeNav();
@@ -3062,7 +3378,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 if (advancedCategoryInput) advancedCategoryInput.value = prefs.default_category;
                 categoryTabs.forEach(function(tab) {
                     var active = tab.dataset.category === prefs.default_category;
-                    tab.classList.toggle('active', active);
                     tab.setAttribute('aria-selected', active ? 'true' : 'false');
                 });
             }
@@ -3070,10 +3385,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             categoryTabs.forEach(function(tab) {
                 tab.addEventListener('click', function() {
                     categoryTabs.forEach(function(t) {
-                        t.classList.remove('active');
                         t.setAttribute('aria-selected', 'false');
                     });
-                    this.classList.add('active');
                     this.setAttribute('aria-selected', 'true');
                     categoryInput.value = this.dataset.category;
                     if (advancedCategoryInput) advancedCategoryInput.value = this.dataset.category;
@@ -3212,6 +3525,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         entries.forEach(function(entry) {
             var item = document.createElement('li');
             var link = document.createElement('a');
+            link.className = 'search-history-link';
             var target = new URL('/search', window.location.origin);
             target.searchParams.set('q', entry.query);
             target.searchParams.set('category', entry.category);
@@ -3311,6 +3625,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         // Load custom bangs
         function loadCustomBangs() {
+            var list = document.getElementById('custom-bangs-list');
+            var form = document.getElementById('add-custom-bang');
+            if (list) list.hidden = false;
+            if (form) form.hidden = false;
             try {
                 var bangs = JSON.parse(localStorage.getItem(BANGS_KEY) || '[]');
                 renderCustomBangs(bangs);
@@ -3337,7 +3655,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '<span class="bang-shortcut">!' + escapeHtmlLocal(bang.shortcut) + '</span>' +
                     '<span class="bang-name">' + escapeHtmlLocal(bang.name) + '</span>' +
                 '</div>' +
-                '<button class="delete-btn" data-bang-index="' + index + '">' + escapeHtml(t('common.delete', 'Delete')) + '</button>';
+                '<button class="custom-bang-delete" data-bang-index="' + index + '">' + escapeHtml(t('common.delete', 'Delete')) + '</button>';
                 items.appendChild(item);
             });
         }
@@ -3375,14 +3693,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         prefsPage.addEventListener('click', function(e) {
             // Category filter buttons
             if (e.target.matches('.filter-btn')) {
-                document.querySelectorAll('.filter-btn').forEach(function(b) { b.classList.remove('active'); });
-                e.target.classList.add('active');
+                document.querySelectorAll('.filter-btn').forEach(function(button) { button.setAttribute('aria-pressed', button === e.target ? 'true' : 'false'); });
                 filterBangs(e.target.dataset.category);
                 return;
             }
 
             // Delete custom bang button
-            if (e.target.matches('.delete-btn[data-bang-index]')) {
+            if (e.target.matches('.custom-bang-delete[data-bang-index]')) {
                 var idx = parseInt(e.target.dataset.bangIndex);
                 var bangs = JSON.parse(localStorage.getItem(BANGS_KEY) || '[]');
                 bangs.splice(idx, 1);
@@ -3435,26 +3752,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 return;
             }
 
-            if (e.target.matches('[data-copy-target]')) {
-                var target = document.getElementById(e.target.dataset.copyTarget);
-                if (!target) return;
-                var value = target.href || target.textContent.trim();
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(value).catch(function() {
-                        var selection = window.getSelection();
-                        var range = document.createRange();
-                        range.selectNodeContents(target);
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                    });
-                } else {
-                    var selection = window.getSelection();
-                    var range = document.createRange();
-                    range.selectNodeContents(target);
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                }
-            }
         });
 
         // Add custom bang form
@@ -3563,7 +3860,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var draggedEngine = null;
         if (engineList) {
             engineList.addEventListener('dragstart', function(event) {
-                var item = closestFrom(event.target, '.engine-preference-item[draggable="true"]');
+                var item = closestFrom(event.target, '[data-engine-id][draggable="true"]');
                 if (!item) return;
                 draggedEngine = item;
                 item.classList.add('is-dragging');
@@ -3573,7 +3870,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 }
             });
             engineList.addEventListener('dragover', function(event) {
-                var target = closestFrom(event.target, '.engine-preference-item');
+                var target = closestFrom(event.target, '[data-engine-id]');
                 if (!draggedEngine || !target || target === draggedEngine) return;
                 event.preventDefault();
                 var bounds = target.getBoundingClientRect();
@@ -3585,7 +3882,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 event.preventDefault();
                 var orderInput = document.getElementById('search-pref-engine-order');
                 if (orderInput) {
-                    orderInput.value = Array.from(engineList.querySelectorAll('.engine-preference-item')).map(function(item) {
+                    orderInput.value = Array.from(engineList.querySelectorAll('[data-engine-id]')).map(function(item) {
                         return item.dataset.engineId;
                     }).join(',');
                 }
@@ -3772,7 +4069,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (consentBanner) {
             var consent = readConsentCookie();
             if (consent === null) {
-                consentBanner.classList.add('visible');
+                consentBanner.classList.add('is-visible');
             } else {
                 consentBanner.remove();
                 consentBanner = null;
@@ -3783,15 +4080,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             consentBanner.querySelectorAll('form').forEach(function(form) {
                 form.addEventListener('submit', function(event) {
                     event.preventDefault();
-                    var choiceEl = form.elements.choice;
-                    var accepted = choiceEl && choiceEl.value === 'accept';
-                    var newConsent = {
-                        essential: true,
-                        preferences: accepted,
-                        analytics: accepted,
-                        timestamp: Math.floor(Date.now() / 1000)
-                    };
-                    saveAndApplyConsent(newConsent);
+                    submitServerOwnedForm(form);
                 });
             });
         }
@@ -3809,50 +4098,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         });
     }
 
-    // ========================================================================
-    // FAVICON ERROR HANDLING - Per AI.md PART 16: NO inline JS
-    // Replaces inline onerror handler with event delegation
-    // ========================================================================
-    function initFaviconErrorHandling() {
-        // Helper to show placeholder and hide image
-        function showPlaceholder(img) {
-            img.classList.add('hidden');
-            var placeholder = img.nextElementSibling;
-            if (placeholder && placeholder.classList.contains('favicon-placeholder')) {
-                placeholder.classList.remove('hidden');
-            }
-        }
-
+    function initQuicklinkImageErrorHandling() {
         document.addEventListener('error', function(e) {
-            // The page's own 'error' event (e.g. resource load failures during
-            // capture phase) can target non-Element nodes such as document,
-            // which have no matches() method.
             if (!(e.target instanceof Element)) return;
-            if (e.target.matches('.result-favicon img[data-favicon-fallback]')) {
-                showPlaceholder(e.target);
-            }
-            // Quicklink favicons: hide on error (no sibling placeholder)
             if (e.target.matches('img[data-quicklink-favicon]')) {
-                e.target.style.display = 'none';
+                e.target.classList.add('hidden');
             }
         }, true);
-
-        document.addEventListener('load', function(e) {
-            // The page's own 'load' event targets document, which has no
-            // matches() method — only real Element nodes support it.
-            if (!(e.target instanceof Element)) return;
-            if (e.target.matches('.result-favicon img[data-favicon-fallback]')) {
-                if (e.target.naturalWidth <= 1 && e.target.naturalHeight <= 1) {
-                    showPlaceholder(e.target);
-                }
-            }
-        }, true);
-
-        document.querySelectorAll('.result-favicon img[data-favicon-fallback]').forEach(function(img) {
-            if (img.complete && img.naturalWidth <= 1 && img.naturalHeight <= 1) {
-                showPlaceholder(img);
-            }
-        });
     }
 
     function regenerateUUID(widget) {
@@ -3868,7 +4120,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             var value = values[code.dataset.uuidFormat];
             code.textContent = value;
             var copy = code.nextElementSibling;
-            if (copy && copy.matches('.copy-btn')) copy.dataset.copy = value;
+            if (copy && copy.matches('[data-js-copy]')) copy.dataset.copy = value;
         });
     }
 
@@ -3887,6 +4139,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     function regeneratePassword(widget) {
         if (!widget) return;
         var lengthInput = widget.querySelector('.password-length');
+        if (!lengthInput) return;
         var length = Math.max(8, Math.min(64, parseInt(lengthInput.value, 10) || 16));
         lengthInput.value = String(length);
         var sets = {
@@ -3914,9 +4167,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var password = chars.join('');
         var entropy = Math.floor(length * Math.log2(alphabet.length));
         var strength = entropy < 40 ? 'Weak' : entropy < 70 ? 'Fair' : entropy < 100 ? 'Strong' : 'Very strong';
-        widget.querySelector('.password-value').textContent = password;
-        var copy = widget.querySelector('.copy-btn');
-        copy.dataset.copy = password;
+        var passwordValue = widget.querySelector('.password-value');
+        if (passwordValue) passwordValue.textContent = password;
+        var copy = widget.querySelector('[data-js-copy]');
+        if (copy) copy.dataset.copy = password;
         widget.querySelector('.password-strength-meter').value = Math.min(entropy, 100);
         widget.querySelector('.password-strength-label').textContent = strength;
     }
@@ -4244,7 +4498,24 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         initAnnouncements();
         initCookieConsent();
         initCCPA();
-        initFaviconErrorHandling();
+        initQuicklinkImageErrorHandling();
+        initComponentGalleryDialogs();
+        completeInitialRender();
+    }
+
+    function initComponentGalleryDialogs() {
+        document.querySelectorAll('[data-js-gallery-open-dialog][aria-controls]').forEach(function(trigger) {
+            var dialog = document.getElementById(trigger.getAttribute('aria-controls'));
+            if (!dialog || typeof dialog.showModal !== 'function') return;
+
+            trigger.addEventListener('click', function() {
+                if (dialog.open) dialog.close();
+                dialog.showModal();
+            });
+            dialog.addEventListener('click', function(event) {
+                if (event.target === dialog && dialog.matches(':modal')) dialog.close();
+            });
+        });
     }
 
     function initLanguageSelector() {
@@ -4267,7 +4538,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     // Per AI.md PART 16: NO inline JS
     // ========================================================================
     function initHealthzCountdown() {
-        var countdown = document.getElementById('countdown');
+        var countdown = document.querySelector('[data-js-health-countdown]');
         if (!countdown) return;
 
         var seconds = 30;
@@ -4361,8 +4632,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         }
         copyPromise.then(function (copied) {
             if (!copied) return;
-            button.textContent = 'Copied';
-            window.setTimeout(function () { button.textContent = 'Copy'; }, 1500);
+            var originalText = button.textContent;
+            var copiedLabel = button.dataset.copiedLabel || (window.t ? window.t('common.copied', 'Copied!') : 'Copied!');
+            button.setAttribute('aria-live', 'polite');
+            button.textContent = '✓ ' + copiedLabel;
+            window.setTimeout(function () { button.textContent = originalText; }, 2000);
         });
     });
 })();
@@ -4589,7 +4863,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         widgets.forEach(function(wt) {
             params.append('widget', wt);
         });
-        return fetch('/server/preferences/widgets', {
+        return window.fetchWithTimeout('/server/preferences/widgets', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: params.toString(),
@@ -4606,14 +4880,94 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     function getWidgetSettings(widgetType) {
         try {
             const key = WIDGET_SETTINGS_PREFIX + widgetType;
-            return JSON.parse(localStorage.getItem(key) || '{}');
+            const settings = JSON.parse(localStorage.getItem(key) || '{}');
+            if (widgetType === 'weather' && (Object.prototype.hasOwnProperty.call(settings, 'lat') || Object.prototype.hasOwnProperty.call(settings, 'lon'))) {
+                delete settings.lat;
+                delete settings.lon;
+                localStorage.setItem(key, JSON.stringify(settings));
+            }
+            return settings;
         } catch (e) {
             return {};
         }
     }
 
+    getWidgetSettings('weather');
+
+    function openNotesDatabase() {
+        return new Promise(function(resolve, reject) {
+            var request = indexedDB.open('search-offline-data', 1);
+            request.onupgradeneeded = function() {
+                if (!request.result.objectStoreNames.contains('widgets')) {
+                    request.result.createObjectStore('widgets');
+                }
+            };
+            request.onsuccess = function() { resolve(request.result); };
+            request.onerror = function() { reject(request.error || new Error('IndexedDB is unavailable')); };
+            request.onblocked = function() { reject(new Error('IndexedDB is blocked')); };
+        });
+    }
+
+    function readNotesFromDatabase(database) {
+        return new Promise(function(resolve, reject) {
+            var transaction = database.transaction('widgets', 'readonly');
+            var request = transaction.objectStore('widgets').get('notes');
+            request.onsuccess = function() { resolve(request.result); };
+            request.onerror = function() { reject(request.error || new Error('Notes could not be read')); };
+        });
+    }
+
+    function writeNotesToDatabase(database, value) {
+        return new Promise(function(resolve, reject) {
+            var transaction = database.transaction('widgets', 'readwrite');
+            transaction.objectStore('widgets').put(value, 'notes');
+            transaction.oncomplete = function() { resolve(); };
+            transaction.onerror = function() { reject(transaction.error || new Error('Notes could not be saved')); };
+            transaction.onabort = function() { reject(transaction.error || new Error('Notes could not be saved')); };
+        });
+    }
+
+    async function loadNotes() {
+        var settings = getWidgetSettings('notes');
+        var legacyNotes = typeof settings.notes === 'string' ? settings.notes : '';
+        var hasLegacyNotes = Object.prototype.hasOwnProperty.call(settings, 'notes');
+        var database;
+        try {
+            database = await openNotesDatabase();
+            var notes = await readNotesFromDatabase(database);
+            if (notes === undefined && hasLegacyNotes) {
+                await writeNotesToDatabase(database, legacyNotes);
+                notes = legacyNotes;
+            }
+            if (hasLegacyNotes) {
+                delete settings.notes;
+                saveWidgetSettings('notes', settings);
+            }
+            return typeof notes === 'string' ? notes : '';
+        } catch (error) {
+            showToast(t('widgets_ui.notes_storage_error', 'Notes could not be accessed in browser storage.'), 'error');
+            return legacyNotes;
+        } finally {
+            if (database) database.close();
+        }
+    }
+
+    async function saveNotesValue(value) {
+        var database = await openNotesDatabase();
+        try {
+            await writeNotesToDatabase(database, value);
+        } finally {
+            database.close();
+        }
+    }
+
     function saveWidgetSettings(widgetType, settings) {
         const key = WIDGET_SETTINGS_PREFIX + widgetType;
+        if (widgetType === 'weather') {
+            settings = Object.assign({}, settings);
+            delete settings.lat;
+            delete settings.lon;
+        }
         localStorage.setItem(key, JSON.stringify(settings));
     }
 
@@ -4623,7 +4977,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         const url = API_BASE_PATH + '/widgets/' + widgetType + (queryString ? '?' + queryString : '');
 
         try {
-            const response = await fetch(url);
+            const response = await window.fetchWithTimeout(url);
             const result = await response.json();
             if (result.ok) {
                 // Widget data structure: { type, data, error, updated_at }
@@ -4762,11 +5116,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             '<div class="calculator-widget">' +
                 '<input type="text" class="calc-display" id="calc-display" aria-label="Calculator display" readonly placeholder="0">' +
                 '<div class="calc-buttons">' +
-                    '<button data-calc="7">7</button><button data-calc="8">8</button><button data-calc="9">9</button><button data-calc="/" class="calc-op">/</button>' +
-                    '<button data-calc="4">4</button><button data-calc="5">5</button><button data-calc="6">6</button><button data-calc="*" class="calc-op">*</button>' +
-                    '<button data-calc="1">1</button><button data-calc="2">2</button><button data-calc="3">3</button><button data-calc="-" class="calc-op">-</button>' +
-                    '<button data-calc="0">0</button><button data-calc=".">.</button><button data-calc="=" class="calc-eq">=</button><button data-calc="+" class="calc-op">+</button>' +
-                    '<button data-calc="C" class="calc-clear">C</button>' +
+                    '<button class="calc-button" data-calc="7">7</button><button class="calc-button" data-calc="8">8</button><button class="calc-button" data-calc="9">9</button><button class="calc-button calc-op" data-calc="/">/</button>' +
+                    '<button class="calc-button" data-calc="4">4</button><button class="calc-button" data-calc="5">5</button><button class="calc-button" data-calc="6">6</button><button class="calc-button calc-op" data-calc="*">*</button>' +
+                    '<button class="calc-button" data-calc="1">1</button><button class="calc-button" data-calc="2">2</button><button class="calc-button" data-calc="3">3</button><button class="calc-button calc-op" data-calc="-">-</button>' +
+                    '<button class="calc-button" data-calc="0">0</button><button class="calc-button" data-calc=".">.</button><button class="calc-button calc-eq" data-calc="=">=</button><button class="calc-button calc-op" data-calc="+">+</button>' +
+                    '<button class="calc-button calc-clear" data-calc="C">C</button>' +
                 '</div>' +
             '</div>';
     }
@@ -4805,7 +5159,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             days += '<span class="calendar-day empty"></span>';
         }
         for (var d = 1; d <= daysInMonth; d++) {
-            var isToday = d === today ? ' today' : '';
+            var isToday = d === today ? ' aria-current="date"' : '';
             days += '<span class="calendar-day' + isToday + '">' + d + '</span>';
         }
 
@@ -4825,20 +5179,20 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var converterVolume = escapeHtml(t('widgets_ui.converter_volume', 'Volume'));
         container.innerHTML =
             '<div class="converter-widget">' +
-                '<select id="converter-category" data-converter-category>' +
+                '<select class="converter-category" id="converter-category" data-converter-category>' +
                     '<option value="length"' + (category === 'length' ? ' selected' : '') + '>' + converterLength + '</option>' +
                     '<option value="weight"' + (category === 'weight' ? ' selected' : '') + '>' + converterWeight + '</option>' +
                     '<option value="temperature"' + (category === 'temperature' ? ' selected' : '') + '>' + converterTemperature + '</option>' +
                     '<option value="volume"' + (category === 'volume' ? ' selected' : '') + '>' + converterVolume + '</option>' +
                 '</select>' +
                 '<div class="converter-row">' +
-                    '<input type="number" id="converter-from" data-converter-from placeholder="0">' +
-                    '<select id="converter-from-unit" data-converter-from-unit></select>' +
+                    '<input class="converter-value" type="number" id="converter-from" data-converter-from placeholder="0">' +
+                    '<select class="converter-unit" id="converter-from-unit" data-converter-from-unit></select>' +
                 '</div>' +
                 '<div class="converter-equals">=</div>' +
                 '<div class="converter-row">' +
-                    '<input type="number" id="converter-to" readonly placeholder="0">' +
-                    '<select id="converter-to-unit" data-converter-to-unit></select>' +
+                    '<input class="converter-value" type="number" id="converter-to" readonly placeholder="0">' +
+                    '<select class="converter-unit" id="converter-to-unit" data-converter-to-unit></select>' +
                 '</div>' +
             '</div>';
         WidgetManager.updateConverterUnits();
@@ -4876,7 +5230,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         var html = '<div class="stocks-widget">';
         data.symbols.forEach(function(stock) {
-            var changeClass = stock.change >= 0 ? 'positive' : 'negative';
+            var changeClass = stock.change >= 0 ? 'is-positive' : 'is-negative';
             var changeSign = stock.change >= 0 ? '+' : '';
             html += '<div class="stock-item">' +
                 '<div class="stock-symbol">' + escapeHtml(stock.symbol) + '</div>' +
@@ -4897,7 +5251,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         var html = '<div class="crypto-widget">';
         data.coins.forEach(function(coin) {
-            var changeClass = coin.change_24h >= 0 ? 'positive' : 'negative';
+            var changeClass = coin.change_24h >= 0 ? 'is-positive' : 'is-negative';
             var changeSign = coin.change_24h >= 0 ? '+' : '';
             html += '<div class="crypto-item">' +
                 '<div class="crypto-name">' + escapeHtml(coin.name) + '</div>' +
@@ -4967,8 +5321,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         container.innerHTML =
             '<div class="currency-widget">' +
                 '<div class="currency-row">' +
-                    '<input type="number" id="currency-amount" data-currency-amount value="1" min="0" step="any">' +
-                    '<select id="currency-from" data-currency-from>' +
+                    '<input class="currency-input" type="number" id="currency-amount" data-currency-amount value="1" min="0" step="any">' +
+                    '<select class="currency-select" id="currency-from" data-currency-from>' +
                         '<option value="USD">USD</option>' +
                         '<option value="EUR">EUR</option>' +
                         '<option value="GBP">GBP</option>' +
@@ -4982,8 +5336,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 '</div>' +
                 '<div class="currency-equals">=</div>' +
                 '<div class="currency-row">' +
-                    '<input type="text" id="currency-result" readonly placeholder="...">' +
-                    '<select id="currency-to" data-currency-to>' +
+                    '<input class="currency-input" type="text" id="currency-result" readonly placeholder="...">' +
+                    '<select class="currency-select" id="currency-to" data-currency-to>' +
                         '<option value="EUR" selected>EUR</option>' +
                         '<option value="USD">USD</option>' +
                         '<option value="GBP">GBP</option>' +
@@ -5037,7 +5391,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         container.innerHTML =
             '<div class="translate-widget">' +
                 '<div class="translate-row">' +
-                    '<select id="translate-from" data-translate-from>' +
+                    '<select class="translate-select" id="translate-from" data-translate-from>' +
                         '<option value="auto">' + translateAutoDetect + '</option>' +
                         '<option value="en">' + translateLanguageEnglish + '</option>' +
                         '<option value="es">' + translateLanguageSpanish + '</option>' +
@@ -5051,7 +5405,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                         '<option value="zh">' + translateLanguageChinese + '</option>' +
                     '</select>' +
                     '<span class="translate-arrow">&#8594;</span>' +
-                    '<select id="translate-to" data-translate-to>' +
+                    '<select class="translate-select" id="translate-to" data-translate-to>' +
                         '<option value="en">' + translateLanguageEnglish + '</option>' +
                         '<option value="es">' + translateLanguageSpanish + '</option>' +
                         '<option value="fr">' + translateLanguageFrench + '</option>' +
@@ -5064,7 +5418,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                         '<option value="zh">' + translateLanguageChinese + '</option>' +
                     '</select>' +
                 '</div>' +
-                '<textarea id="translate-input" data-translate-input placeholder="' + translateInputPlaceholder + '" rows="3"></textarea>' +
+                '<textarea class="translate-input" id="translate-input" data-translate-input placeholder="' + translateInputPlaceholder + '" rows="3"></textarea>' +
                 '<div id="translate-output" class="translate-output"></div>' +
             '</div>';
     }
@@ -5076,7 +5430,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!data || data.error) {
             container.innerHTML =
                 '<div class="wikipedia-widget">' +
-                    '<input type="text" id="wiki-search" data-wiki-search placeholder="' + wikipediaSearchPlaceholder + '">' +
+                    '<input class="wikipedia-search-input" type="text" id="wiki-search" data-wiki-search placeholder="' + wikipediaSearchPlaceholder + '">' +
                     '<div id="wiki-result" class="wiki-placeholder">' + wikipediaEnterTopic + '</div>' +
                 '</div>';
             return;
@@ -5084,7 +5438,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         container.innerHTML =
             '<div class="wikipedia-widget">' +
-                '<input type="text" id="wiki-search" data-wiki-search placeholder="' + wikipediaSearchPlaceholder + '">' +
+                '<input class="wikipedia-search-input" type="text" id="wiki-search" data-wiki-search placeholder="' + wikipediaSearchPlaceholder + '">' +
                 '<div class="wiki-result">' +
                     (data.thumbnail ? '<img src="' + escapeHtml(data.thumbnail) + '" class="wiki-thumb" alt="">' : '') +
                     '<div class="wiki-content">' +
@@ -5103,8 +5457,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         container.innerHTML =
             '<div class="tracking-widget">' +
                 '<div class="tracking-input-row">' +
-                    '<input type="text" id="tracking-number" data-tracking-number placeholder="' + trackingPlaceholder + '">' +
-                    '<button data-action="track-package">' + trackingButton + '</button>' +
+                    '<input class="tracking-input" type="text" id="tracking-number" data-tracking-number placeholder="' + trackingPlaceholder + '">' +
+                    '<button class="tracking-button" data-action="track-package">' + trackingButton + '</button>' +
                 '</div>' +
                 '<div id="tracking-result" class="tracking-placeholder">' + trackingStatusPlaceholder + '</div>' +
             '</div>';
@@ -5117,14 +5471,14 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!data || data.error) {
             container.innerHTML =
                 '<div class="nutrition-widget">' +
-                    '<input type="text" id="nutrition-search" data-nutrition-search placeholder="' + nutritionSearchPlaceholder + '">' +
+                    '<input class="nutrition-search-input" type="text" id="nutrition-search" data-nutrition-search placeholder="' + nutritionSearchPlaceholder + '">' +
                     '<div class="nutrition-placeholder">' + nutritionEmptyPlaceholder + '</div>' +
                 '</div>';
             return;
         }
 
         var html = '<div class="nutrition-widget">' +
-            '<input type="text" id="nutrition-search" data-nutrition-search placeholder="' + nutritionSearchPlaceholder + '">' +
+            '<input class="nutrition-search-input" type="text" id="nutrition-search" data-nutrition-search placeholder="' + nutritionSearchPlaceholder + '">' +
             '<div class="nutrition-result">' +
                 '<h4 class="nutrition-name">' + escapeHtml(data.name) + '</h4>' +
                 (data.serving_size ? '<div class="nutrition-serving">' + nutritionServingSize + '</div>' : '') +
@@ -5147,7 +5501,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var qrGenerateButton = escapeHtml(t('widgets_ui.qr_generate_button', 'Generate QR Code'));
         container.innerHTML =
             '<div class="qrcode-widget">' +
-                '<input type="text" id="qr-text" data-qr-text placeholder="' + qrTextPlaceholder + '">' +
+                '<input class="qrcode-input" type="text" id="qr-text" data-qr-text placeholder="' + qrTextPlaceholder + '">' +
                 '<div id="qr-canvas" class="qr-canvas">' +
                     '<div class="qr-placeholder">' + qrEmptyPlaceholder + '</div>' +
                 '</div>' +
@@ -5167,15 +5521,15 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             '<div class="timer-widget">' +
                 '<div class="timer-display" id="timer-display">00:00:00</div>' +
                 '<div class="timer-buttons">' +
-                    '<button data-timer-action="start">' + timerStart + '</button>' +
-                    '<button data-timer-action="pause">' + timerPause + '</button>' +
-                    '<button data-timer-action="reset">' + timerReset + '</button>' +
+                    '<button class="timer-button" data-timer-action="start">' + timerStart + '</button>' +
+                    '<button class="timer-button" data-timer-action="pause">' + timerPause + '</button>' +
+                    '<button class="timer-button" data-timer-action="reset">' + timerReset + '</button>' +
                 '</div>' +
                 '<div class="timer-presets">' +
-                    '<button data-timer-preset="60">' + timerPresetOneMinute + '</button>' +
-                    '<button data-timer-preset="300">' + timerPresetFiveMinutes + '</button>' +
-                    '<button data-timer-preset="600">' + timerPresetTenMinutes + '</button>' +
-                    '<button data-timer-preset="1500">' + timerPresetTwentyFiveMinutes + '</button>' +
+                    '<button class="timer-preset" data-timer-preset="60">' + timerPresetOneMinute + '</button>' +
+                    '<button class="timer-preset" data-timer-preset="300">' + timerPresetFiveMinutes + '</button>' +
+                    '<button class="timer-preset" data-timer-preset="600">' + timerPresetTenMinutes + '</button>' +
+                    '<button class="timer-preset" data-timer-preset="1500">' + timerPresetTwentyFiveMinutes + '</button>' +
                 '</div>' +
             '</div>';
     }
@@ -5191,13 +5545,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         container.innerHTML =
             '<div class="lorem-widget">' +
                 '<div class="lorem-options">' +
-                    '<select id="lorem-type" data-lorem-type>' +
+                    '<select class="lorem-select" id="lorem-type" data-lorem-type>' +
                         '<option value="paragraphs">' + loremParagraphs + '</option>' +
                         '<option value="sentences">' + loremSentences + '</option>' +
                         '<option value="words">' + loremWords + '</option>' +
                     '</select>' +
-                    '<input type="number" id="lorem-count" data-lorem-count value="3" min="1" max="20">' +
-                    '<button data-action="generate-lorem">' + loremGenerate + '</button>' +
+                    '<input class="lorem-count" type="number" id="lorem-count" data-lorem-count value="3" min="1" max="20">' +
+                    '<button class="lorem-generate" data-action="generate-lorem">' + loremGenerate + '</button>' +
                 '</div>' +
                 '<div id="lorem-output" class="lorem-output">' + loremText + '</div>' +
                 '<button class="lorem-copy" data-action="copy-lorem">' + loremCopy + '</button>' +
@@ -5210,14 +5564,14 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!data || data.error) {
             container.innerHTML =
                 '<div class="dictionary-widget">' +
-                    '<input type="text" id="dict-word" data-dict-word placeholder="' + dictionaryWordPlaceholder + '">' +
+                    '<input class="dictionary-search-input" type="text" id="dict-word" data-dict-word placeholder="' + dictionaryWordPlaceholder + '">' +
                     '<div class="dict-placeholder">' + dictionaryEmptyPlaceholder + '</div>' +
                 '</div>';
             return;
         }
 
         var html = '<div class="dictionary-widget">' +
-            '<input type="text" id="dict-word" data-dict-word placeholder="' + dictionaryWordPlaceholder + '">' +
+            '<input class="dictionary-search-input" type="text" id="dict-word" data-dict-word placeholder="' + dictionaryWordPlaceholder + '">' +
             '<div class="dict-result">' +
                 '<h4 class="dict-word">' + escapeHtml(data.word) + '</h4>' +
                 (data.phonetic ? '<span class="dict-phonetic">' + escapeHtml(data.phonetic) + '</span>' : '');
@@ -5243,7 +5597,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var ipCopy = escapeHtml(t('widgets_ui.ip_copy', 'Copy'));
         var ipError = escapeHtml(t('widgets_ui.ip_error', 'Unable to detect IP address'));
         // Get IP info - this is client-side detectable
-        fetch('https://api.ipify.org?format=json')
+        window.fetchWithTimeout('https://api.ipify.org?format=json')
             .then(function(r) { return r.json(); })
             .then(function(ipData) {
                 container.innerHTML =
@@ -5270,13 +5624,13 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         container.innerHTML =
             '<div class="colorpicker-widget">' +
-                '<input type="color" id="color-input" data-color-input value="' + currentColor + '">' +
+                '<input class="color-picker-input" type="color" id="color-input" data-color-input value="' + currentColor + '">' +
                 '<div class="color-values">' +
-                    '<div class="color-row"><label>' + colorHEX + '</label><input type="text" id="color-hex" data-color-hex value="' + currentColor + '" readonly></div>' +
-                    '<div class="color-row"><label>' + colorRGB + '</label><input type="text" id="color-rgb" data-color-rgb readonly></div>' +
-                    '<div class="color-row"><label>' + colorHSL + '</label><input type="text" id="color-hsl" data-color-hsl readonly></div>' +
+                    '<div class="color-row"><label class="color-field-label">' + colorHEX + '</label><input class="color-value-input" type="text" id="color-hex" data-color-hex value="' + currentColor + '" readonly></div>' +
+                    '<div class="color-row"><label class="color-field-label">' + colorRGB + '</label><input class="color-value-input" type="text" id="color-rgb" data-color-rgb readonly></div>' +
+                    '<div class="color-row"><label class="color-field-label">' + colorHSL + '</label><input class="color-value-input" type="text" id="color-hsl" data-color-hsl readonly></div>' +
                 '</div>' +
-                '<button data-action="copy-color">' + colorCopyHEX + '</button>' +
+                '<button class="color-action" data-action="copy-color">' + colorCopyHEX + '</button>' +
             '</div>';
 
         // Update color values
@@ -5443,7 +5797,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 if (!widget) return;
 
                 self.dragState.dragging = widget;
-                widget.classList.add('widget-dragging');
+                grid.classList.add('is-dragging');
+                widget.classList.add('is-dragging');
 
                 // Set drag data
                 e.dataTransfer.effectAllowed = 'move';
@@ -5457,7 +5812,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 // Delay adding placeholder to avoid visual glitch
                 setTimeout(function() {
                     if (self.dragState.dragging) {
-                        widget.classList.add('widget-dragging-active');
+                        widget.classList.add('is-dragging-active');
                     }
                 }, 0);
             });
@@ -5519,13 +5874,14 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             grid.addEventListener('dragend', function(e) {
                 var dragging = self.dragState.dragging;
                 if (dragging) {
-                    dragging.classList.remove('widget-dragging', 'widget-dragging-active');
+                    dragging.classList.remove('is-dragging', 'is-dragging-active');
                 }
 
                 if (self.dragState.placeholder && self.dragState.placeholder.parentNode) {
                     self.dragState.placeholder.remove();
                 }
 
+                grid.classList.remove('is-dragging');
                 self.dragState.dragging = null;
                 self.dragState.placeholder = null;
             });
@@ -5533,7 +5889,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         // Helper to find the element after which we should insert
         getDragAfterElement: function(container, y) {
-            var draggableElements = Array.from(container.querySelectorAll('.widget:not(.widget-dragging-active)'));
+            var draggableElements = Array.from(container.querySelectorAll('.widget:not(.is-dragging-active)'));
 
             return draggableElements.reduce(function(closest, child) {
                 var box = child.getBoundingClientRect();
@@ -5606,6 +5962,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (!container || !widget) return;
 
             var settings = getWidgetSettings(widgetType);
+            if (widgetType === 'notes') settings.notes = await loadNotes();
 
             // Units are a single global preference (set on the preferences
             // page), never a per-widget override - avoids two redundant
@@ -5617,6 +5974,10 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             }
 
             if (widget.category === 'data') {
+                if (widgetType === 'weather' && settings.useGeolocation) {
+                    widget.render(container, null, settings);
+                    return;
+                }
                 var data = await fetchWidgetData(widgetType, settings);
                 var interval = widget.render(container, data, settings);
                 if (interval) {
@@ -5624,10 +5985,27 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 }
 
                 if (widget.refreshInterval) {
-                    this.intervals[widgetType + '_refresh'] = setInterval(async function() {
+                    var retryDelay = 1000;
+                    var refreshKey = widgetType + '_refresh';
+                    var refresh = async function() {
                         var newData = await fetchWidgetData(widgetType, settings);
-                        widget.render(container, newData, settings);
-                    }, widget.refreshInterval);
+                        var delay = widget.refreshInterval;
+                        if (newData === null || newData.error) {
+                            delay = retryDelay;
+                            retryDelay = Math.min(30000, retryDelay * 2);
+                        } else {
+                            retryDelay = 1000;
+                        }
+                        var jitteredDelay = delay + Math.random() * Math.min(delay * 0.25, 1000);
+                        try {
+                            widget.render(container, newData, settings);
+                        } catch (error) {
+                            console.error('Failed to render ' + widgetType + ' widget:', error);
+                        } finally {
+                            self.intervals[refreshKey] = window.setTimeout(refresh, jitteredDelay);
+                        }
+                    };
+                    this.intervals[refreshKey] = window.setTimeout(refresh, widget.refreshInterval);
                 }
             } else {
                 var interval = widget.render(container, null, settings);
@@ -5702,12 +6080,12 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             var settingsLabel = escapeHtml(t('nav.settings', 'Settings'));
             var removeLabel = escapeHtml(t('widgets_ui.menu_remove', 'Remove'));
             var settingsButton = WIDGETS_WITH_SETTINGS.indexOf(widgetType) >= 0
-                ? '<button data-menu-action="settings">' + settingsLabel + '</button>'
+                ? '<button class="widget-menu-item" data-menu-action="settings">' + settingsLabel + '</button>'
                 : '';
             menu.innerHTML =
-                '<button data-menu-action="refresh">' + refreshLabel + '</button>' +
+                '<button class="widget-menu-item" data-menu-action="refresh">' + refreshLabel + '</button>' +
                 settingsButton +
-                '<button data-menu-action="remove" class="danger">' + removeLabel + '</button>';
+                '<button class="widget-menu-item widget-menu-item--danger" data-menu-action="remove">' + removeLabel + '</button>';
 
             menu.addEventListener('click', function(e) {
                 var action = e.target.dataset.menuAction;
@@ -5749,25 +6127,26 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 case 'weather':
                     var useGeolocation = settings.useGeolocation || false;
                     var useLocationLabel = escapeHtml(t('widgets_ui.settings_weather_use_current_location', 'Use current location (requires HTTPS)'));
-                    var usingLocationText = escapeHtml(t('widgets_ui.settings_weather_using_location', 'Using your location'));
+                    var locationPrivacyText = escapeHtml(t('widgets_ui.settings_weather_location_privacy', 'Your location is used for this weather request only and is not saved.'));
+                    var currentLocationButton = escapeHtml(t('widgets_ui.settings_weather_fetch_location', 'Get weather for my current location'));
                     var cityHintText = escapeHtml(t('widgets_ui.settings_weather_city_hint', 'Enter a city (e.g., "Albany, NY" or "Paris, France")'));
                     var cityLabel = escapeHtml(t('widgets_ui.settings_weather_city_label', 'City'));
                     var cityPlaceholder = escapeHtml(t('widgets_ui.settings_weather_city_placeholder', 'Albany, NY or Paris, France'));
                     content =
                         '<div class="setting-group">' +
                             '<label class="setting-checkbox"><input type="checkbox" id="setting-use-location"' + (useGeolocation ? ' checked' : '') + '> ' + useLocationLabel + '</label>' +
-                            '<p class="setting-help" id="geolocation-status">' + (useGeolocation && settings.lat ? usingLocationText : cityHintText) + '</p>' +
+                            '<p class="setting-help">' + locationPrivacyText + '</p>' +
+                            '<button class="widget-settings-button" type="button" id="setting-fetch-location"' + (useGeolocation ? '' : ' disabled') + '>' + currentLocationButton + '</button>' +
+                            '<p class="setting-help" id="geolocation-status">' + cityHintText + '</p>' +
                         '</div>' +
-                        '<label>' + cityLabel + ':<input type="text" id="setting-city" value="' + escapeHtml(settings.city || '') + '" placeholder="' + cityPlaceholder + '"' + (useGeolocation ? ' disabled' : '') + '></label>' +
-                        '<input type="hidden" id="setting-lat" value="' + (settings.lat || '') + '">' +
-                        '<input type="hidden" id="setting-lon" value="' + (settings.lon || '') + '">';
+                        '<label class="widget-settings-label">' + cityLabel + ':<input class="widget-settings-control" type="text" id="setting-city" value="' + escapeHtml(settings.city || '') + '" placeholder="' + cityPlaceholder + '"' + (useGeolocation ? ' disabled' : '') + '></label>';
                     break;
                 case 'clock':
                     var formatLabel = escapeHtml(t('widgets_ui.settings_clock_format_label', 'Format'));
                     var format24h = escapeHtml(t('widgets_ui.settings_clock_format_24h', '24-hour'));
                     var format12h = escapeHtml(t('widgets_ui.settings_clock_format_12h', '12-hour'));
                     content =
-                        '<label>' + formatLabel + ':<select id="setting-format">' +
+                        '<label class="widget-settings-label">' + formatLabel + ':<select class="widget-settings-control" id="setting-format">' +
                             '<option value="24h"' + (settings.format !== '12h' ? ' selected' : '') + '>' + format24h + '</option>' +
                             '<option value="12h"' + (settings.format === '12h' ? ' selected' : '') + '>' + format12h + '</option>' +
                         '</select></label>';
@@ -5775,17 +6154,17 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 case 'stocks':
                     var stocksLabel = escapeHtml(t('widgets_ui.settings_stocks_symbols_label', 'Stock Symbols (comma-separated)'));
                     var stocksPlaceholder = escapeHtml(t('widgets_ui.settings_stocks_symbols_placeholder', 'e.g., AAPL, GOOGL, MSFT'));
-                    content = '<label>' + stocksLabel + ':<input type="text" id="setting-symbols" value="' + escapeHtml((settings.symbols || ['AAPL', 'GOOGL', 'MSFT']).join(', ')) + '" placeholder="' + stocksPlaceholder + '"></label>';
+                    content = '<label class="widget-settings-label">' + stocksLabel + ':<input class="widget-settings-control" type="text" id="setting-symbols" value="' + escapeHtml((settings.symbols || ['AAPL', 'GOOGL', 'MSFT']).join(', ')) + '" placeholder="' + stocksPlaceholder + '"></label>';
                     break;
                 case 'crypto':
                     var cryptoLabel = escapeHtml(t('widgets_ui.settings_crypto_coins_label', 'Coins (comma-separated)'));
                     var cryptoPlaceholder = escapeHtml(t('widgets_ui.settings_crypto_coins_placeholder', 'e.g., bitcoin, ethereum'));
-                    content = '<label>' + cryptoLabel + ':<input type="text" id="setting-coins" value="' + escapeHtml((settings.coins || ['bitcoin', 'ethereum']).join(', ')) + '" placeholder="' + cryptoPlaceholder + '"></label>';
+                    content = '<label class="widget-settings-label">' + cryptoLabel + ':<input class="widget-settings-control" type="text" id="setting-coins" value="' + escapeHtml((settings.coins || ['bitcoin', 'ethereum']).join(', ')) + '" placeholder="' + cryptoPlaceholder + '"></label>';
                     break;
                 case 'rss':
                     var rssLabel = escapeHtml(t('widgets_ui.settings_rss_feeds_label', 'RSS Feed URLs (one per line)'));
                     var rssPlaceholder = escapeHtml(t('widgets_ui.settings_rss_feeds_placeholder', 'https://example.com/feed.xml'));
-                    content = '<label>' + rssLabel + ':<textarea id="setting-feeds" rows="4" placeholder="' + rssPlaceholder + '">' + escapeHtml((settings.feeds || []).join('\n')) + '</textarea></label>';
+                    content = '<label class="widget-settings-label">' + rssLabel + ':<textarea class="widget-settings-control widget-settings-control--multiline" id="setting-feeds" rows="4" placeholder="' + rssPlaceholder + '">' + escapeHtml((settings.feeds || []).join('\n')) + '</textarea></label>';
                     break;
                 default:
                     content = '<p>' + escapeHtml(t('widgets_ui.settings_unavailable', 'No settings available for this widget.')) + '</p>';
@@ -5795,12 +6174,12 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             modal.className = 'widget-settings-modal';
             modal.innerHTML =
                 '<div class="widget-settings-content">' +
-                    '<h3>' + settingsTitle + '</h3>' +
+                    '<h3 class="widget-settings-title">' + settingsTitle + '</h3>' +
                     '<form id="widget-settings-form">' +
                         content +
                         '<div class="widget-settings-actions">' +
-                            '<button type="button" data-action="cancel">' + cancelLabel + '</button>' +
-                            '<button type="submit">' + saveLabel + '</button>' +
+                            '<button class="widget-settings-button" type="button" data-action="cancel">' + cancelLabel + '</button>' +
+                            '<button class="widget-settings-button" type="submit">' + saveLabel + '</button>' +
                         '</div>' +
                     '</form>' +
                 '</div>';
@@ -5825,72 +6204,64 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             if (widgetType === 'weather') {
                 var useLocationCheckbox = modal.querySelector('#setting-use-location');
                 var cityInput = modal.querySelector('#setting-city');
-                var latInput = modal.querySelector('#setting-lat');
-                var lonInput = modal.querySelector('#setting-lon');
+                var fetchLocationButton = modal.querySelector('#setting-fetch-location');
                 var statusEl = modal.querySelector('#geolocation-status');
 
                 if (useLocationCheckbox) {
                     useLocationCheckbox.addEventListener('change', function() {
-                        if (this.checked) {
-                            // Check if we're in a secure context (HTTPS or localhost)
-                            var isSecure = window.isSecureContext || window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-
-                            if (!isSecure) {
-                                useLocationCheckbox.checked = false;
-                                statusEl.textContent = t('widgets_ui.settings_weather_location_requires_https', 'Location requires HTTPS. Please enter a city (e.g., "London" or "Paris, France").');
-                                statusEl.style.color = 'var(--color-warning, #ffb86c)';
-                                return;
-                            }
-
-                            cityInput.disabled = true;
-                            statusEl.textContent = t('widgets_ui.settings_weather_getting_location', 'Getting your location...');
-                            statusEl.style.color = '';
-
-                            if ('geolocation' in navigator) {
-                                navigator.geolocation.getCurrentPosition(
-                                    function(position) {
-                                        latInput.value = position.coords.latitude;
-                                        lonInput.value = position.coords.longitude;
-                                        statusEl.textContent = t('widgets_ui.settings_weather_location_acquired', 'Location acquired!') + ' (' + position.coords.latitude.toFixed(2) + ', ' + position.coords.longitude.toFixed(2) + ')';
-                                        statusEl.style.color = 'var(--color-success, #50fa7b)';
-                                    },
-                                    function(error) {
-                                        useLocationCheckbox.checked = false;
-                                        cityInput.disabled = false;
-                                        latInput.value = '';
-                                        lonInput.value = '';
-                                        statusEl.style.color = 'var(--color-warning, #ffb86c)';
-                                        switch(error.code) {
-                                            case error.PERMISSION_DENIED:
-                                                statusEl.textContent = t('widgets_ui.settings_weather_location_permission_denied', 'Location permission denied. Enter a city (e.g., "Albany, NY").');
-                                                break;
-                                            case error.POSITION_UNAVAILABLE:
-                                                statusEl.textContent = t('widgets_ui.settings_weather_location_unavailable', 'Location unavailable. Enter a city (e.g., "London, UK").');
-                                                break;
-                                            case error.TIMEOUT:
-                                                statusEl.textContent = t('widgets_ui.settings_weather_location_timeout', 'Location timed out. Enter a city (e.g., "Paris, France").');
-                                                break;
-                                            default:
-                                                statusEl.textContent = t('widgets_ui.settings_weather_location_failed', 'Could not get location. Enter a city (e.g., "Tokyo, Japan").');
-                                        }
-                                    },
-                                    { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
-                                );
-                            } else {
-                                useLocationCheckbox.checked = false;
-                                cityInput.disabled = false;
-                                statusEl.textContent = t('widgets_ui.settings_weather_location_unsupported', 'Geolocation not supported. Enter a city (e.g., "New York, NY").');
-                                statusEl.style.color = 'var(--color-warning, #ffb86c)';
-                            }
-                        } else {
-                            cityInput.disabled = false;
-                            latInput.value = '';
-                            lonInput.value = '';
-                            statusEl.textContent = t('widgets_ui.settings_weather_city_hint', 'Enter a city (e.g., "Albany, NY" or "Paris, France")');
-                            statusEl.style.color = '';
-                        }
+                        cityInput.disabled = this.checked;
+                        fetchLocationButton.disabled = !this.checked;
+                        statusEl.textContent = this.checked
+                            ? t('widgets_ui.settings_weather_location_opted_in', 'Choose the location button to use your location once.')
+                            : t('widgets_ui.settings_weather_city_hint', 'Enter a city (e.g., "Albany, NY" or "Paris, France")');
+                        statusEl.classList.remove('status-warning', 'status-ok');
                     });
                 }
+
+                fetchLocationButton.addEventListener('click', function() {
+                    var isSecure = window.isSecureContext || window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+                    if (!useLocationCheckbox.checked || !isSecure || !('geolocation' in navigator)) {
+                        statusEl.textContent = !isSecure
+                            ? t('widgets_ui.settings_weather_location_requires_https', 'Location requires HTTPS. Please enter a city (e.g., "London" or "Paris, France").')
+                            : t('widgets_ui.settings_weather_location_unsupported', 'Geolocation not supported. Enter a city (e.g., "New York, NY").');
+                        return;
+                    }
+                    fetchLocationButton.disabled = true;
+                    statusEl.textContent = t('widgets_ui.settings_weather_getting_location', 'Getting your location...');
+                    statusEl.classList.remove('status-warning', 'status-ok');
+                    navigator.geolocation.getCurrentPosition(async function(position) {
+                        var data = await fetchWidgetData('weather', {
+                            lat: String(position.coords.latitude),
+                            lon: String(position.coords.longitude),
+                            units: window.getPreferredUnits()
+                        });
+                        var container = document.getElementById('widget-body-weather') || document.getElementById('widget-content-weather');
+                        if (container && WIDGETS.weather) WIDGETS.weather.render(container, data, getWidgetSettings('weather'));
+                        var locationSuccess = !!data && !data.error;
+                        statusEl.textContent = locationSuccess
+                            ? t('widgets_ui.settings_weather_location_acquired', 'Location acquired!')
+                            : t('widgets_ui.settings_weather_location_failed', 'Could not get location. Enter a city (e.g., "Tokyo, Japan").');
+                        statusEl.classList.toggle('status-ok', locationSuccess);
+                        statusEl.classList.toggle('status-warning', !locationSuccess);
+                        fetchLocationButton.disabled = false;
+                    }, function(error) {
+                        statusEl.classList.add('status-warning');
+                        switch(error.code) {
+                            case error.PERMISSION_DENIED:
+                                statusEl.textContent = t('widgets_ui.settings_weather_location_permission_denied', 'Location permission denied. Enter a city (e.g., "Albany, NY").');
+                                break;
+                            case error.POSITION_UNAVAILABLE:
+                                statusEl.textContent = t('widgets_ui.settings_weather_location_unavailable', 'Location unavailable. Enter a city (e.g., "London, UK").');
+                                break;
+                            case error.TIMEOUT:
+                                statusEl.textContent = t('widgets_ui.settings_weather_location_timeout', 'Location timed out. Enter a city (e.g., "Paris, France").');
+                                break;
+                            default:
+                                statusEl.textContent = t('widgets_ui.settings_weather_location_failed', 'Could not get location. Enter a city (e.g., "Tokyo, Japan").');
+                        }
+                        fetchLocationButton.disabled = false;
+                    }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+                });
             }
         },
 
@@ -5901,8 +6272,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 case 'weather':
                     settings.useGeolocation = document.getElementById('setting-use-location')?.checked || false;
                     settings.city = document.getElementById('setting-city')?.value || '';
-                    settings.lat = document.getElementById('setting-lat')?.value || '';
-                    settings.lon = document.getElementById('setting-lon')?.value || '';
                     break;
                 case 'clock':
                     settings.format = document.getElementById('setting-format')?.value || '24h';
@@ -5922,7 +6291,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             }
 
             saveWidgetSettings(widgetType, settings);
-            this.initWidget(widgetType);
+            if (!(widgetType === 'weather' && settings.useGeolocation)) this.initWidget(widgetType);
         },
 
         // Calculator
@@ -6042,9 +6411,9 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         // Notes
         saveNotes: function(value) {
-            var settings = getWidgetSettings('notes');
-            settings.notes = value;
-            saveWidgetSettings('notes', settings);
+            saveNotesValue(value).catch(function() {
+                showToast(t('widgets_ui.notes_storage_error', 'Notes could not be accessed in browser storage.'), 'error');
+            });
         },
 
         // Converter
@@ -6332,6 +6701,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         progress.setAttribute('aria-valuemax', String(Math.max(1, Math.min(10, Number(videoResult.dataset.videoDuration) || 8))));
         progress.setAttribute('aria-valuenow', '0');
         var progressFill = document.createElement('span');
+        progressFill.className = 'video-preview-progress-fill';
         progress.appendChild(progressFill);
         previewContainer.replaceChildren(video, progress);
         video.addEventListener('timeupdate', function() {
@@ -6346,7 +6716,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             updatePreviewPosition(videoResult, video.currentTime, false);
         });
 
-        previewContainer.classList.add('visible');
+        previewContainer.classList.add('is-visible');
         previewContainer.setAttribute('aria-hidden', 'false');
         video.play().catch(function() {});
         return true;
@@ -6366,8 +6736,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
     function hideVideoPreview() {
         if (previewContainer) {
-            previewContainer.classList.remove('visible');
-            previewContainer.classList.remove('inline');
+            previewContainer.classList.remove('is-visible');
+            previewContainer.classList.remove('video-preview-container--inline');
             previewContainer.setAttribute('aria-hidden', 'true');
             previewContainer.innerHTML = '';
             if (previewContainer.parentElement !== document.body) document.body.appendChild(previewContainer);
@@ -6437,7 +6807,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (activePreview === result) return;
         hideVideoPreview();
         showVideoPreview(result);
-        previewContainer.classList.add('inline');
+        previewContainer.classList.add('video-preview-container--inline');
         var thumbnail = result.querySelector('.video-thumbnail-container');
         if (thumbnail) thumbnail.appendChild(previewContainer);
     });
@@ -6530,36 +6900,36 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var advancedCanada = escapeHtml(t('search.advanced_modal.region_ca', 'Canada'));
         var advancedIndia = escapeHtml(t('search.advanced_modal.region_in', 'India'));
         var advancedPreview = escapeHtml(t('search.advanced_modal.query_preview', 'Query preview:'));
-        var html = '<header>' +
-            '<h2 id="advanced-search-title">' + advancedTitle + '</h2>' +
+        var html = '<header class="advanced-search-header">' +
+            '<h2 class="advanced-search-title" id="advanced-search-title">' + advancedTitle + '</h2>' +
             '<button type="button" class="close-btn" data-action="close" aria-label="' + escapeHtml(t('common.close', 'Close')) + '">&times;</button>' +
         '</header>' +
         '<main class="advanced-search-content">' +
             '<form id="advanced-search-form">' +
                 '<div class="advanced-search-group">' +
-                    '<label for="adv-main">' + advancedAllWords + '</label>' +
-                    '<input type="text" id="adv-main" name="main" placeholder="' + advancedAllWordsPlaceholder + '" autofocus>' +
+                    '<label class="advanced-search-label" for="adv-main">' + advancedAllWords + '</label>' +
+                    '<input class="advanced-search-control" type="text" id="adv-main" name="main" placeholder="' + advancedAllWordsPlaceholder + '" autofocus>' +
                 '</div>' +
                 '<div class="advanced-search-group">' +
-                    '<label for="adv-exact">' + advancedExactPhrase + '</label>' +
-                    '<input type="text" id="adv-exact" name="exact" placeholder="' + advancedExactPhrasePlaceholder + '">' +
+                    '<label class="advanced-search-label" for="adv-exact">' + advancedExactPhrase + '</label>' +
+                    '<input class="advanced-search-control" type="text" id="adv-exact" name="exact" placeholder="' + advancedExactPhrasePlaceholder + '">' +
                 '</div>' +
                 '<div class="advanced-search-group">' +
-                    '<label for="adv-any">' + advancedAnyWords + '</label>' +
-                    '<input type="text" id="adv-any" name="any" placeholder="' + advancedAnyWordsPlaceholder + '">' +
+                    '<label class="advanced-search-label" for="adv-any">' + advancedAnyWords + '</label>' +
+                    '<input class="advanced-search-control" type="text" id="adv-any" name="any" placeholder="' + advancedAnyWordsPlaceholder + '">' +
                 '</div>' +
                 '<div class="advanced-search-group">' +
-                    '<label for="adv-exclude">' + advancedExcludeWords + '</label>' +
-                    '<input type="text" id="adv-exclude" name="exclude" placeholder="' + advancedExcludeWordsPlaceholder + '">' +
+                    '<label class="advanced-search-label" for="adv-exclude">' + advancedExcludeWords + '</label>' +
+                    '<input class="advanced-search-control" type="text" id="adv-exclude" name="exclude" placeholder="' + advancedExcludeWordsPlaceholder + '">' +
                 '</div>' +
                 '<div class="advanced-search-row">' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-site">' + advancedSite + '</label>' +
-                        '<input type="text" id="adv-site" name="site" placeholder="example.com">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-site">' + advancedSite + '</label>' +
+                        '<input class="advanced-search-control" type="text" id="adv-site" name="site" placeholder="example.com">' +
                     '</div>' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-filetype">' + advancedFileType + '</label>' +
-                        '<select id="adv-filetype" name="filetype">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-filetype">' + advancedFileType + '</label>' +
+                        '<select class="advanced-search-control" id="adv-filetype" name="filetype">' +
                             '<option value="">' + advancedAnyFileType + '</option>' +
                             '<option value="pdf">PDF</option>' +
                             '<option value="doc">' + advancedWordDoc + '</option>' +
@@ -6575,28 +6945,28 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '</div>' +
                 '</div>' +
                 '<div class="advanced-search-row">' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-intitle">' + advancedTitleWords + '</label>' +
-                        '<input type="text" id="adv-intitle" name="intitle" placeholder="' + advancedTitleWordsPlaceholder + '">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-intitle">' + advancedTitleWords + '</label>' +
+                        '<input class="advanced-search-control" type="text" id="adv-intitle" name="intitle" placeholder="' + advancedTitleWordsPlaceholder + '">' +
                     '</div>' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-inurl">' + advancedURLWords + '</label>' +
-                        '<input type="text" id="adv-inurl" name="inurl" placeholder="' + advancedURLWordsPlaceholder + '">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-inurl">' + advancedURLWords + '</label>' +
+                        '<input class="advanced-search-control" type="text" id="adv-inurl" name="inurl" placeholder="' + advancedURLWordsPlaceholder + '">' +
                     '</div>' +
                 '</div>' +
                 '<div class="advanced-search-row">' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-after">' + advancedAfterDate + '</label>' +
-                        '<input type="date" id="adv-after" name="after">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-after">' + advancedAfterDate + '</label>' +
+                        '<input class="advanced-search-control" type="date" id="adv-after" name="after">' +
                     '</div>' +
-                    '<div class="advanced-search-group half">' +
-                        '<label for="adv-before">' + advancedBeforeDate + '</label>' +
-                        '<input type="date" id="adv-before" name="before">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-before">' + advancedBeforeDate + '</label>' +
+                        '<input class="advanced-search-control" type="date" id="adv-before" name="before">' +
                     '</div>' +
                 '</div>' +
                 '<div class="advanced-search-group">' +
-                    '<label for="adv-region">' + advancedRegion + '</label>' +
-                    '<select id="adv-region" name="region">' +
+                    '<label class="advanced-search-label" for="adv-region">' + advancedRegion + '</label>' +
+                    '<select class="advanced-search-control" id="adv-region" name="region">' +
                         '<option value="">' + advancedAnyRegion + '</option>' +
                         '<option value="us">' + advancedUnitedStates + '</option>' +
                         '<option value="uk">' + advancedUnitedKingdom + '</option>' +
@@ -6613,12 +6983,12 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '</select>' +
                 '</div>' +
                 '<div class="advanced-search-preview">' +
-                    '<label>' + advancedPreview + '</label>' +
+                    '<label class="advanced-search-preview-label">' + advancedPreview + '</label>' +
                     '<code id="adv-preview"></code>' +
                 '</div>' +
             '</form>' +
         '</main>' +
-        '<footer>' +
+        '<footer class="advanced-search-footer">' +
             '<button type="button" class="btn btn-secondary" data-action="clear">Clear</button>' +
             '<button type="button" class="btn btn-primary" data-action="search">Search</button>' +
         '</footer>';
@@ -6847,7 +7217,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
     function fetchRelatedSearches(query) {
         // Try API first - per AI.md PART 14: use origin prefix
-        fetch(window.location.origin + API_BASE_PATH + '/search/related?q=' + encodeURIComponent(query) + '&limit=8')
+        window.fetchWithTimeout(window.location.origin + API_BASE_PATH + '/search/related?q=' + encodeURIComponent(query) + '&limit=8')
             .then(function(response) {
                 if (!response.ok) throw new Error('API not available');
                 return response.json();

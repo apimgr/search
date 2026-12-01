@@ -9,7 +9,10 @@
 package clicfg
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,7 +66,7 @@ func Reset() {
 
 // Set assigns an explicit value for a dotted key, mirroring viper.Set.
 // Explicitly set keys are reported as set by IsSet.
-func Set(key string, value any) {
+func SetCLIConfigValue(key string, value any) {
 	global.mu.Lock()
 	defer global.mu.Unlock()
 	global.overrides[normalizeKey(key)] = value
@@ -144,6 +147,22 @@ func SetConfigFile(file string) {
 	global.mu.Lock()
 	defer global.mu.Unlock()
 	global.configFile = file
+}
+
+// ConfigFilePath returns the configuration file selected for this invocation.
+func ConfigFilePath() (string, error) {
+	global.mu.RLock()
+	file := global.configFile
+	global.mu.RUnlock()
+	if file != "" {
+		return file, nil
+	}
+	return path.ConfigFile()
+}
+
+// DefaultConfigFilePath returns the user's default cli.yml path.
+func DefaultConfigFilePath() (string, error) {
+	return path.ConfigFile()
 }
 
 // AddConfigPath adds a directory to search for the config file, mirroring
@@ -228,7 +247,130 @@ func WriteConfigAs(file string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(file, data, 0600)
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(file, 0600)
+}
+
+// CreateConfigIfMissing atomically creates a config file from the current
+// defaults without replacing a file created by this or another process.
+// The temporary file is placed beside the destination so linking is atomic on
+// the same filesystem.
+func CreateConfigIfMissing(file string) (created bool, err error) {
+	global.mu.RLock()
+	nested := global.mergedNested()
+	global.mu.RUnlock()
+
+	data, err := yaml.Marshal(nested)
+	if err != nil {
+		return false, err
+	}
+	if err := path.EnsureFile(file, 0600); err != nil {
+		return false, err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(file), ".cli-config-*.tmp")
+	if err != nil {
+		return false, err
+	}
+	tempName := temp.Name()
+	defer func() {
+		if removeErr := os.Remove(tempName); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("remove temporary CLI config: %w", removeErr))
+		}
+	}()
+	if err := temp.Chmod(0600); err != nil {
+		_ = temp.Close()
+		return false, err
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return false, err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return false, err
+	}
+	if err := temp.Close(); err != nil {
+		return false, err
+	}
+	if err := os.Link(tempName, file); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// SaveServerConfiguration keeps the selected server available for this run
+// and optionally persists it to the active and default CLI configuration.
+func SaveServerConfiguration(server, token string, save, setDefault bool) error {
+	values := map[string]any{"server.primary": server, "auth.token": token}
+	for key, value := range values {
+		SetCLIConfigValue(key, value)
+	}
+	if !save {
+		return nil
+	}
+	if err := path.EnsureDirs(); err != nil {
+		return err
+	}
+	currentFile, err := ConfigFilePath()
+	if err != nil {
+		return err
+	}
+	if err := WriteConfigAs(currentFile); err != nil {
+		return err
+	}
+	if !setDefault {
+		return nil
+	}
+	defaultFile, err := DefaultConfigFilePath()
+	if err != nil {
+		return err
+	}
+	currentAbs, currentErr := filepath.Abs(currentFile)
+	defaultAbs, defaultErr := filepath.Abs(defaultFile)
+	if currentErr != nil || defaultErr != nil {
+		return errors.Join(currentErr, defaultErr)
+	}
+	if filepath.Clean(currentAbs) == filepath.Clean(defaultAbs) {
+		return nil
+	}
+	return UpdateConfigFile(defaultFile, values)
+}
+
+// UpdateConfigFile merges dotted-key values into an existing configuration
+// without replacing unrelated settings.
+func UpdateConfigFile(file string, values map[string]any) error {
+	nested := make(map[string]any)
+	data, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err == nil {
+		if err := yaml.Unmarshal(data, &nested); err != nil {
+			return err
+		}
+		if nested == nil {
+			nested = make(map[string]any)
+		}
+	}
+	for key, value := range values {
+		setNested(nested, strings.Split(normalizeKey(key), "."), value)
+	}
+	data, err = yaml.Marshal(nested)
+	if err != nil {
+		return err
+	}
+	if err := path.EnsureFile(file, 0600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(filepath.Clean(file), 0600)
 }
 
 // mergedNested builds a nested map from defaults, loaded, and overrides for

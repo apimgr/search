@@ -76,16 +76,16 @@ func (h *CaseHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	constant := toConstantCase(text)
 
 	content := fmt.Sprintf(`<div class="case-result">
-<strong>Input:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong> %s<br><br>
 <table class="case-table">
-<tr><td><strong>UPPERCASE:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>lowercase:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>Title Case:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>camelCase:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>PascalCase:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>snake_case:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>kebab-case:</strong></td><td><code>%s</code></td></tr>
-<tr><td><strong>CONSTANT_CASE:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">UPPERCASE:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">lowercase:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">Title Case:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">camelCase:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">PascalCase:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">snake_case:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">kebab-case:</strong></td><td><code>%s</code></td></tr>
+<tr><td><strong class="instant-answer-emphasis">CONSTANT_CASE:</strong></td><td><code>%s</code></td></tr>
 </table>
 </div>`, escapeHTML(text), escapeHTML(upper), escapeHTML(lower), escapeHTML(title), escapeHTML(camel), escapeHTML(pascal), escapeHTML(snake), escapeHTML(kebab), escapeHTML(constant))
 

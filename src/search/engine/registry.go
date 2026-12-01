@@ -32,7 +32,7 @@ func (r *Registry) Register(engine search.Engine) {
 }
 
 // Get returns an engine by name
-func (r *Registry) Get(name string) (search.Engine, error) {
+func (r *Registry) GetSearchEngine(name string) (search.Engine, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	engine, ok := r.engines[name]
@@ -53,7 +53,7 @@ func (r *Registry) GetAll() []search.Engine {
 	return engines
 }
 
-// GetEnabled returns all enabled engines
+// GetEnabled returns all currently available engines
 func (r *Registry) GetEnabled() []search.Engine {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

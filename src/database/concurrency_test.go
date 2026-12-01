@@ -2,14 +2,13 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"sync"
 	"testing"
 	"time"
 )
 
 func TestSQLiteConcurrencyContract(t *testing.T) {
-	manager, err := NewDatabaseManager(&Config{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 10, MaxIdle: 5})
+	manager, err := NewDatabaseManager(&DatabaseConfig{Driver: "sqlite", DataDir: t.TempDir(), MaxOpen: 10, MaxIdle: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +27,7 @@ func TestSQLiteConcurrencyContract(t *testing.T) {
 		go func() {
 			defer workers.Done()
 			for ctx.Err() == nil {
-				if err := db.Write(ctx, func(tx *sql.Tx) error {
+				if err := db.Write(ctx, func(tx Tx) error {
 					_, err := tx.ExecContext(ctx, "INSERT INTO concurrency_probe DEFAULT VALUES")
 					return err
 				}); err != nil && ctx.Err() == nil {

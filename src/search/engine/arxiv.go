@@ -72,7 +72,7 @@ type arxivLink struct {
 }
 
 // Search performs an arXiv search
-func (e *ArXiv) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *ArXiv) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// arXiv API endpoint
 	searchURL := "http://export.arxiv.org/api/query"
 
@@ -108,7 +108,7 @@ func (e *ArXiv) Search(ctx context.Context, query *model.Query) ([]model.Result,
 		return nil, fmt.Errorf("failed to parse arXiv response: %w", err)
 	}
 
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	for i, entry := range feed.Entries {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -168,7 +168,7 @@ func (e *ArXiv) Search(ctx context.Context, query *model.Query) ([]model.Result,
 			}
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       cleanArXivText(entry.Title),
 			URL:         resultURL,
 			Content:     content,

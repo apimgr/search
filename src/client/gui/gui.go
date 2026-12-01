@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/ui/app"
 	"github.com/gogpu/ui/core/button"
+	"github.com/gogpu/ui/core/dialog"
 	"github.com/gogpu/ui/core/scrollview"
 	"github.com/gogpu/ui/core/textfield"
 	"github.com/gogpu/ui/primitives"
@@ -30,14 +30,59 @@ import (
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/client/clicfg"
 	"github.com/apimgr/search/src/client/surface"
-	clientpath "github.com/apimgr/search/src/client/path"
 )
 
 // Available reports whether this build includes native GUI support.
-func Available() bool { return true }
+func IsGUIAvailable() bool { return true }
 
 // Screens returns GUI command screens in the same order as CLI root help.
 func Screens() []surface.Command { return surface.Commands() }
+
+func commandMenuDescription(command surface.Command) string {
+	return surface.DescriptionText(command)
+}
+
+type dialogRequest struct {
+	title   string
+	message string
+	trigger widget.Widget
+}
+
+func commandChangesServerData(command surface.Command) bool {
+	switch strings.Join(command.Path, " ") {
+	case "alerts create", "alerts update", "alerts delete", "preferences set":
+		return true
+	default:
+		return false
+	}
+}
+
+func showMessageDialog(ui *app.App, request dialogRequest, theme *material3.Theme, onClose func()) *dialog.Widget {
+	ctx := ui.Window().Context()
+	messageDialog := dialog.New(
+		dialog.Title(request.title),
+		dialog.Content(primitives.Text(request.message).FontSize(14)),
+		dialog.Actions(dialog.Action{
+			Label:   surface.Text("common.ok"),
+			Variant: dialog.VariantFilled,
+			Default: true,
+		}),
+		dialog.DismissibleOpt(false),
+		dialog.EscapeToCloseOpt(true),
+		dialog.PainterOpt(material3.DialogPainter{Theme: theme}),
+		dialog.OnClose(func() {
+			if request.trigger != nil {
+				ctx.RequestFocus(request.trigger)
+			}
+			if onClose != nil {
+				onClose()
+			}
+		}),
+	)
+	ctx.RequestFocus(messageDialog)
+	messageDialog.Show(ctx)
+	return messageDialog
+}
 
 // Launch opens the native Search client window.
 func Launch(client *api.Client) error {
@@ -69,6 +114,8 @@ func Launch(client *api.Client) error {
 		fields = append(fields, primitives.Box(primitives.TextFn(func() string { return labels[i].Get() }), field))
 	}
 	var runID atomic.Uint64
+	dialogRequests := make(chan dialogRequest, 8)
+	var runButton *button.Widget
 	selectCommand := func(index int) {
 		if index < 0 || index >= len(commands) {
 			return
@@ -84,7 +131,7 @@ func Launch(client *api.Client) error {
 			if argument.Required {
 				label = surface.Text("client.surface.required", label)
 			}
-		labels[i].Set(label)
+			labels[i].Set(label)
 		}
 		status.Set(surface.DescriptionText(command))
 	}
@@ -96,7 +143,7 @@ func Launch(client *api.Client) error {
 			button.A11yHint(surface.DescriptionText(command)),
 			button.OnClick(func() { selectCommand(index) }),
 			button.PainterOpt(material3.ButtonPainter{Theme: theme}),
-		), primitives.Text(command.Description).FontSize(12)).Gap(5))
+		), primitives.Text(commandMenuDescription(command)).FontSize(12)).Gap(5))
 	}
 	menu := scrollview.New(primitives.Box(menuItems...).Gap(8), scrollview.DirectionOpt(scrollview.Vertical))
 	run := func() {
@@ -109,31 +156,44 @@ func Launch(client *api.Client) error {
 		request := runID.Add(1)
 		status.Set(surface.Text("client.surface.running_command", command.Name()))
 		go func() {
-			output, err := surface.Run(context.Background(), client, command, arguments)
+			output, err := surface.ExecuteClientSurfaceCommand(context.Background(), client, command, arguments)
 			if runID.Load() != request {
 				return
 			}
 			if err != nil {
 				status.Set(surface.Text("client.surface.command_failed", err.Error()) + "\n\n" + output)
+				dialogRequests <- dialogRequest{
+					title:   surface.Text("common.error"),
+					message: api.ErrorMessage(err),
+					trigger: runButton,
+				}
 				return
 			}
 			status.Set(output)
+			if commandChangesServerData(command) {
+				dialogRequests <- dialogRequest{
+					title:   surface.Text("common.success"),
+					message: output,
+					trigger: runButton,
+				}
+			}
 		}()
 	}
 	form := primitives.Box(fields...).Gap(8)
 	result := scrollview.New(primitives.TextFn(func() string { return status.Get() }).FontSize(14), scrollview.DirectionOpt(scrollview.Vertical))
+	runButton = button.New(button.TextOpt(surface.Text("client.surface.run")), button.A11yHint(surface.Text("client.surface.run_accessibility")), button.OnClick(run), button.PainterOpt(material3.ButtonPainter{Theme: theme}))
 	root := primitives.Box(
 		primitives.Text(surface.Text("client.surface.title")).FontSize(28).Bold(),
 		primitives.Text(surface.Text("client.surface.instructions")).FontSize(15),
 		primitives.Box(menu, primitives.Box(
 			primitives.TextFn(func() string { return commands[selected.Get()].Name() }).FontSize(20).Bold(),
 			form,
-			button.New(button.TextOpt(surface.Text("client.surface.run")), button.A11yHint(surface.Text("client.surface.run_accessibility")), button.OnClick(run), button.PainterOpt(material3.ButtonPainter{Theme: theme})),
+			runButton,
 			result,
 		).Gap(12)).Gap(18),
 	).Padding(28).Gap(16)
 
-	return runWindow(surface.Text("client.surface.title"), 1000, 720, root, status)
+	return runWindow(surface.Text("client.surface.title"), 1000, 720, root, status, theme, dialogRequests)
 }
 
 // Configure opens the first-run wizard, validates the server, and stores
@@ -141,46 +201,58 @@ func Launch(client *api.Client) error {
 func Configure() error {
 	server := state.NewSignal("https://")
 	token := state.NewSignal("")
+	saveConfig := state.NewSignal(true)
+	setDefault := state.NewSignal(false)
+	autostart := state.NewSignal(AutostartEnabled())
 	status := state.NewSignal(surface.Text("client.surface.setup.initial_status"))
+	dialogRequests := make(chan dialogRequest, 8)
 	var connected atomic.Bool
 	theme := systemTheme()
+	var connectButton *button.Widget
+	reportError := func(message string) {
+		status.Set(message)
+		dialogRequests <- dialogRequest{
+			title:   surface.Text("common.error"),
+			message: message,
+			trigger: connectButton,
+		}
+	}
 	connect := func() {
 		address := strings.TrimSpace(server.Get())
 		parsed, err := url.Parse(address)
 		if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			status.Set(surface.Text("client.surface.setup.invalid_url"))
+			reportError(surface.Text("client.surface.setup.invalid_url"))
 			return
 		}
 		address = strings.TrimRight(address, "/")
-		client := api.NewClient(address, strings.TrimSpace(token.Get()), 10)
-		if _, err := client.GetVersion(); err != nil {
-			status.Set(surface.Text("client.surface.setup.connection_failed", err.Error()))
-			return
-		}
-		clicfg.Set("server.primary", address)
-		if value := strings.TrimSpace(token.Get()); value != "" {
-			clicfg.Set("auth.token", value)
-		}
-		if err := clientpath.EnsureDirs(); err != nil {
-			status.Set(surface.Text("client.surface.setup.config_directory_failed", err.Error()))
-			return
-		}
-		configPath, err := clientpath.ConfigFile()
+		tokenValue := strings.TrimSpace(token.Get())
+		client := api.NewClient(address, tokenValue, 10)
+		version, tokenKind, err := validateSetupConnection(client, tokenValue)
 		if err != nil {
-			status.Set(surface.Text("client.surface.setup.config_file_failed", err.Error()))
+			reportError(api.ErrorMessage(err))
 			return
 		}
-		if err := clicfg.WriteConfigAs(configPath); err != nil {
-			status.Set(surface.Text("client.surface.setup.save_failed", err.Error()))
+		if tokenValue != "" {
+			status.Set(surface.Text("client.setup.auth_valid", tokenKind) + " " + surface.Text("client.setup.server_version", version))
+		}
+		if err := clicfg.SaveServerConfiguration(address, tokenValue, saveConfig.Get(), setDefault.Get()); err != nil {
+			reportError(surface.Text("client.surface.setup.save_failed", err.Error()))
 			return
 		}
-		if err := os.Chmod(configPath, 0600); err != nil {
-			status.Set(surface.Text("client.surface.setup.secure_failed", err.Error()))
+		if err := SetAutostart(autostart.Get()); err != nil {
+			autostart.Set(false)
+			reportError(surface.Text("client.surface.setup.autostart_failed", err.Error()))
 			return
 		}
 		connected.Store(true)
 		status.Set(surface.Text("client.surface.setup.connected"))
 	}
+	connectButton = button.New(
+		button.TextOpt(surface.Text("client.surface.setup.connect_button")),
+		button.A11yHint(surface.Text("client.surface.setup.connect_accessibility")),
+		button.OnClick(connect),
+		button.PainterOpt(material3.ButtonPainter{Theme: theme}),
+	)
 	root := primitives.Box(
 		primitives.Text(surface.Text("client.surface.setup.title")).FontSize(28).Bold(),
 		primitives.Text(surface.Text("client.surface.setup.instructions")).FontSize(15),
@@ -191,6 +263,9 @@ func Configure() error {
 			textfield.ValueSignal(server),
 			textfield.PainterOpt(material3.TextFieldPainter{Theme: theme}),
 		).Padding(12),
+		button.New(button.TextOpt(surface.Text("client.surface.setup.save_option")+": "+toggleLabel(saveConfig.Get())), button.OnClick(func() { saveConfig.Set(!saveConfig.Get()) }), button.PainterOpt(material3.ButtonPainter{Theme: theme})),
+		button.New(button.TextOpt(surface.Text("client.surface.setup.default_option")+": "+toggleLabel(setDefault.Get())), button.OnClick(func() { setDefault.Set(!setDefault.Get()) }), button.PainterOpt(material3.ButtonPainter{Theme: theme})),
+		button.New(button.TextOpt(surface.Text("client.surface.setup.autostart_option")+": "+toggleLabel(autostart.Get())), button.OnClick(func() { autostart.Set(!autostart.Get()) }), button.PainterOpt(material3.ButtonPainter{Theme: theme})),
 		primitives.Text(surface.Text("client.surface.setup.token_label")).FontSize(14),
 		textfield.New(
 			textfield.A11yLabel(surface.Text("client.surface.setup.token_label")),
@@ -199,15 +274,10 @@ func Configure() error {
 			textfield.ValueSignal(token),
 			textfield.PainterOpt(material3.TextFieldPainter{Theme: theme}),
 		).Padding(12),
-		button.New(
-			button.TextOpt(surface.Text("client.surface.setup.connect_button")),
-			button.A11yHint(surface.Text("client.surface.setup.connect_accessibility")),
-			button.OnClick(connect),
-			button.PainterOpt(material3.ButtonPainter{Theme: theme}),
-		),
+		connectButton,
 		primitives.TextFn(func() string { return status.Get() }).FontSize(14).MaxLines(5),
 	).Padding(28).Gap(14)
-	if err := runWindow(surface.Text("client.surface.setup.window_title"), 800, 640, root, status); err != nil {
+	if err := runWindow(surface.Text("client.surface.setup.window_title"), 800, 640, root, status, theme, dialogRequests); err != nil {
 		return err
 	}
 	if !connected.Load() {
@@ -216,7 +286,23 @@ func Configure() error {
 	return nil
 }
 
-func runWindow(title string, width, height int, root *primitives.BoxWidget, status state.Signal[string]) error {
+func validateSetupConnection(client *api.Client, token string) (version, tokenKind string, err error) {
+	version, err = client.GetVersion()
+	if err != nil || strings.TrimSpace(token) == "" {
+		return version, "", err
+	}
+	tokenKind, err = client.CheckAuth()
+	return version, tokenKind, err
+}
+
+func toggleLabel(enabled bool) string {
+	if enabled {
+		return surface.Text("client.surface.setup.enabled")
+	}
+	return surface.Text("client.surface.setup.disabled")
+}
+
+func runWindow(title string, width, height int, root *primitives.BoxWidget, status state.Signal[string], theme *material3.Theme, dialogRequests <-chan dialogRequest) error {
 	window := gogpu.NewApp(gogpu.DefaultConfig().WithTitle(title).WithSize(width, height).WithMinSize(800, 600))
 	ui := app.New(
 		app.WithWindowProvider(window),
@@ -225,6 +311,7 @@ func runWindow(title string, width, height int, root *primitives.BoxWidget, stat
 	)
 	ui.SetRoot(root)
 	var canvas *ggcanvas.Canvas
+	var activeDialog *dialog.Widget
 	window.OnDraw(func(dc *gogpu.Context) {
 		w, h := dc.Width(), dc.Height()
 		if w <= 0 || h <= 0 {
@@ -240,6 +327,13 @@ func runWindow(title string, width, height int, root *primitives.BoxWidget, stat
 			if err != nil {
 				status.Set(surface.Text("client.surface.display_init_failed", err.Error()))
 				return
+			}
+		}
+		if activeDialog == nil {
+			select {
+			case request := <-dialogRequests:
+				activeDialog = showMessageDialog(ui, request, theme, func() { activeDialog = nil })
+			default:
 			}
 		}
 		ui.Frame()

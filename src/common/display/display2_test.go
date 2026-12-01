@@ -50,11 +50,11 @@ func TestInitOutputAlways(t *testing.T) {
 
 	InitOutput("always")
 
-	if !ColorEnabled() {
-		t.Error("ColorEnabled() = false after InitOutput(always), want true")
+	if !IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = false after InitOutput(always), want true")
 	}
-	if !EmojiEnabled() {
-		t.Error("EmojiEnabled() = false after InitOutput(always), want true")
+	if !IsEmojiOutputEnabled() {
+		t.Error("IsEmojiOutputEnabled() = false after InitOutput(always), want true")
 	}
 }
 
@@ -63,11 +63,11 @@ func TestInitOutputNever(t *testing.T) {
 
 	InitOutput("never")
 
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true after InitOutput(never), want false")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true after InitOutput(never), want false")
 	}
-	if EmojiEnabled() {
-		t.Error("EmojiEnabled() = true after InitOutput(never), want false")
+	if IsEmojiOutputEnabled() {
+		t.Error("IsEmojiOutputEnabled() = true after InitOutput(never), want false")
 	}
 }
 
@@ -78,11 +78,11 @@ func TestInitOutputAutoNoColor(t *testing.T) {
 	setEnv(t, "TERM", "xterm-256color")
 	InitOutput("")
 
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true with NO_COLOR=1, want false")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true with NO_COLOR=1, want false")
 	}
-	if EmojiEnabled() {
-		t.Error("EmojiEnabled() = true with NO_COLOR=1, want false")
+	if IsEmojiOutputEnabled() {
+		t.Error("IsEmojiOutputEnabled() = true with NO_COLOR=1, want false")
 	}
 }
 
@@ -93,11 +93,11 @@ func TestInitOutputAutoDumbTerm(t *testing.T) {
 	setEnv(t, "TERM", "dumb")
 	InitOutput("")
 
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true with TERM=dumb, want false")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true with TERM=dumb, want false")
 	}
-	if EmojiEnabled() {
-		t.Error("EmojiEnabled() = true with TERM=dumb, want false")
+	if IsEmojiOutputEnabled() {
+		t.Error("IsEmojiOutputEnabled() = true with TERM=dumb, want false")
 	}
 }
 
@@ -108,8 +108,8 @@ func TestInitOutputAutoEmptyTerm(t *testing.T) {
 	setEnv(t, "TERM", "")
 	InitOutput("")
 
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true with TERM unset, want false")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true with TERM unset, want false")
 	}
 }
 
@@ -120,11 +120,11 @@ func TestInitOutputAutoNormalTerm(t *testing.T) {
 	setEnv(t, "NO_COLOR", "")
 	InitOutput("auto")
 
-	if !ColorEnabled() {
-		t.Error("ColorEnabled() = false with TERM=xterm-256color and no NO_COLOR, want true")
+	if !IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = false with TERM=xterm-256color and no NO_COLOR, want true")
 	}
-	if !EmojiEnabled() {
-		t.Error("EmojiEnabled() = false with TERM=xterm-256color and no NO_COLOR, want true")
+	if !IsEmojiOutputEnabled() {
+		t.Error("IsEmojiOutputEnabled() = false with TERM=xterm-256color and no NO_COLOR, want true")
 	}
 }
 
@@ -135,8 +135,8 @@ func TestInitOutputAutoRequiresTerminal(t *testing.T) {
 	previousTerminal := isTerminalFunc
 	isTerminalFunc = func(int) bool { return false }
 	InitOutput("auto")
-	if ColorEnabled() || EmojiEnabled() {
-		t.Fatalf("auto output enabled for a redirected stream: color=%v emoji=%v", ColorEnabled(), EmojiEnabled())
+	if IsColorOutputEnabled() || IsEmojiOutputEnabled() {
+		t.Fatalf("auto output enabled for a redirected stream: color=%v emoji=%v", IsColorOutputEnabled(), IsEmojiOutputEnabled())
 	}
 	isTerminalFunc = previousTerminal
 }
@@ -146,7 +146,7 @@ func TestInitOutputForcedColorStillRequiresTerminal(t *testing.T) {
 	previousTerminal := isTerminalFunc
 	isTerminalFunc = func(int) bool { return false }
 	InitOutput("yes")
-	if ColorEnabled() {
+	if IsColorOutputEnabled() {
 		t.Fatal("forced color enabled for a redirected stream")
 	}
 	isTerminalFunc = previousTerminal
@@ -160,10 +160,10 @@ func TestEmojiRequiresBothOutputStreamsToBeTerminals(t *testing.T) {
 	previousTerminal := isTerminalFunc
 	isTerminalFunc = func(fd int) bool { return fd == stdoutFD }
 	InitOutput("auto")
-	if !ColorEnabled() {
+	if !IsColorOutputEnabled() {
 		t.Fatal("color should remain enabled for the terminal stdout stream")
 	}
-	if EmojiEnabled() {
+	if IsEmojiOutputEnabled() {
 		t.Fatal("emoji should be disabled when the stderr stream is redirected")
 	}
 	isTerminalFunc = previousTerminal
@@ -173,21 +173,21 @@ func TestColorEnabledWithForce(t *testing.T) {
 	resetState(t)
 
 	InitOutput("always")
-	if !ColorEnabled() {
-		t.Error("ColorEnabled() = false after always, want true")
+	if !IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = false after always, want true")
 	}
 
 	InitOutput("never")
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true after never, want false")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true after never, want false")
 	}
 
 	// auto with a real terminal environment
 	setEnv(t, "TERM", "xterm-256color")
 	setEnv(t, "NO_COLOR", "")
 	InitOutput("auto")
-	if !ColorEnabled() {
-		t.Error("ColorEnabled() = false after auto with xterm-256color, want true")
+	if !IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = false after auto with xterm-256color, want true")
 	}
 }
 
@@ -213,15 +213,15 @@ func TestColorEnabledReflectsForceFlag(t *testing.T) {
 	// colorForce=always overrides env
 	setEnv(t, "NO_COLOR", "1")
 	InitOutput("always")
-	if !ColorEnabled() {
-		t.Error("ColorEnabled() = false: always flag should override NO_COLOR")
+	if !IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = false: always flag should override NO_COLOR")
 	}
 
 	// colorForce=never overrides a good terminal
 	setEnv(t, "TERM", "xterm-256color")
 	setEnv(t, "NO_COLOR", "")
 	InitOutput("never")
-	if ColorEnabled() {
-		t.Error("ColorEnabled() = true: never flag should override good TERM")
+	if IsColorOutputEnabled() {
+		t.Error("IsColorOutputEnabled() = true: never flag should override good TERM")
 	}
 }

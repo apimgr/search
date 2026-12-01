@@ -18,28 +18,32 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/owner"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 type requestStatsStore interface {
 	Read(context.Context) database.Reader
-	Write(context.Context, func(*sql.Tx) error) error
+	Write(context.Context, func(database.Tx) error) error
 	RequestStatsTable() string
 }
 
 // Metrics collects server metrics using Prometheus client library.
 // Per AI.md PART 20: MUST use github.com/prometheus/client_golang.
 type Metrics struct {
-	config    *config.Config
+	config    *config.ServerConfig
 	startTime time.Time
 
 	// registry is this instance's private collector registry. Handler gathers
 	// from it, so the served output covers exactly the collectors below.
-	registry     *prometheus.Registry
-	ownerManager *owner.Manager
+	registry       *prometheus.Registry
+	ownerManager   *owner.Manager
+	ownerManagerMu sync.RWMutex
+	dbStatsMu      sync.RWMutex
+	dbStats        func() sql.DBStats
 
 	// Request health statistics are cached in memory and persisted in hourly
 	// batches; health reads never query the database.
@@ -51,6 +55,9 @@ type Metrics struct {
 	pendingHours      map[int64]int64
 	requestStatsFlush sync.Mutex
 	activeConnections atomic.Int64
+	collectorStop      chan struct{}
+	collectorStopOnce  sync.Once
+	collectorWG        sync.WaitGroup
 
 	// HTTP metrics
 	httpRequestsTotal   *prometheus.CounterVec
@@ -74,6 +81,10 @@ type Metrics struct {
 	cacheEvictions *prometheus.CounterVec
 	cacheSize      *prometheus.GaugeVec
 	cacheBytes     *prometheus.GaugeVec
+	cacheStatsMu       sync.RWMutex
+	cacheStats         func() (*cache.Stats, error)
+	cacheEvictMu       sync.Mutex
+	lastCacheEvictions int64
 
 	// Scheduler metrics
 	schedulerTasksTotal   *prometheus.CounterVec
@@ -137,7 +148,7 @@ type Metrics struct {
 
 // NewMetrics creates a new Prometheus metrics collector
 // Per AI.md PART 20: Use github.com/prometheus/client_golang with promauto
-func NewMetrics(cfg *config.Config) *Metrics {
+func NewMetrics(cfg *config.ServerConfig) *Metrics {
 	// Each Metrics owns a private registry rather than registering on the
 	// process-wide default. Registering globally makes a second Server in the
 	// same process panic on duplicate collector registration, which is only
@@ -171,6 +182,7 @@ func NewMetrics(cfg *config.Config) *Metrics {
 		config:            cfg,
 		startTime:         time.Now(),
 		registry:          reg,
+		collectorStop:     make(chan struct{}),
 		persistedHours:    make(map[int64]int64),
 		pendingHours:      make(map[int64]int64),
 		ownerTokensActive: promauto.With(reg).NewGaugeVec(prometheus.GaugeOpts{Name: "search_owner_tokens_active", Help: "Active owner tokens (not revoked or expired)"}, []string{"kind"}),
@@ -496,7 +508,7 @@ func NewMetrics(cfg *config.Config) *Metrics {
 		torEnabled: promauto.With(reg).NewGauge(
 			prometheus.GaugeOpts{
 				Name: "search_tor_enabled",
-				Help: "1 if Tor is enabled",
+				Help: "1 if a Tor binary was found",
 			},
 		),
 		torRunning: promauto.With(reg).NewGauge(
@@ -518,11 +530,39 @@ func NewMetrics(cfg *config.Config) *Metrics {
 			},
 		),
 	}
+	if !cfg.Server.Metrics.IncludeRuntime {
+		reg.Unregister(m.goGoroutines)
+		reg.Unregister(m.goMemAlloc)
+		reg.Unregister(m.goMemSys)
+		reg.Unregister(m.goGCRuns)
+		reg.Unregister(m.goGCPauseTotal)
+		m.goGoroutines = nil
+		m.goMemAlloc = nil
+		m.goMemSys = nil
+		m.goGCRuns = nil
+		m.goGCPauseTotal = nil
+	}
+	if !cfg.Server.Metrics.IncludeSystem {
+		reg.Unregister(m.systemCPUUsage)
+		reg.Unregister(m.systemMemUsage)
+		reg.Unregister(m.systemMemUsed)
+		reg.Unregister(m.systemMemTotal)
+		reg.Unregister(m.systemDiskUsage)
+		reg.Unregister(m.systemDiskUsed)
+		reg.Unregister(m.systemDiskTotal)
+		m.systemCPUUsage = nil
+		m.systemMemUsage = nil
+		m.systemMemUsed = nil
+		m.systemMemTotal = nil
+		m.systemDiskUsage = nil
+		m.systemDiskUsed = nil
+		m.systemDiskTotal = nil
+	}
 
 	m.dataDir = config.GetDataDir()
 
 	// Application info is constant for the process lifetime, so it is set once here.
-	info := version.Get()
+	info := version.GetVersionInfo()
 	m.appInfo.WithLabelValues(info.Version, info.Commit, info.BuildDate, info.GoVersion).Set(1)
 	m.appStartTimestamp.Set(float64(m.startTime.Unix()))
 
@@ -530,6 +570,7 @@ func NewMetrics(cfg *config.Config) *Metrics {
 	m.collectSystemMetrics()
 
 	// Start background goroutine to update system metrics
+	m.collectorWG.Add(1)
 	go m.updateSystemMetrics()
 
 	return m
@@ -540,6 +581,63 @@ func NewMetrics(cfg *config.Config) *Metrics {
 // Pass 0 when Tor is not running.
 func (m *Metrics) SetTorBackendPort(port int) {
 	m.torBackendPort.Store(int64(port))
+}
+
+// SetDatabaseStatsProvider supplies pool statistics for the required database gauges.
+func (m *Metrics) SetDatabaseStatsProvider(provider func() sql.DBStats) {
+	m.dbStatsMu.Lock()
+	m.dbStats = provider
+	m.dbStatsMu.Unlock()
+	m.refreshDatabaseStats()
+}
+
+// SetCacheStatsProvider supplies cache size and eviction statistics for the
+// configured cache backend. It is sampled by the existing metrics collector.
+func (m *Metrics) SetCacheStatsProvider(provider func() (*cache.Stats, error)) {
+	m.cacheStatsMu.Lock()
+	m.cacheStats = provider
+	m.cacheStatsMu.Unlock()
+	m.refreshCacheStats()
+}
+
+func (m *Metrics) refreshCacheStats() {
+	m.cacheStatsMu.RLock()
+	provider := m.cacheStats
+	m.cacheStatsMu.RUnlock()
+	if provider == nil {
+		return
+	}
+	stats, err := provider()
+	if err != nil || stats == nil {
+		return
+	}
+	m.SetCacheStats("search", int(stats.Keys), stats.MemoryUsed)
+	m.cacheEvictMu.Lock()
+	if stats.Evictions > m.lastCacheEvictions {
+		m.cacheEvictions.WithLabelValues("search").Add(float64(stats.Evictions - m.lastCacheEvictions))
+	}
+	m.lastCacheEvictions = stats.Evictions
+	m.cacheEvictMu.Unlock()
+}
+
+func (m *Metrics) refreshDatabaseStats() {
+	m.dbStatsMu.RLock()
+	provider := m.dbStats
+	m.dbStatsMu.RUnlock()
+	if provider == nil {
+		return
+	}
+	stats := provider()
+	m.SetDBConnections(stats.OpenConnections, stats.InUse)
+}
+
+// Stop ends the periodic metrics collector and waits for it to exit.
+func (m *Metrics) StopMetricsCollection() {
+	if m == nil || m.collectorStop == nil {
+		return
+	}
+	m.collectorStopOnce.Do(func() { close(m.collectorStop) })
+	m.collectorWG.Wait()
 }
 
 // SetTorState updates the Tor state gauges per AI.md PART 20 "Tor Metrics".
@@ -559,12 +657,17 @@ func boolGauge(b bool) float64 {
 
 // updateSystemMetrics periodically updates system metrics
 func (m *Metrics) updateSystemMetrics() {
+	defer m.collectorWG.Done()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 
 	for {
-		<-ticker.C
-		m.collectSystemMetrics()
+		select {
+		case <-ticker.C:
+			m.collectSystemMetrics()
+		case <-m.collectorStop:
+			return
+		}
 	}
 }
 
@@ -572,6 +675,8 @@ func (m *Metrics) updateSystemMetrics() {
 // Runtime and system groups are gated on server.metrics.include_runtime and
 // server.metrics.include_system per AI.md PART 20.
 func (m *Metrics) collectSystemMetrics() {
+	m.refreshDatabaseStats()
+	m.refreshCacheStats()
 	// Uptime is part of the always-required application metric group
 	m.appUptimeSeconds.Set(time.Since(m.startTime).Seconds())
 
@@ -633,7 +738,9 @@ func (m *Metrics) recordRequestAt(method, path string, statusCode int, duration 
 	status := strconv.Itoa(statusCode)
 	m.httpRequestsTotal.WithLabelValues(method, path, status).Inc()
 	m.httpRequestDuration.WithLabelValues(method, path).Observe(duration.Seconds())
-	m.httpRequestSize.WithLabelValues(method, path).Observe(float64(reqSize))
+	if reqSize > 0 {
+		m.httpRequestSize.WithLabelValues(method, path).Observe(float64(reqSize))
+	}
 	m.httpResponseSize.WithLabelValues(method, path).Observe(float64(respSize))
 }
 
@@ -645,12 +752,32 @@ func (m *Metrics) RecordSearch(category string, duration time.Duration) {
 
 // RecordEngineRequest records a request to a search engine
 func (m *Metrics) RecordEngineRequest(engine string) {
-	m.engineRequests.WithLabelValues(engine).Inc()
+	m.engineRequests.WithLabelValues(boundedEngineLabel(engine)).Inc()
 }
 
 // RecordEngineError records an error from a search engine
 func (m *Metrics) RecordEngineError(engine string) {
-	m.engineErrors.WithLabelValues(engine).Inc()
+	m.engineErrors.WithLabelValues(boundedEngineLabel(engine)).Inc()
+}
+
+func boundedEngineLabel(engine string) string {
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	if len(engine) == 0 || len(engine) > 64 {
+		return "other"
+	}
+	var label strings.Builder
+	label.Grow(len(engine))
+	for _, r := range engine {
+		if r == '-' {
+			label.WriteByte('_')
+			continue
+		}
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return "other"
+		}
+		label.WriteRune(r)
+	}
+	return label.String()
 }
 
 // RecordDBQuery records a database query
@@ -662,6 +789,25 @@ func (m *Metrics) RecordDBQuery(operation, table string, duration time.Duration)
 // RecordDBError records a database error
 func (m *Metrics) RecordDBError(operation, errorType string) {
 	m.dbErrors.WithLabelValues(operation, errorType).Inc()
+}
+
+func databaseMetricErrorType(err error) string {
+	if err == nil {
+		return "other"
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), strings.Contains(message, "timeout"):
+		return "timeout"
+	case strings.Contains(message, "constraint"):
+		return "constraint"
+	case strings.Contains(message, "duplicate") || strings.Contains(message, "unique"):
+		return "duplicate"
+	case strings.Contains(message, "connection"), errors.Is(err, sql.ErrConnDone):
+		return "connection"
+	default:
+		return "other"
+	}
 }
 
 // RecordDBBusy observes writes delayed more than one second by SQLite.
@@ -680,8 +826,14 @@ func (m *Metrics) RecordCacheMiss(cache string) {
 	m.cacheMisses.WithLabelValues(cache).Inc()
 }
 
-// RecordSchedulerTask records a scheduler task execution
+// RecordSchedulerTaskStart records an active scheduler task execution.
+func (m *Metrics) RecordSchedulerTaskStart(task string) {
+	m.schedulerTasksRunning.WithLabelValues(task).Inc()
+}
+
+// RecordSchedulerTask records the end of a scheduler task execution.
 func (m *Metrics) RecordSchedulerTask(task, status string, duration time.Duration) {
+	m.schedulerTasksRunning.WithLabelValues(task).Dec()
 	m.schedulerTasksTotal.WithLabelValues(task, status).Inc()
 	m.schedulerTaskDuration.WithLabelValues(task).Observe(duration.Seconds())
 	m.schedulerLastRun.WithLabelValues(task).SetToCurrentTime()
@@ -812,7 +964,7 @@ func (m *Metrics) PersistRequestStats(ctx context.Context) error {
 		return nil
 	}
 	if batchTotal > 0 {
-		err := db.Write(ctx, func(tx *sql.Tx) error {
+		err := db.Write(ctx, func(tx database.Tx) error {
 			for hour, count := range batch {
 				if _, err := database.ExecContext(ctx, tx, `INSERT INTO `+db.RequestStatsTable()+` (hour, request_count) VALUES (?, ?) ON CONFLICT(hour) DO UPDATE SET request_count = request_count + excluded.request_count`, hour, count); err != nil {
 					return err
@@ -877,18 +1029,26 @@ func (m *Metrics) GetActiveConnections() int64 {
 func (m *Metrics) Handler() http.Handler {
 	handler := promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.refreshCacheStats()
 		m.refreshOwnerTokenMetrics(r)
 		handler.ServeHTTP(w, r)
 	})
 }
 
-func (m *Metrics) SetOwnerManager(manager *owner.Manager) { m.ownerManager = manager }
+func (m *Metrics) SetOwnerManager(manager *owner.Manager) {
+	m.ownerManagerMu.Lock()
+	m.ownerManager = manager
+	m.ownerManagerMu.Unlock()
+}
 
 func (m *Metrics) refreshOwnerTokenMetrics(r *http.Request) {
-	if m.ownerManager == nil || m.ownerTokensActive == nil {
+	m.ownerManagerMu.RLock()
+	manager := m.ownerManager
+	m.ownerManagerMu.RUnlock()
+	if manager == nil || m.ownerTokensActive == nil {
 		return
 	}
-	counts, err := m.ownerManager.ActiveCounts(r.Context())
+	counts, err := manager.ActiveCounts(r.Context())
 	if err != nil {
 		return
 	}
@@ -929,7 +1089,7 @@ func (m *Metrics) MetricsMiddleware(next http.Handler) http.Handler {
 		duration := time.Since(start)
 		path := chi.RouteContext(r.Context()).RoutePattern()
 		if path == "" {
-			path = normalizePath(r.URL.Path)
+			path = requestLogPath(r)
 		}
 		countHealthStat := !isHealthOrMetricsPath(path)
 		m.recordRequestAt(r.Method, path, wrapped.statusCode, duration, r.ContentLength, int64(wrapped.bytesWritten), time.Now(), countHealthStat)

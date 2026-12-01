@@ -42,7 +42,7 @@ func NewPeerTubeEngine() *PeerTube {
 	}
 }
 
-func (e *PeerTube) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *PeerTube) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	if query == nil || strings.TrimSpace(query.Text) == "" {
 		return nil, fmt.Errorf("peertube query is required")
 	}
@@ -92,13 +92,13 @@ func (e *PeerTube) Search(ctx context.Context, query *model.Query) ([]model.Resu
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("decode peertube response: %w", err)
 	}
-	results := make([]model.Result, 0, len(payload.Data))
+	results := make([]model.SearchResult, 0, len(payload.Data))
 	for _, item := range payload.Data {
 		videoURL := safePeerTubeVideoURL(item.URL)
 		if item.Name == "" || videoURL == "" {
 			continue
 		}
-		result := model.Result{
+		result := model.SearchResult{
 			Title: item.Name, URL: videoURL, Content: item.Description, Engine: e.Name(),
 			Category: model.CategoryVideos, Duration: item.Duration, ViewCount: item.Views,
 			Author: item.Channel.DisplayName, Thumbnail: safePeerTubeThumbnail(item.Thumbnail),

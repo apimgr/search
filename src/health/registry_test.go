@@ -46,3 +46,46 @@ func TestRegistryRejectsDuplicateAndInvalidRegistrations(t *testing.T) {
 		t.Fatal("invalid public key registration succeeded")
 	}
 }
+
+func TestCoreChecksAreCachedAndRefreshedSeparately(t *testing.T) {
+	registry := NewRegistry()
+	calls := 0
+	counter := int64(9)
+	if err := registry.RegisterCore("database", true, func() string {
+		calls++
+		return "ok"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RegisterStat("requests_total", func() int64 { return counter }); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("core probe ran during registration: calls=%d", calls)
+	}
+	if got := registry.CoreChecks(); len(got) != 1 || got[0].Status != "error" {
+		t.Fatalf("initial core snapshot = %#v, want cached error", got)
+	}
+	if got := registry.Checks(); len(got) != 0 {
+		t.Fatalf("core check appeared among dependency checks: %#v", got)
+	}
+	registry.RefreshCore()
+	counter = 12
+	registry.RefreshDependencies()
+	if got := registry.Stats(); len(got) != 1 || got[0].Value != 12 {
+		t.Fatalf("dependency refresh did not update paired counters: %#v", got)
+	}
+	registry.RefreshCore()
+	if calls != 2 {
+		t.Fatalf("core probe calls after refreshes = %d, want 2", calls)
+	}
+	if got := registry.CoreChecks(); len(got) != 1 || got[0].Status != "ok" {
+		t.Fatalf("refreshed core snapshot = %#v, want ok", got)
+	}
+	if got := registry.Stats(); len(got) != 1 || got[0].Value != 12 {
+		t.Fatalf("cached counters = %#v, want request count 12", got)
+	}
+	if registry.SnapshotTime().IsZero() {
+		t.Fatal("health snapshot has no refresh timestamp")
+	}
+}

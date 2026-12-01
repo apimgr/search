@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -104,6 +105,9 @@ func TestPrintCompletionsBash(t *testing.T) {
 	if len(output) == 0 {
 		t.Error("printCompletions('bash') produced no output")
 	}
+			if strings.Contains(output, "@@") {
+				t.Error("printCompletions('bash') left an unresolved translation marker")
+			}
 }
 
 func TestPrintCompletionsZsh(t *testing.T) {
@@ -171,13 +175,11 @@ func TestPrintCompletionsPosixShells(t *testing.T) {
 				return printCompletions(shell)
 			})
 
-			if err != nil {
-				t.Fatalf("printCompletions(%q) error = %v", shell, err)
+			if !errors.Is(err, ErrNoProgrammableCompletion) {
+				t.Fatalf("printCompletions(%q) error = %v, want ErrNoProgrammableCompletion", shell, err)
 			}
-
-			// POSIX shells should output a comment
-			if len(output) == 0 {
-				t.Errorf("printCompletions(%q) produced no output", shell)
+			if output != "" {
+				t.Errorf("printCompletions(%q) output = %q, want empty output", shell, output)
 			}
 		})
 	}
@@ -198,6 +200,9 @@ func TestCompletionsIncludeUpdateAndShellValues(t *testing.T) {
 			if err != nil {
 				t.Fatalf("printCompletions(%q): %v", shell, err)
 			}
+			if strings.Contains(output, "@@") {
+				t.Errorf("%s completions left an unresolved translation marker", shell)
+			}
 			for _, want := range []string{"--update", "check", "yes", "--shell", "completions", "init"} {
 				if !strings.Contains(output, want) {
 					t.Errorf("%s completions missing %q", shell, want)
@@ -207,20 +212,15 @@ func TestCompletionsIncludeUpdateAndShellValues(t *testing.T) {
 	}
 }
 
-func TestPosixCompletionFunctionHasContextualCandidates(t *testing.T) {
+func TestHandleShellFlagReturnsNoCompletionErrorForPosixShells(t *testing.T) {
 	for _, shell := range []string{"sh", "dash", "ksh"} {
 		t.Run(shell, func(t *testing.T) {
-			previousArgs := os.Args
-			os.Args = []string{"search-cli"}
-			t.Cleanup(func() { os.Args = previousArgs })
-			output, err := captureStdout(func() error { return printCompletions(shell) })
-			if err != nil {
-				t.Fatalf("printCompletions(%q): %v", shell, err)
+			handled, err := HandleShellFlag([]string{"search-cli", "--shell", "completions", shell})
+			if !handled {
+				t.Fatal("HandleShellFlag did not claim --shell completions")
 			}
-			for _, want := range []string{"_search_cli_completion_candidates", "--update", "check yes", "--maintenance", "--shell"} {
-				if !strings.Contains(output, want) {
-					t.Errorf("%s completions missing %q", shell, want)
-				}
+			if !errors.Is(err, ErrNoProgrammableCompletion) {
+				t.Fatalf("HandleShellFlag error = %v, want ErrNoProgrammableCompletion", err)
 			}
 		})
 	}
@@ -283,8 +283,8 @@ func TestPrintInitPosixShells(t *testing.T) {
 				t.Fatalf("printInit(%q) error = %v", shell, err)
 			}
 
-			if len(output) == 0 {
-				t.Errorf("printInit(%q) produced no output", shell)
+			if !strings.Contains(output, "has no programmable completion, nothing to load") {
+				t.Errorf("printInit(%q) output = %q, want safe no-op comment", shell, output)
 			}
 		})
 	}
@@ -369,6 +369,16 @@ func TestHandleShellFlagWithOtherFlags(t *testing.T) {
 	}
 	if handled {
 		t.Error("HandleShellFlag without --shell should return false")
+	}
+}
+
+func TestHandleShellFlagRejectsUnknownAction(t *testing.T) {
+	handled, err := HandleShellFlag([]string{"search-cli", "--shell", "unknown"})
+	if !handled {
+		t.Fatal("HandleShellFlag did not claim an unknown --shell action")
+	}
+	if err == nil || !strings.Contains(err.Error(), "Unknown shell action") {
+		t.Fatalf("HandleShellFlag error = %v, want localized unknown-action error", err)
 	}
 }
 

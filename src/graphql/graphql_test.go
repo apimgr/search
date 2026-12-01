@@ -2,9 +2,12 @@ package graphql
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -16,6 +19,20 @@ import (
 	"github.com/apimgr/search/src/search/engine"
 	gql "github.com/graphql-go/graphql"
 )
+
+type graphqlTestSecurityPages struct{}
+
+func (graphqlTestSecurityPages) SecurityOverview(*http.Request) interface{} {
+	return map[string]string{"email": "security@example.test"}
+}
+
+func (graphqlTestSecurityPages) SecurityPolicy(*http.Request) interface{} {
+	return map[string]string{"policy": "public"}
+}
+
+func (graphqlTestSecurityPages) SecurityThanks(context.Context) (interface{}, error) {
+	return []string{"Researcher"}, nil
+}
 
 // Tests for InitSchema
 
@@ -36,6 +53,9 @@ func TestGraphQLSchemaDescriptionsUseLocaleCatalog(t *testing.T) {
 		if got := graphQLDescription(lang, "Search query response"); strings.HasPrefix(got, "graphql.descriptions.") {
 			t.Errorf("GraphQL description key is missing in locale %q: %q", lang, got)
 		}
+	}
+	if strings.Contains(GeneratedSchemaSDL, "graphql.descriptions.") {
+		t.Error("generated GraphQL SDL contains an untranslated description key")
 	}
 	for _, lang := range []string{"en", "fr"} {
 		if schema := schemaForLanguage(lang); schema.QueryType() == nil {
@@ -138,7 +158,7 @@ func TestHandlerPOST(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	// Create a GraphQL query request
@@ -156,10 +176,16 @@ func TestHandlerPOST(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Errorf("Status = %d, want %d", rec.Code, http.StatusOK)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("Cache-Control = %q, want private, no-store", got)
+	}
 
 	contentType := rec.Header().Get("Content-Type")
 	if contentType != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", contentType)
+	}
+	if !strings.Contains(rec.Body.String(), "\n  \"data\"") {
+		t.Fatal("GraphQL response JSON is not indented with two spaces")
 	}
 
 	// Check response contains data
@@ -173,25 +199,43 @@ func TestHandlerPOST(t *testing.T) {
 	}
 }
 
-func TestUIHandlerPOSTFormEncodedReadOnlyQuery(t *testing.T) {
+func TestGraphQLExecutionErrorsIncludeMachineCode(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := UIHandlerWithDependencies(&config.Config{}, testGraphQLDependencies())
-	req := httptest.NewRequest(http.MethodPost, "/server/docs/graphql", strings.NewReader("query=%7B+health+%7B+status+version+%7D+%7D"))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/graphql", nil)
+	response := httptest.NewRecorder()
+	result := executeGraphQLQuery(response, request, GraphQLRequest{Query: "{ fieldThatDoesNotExist }"})
+	if len(result.Errors) == 0 {
+		t.Fatal("invalid field query returned no GraphQL error")
+	}
+	if code := result.Errors[0].Extensions["code"]; code != "GRAPHQL_ERROR" {
+		t.Errorf("GraphQL error code = %#v, want GRAPHQL_ERROR", code)
+	}
+}
+
+func TestQueryHandlerPOSTFormEncodedReadOnlyQueryRendersPage(t *testing.T) {
+	if err := InitSchema(); err != nil {
+		t.Fatal(err)
+	}
+	handler := QueryHandlerWithRenderer(&config.ServerConfig{}, testGraphQLDependencies(), func(w http.ResponseWriter, _ *http.Request, query, response string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, "<form action=\"/api/v1/server/graphql\">"+html.EscapeString(query)+"</form><pre>"+html.EscapeString(response)+"</pre>")
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/graphql", strings.NewReader("query=%7B+health+%7B+status+version+%7D+%7D"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("form query status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
-	for _, value := range []string{`id="response"`, `&#34;data&#34;`, `&#34;status&#34;`, `&#34;version&#34;`} {
+	for _, value := range []string{`<form action="/api/v1/server/graphql">`, `&#34;data&#34;`, `&#34;status&#34;`, `&#34;version&#34;`} {
 		if !strings.Contains(rec.Body.String(), value) {
 			t.Errorf("form query page does not contain %q", value)
 		}
 	}
 
-	mutation := httptest.NewRequest(http.MethodPost, "/server/docs/graphql", strings.NewReader("query=mutation+%7B+savePreferences+%7D"))
+	mutation := httptest.NewRequest(http.MethodPost, "/api/v1/server/graphql", strings.NewReader("query=mutation+%7B+savePreferences+%7D"))
 	mutation.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	mutationResponse := httptest.NewRecorder()
 	handler(mutationResponse, mutation)
@@ -206,7 +250,7 @@ func TestHandlerGET(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
@@ -233,13 +277,29 @@ func TestHandlerGET(t *testing.T) {
 	}
 }
 
+func TestGraphQLAPIGETWithoutQueryReturnsUsage(t *testing.T) {
+	handler := QueryHandlerWithDependencies(&config.ServerConfig{}, testGraphQLDependencies())
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/graphql", nil)
+	response := httptest.NewRecorder()
+	handler(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if response.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/plain", response.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(response.Body.String(), "Usage: GET /api/v1/server/graphql?query=") {
+		t.Fatalf("usage response = %q", response.Body.String())
+	}
+}
+
 func TestHandlerMethodNotAllowed(t *testing.T) {
 	// Initialize schema
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodPut, "/graphql?lang=de", nil)
@@ -265,13 +325,33 @@ func TestHandlerMethodNotAllowed(t *testing.T) {
 	}
 }
 
+func TestGraphQLTransportErrorOmitsUnusedDetailsAndUsesTwoSpaceIndent(t *testing.T) {
+	handler := UIHandlerWithRenderer(&config.ServerConfig{}, testGraphQLDependencies(), func(http.ResponseWriter, *http.Request, string, string) {})
+	request := httptest.NewRequest(http.MethodPost, "/server/docs/graphql", nil)
+	response := httptest.NewRecorder()
+	handler(response, request)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode transport error: %v", err)
+	}
+	if _, exists := payload["details"]; exists {
+		t.Fatal("unused details must be omitted")
+	}
+	if !strings.Contains(response.Body.String(), "\n  \"error\"") {
+		t.Fatal("transport error JSON is not indented with two spaces")
+	}
+}
+
 func TestHandlerInvalidJSON(t *testing.T) {
 	// Initialize schema
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodPost, "/graphql?lang=de", strings.NewReader("invalid json"))
@@ -302,7 +382,7 @@ func TestGraphQLQueryComplexityLimits(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(&config.Config{}, testGraphQLDependencies())
+	handler := Handler(&config.ServerConfig{}, testGraphQLDependencies())
 	t.Run("excessive field count", func(t *testing.T) {
 		var query strings.Builder
 		query.WriteString("query { ")
@@ -427,6 +507,14 @@ func TestGetGraphiQLThemeCSS(t *testing.T) {
 	if darkCSS == "" {
 		t.Error("getGraphiQLThemeCSS('dark') returned empty")
 	}
+	for _, required := range []string{"block-size: 100dvh", "min-inline-size: 0", "max-inline-size: 100%"} {
+		if !strings.Contains(darkCSS, required) {
+			t.Errorf("GraphiQL theme is missing responsive layout rule %q", required)
+		}
+	}
+	if strings.Contains(darkCSS, "100vh") {
+		t.Error("GraphiQL theme uses a static viewport height")
+	}
 
 	// Test light theme
 	lightCSS := getGraphiQLThemeCSS("light")
@@ -448,7 +536,7 @@ func TestGraphQLSearchQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -499,7 +587,7 @@ func TestGraphQLSearchRewritesImageThumbnails(t *testing.T) {
 	}
 	dependencies := testGraphQLDependencies()
 	dependencies.ThumbnailRewriter = func(string) string { return "/image-proxy?url=signed" }
-	handler := Handler(&config.Config{}, dependencies)
+	handler := Handler(&config.ServerConfig{}, dependencies)
 	body, err := json.Marshal(map[string]interface{}{"query": `{ search(q: "test", category: "images") { results { thumbnail imageUrl imageWidth imageHeight imageFormat fileSize } } }`})
 	if err != nil {
 		t.Fatal(err)
@@ -541,7 +629,7 @@ func TestGraphQLAutocompleteQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -591,7 +679,7 @@ func TestGraphQLQueryWithVariablesAndOperationName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -740,7 +828,7 @@ func TestServeGraphiQLWithLightTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
@@ -754,7 +842,7 @@ func TestServeGraphiQLWithLightTheme(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	if !strings.Contains(body, `href="/static/css/graphql-theme.css"`) {
+	if !strings.Contains(body, `href="/static/css/graphql-theme.css?v=`) {
 		t.Error("Light theme should load the self-hosted theme stylesheet")
 	}
 }
@@ -765,7 +853,7 @@ func TestServeGraphiQLWithDarkTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
@@ -779,7 +867,7 @@ func TestServeGraphiQLWithDarkTheme(t *testing.T) {
 	}
 
 	body := rec.Body.String()
-	if !strings.Contains(body, `href="/static/css/graphql-theme.css"`) {
+	if !strings.Contains(body, `href="/static/css/graphql-theme.css?v=`) {
 		t.Error("Dark theme should load the self-hosted theme stylesheet")
 	}
 }
@@ -792,7 +880,7 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	dependencies := testGraphQLDependencies()
 	dependencies.API = api.NewHandler(cfg, nil, nil)
@@ -862,7 +950,7 @@ func TestGraphQLPreferenceImportMutationIsDisabled(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(&config.Config{}, testGraphQLDependencies())
+	handler := Handler(&config.ServerConfig{}, testGraphQLDependencies())
 	request := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"mutation { importPreferences(theme: \"light\", lang: \"fr\") }"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -875,20 +963,23 @@ func TestGraphQLPreferenceImportMutationIsDisabled(t *testing.T) {
 	}
 }
 
-func TestGraphQLInformationalRoutesUseRESTHandlers(t *testing.T) {
+func TestGraphQLInformationalRoutesAndBinaryDescriptor(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.Title = "Search"
 	cfg.Server.Pages.Contact.Enabled = true
 	cfg.Server.Contact.General.Email = "contact@example.test"
 	dependencies := testGraphQLDependencies()
 	dependencies.API = api.NewHandler(cfg, nil, nil)
+	dependencies.API.SetSecurityPagesProvider(graphqlTestSecurityPages{})
 	handler := Handler(cfg, dependencies)
-	query := map[string]interface{}{"query": `{ serverPage(name: "about") contactInfo favicon }`}
+	query := map[string]interface{}{"query": `{ about: serverPage(name: "about") dpo: serverPage(name: "dpo") security: serverPage(name: "security") securityPolicy: serverPage(name: "security/policy") securityThanks: serverPage(name: "security/thanks") preferenceTools contactInfo }`}
 	body, _ := json.Marshal(query)
 	req := httptest.NewRequest(http.MethodPost, "/graphql", bytes.NewReader(body))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-Prefix", "/search")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler(rec, req)
@@ -905,17 +996,28 @@ func TestGraphQLInformationalRoutesUseRESTHandlers(t *testing.T) {
 	if len(response.Errors) != 0 {
 		t.Fatalf("GraphQL errors: %v", response.Errors)
 	}
-	page, ok := response.Data["serverPage"].(map[string]interface{})
+	page, ok := response.Data["about"].(map[string]interface{})
 	if !ok || page["title"] != "About Search" {
-		t.Errorf("serverPage = %v, want REST about-page data", response.Data["serverPage"])
+		t.Errorf("serverPage = %v, want REST about-page data", response.Data["about"])
+	}
+	if dpo, ok := response.Data["dpo"].(map[string]interface{}); !ok || dpo["email"] != "contact@example.test" {
+		t.Errorf("DPO page = %v, want public contact fallback", response.Data["dpo"])
+	}
+	if tools, ok := response.Data["preferenceTools"].(map[string]interface{}); !ok || tools["local_tools"] == nil {
+		t.Errorf("preferenceTools = %v, want the REST tools descriptor", response.Data["preferenceTools"])
+	}
+	if security, ok := response.Data["security"].(map[string]interface{}); !ok || security["email"] != "security@example.test" {
+		t.Errorf("security page = %v, want REST security data", response.Data["security"])
+	}
+	if policy, ok := response.Data["securityPolicy"].(map[string]interface{}); !ok || policy["policy"] != "public" {
+		t.Errorf("security policy = %v, want REST policy data", response.Data["securityPolicy"])
+	}
+	if thanks, ok := response.Data["securityThanks"].([]interface{}); !ok || len(thanks) != 1 {
+		t.Errorf("security thanks = %v, want REST acknowledgements", response.Data["securityThanks"])
 	}
 	contact, ok := response.Data["contactInfo"].(map[string]interface{})
 	if !ok || contact["title"] != "Contact" {
 		t.Errorf("contactInfo = %v, want REST contact metadata", response.Data["contactInfo"])
-	}
-	icon, ok := response.Data["favicon"].(map[string]interface{})
-	if !ok || icon["contentType"] != "image/png" || icon["base64"] == "" {
-		t.Errorf("favicon = %v, want base64 PNG fallback", response.Data["favicon"])
 	}
 }
 
@@ -927,7 +1029,7 @@ func TestGraphQLSearchQueryWithAllArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -995,7 +1097,7 @@ func TestHandlerDELETEMethodNotAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodDelete, "/graphql", nil)
@@ -1016,7 +1118,7 @@ func TestHandlerPATCHMethodNotAllowed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodPatch, "/graphql", nil)
@@ -1037,7 +1139,7 @@ func TestGraphQLIntrospectionQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	// Basic introspection query
@@ -1141,7 +1243,7 @@ func TestHandlerEmptyQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -1169,7 +1271,7 @@ func TestHandlerGraphQLSyntaxError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -1364,7 +1466,7 @@ func TestHandlerReusesSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 
 	// Get handler twice
 	handler1 := Handler(cfg, testGraphQLDependencies())
@@ -1391,7 +1493,7 @@ func TestGraphQLQueryWithNilVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	query := map[string]interface{}{
@@ -1428,7 +1530,7 @@ func TestMultipleGraphQLQueries(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	queries := []string{
@@ -1472,7 +1574,7 @@ func TestGraphiQLHTMLStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := Handler(cfg, testGraphQLDependencies())
 
 	req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
@@ -1489,14 +1591,18 @@ func TestGraphiQLHTMLStructure(t *testing.T) {
 		"<html",
 		"<head>",
 		"<title>Search GraphQL API</title>",
+		`href="/static/css/common.css"`,
+		`href="/static/css/components.css"`,
+		`href="/static/css/graphql-theme.css?v=`,
 		"<body>",
 		`<textarea id="query"`,
-		`<form id="query-form" method="post" action="/server/docs/graphql">`,
+		`<form id="query-form" method="post" action="/api/v1/server/graphql">`,
 		`name="query"`,
 		`<pre id="response">`,
 		`<summary>GraphQL schema</summary>`,
 		`id="graphiql"`,
 		`src="/static/vendor/graphiql/graphiql.js"`,
+		`type="module" src="/static/js/app.js"`,
 		"Run</button>",
 		"</html>",
 	}
@@ -1509,6 +1615,9 @@ func TestGraphiQLHTMLStructure(t *testing.T) {
 	if !strings.Contains(body, "type Query {") {
 		t.Error("GraphiQL HTML should include the generated GraphQL schema")
 	}
+	if !strings.HasSuffix(body, "</html>\n") {
+		t.Error("GraphiQL HTML must end with exactly one newline")
+	}
 }
 
 func TestServeGraphiQLLanguageAttributes(t *testing.T) {
@@ -1518,7 +1627,7 @@ func TestServeGraphiQLLanguageAttributes(t *testing.T) {
 	serveGraphiQL(rec, req, "Run a query to see results.")
 
 	body := rec.Body.String()
-	if !strings.Contains(body, `<html lang="de" dir="ltr">`) {
+	if !strings.Contains(body, `<html lang="de" dir="ltr"`) {
 		t.Fatalf("GraphiQL should use request locale, got body: %s", body)
 	}
 	if !strings.Contains(body, "GraphiQL-API-Explorer") {
@@ -1554,7 +1663,7 @@ func TestGraphQLPublicCatalogsUseRESTSources(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	requestBody := `{"query":"{ categories { id } engines { id enabled } bangs(search: \"google\") { shortcut name } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -1599,7 +1708,7 @@ func TestGraphQLRelatedSearchesUsesSharedProvider(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	requestBody := `{"query":"{ relatedSearches(q: \"rust\", limit: 1) }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -1626,7 +1735,7 @@ func TestGraphQLWidgetsExposeRESTCatalogAndData(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	requestBody := `{"query":"{ widgets(category: \"data\") { enabled widgets { type category } defaults } widgetData(type: \"weather\") { type error } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -1663,55 +1772,43 @@ func TestGraphQLWidgetsExposeRESTCatalogAndData(t *testing.T) {
 	}
 }
 
-func TestGraphQLServerInfoUsesRESTDataSource(t *testing.T) {
+func TestGraphQLUnlistedServerInfoFieldIsUnavailable(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ serverInfo }"}`))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler(response, req)
 	var payload struct {
-		Data struct {
-			ServerInfo map[string]interface{} `json:"serverInfo"`
-		} `json:"data"`
 		Errors []interface{} `json:"errors"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Errors) != 0 {
-		t.Fatalf("GraphQL errors: %v", payload.Errors)
-	}
-	if payload.Data.ServerInfo["name"] != "Fixture Search" || payload.Data.ServerInfo["version"] != "test" {
-		t.Fatalf("serverInfo = %#v, want REST fixture fields", payload.Data.ServerInfo)
+	if len(payload.Errors) == 0 {
+		t.Fatal("unlisted serverInfo field is still exposed")
 	}
 }
 
-func TestGraphQLGeoIPLookupUsesRESTDataSource(t *testing.T) {
+func TestGraphQLUnlistedGeoIPLookupFieldIsUnavailable(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ geoIPLookup(ip: \"8.8.8.8\") }"}`))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler(response, req)
 	var payload struct {
-		Data struct {
-			GeoIP map[string]interface{} `json:"geoIPLookup"`
-		} `json:"data"`
 		Errors []interface{} `json:"errors"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Errors) != 0 {
-		t.Fatalf("GraphQL errors: %v", payload.Errors)
-	}
-	if payload.Data.GeoIP["ip"] != "8.8.8.8" || payload.Data.GeoIP["attribution"] != "fixture attribution" {
-		t.Fatalf("geoIPLookup = %#v, want explicit IP with source attribution", payload.Data.GeoIP)
+	if len(payload.Errors) == 0 {
+		t.Fatal("unlisted geoIPLookup field is still exposed")
 	}
 }
 
@@ -1719,29 +1816,26 @@ func TestGraphQLGeoIPLookupDefaultsToCallerIP(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	dependencies := testGraphQLDependencies()
-	var lookedUp string
-	dependencies.GeoIPLookup = func(ip string) (api.GeoIPLookupResponse, error) {
-		lookedUp = ip
-		return api.GeoIPLookupResponse{IP: ip, Found: true, Attribution: "fixture attribution"}, nil
-	}
-	handler := Handler(config.DefaultConfig(), dependencies)
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ geoIPLookup }"}`))
 	req.RemoteAddr = "203.0.113.9:4242"
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler(response, req)
-	if lookedUp != "203.0.113.9" {
-		t.Fatalf("lookup IP = %q, want caller IP", lookedUp)
+	var payload struct {
+		Errors []interface{} `json:"errors"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Errors) == 0 {
+		t.Fatal("unlisted geoIPLookup field is still exposed")
 	}
 }
 
-func TestGraphQLOperatorFieldsKeepBearerAuthorization(t *testing.T) {
-	cfg := &config.Config{Server: config.ServerConfig{Token: "fixture-operator-token"}}
-	apiHandler := api.NewHandler(cfg, engine.NewRegistry(), nil)
+func TestGraphQLOperatorFieldsAreNotExposed(t *testing.T) {
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Token: "fixture-operator-token"}}
 	dependencies := testGraphQLDependencies()
-	dependencies.OperatorStatus = apiHandler.OperatorServerStatus
-	dependencies.OperatorConfig = apiHandler.OperatorServerConfig
 	handler := Handler(cfg, dependencies)
 	query := `{"query":"{ serverStatus serverConfig }"}`
 
@@ -1755,38 +1849,13 @@ func TestGraphQLOperatorFieldsKeepBearerAuthorization(t *testing.T) {
 	if err := json.NewDecoder(unauthorizedResponse.Body).Decode(&rejected); err != nil {
 		t.Fatal(err)
 	}
-	if len(rejected.Errors) == 0 {
-		t.Fatal("operator-only fields resolved without bearer authentication")
-	}
-
-	authorized := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(query))
-	authorized.Header.Set("Content-Type", "application/json")
-	authorized.Header.Set("Authorization", "Bearer fixture-operator-token")
-	authorizedResponse := httptest.NewRecorder()
-	handler(authorizedResponse, authorized)
-	var accepted struct {
-		Data struct {
-			Status map[string]interface{} `json:"serverStatus"`
-			Config map[string]interface{} `json:"serverConfig"`
-		} `json:"data"`
-		Errors []interface{} `json:"errors"`
-	}
-	if err := json.NewDecoder(authorizedResponse.Body).Decode(&accepted); err != nil {
-		t.Fatal(err)
-	}
-	if len(accepted.Errors) != 0 {
-		t.Fatalf("authorized GraphQL errors: %v", accepted.Errors)
-	}
-	if accepted.Data.Status["status"] == nil || accepted.Data.Config["mode"] == nil {
-		t.Fatalf("operator data missing: %#v", accepted.Data)
-	}
-	if _, leaked := accepted.Data.Config["token"]; leaked {
-		t.Fatal("redacted config leaked operator token")
+	if len(rejected.Errors) != 2 {
+		t.Fatalf("operator fields errors = %v, want both fields rejected by the schema", rejected.Errors)
 	}
 }
 
 func TestGraphQLOwnerTokenFieldsRequirePrimaryAuthorization(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	dependencies := testGraphQLDependencies()
 	dependencies.API = api.NewHandler(cfg, engine.NewRegistry(), nil)
 	handler := Handler(cfg, dependencies)
@@ -1802,71 +1871,43 @@ func TestGraphQLOwnerTokenFieldsRequirePrimaryAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(result.Errors) != 1 {
-			t.Fatalf("owner token field errors = %v, want operation rejected without primary bearer auth", result.Errors)
+			t.Fatalf("owner token field errors = %v, want field rejected by the public GraphQL schema", result.Errors)
 		}
 	}
 }
 
-func TestGraphQLAlertInventoryUsesOperatorAuthorization(t *testing.T) {
+func TestGraphQLAlertInventoryIsNotExposed(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Server: config.ServerConfig{Token: "fixture-operator-token"}}
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Token: "fixture-operator-token"}}
 	apiHandler := api.NewHandler(cfg, engine.NewRegistry(), nil)
 	dependencies := testGraphQLDependencies()
 	dependencies.API = apiHandler
 	handler := Handler(cfg, dependencies)
 	query := `{"query":"{ alerts }"}`
-	for _, test := range []struct {
-		name, authorization string
-		wantUnauthorized    bool
-	}{
-		{name: "missing token", wantUnauthorized: true},
-		{name: "invalid token", authorization: "Bearer wrong-token", wantUnauthorized: true},
-		{name: "valid token", authorization: "Bearer fixture-operator-token"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(query))
-			req.Header.Set("Content-Type", "application/json")
-			if test.authorization != "" {
-				req.Header.Set("Authorization", test.authorization)
-			}
-			rec := httptest.NewRecorder()
-			handler(rec, req)
-			var payload struct {
-				Errors []map[string]interface{} `json:"errors"`
-			}
-			if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
-				t.Fatal(err)
-			}
-			if test.wantUnauthorized && len(payload.Errors) == 0 {
-				t.Fatal("unauthorized alert inventory request succeeded")
-			}
-			if !test.wantUnauthorized {
-				if len(payload.Errors) == 0 {
-					t.Fatal("missing alert storage should fail closed")
-				}
-				message, _ := payload.Errors[0]["message"].(string)
-				if message != "alert operation failed" {
-					t.Fatalf("error message = %q, want sanitized failure", message)
-				}
-			}
-			if test.wantUnauthorized && len(payload.Errors) > 0 {
-				message, _ := payload.Errors[0]["message"].(string)
-				if message != "operator authorization required" {
-					t.Fatalf("authorization error = %q", message)
-				}
-			}
-		})
+	request := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(query))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer fixture-operator-token")
+	response := httptest.NewRecorder()
+	handler(response, request)
+	var payload struct {
+		Errors []interface{} `json:"errors"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Errors) != 1 {
+		t.Fatalf("alerts field errors = %v, want field rejected by the public GraphQL schema", payload.Errors)
 	}
 }
 
-func TestGraphQLOperatorGeoIPAndSchedulerFieldsRequireBearerToken(t *testing.T) {
-	cfg := &config.Config{Server: config.ServerConfig{Token: "fixture-operator-token"}}
+func TestGraphQLDoesNotExposeSchedulerOperatorFields(t *testing.T) {
+	cfg := &config.ServerConfig{Server: config.ServerSettings{Token: "fixture-operator-token"}}
 	dependencies := testGraphQLDependencies()
 	dependencies.API = api.NewHandler(cfg, engine.NewRegistry(), nil)
 	handler := Handler(cfg, dependencies)
-	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ geoIPPresets schedulerTasks }"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ schedulerTasks }"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	handler(rec, req)
@@ -1876,20 +1917,33 @@ func TestGraphQLOperatorGeoIPAndSchedulerFieldsRequireBearerToken(t *testing.T) 
 	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
 		t.Fatal(err)
 	}
-	if len(payload.Errors) != 2 {
-		t.Fatalf("unauthorized GraphQL errors = %v, want both operator-only fields rejected", payload.Errors)
+	if len(payload.Errors) != 1 {
+		t.Fatalf("scheduler field errors = %v, want unknown field rejection", payload.Errors)
 	}
-	for _, item := range payload.Errors {
-		if item["message"] != "operator authorization required" {
-			t.Fatalf("unsafe authorization error: %v", item["message"])
-		}
+	if message, _ := payload.Errors[0]["message"].(string); !strings.Contains(message, "Cannot query field") {
+		t.Fatalf("scheduler field error = %q, want schema rejection", message)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"{ geoIPPresets }"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	handler(rec, req)
+	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Errors) != 1 {
+		t.Fatalf("GeoIP presets remained queryable through GraphQL: %v", payload.Errors)
+	}
+	message, _ := payload.Errors[0]["message"].(string)
+	if !strings.Contains(message, "geoIPPresets") {
+		t.Fatalf("GeoIP presets remained queryable through GraphQL: %v", payload.Errors)
 	}
 }
 
 func TestGraphQLRESTBridgeMutationIsDisabled(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	handler := Handler(cfg, testGraphQLDependencies())
-	request := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"mutation { apiRequest(method: \"GET\", path: \"/api/v1/info\") }"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(`{"query":"mutation { apiRequest(method: \"GET\", path: \"/api/v1/categories\") }"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler(response, request)
@@ -1902,7 +1956,7 @@ func TestGraphQLPreferencesQueryOnly(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(config.DefaultConfig(), testGraphQLDependencies())
+	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
 	for _, query := range []string{`{"query":"{ preferences }"}`, `{"query":"mutation { savePreferences }"}`} {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(query))
 		req.Header.Set("Content-Type", "application/json")

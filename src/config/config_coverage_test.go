@@ -12,7 +12,7 @@ import (
 )
 
 func TestEncryptDNSCredentialsAtRest(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.SSL.LetsEncrypt.DNSCredentials = map[string]string{"CF_DNS_API_TOKEN": "test-token-value"}
 	if err := cfg.encryptDNSCredentials(); err != nil {
 		t.Fatalf("encryptDNSCredentials() error = %v", err)
@@ -31,11 +31,11 @@ func TestEncryptDNSCredentialsAtRest(t *testing.T) {
 }
 
 func TestPortPairConfigRoundTrip(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Port = 8080
 	cfg.Server.HTTPSPort = 8443
 	path := filepath.Join(t.TempDir(), "server.yml")
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 	data, err := os.ReadFile(path)
@@ -45,9 +45,9 @@ func TestPortPairConfigRoundTrip(t *testing.T) {
 	if !strings.Contains(string(data), `port: 8080,8443`) || strings.Contains(string(data), "https_port:") {
 		t.Fatalf("saved port pair is not canonical: %s", data)
 	}
-	loaded, err := Load(path)
+	loaded, err := LoadServerConfigFromFile(path)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 	if loaded.Server.Port != 8080 || loaded.Server.HTTPSPort != 8443 {
 		t.Fatalf("loaded ports = %d,%d, want 8080,8443", loaded.Server.Port, loaded.Server.HTTPSPort)
@@ -65,14 +65,14 @@ func TestConfigSaveMigratesGeneratedSecretsAndPreservesOperatorSecrets(t *testin
 	if err := os.WriteFile(secretPath, []byte("server:\n  notifications:\n    email:\n      smtp:\n        password: smtp-password\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadServerConfigFromFile(path)
 	if err != nil {
-		t.Fatalf("Load() error = %v", err)
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 	if cfg.Server.Backup.EncryptionPassword != "backup-key-material" {
 		t.Fatalf("loaded backup encryption password = %q, want configured secret", cfg.Server.Backup.EncryptionPassword)
 	}
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 	mainConfig, err := os.ReadFile(path)
@@ -103,11 +103,11 @@ func TestConfigSavePreservesOperatorTokenInServerConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  token: "+operatorToken+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(path)
+	cfg, err := LoadServerConfigFromFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatal(err)
 	}
 	mainConfig, err := os.ReadFile(path)
@@ -140,8 +140,8 @@ func TestConfigLoadCorrectsConfigAndDropInModes(t *testing.T) {
 	if err := os.WriteFile(dropIn, []byte("search:\n  results_per_page: 20\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err != nil {
-		t.Fatalf("Load() error = %v", err)
+	if _, err := LoadServerConfigFromFile(path); err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
 	}
 	for _, filename := range []string{path, dropIn} {
 		if mode := fileMode(t, filename); mode != 0600 {
@@ -155,9 +155,9 @@ func TestConfigLoadCorrectsConfigAndDropInModes(t *testing.T) {
 
 func TestGeneratedLogConfigUsesSharedDefaultsAndOnlyOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Logs.Level = "debug"
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
 	logsPath := filepath.Join(filepath.Dir(path), "yaml.d", "logs.yml")
@@ -176,7 +176,7 @@ func TestGeneratedLogConfigUsesSharedDefaultsAndOnlyOverrides(t *testing.T) {
 	if mappingValue(logs, "defaults") != nil {
 		t.Fatalf("default log settings should not be written: %#v", logs)
 	}
-	loaded, err := Load(path)
+	loaded, err := LoadServerConfigFromFile(path)
 	if err != nil {
 		t.Fatalf("load saved config: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestPeekServerPortAndAddressMergeOrderedDropIns(t *testing.T) {
 	}
 }
 
-func TestPeekServerSkipsMalformedFilesUntilFullLoad(t *testing.T) {
+func TestPeekServerSkipsMalformedFilesUntilFullLoadFile(t *testing.T) {
 	for _, malformedBase := range []bool{false, true} {
 		name := "malformed drop-in"
 		if malformedBase {
@@ -327,8 +327,8 @@ func TestPeekServerSkipsMalformedFilesUntilFullLoad(t *testing.T) {
 			if !found || address != "[::1]" {
 				t.Fatalf("PeekServerAddress() = %q,%t, want [::1],true", address, found)
 			}
-			if _, err := Load(path); err == nil {
-				t.Fatal("Load() error = nil, want malformed YAML to be reported by full load")
+			if _, err := LoadServerConfigFromFile(path); err != nil {
+				t.Fatalf("LoadServerConfigFromFile() should recover from malformed YAML with defaults: %v", err)
 			}
 		})
 	}
@@ -430,7 +430,7 @@ func TestSetDebugOverride(t *testing.T) {
 	}
 }
 
-// TestConfigSetDebug covers the 0% Config.SetDebug method.
+// TestConfigSetDebug covers the 0% ServerConfig.SetDebug method.
 func TestConfigSetDebug(t *testing.T) {
 	origDebug := os.Getenv("DEBUG")
 	os.Unsetenv("DEBUG")
@@ -442,22 +442,22 @@ func TestConfigSetDebug(t *testing.T) {
 		}
 	}()
 
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	cfg.SetDebug(true)
-	if !cfg.IsDebug() {
+	if !cfg.IsDebugEnabled() {
 		t.Error("IsDebug() after SetDebug(true) should return true")
 	}
 
 	cfg.SetDebug(false)
-	if cfg.IsDebug() {
+	if cfg.IsDebugEnabled() {
 		t.Error("IsDebug() after SetDebug(false) should return false")
 	}
 }
 
-// TestConfigOnReload covers the 0% Config.OnReload method; verifies all registered hooks fire.
+// TestConfigOnReload covers the 0% ServerConfig.OnReload method; verifies all registered hooks fire.
 func TestConfigOnReload(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 
 	tmp, err := os.CreateTemp(t.TempDir(), "server.*.yml")
 	if err != nil {
@@ -471,8 +471,8 @@ func TestConfigOnReload(t *testing.T) {
 	cfg.SetPath(tmp.Name())
 
 	var callCount int
-	cfg.OnReload(func(_ *Config) { callCount++ })
-	cfg.OnReload(func(_ *Config) { callCount++ })
+	cfg.OnReload(func(_ *ServerConfig) { callCount++ })
+	cfg.OnReload(func(_ *ServerConfig) { callCount++ })
 
 	if err := cfg.Reload(); err != nil {
 		t.Fatalf("Reload() error: %v", err)
@@ -601,7 +601,7 @@ func TestGetDatabaseDirInContainer(t *testing.T) {
 	}
 }
 
-// TestEnsureSystemDirectories covers the 0% EnsureSystemDirectories and chownRecursive functions.
+// TestEnsureSystemDirectories covers creation of the privileged system paths.
 // Requires root (Docker test environment runs as root).
 func TestEnsureSystemDirectories(t *testing.T) {
 	if !IsPrivileged() {

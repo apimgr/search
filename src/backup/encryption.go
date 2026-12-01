@@ -29,9 +29,10 @@ const (
 
 	backupHeaderFixedLen = 55
 	backupHeaderMaxBase  = 255
-	backupMaxMemoryKiB   = 128 * 1024
-	backupMaxIterations  = 6
-	backupMaxParallelism = 8
+	backupMinMemoryKiB   = 8192
+	backupMaxMemoryKiB   = 1048576
+	backupMaxIterations  = 10
+	backupMaxParallelism = 16
 )
 
 var backupMagic = []byte("BKUP1")
@@ -237,8 +238,8 @@ func validateArgon2Params(memoryKiB, iterations, parallelism uint32) error {
 	if iterations == 0 || iterations > backupMaxIterations {
 		return fmt.Errorf("invalid Argon2id iterations: must be between 1 and %d", backupMaxIterations)
 	}
-	if memoryKiB < 8*parallelism || memoryKiB > backupMaxMemoryKiB {
-		return fmt.Errorf("invalid Argon2id memory: must be at least 8 KiB per lane and at most %d KiB", backupMaxMemoryKiB)
+	if memoryKiB < backupMinMemoryKiB || memoryKiB < 8*parallelism || memoryKiB > backupMaxMemoryKiB {
+		return fmt.Errorf("invalid Argon2id memory: must be between %d KiB and %d KiB, and at least 8 KiB per lane", backupMinMemoryKiB, backupMaxMemoryKiB)
 	}
 	return nil
 }

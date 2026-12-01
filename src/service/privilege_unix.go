@@ -3,6 +3,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,10 +11,12 @@ import (
 	"runtime"
 	"strconv"
 	"syscall"
+
+	"golang.org/x/term"
 )
 
 // dropPrivilegesUnix drops privileges using setgid/setuid syscalls
-// Per AI.md PART 8: Step 8g - DROP PRIVILEGES to search user
+// Per AI.md PART 8: Step 8g - drop privileges to the dedicated service user.
 // Order matters: setgroups, setgid, then setuid
 func dropPrivilegesUnix(uid, gid int) error {
 	// Clear supplementary groups first
@@ -40,63 +43,146 @@ func isElevated() bool {
 	return os.Geteuid() == 0
 }
 
-// canEscalate returns true when a privilege escalation tool or privileged group membership exists.
-// Per AI.md PART 7: checks sudo/doas availability and wheel/sudo/admin group membership.
+// canEscalate reports whether a detected privilege method is actually usable.
+// A su executable alone never counts because the operator's root-password
+// knowledge cannot be detected.
 func canEscalate() bool {
-	return detectPrivilegeEscalationMethod() != "none"
+	return len(detectedPrivilegeEscalationMethods()) != 0
 }
 
-// execElevated re-executes the current binary via sudo or doas with the same arguments.
-// Per AI.md PART 7: re-exec self via sudo — never call sudo directly in business logic.
+// execElevated tries every detected method in platform order, then tries su
+// only as an interactive last resort after a detected method was available.
 func execElevated() error {
+	return reExecCurrentProcessWithPrivileges()
+}
+
+func reExecCurrentProcessWithPrivileges() error {
 	self, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to resolve executable path: %w", err)
 	}
 	args := append([]string{self}, os.Args[1:]...)
-	method := detectPrivilegeEscalationMethod()
+	return runDetectedEscalation(args)
+}
+
+// detectPrivilegeEscalationMethod returns the first method that passed the
+// availability checks required by AI.md PART 23.
+func detectPrivilegeEscalationMethod() string {
+	methods := detectedPrivilegeEscalationMethods()
+	if len(methods) == 0 {
+		return "none"
+	}
+	return methods[0]
+}
+
+func detectedPrivilegeEscalationMethods() []string {
+	if os.Geteuid() == 0 {
+		return nil
+	}
+	return availablePrivilegeEscalationMethods(
+		escalationMethodOrder(),
+		hasPrivilegedGroupMembership(),
+		hasGraphicalSession(),
+		exec.LookPath,
+		func(name string, args ...string) bool {
+			return exec.Command(name, args...).Run() == nil
+		},
+	)
+}
+
+func availablePrivilegeEscalationMethods(order []string, privilegedGroup, graphical bool, lookPath func(string) (string, error), commandSucceeds func(string, ...string) bool) []string {
+	var methods []string
+	for _, method := range order {
+		if method == "su" {
+			continue
+		}
+		if method == "sudo" && privilegedGroup {
+			methods = append(methods, method)
+			continue
+		}
+		if _, err := lookPath(method); err != nil {
+			continue
+		}
+		switch method {
+		case "sudo":
+			if commandSucceeds("sudo", "-n", "true") {
+				methods = append(methods, method)
+			}
+		case "doas":
+			if commandSucceeds("doas", "-n", "true") || commandSucceeds("doas", "-C", "/etc/doas.conf", "true") {
+				methods = append(methods, method)
+			}
+		case "pkexec", "osascript":
+			if graphical {
+				methods = append(methods, method)
+			}
+		}
+	}
+	return methods
+}
+
+func hasGraphicalSession() bool {
+	if runtime.GOOS == "darwin" {
+		return os.Getenv("TERM_PROGRAM") != "" && os.Getenv("SSH_TTY") == ""
+	}
+	return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+}
+
+func runDetectedEscalation(args []string) error {
+	methods := detectedPrivilegeEscalationMethods()
+	if len(methods) == 0 {
+		return fmt.Errorf("no privilege escalation method available")
+	}
+	return tryEscalationMethods(methods, args, term.IsTerminal(int(os.Stdin.Fd())), runEscalationMethod)
+}
+
+func tryEscalationMethods(methods, args []string, terminal bool, run func(string, []string) error) error {
+	var failures []error
+	for _, method := range methods {
+		if err := run(method, args); err == nil {
+			return nil
+		} else {
+			failures = append(failures, fmt.Errorf("%s: %w", method, err))
+		}
+	}
+	if terminal {
+		if err := run("su", args); err == nil {
+			return nil
+		} else {
+			failures = append(failures, fmt.Errorf("su: %w", err))
+		}
+	}
+	return fmt.Errorf("all detected privilege escalation methods failed: %w", errors.Join(failures...))
+}
+
+func runEscalationMethod(method string, args []string) error {
 	var cmd *exec.Cmd
 	switch method {
 	case "sudo", "doas", "pkexec":
 		cmd = exec.Command(method, args...)
 	case "su":
-		cmd = exec.Command("su", "-c", shellCommand(args))
+		cmd = exec.Command("su", "-c", shellCommandLine(args))
 	case "osascript":
 		cmd = exec.Command("osascript", "-e", appleScriptCommand(args))
 	default:
-		return fmt.Errorf("no privilege escalation method available")
+		return fmt.Errorf("unsupported privilege escalation method %q", method)
 	}
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
-// detectPrivilegeEscalationMethod detects available privilege escalation tool.
-// Per AI.md PART 24: Support sudo, doas, pkexec in that order.
-func detectPrivilegeEscalationMethod() string {
-	if os.Geteuid() == 0 {
-		return "none"
-	}
-	for _, method := range escalationMethodOrder() {
-		if method == "sudo" && !hasPrivilegedGroupMembership() {
-			continue
-		}
-		if _, err := exec.LookPath(method); err == nil {
-			return method
-		}
-	}
-	return "none"
+func escalationMethodOrder() []string {
+	return escalationMethodOrderFor(runtime.GOOS)
 }
 
-func escalationMethodOrder() []string {
-	switch runtime.GOOS {
+func escalationMethodOrderFor(goos string) []string {
+	switch goos {
 	case "darwin":
 		return []string{"sudo", "osascript"}
 	case "freebsd", "openbsd", "netbsd", "dragonfly":
-		return []string{"doas", "sudo", "su"}
+		return []string{"doas", "sudo"}
 	default:
-		return []string{"sudo", "su", "pkexec", "doas"}
+		return []string{"sudo", "doas", "pkexec"}
 	}
 }
 
@@ -119,12 +205,12 @@ func hasPrivilegedGroupMembership() bool {
 	return false
 }
 
-func shellCommand(args []string) string {
+func shellCommandLine(args []string) string {
 	return shellQuoteArgs(args)
 }
 
 // DropPrivileges drops from root to the specified user.
-// Per AI.md PART 8: Step 8g - DROP PRIVILEGES to search user.
+// Per AI.md PART 8: Step 8g - drop privileges to the dedicated service user.
 func DropPrivileges(userName string) error {
 	if os.Geteuid() != 0 {
 		return nil
@@ -170,13 +256,5 @@ func ExecElevated(args []string) error {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
 	}
-	escalator := NewPrivilegeEscalator()
-	if !escalator.IsAvailable() {
-		return fmt.Errorf("no privilege escalation method available")
-	}
-	cmd := escalator.EscalateCommand(args[0], args[1:]...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return runDetectedEscalation(args)
 }

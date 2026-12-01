@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-      - '[0-9]*.[0-9]*.[0-9]*'
 
 permissions:
   contents: read
@@ -26,6 +25,10 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
     strategy:
       matrix:
         include:
@@ -50,12 +53,29 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Ensure release tag
+        run: |
+          ref="${{ forgejo.ref }}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/v...)."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid release tag."
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Tag '$tag' does not point at the checked-out commit."
+            exit 1
+          fi
 
       - name: Generate API specifications
         run: |
-          go mod download
-          go run ./src/apigen
-          go run ./src/swagger/cmd/openapi-gen -output src/swagger/openapi.json
+          bash scripts/check-generated.sh
 
       - name: Set build info
         run: |
@@ -78,15 +98,11 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go mod download
           LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/config.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/config.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/config.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/config.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/version.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/version.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/version.BuildEpoch=${BUILD_EPOCH}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "${OUTPUT}" ./src
 
       - name: Build CLI
@@ -95,15 +111,11 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go mod download
           CLI_LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/client/command.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/command.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/client/command.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/client/command.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/client/command.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/client/api.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/api.Version=${VERSION}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -ldflags "$CLI_LDFLAGS" -o "${CLI_OUTPUT}" ./src/client
 
       - name: Build GUI client
@@ -114,13 +126,10 @@ jobs:
           CGO_ENABLED: 0
         run: |
           CLI_LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/client/command.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/command.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/client/command.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/client/command.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/client/command.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/client/api.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/api.Version=${VERSION}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -tags gui -ldflags "$CLI_LDFLAGS" \
             -o "${PROJECTNAME}-cli-gui-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src/client
 
@@ -157,6 +166,25 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Ensure release tag before publishing
+        run: |
+          ref="${{ forgejo.ref }}"
+          if [[ "$ref" != refs/tags/* ]]; then
+            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/v...)."
+            exit 1
+          fi
+          tag="${ref#refs/tags/}"
+          if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
+            echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid release tag."
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Tag '$tag' does not point at the checked-out commit."
+            exit 1
+          fi
 
       - name: Download all artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
@@ -191,7 +219,13 @@ jobs:
       # SBOM tooling lives in the build image — never install it on the runner
       - name: Generate SBOM (CycloneDX)
         run: |
-          docker run --rm -v "$PWD":/app -w /app -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/search"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          docker run --rm -v "$PWD":/app -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" -w /app \
+            -e GOMODCACHE="$PROJECT_TMP_DIR/go/mod" \
+            -e GOCACHE="$PROJECT_TMP_DIR/go/build" \
+            -e TMPDIR="$PROJECT_TMP_DIR/runs" \
+            -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
             cyclonedx-gomod mod -json -output "binaries/${PROJECTNAME}-${VERSION}-sbom.cdx.json"
 
       - name: Generate checksums
@@ -210,7 +244,7 @@ jobs:
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: search ${{ env.VERSION }}
+          name: v${{ env.VERSION }}
           files: binaries/*
           generate_release_notes: true
           make_latest: true

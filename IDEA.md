@@ -180,6 +180,8 @@ GeoIP provides IP country, city, and network-operator details to the lookup page
 
 Preferences persist across sessions without accounts. Visitors edit them from the server-rendered preferences page and can transfer the supported theme, language, search preference values, and Custom CSS on the separate separate preferences page using a sync URL or code. Custom CSS is limited to 64 characters so it fits the preference sync contract. Bangs, filters, OpenSearch settings, and search history remain local to the browser and are not part of preference export/import. The preferences page links to the tools, sync, and (when owner tokens are enabled) token pages from its More preferences card.
 
+Custom bangs are non-core browser-only state stored solely in `localStorage`. Their create, update, and delete controls require JavaScript and are identified as unavailable when JavaScript is disabled. Core search remains usable without JavaScript.
+
 The Search tools page describes custom bangs, filters, and OpenSearch settings. Its read-only descriptor reports available bangs and categories and states that user-defined tools remain browser-local; the same information is available through GraphQL. Custom CSS is included in preference sync and edited from the main Preferences page. Bangs, filters, and OpenSearch settings remain browser-local and are not included in preference sync.
 
 The language selector lists the supported locales by native name. Automatic language detection is the first option; an explicit language choice can be included in portable preference sync data. The footer shows the active language and links to its preferences control.

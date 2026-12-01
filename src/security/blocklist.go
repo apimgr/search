@@ -178,7 +178,7 @@ func (m *BlocklistManager) IsBlockedDomain(host string) bool {
 
 // Update downloads and parses all enabled blocklist sources.
 // Per AI.md PART 18: blocklist_update task runs daily at 04:00.
-func (m *BlocklistManager) Update(ctx context.Context) error {
+func (m *BlocklistManager) RefreshBlocklists(ctx context.Context) error {
 	slog.Info("starting blocklist update")
 
 	blocklistDir := m.blocklistDir()

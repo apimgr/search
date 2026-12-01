@@ -7,6 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+
+	"github.com/apimgr/search/src/mode"
+	"github.com/apimgr/search/src/common/output"
 )
 
 func writeResponseText(w io.Writer, value string) {
@@ -30,12 +33,15 @@ func writeResponseFormatted(w io.Writer, format string, args ...any) {
 // respondJSON writes a JSON response with the given status code.
 // Per AI.md PART 6: used by debug endpoint handlers.
 func respondJSON(w http.ResponseWriter, status int, v any) {
+	v = output.SanitizeJSON(v, mode.IsAppModeProd())
 	var body bytes.Buffer
-	if err := json.NewEncoder(&body).Encode(v); err != nil {
+	encoder := json.NewEncoder(&body)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(v); err != nil {
 		slog.Error("failed to encode HTTP JSON response", "error", err)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
-		if _, writeErr := io.WriteString(w, `{"ok":false,"error":"SERVER_ERROR","message":"failed to encode response","details":{}}`+"\n"); writeErr != nil {
+		if _, writeErr := io.WriteString(w, `{"ok":false,"error":"SERVER_ERROR","message":"failed to encode response"}`+"\n"); writeErr != nil {
 			slog.Debug("failed to write HTTP JSON error response", "error", writeErr)
 		}
 		return
@@ -59,6 +65,20 @@ func mapHTTPStatusToCode(status int) string {
 		return "FORBIDDEN"
 	case http.StatusNotFound:
 		return "NOT_FOUND"
+	case http.StatusMethodNotAllowed:
+		return "METHOD_NOT_ALLOWED"
+	case http.StatusNotAcceptable:
+		return "NOT_ACCEPTABLE"
+	case http.StatusRequestEntityTooLarge:
+		return "REQUEST_TOO_LARGE"
+	case http.StatusUnsupportedMediaType:
+		return "UNSUPPORTED_MEDIA_TYPE"
+	case http.StatusUnprocessableEntity:
+		return "VALIDATION_FAILED"
+	case http.StatusConflict:
+		return "CONFLICT"
+	case http.StatusBadGateway:
+		return "UPSTREAM_ERROR"
 	case http.StatusTooManyRequests:
 		return "RATE_LIMITED"
 	case http.StatusServiceUnavailable:
@@ -71,22 +91,28 @@ func mapHTTPStatusToCode(status int) string {
 }
 
 // respondError writes a JSON error response using the spec-required format.
-// Per AI.md PART 9: {"ok":false,"error":"ERROR_CODE","message":"...","details":{}}
+// Per AI.md PART 14, details is omitted when the error has no structured context.
 func respondError(w http.ResponseWriter, status int, message string) {
-	respondJSON(w, status, map[string]interface{}{
+	body := output.AllowFields(map[string]interface{}{
 		"ok":      false,
 		"error":   mapHTTPStatusToCode(status),
 		"message": message,
-		"details": map[string]interface{}{},
-	})
+	}, "ok", "error", "message", "_debug")
+	if mode.IsDebugEnabled() {
+		body = output.AllowFields(map[string]interface{}{
+			"ok": false, "error": mapHTTPStatusToCode(status), "message": message,
+			"_debug": output.AllowFields(map[string]any{"error_code": mapHTTPStatusToCode(status), "http_status": status}, "error_code", "http_status"),
+		}, "ok", "error", "message", "_debug")
+	}
+	respondJSON(w, status, body)
 }
 
 // respondOK writes a JSON success response using the spec-required envelope.
 // Per AI.md PART 14: every success response, including single-item results,
 // must be {"ok":true,"data":...} — never a bare object.
 func respondOK(w http.ResponseWriter, status int, data any) {
-	respondJSON(w, status, map[string]interface{}{
+	respondJSON(w, status, output.AllowFields(map[string]interface{}{
 		"ok":   true,
 		"data": data,
-	})
+	}, "ok", "data"))
 }

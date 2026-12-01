@@ -41,7 +41,7 @@ func NewDuckDuckGo() *DuckDuckGo {
 }
 
 // Search performs a DuckDuckGo search
-func (e *DuckDuckGo) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	switch query.Category {
 	case model.CategoryImages:
 		return e.searchImages(ctx, query)
@@ -56,7 +56,7 @@ func (e *DuckDuckGo) Search(ctx context.Context, query *model.Query) ([]model.Re
 
 // searchGeneral performs a general web search using DuckDuckGo's HTML endpoint.
 // Uses POST (mimicking a browser form submit) — GET triggers bot-detection CAPTCHAs.
-func (e *DuckDuckGo) searchGeneral(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) searchGeneral(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	form := url.Values{}
 	form.Set("q", query.Text)
 	form.Set("b", "")
@@ -127,12 +127,12 @@ var (
 	ddgTagRe     = regexp.MustCompile(`<[^>]+>`)
 )
 
-func (e *DuckDuckGo) parseWebResults(html string, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) parseWebResults(html string, query *model.Query) ([]model.SearchResult, error) {
 	titleMatches := ddgTitleRe.FindAllStringSubmatch(html, -1)
 	snippetMatches := ddgSnippetRe.FindAllStringSubmatch(html, -1)
 
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0, min(len(titleMatches), maxResults))
+	results := make([]model.SearchResult, 0, min(len(titleMatches), maxResults))
 
 	for i, m := range titleMatches {
 		if len(results) >= maxResults {
@@ -150,7 +150,7 @@ func (e *DuckDuckGo) parseWebResults(html string, query *model.Query) ([]model.R
 			snippet = ddgStripHTML(snippetMatches[i][1])
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      realURL,
 			Content:  snippet,
@@ -227,7 +227,7 @@ func isDDGBotChallenge(body string) bool {
 }
 
 // searchImages performs an image search using DuckDuckGo images
-func (e *DuckDuckGo) searchImages(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) searchImages(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// First, get a VQD token
 	vqd, err := e.getVQDToken(ctx, query.Text)
 	if err != nil {
@@ -322,14 +322,14 @@ func (e *DuckDuckGo) searchImages(ctx context.Context, query *model.Query) ([]mo
 		return nil, err
 	}
 
-	results := make([]model.Result, 0, len(data.Results))
+	results := make([]model.SearchResult, 0, len(data.Results))
 
 	for i, img := range data.Results {
 		if i >= e.GetConfig().GetMaxResults() {
 			break
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       img.Title,
 			URL:         img.URL,
 			Thumbnail:   img.Thumbnail,
@@ -411,7 +411,7 @@ func findSubstring(s, substr string) int {
 }
 
 // searchVideos performs a video search using DuckDuckGo
-func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// First, get a VQD token
 	vqd, err := e.getVQDToken(ctx, query.Text)
 	if err != nil {
@@ -495,7 +495,7 @@ func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]mo
 		return nil, err
 	}
 
-	results := make([]model.Result, 0, len(data.Results))
+	results := make([]model.SearchResult, 0, len(data.Results))
 
 	for i, vid := range data.Results {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -505,7 +505,7 @@ func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]mo
 		// Parse duration to seconds
 		duration := parseDuration(vid.Duration)
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:     vid.Title,
 			URL:       vid.URL,
 			Content:   vid.Description,
@@ -528,7 +528,7 @@ func (e *DuckDuckGo) searchVideos(ctx context.Context, query *model.Query) ([]mo
 }
 
 // searchNews performs a news search using DuckDuckGo
-func (e *DuckDuckGo) searchNews(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *DuckDuckGo) searchNews(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// First, get a VQD token
 	vqd, err := e.getVQDToken(ctx, query.Text)
 	if err != nil {
@@ -590,7 +590,7 @@ func (e *DuckDuckGo) searchNews(ctx context.Context, query *model.Query) ([]mode
 		return nil, err
 	}
 
-	results := make([]model.Result, 0, len(data.Results))
+	results := make([]model.SearchResult, 0, len(data.Results))
 
 	for i, news := range data.Results {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -599,7 +599,7 @@ func (e *DuckDuckGo) searchNews(ctx context.Context, query *model.Query) ([]mode
 
 		publishedAt := time.Unix(news.Date, 0)
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       news.Title,
 			URL:         news.URL,
 			Content:     news.Excerpt,

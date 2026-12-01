@@ -53,7 +53,7 @@ func TestRegistryGet(t *testing.T) {
 	engine := NewGoogle()
 	registry.Register(engine)
 
-	got, err := registry.Get("google")
+	got, err := registry.GetSearchEngine("google")
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
@@ -65,7 +65,7 @@ func TestRegistryGet(t *testing.T) {
 func TestRegistryGetNotFound(t *testing.T) {
 	registry := NewRegistry()
 
-	_, err := registry.Get("nonexistent")
+	_, err := registry.GetSearchEngine("nonexistent")
 	if err != model.ErrEngineNotFound {
 		t.Errorf("Get() error = %v, want ErrEngineNotFound", err)
 	}
@@ -182,7 +182,7 @@ func TestDefaultRegistry(t *testing.T) {
 	// Core engines should be present
 	coreEngines := []string{"google", "duckduckgo", "bing", "wikipedia", "brave"}
 	for _, name := range coreEngines {
-		if _, err := registry.Get(name); err != nil {
+		if _, err := registry.GetSearchEngine(name); err != nil {
 			t.Errorf("DefaultRegistry() missing engine %q", name)
 		}
 	}

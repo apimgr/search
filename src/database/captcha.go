@@ -33,7 +33,7 @@ func (db *DB) ConsumeCaptchaChallenge(ctx context.Context, id string, now time.T
 	found := false
 	ctx, cancel := context.WithTimeout(ctx, TimeoutTransaction)
 	defer cancel()
-	err := db.WriteWithTimeout(ctx, TimeoutTransaction, func(tx *sql.Tx) error {
+	err := db.WriteWithTimeout(ctx, TimeoutTransaction, func(tx Tx) error {
 		err := tx.QueryRowContext(ctx, fmt.Sprintf(
 			"SELECT answer_hash FROM %s WHERE id = ? AND expires_at > ?", table),
 			id, now.UTC().Format(time.RFC3339Nano)).Scan(&answerHash)

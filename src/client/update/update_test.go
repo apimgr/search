@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 func TestDownloadAndInstallRejectsInvalidChecksum(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/cli/binaries/search-cli-linux-amd64" {
+		if r.URL.Path != "/api/v1/cli/binaries/search-cli-linux-amd64" {
 			t.Errorf("request path = %q", r.URL.Path)
 		}
 		if _, err := w.Write([]byte("not a binary")); err != nil {
@@ -22,7 +23,7 @@ func TestDownloadAndInstallRejectsInvalidChecksum(t *testing.T) {
 	defer server.Close()
 
 	_, err := DownloadAndInstall(context.Background(), server.Client(), server.URL, "", "search-cli-linux-amd64", strings.Repeat("0", 64))
-	if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+	if err == nil || !errors.Is(err, ErrInvalidArtifact) || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 		t.Fatalf("DownloadAndInstall() error = %v, want checksum mismatch", err)
 	}
 }

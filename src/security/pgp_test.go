@@ -340,8 +340,14 @@ func TestPublishKeyserversOncePersistsRetryAndSuccess(t *testing.T) {
 	var requests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.URL.Path != "/pks/add" { w.WriteHeader(http.StatusNotFound); return }
-		if requests == 1 { w.WriteHeader(http.StatusServiceUnavailable); return }
+		if r.URL.Path != "/pks/add" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if requests == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -349,11 +355,19 @@ func TestPublishKeyserversOncePersistsRetryAndSuccess(t *testing.T) {
 	configDir := t.TempDir()
 	kp := generateTestKeypair(t)
 	results, err := PublishKeyserversOnce(context.Background(), server.Client(), configDir, kp.PublicKeyArmor, []string{server.URL}, now)
-	if err != nil || len(results) != 1 || results[0].Published { t.Fatalf("initial publish results=%v err=%v", results, err) }
+	if err != nil || len(results) != 1 || results[0].Published {
+		t.Fatalf("initial publish results=%v err=%v", results, err)
+	}
 	results, err = PublishKeyserversOnce(context.Background(), server.Client(), configDir, kp.PublicKeyArmor, []string{server.URL}, now.Add(30*time.Second))
-	if err != nil || len(results) != 0 || requests != 1 { t.Fatalf("early retry results=%v err=%v requests=%d", results, err, requests) }
+	if err != nil || len(results) != 0 || requests != 1 {
+		t.Fatalf("early retry results=%v err=%v requests=%d", results, err, requests)
+	}
 	results, err = PublishKeyserversOnce(context.Background(), server.Client(), configDir, kp.PublicKeyArmor, []string{server.URL}, now.Add(time.Minute))
-	if err != nil || len(results) != 1 || !results[0].Published || requests != 2 { t.Fatalf("due retry results=%v err=%v requests=%d", results, err, requests) }
+	if err != nil || len(results) != 1 || !results[0].Published || requests != 2 {
+		t.Fatalf("due retry results=%v err=%v requests=%d", results, err, requests)
+	}
 	results, err = PublishKeyserversOnce(context.Background(), server.Client(), configDir, kp.PublicKeyArmor, []string{server.URL}, now.Add(2*time.Minute))
-	if err != nil || len(results) != 0 || requests != 2 { t.Fatalf("published host was retried: results=%v err=%v requests=%d", results, err, requests) }
+	if err != nil || len(results) != 0 || requests != 2 {
+		t.Fatalf("published host was retried: results=%v err=%v requests=%d", results, err, requests)
+	}
 }

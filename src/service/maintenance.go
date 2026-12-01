@@ -2,11 +2,8 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,7 +11,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 )
@@ -24,30 +20,30 @@ import (
 type MaintenanceMode int
 
 const (
-	// ModeNormal is normal operation
-	ModeNormal MaintenanceMode = iota
-	// ModeDegraded is reduced functionality (some services unavailable)
-	ModeDegraded
-	// ModeMaintenance is full maintenance mode (read-only, limited access)
-	ModeMaintenance
-	// ModeRecovery is recovery mode (attempting to repair)
-	ModeRecovery
-	// ModeEmergency is emergency mode (critical failure, minimal functionality)
-	ModeEmergency
+	// MaintenanceModeNormal is normal operation
+	MaintenanceModeNormal MaintenanceMode = iota
+	// MaintenanceModeDegraded is reduced functionality (some services unavailable)
+	MaintenanceModeDegraded
+	// MaintenanceModeActive is full maintenance mode (read-only, limited access)
+	MaintenanceModeActive
+	// MaintenanceModeRecovery is recovery mode (attempting to repair)
+	MaintenanceModeRecovery
+	// MaintenanceModeEmergency is emergency mode (critical failure, minimal functionality)
+	MaintenanceModeEmergency
 )
 
 // String returns the string representation of the maintenance mode
 func (m MaintenanceMode) String() string {
 	switch m {
-	case ModeNormal:
+	case MaintenanceModeNormal:
 		return "normal"
-	case ModeDegraded:
+	case MaintenanceModeDegraded:
 		return "degraded"
-	case ModeMaintenance:
+	case MaintenanceModeActive:
 		return "maintenance"
-	case ModeRecovery:
+	case MaintenanceModeRecovery:
 		return "recovery"
-	case ModeEmergency:
+	case MaintenanceModeEmergency:
 		return "emergency"
 	default:
 		return "unknown"
@@ -67,7 +63,7 @@ type HealthStatus struct {
 // MaintenanceService manages maintenance mode and self-healing
 // Per AI.md PART 6: Maintenance Mode (NON-NEGOTIABLE)
 type MaintenanceService struct {
-	config       *config.Config
+	config       *config.ServerConfig
 	mode         int32
 	mu           sync.RWMutex
 	health       map[string]*HealthStatus
@@ -92,11 +88,11 @@ type MaintenanceService struct {
 }
 
 // NewMaintenanceService creates a new maintenance service
-func NewMaintenanceService(cfg *config.Config) *MaintenanceService {
+func NewMaintenanceService(cfg *config.ServerConfig) *MaintenanceService {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &MaintenanceService{
 		config:        cfg,
-		mode:          int32(ModeNormal),
+		mode:          int32(MaintenanceModeNormal),
 		health:        make(map[string]*HealthStatus),
 		ctx:           ctx,
 		cancel:        cancel,
@@ -304,17 +300,17 @@ func (m *MaintenanceService) evaluateSystemHealth() {
 
 	currentMode := MaintenanceMode(atomic.LoadInt32(&m.mode))
 
-	// Only a critical failure triggers ModeEmergency; recovery clears it back to Normal
+	// Only a critical failure triggers MaintenanceModeEmergency; recovery clears it back to Normal
 	if criticalUnhealthy {
-		if currentMode != ModeMaintenance && currentMode != ModeEmergency {
-			m.SetMode(ModeEmergency, criticalReason)
+		if currentMode != MaintenanceModeActive && currentMode != MaintenanceModeEmergency {
+		m.SetMaintenanceMode(MaintenanceModeEmergency, criticalReason)
 		}
 		return
 	}
 
 	// All critical components are healthy; exit emergency mode if we were in it
-	if currentMode == ModeEmergency {
-		m.SetMode(ModeNormal, "")
+	if currentMode == MaintenanceModeEmergency {
+		m.SetMaintenanceMode(MaintenanceModeNormal, "")
 	}
 }
 
@@ -335,8 +331,8 @@ func (m *MaintenanceService) attemptRecovery() {
 
 	// Enter recovery mode
 	previousMode := MaintenanceMode(atomic.LoadInt32(&m.mode))
-	if previousMode != ModeRecovery {
-		m.SetMode(ModeRecovery, "Attempting automatic recovery")
+	if previousMode != MaintenanceModeRecovery {
+		m.SetMaintenanceMode(MaintenanceModeRecovery, "Attempting automatic recovery")
 	}
 
 	ctx, cancel := context.WithTimeout(m.ctx, 60*time.Second)
@@ -363,16 +359,16 @@ func (m *MaintenanceService) attemptRecovery() {
 	m.evaluateSystemHealth()
 }
 
-// SetMode sets the maintenance mode
-func (m *MaintenanceService) SetMode(mode MaintenanceMode, message string) {
-	oldMode := MaintenanceMode(atomic.SwapInt32(&m.mode, int32(mode)))
+// SetMaintenanceMode sets the maintenance mode.
+func (m *MaintenanceService) SetMaintenanceMode(maintenanceMode MaintenanceMode, message string) {
+	oldMode := MaintenanceMode(atomic.SwapInt32(&m.mode, int32(maintenanceMode)))
 
 	m.mu.Lock()
 	m.message = message
 	m.mu.Unlock()
 
-	if oldMode != mode {
-		slog.Info("Maintenance mode changed", "old_mode", oldMode.String(), "new_mode", mode.String())
+	if oldMode != maintenanceMode {
+		slog.Info("Maintenance mode changed", "old_mode", oldMode.String(), "new_mode", maintenanceMode.String())
 
 		// Notify callbacks
 		m.mu.RLock()
@@ -381,14 +377,14 @@ func (m *MaintenanceService) SetMode(mode MaintenanceMode, message string) {
 
 		for _, cb := range callbacks {
 			if cb != nil {
-				go cb(mode)
+				go cb(maintenanceMode)
 			}
 		}
 	}
 }
 
-// GetMode returns the current maintenance mode
-func (m *MaintenanceService) GetMode() MaintenanceMode {
+// GetMaintenanceMode returns the current maintenance mode.
+func (m *MaintenanceService) GetMaintenanceMode() MaintenanceMode {
 	return MaintenanceMode(atomic.LoadInt32(&m.mode))
 }
 
@@ -399,24 +395,24 @@ func (m *MaintenanceService) GetMessage() string {
 	return m.message
 }
 
-// IsNormal returns true if system is in normal mode
-func (m *MaintenanceService) IsNormal() bool {
-	return m.GetMode() == ModeNormal
+// IsMaintenanceMaintenanceModeNormal reports whether maintenance mode is normal.
+func (m *MaintenanceService) IsMaintenanceMaintenanceModeNormal() bool {
+	return m.GetMaintenanceMode() == MaintenanceModeNormal
 }
 
-// IsDegraded returns true if system is in degraded mode
-func (m *MaintenanceService) IsDegraded() bool {
-	return m.GetMode() == ModeDegraded
+// IsMaintenanceMaintenanceModeDegraded reports whether maintenance mode is degraded.
+func (m *MaintenanceService) IsMaintenanceMaintenanceModeDegraded() bool {
+	return m.GetMaintenanceMode() == MaintenanceModeDegraded
 }
 
-// IsInMaintenance returns true if system is in maintenance mode
-func (m *MaintenanceService) IsInMaintenance() bool {
-	return m.GetMode() == ModeMaintenance
+// IsMaintenanceModeActive reports whether maintenance mode is active.
+func (m *MaintenanceService) IsMaintenanceModeActive() bool {
+	return m.GetMaintenanceMode() == MaintenanceModeActive
 }
 
 // EnableMaintenance enables maintenance mode
 func (m *MaintenanceService) EnableMaintenance(message string, duration time.Duration) {
-	m.SetMode(ModeMaintenance, message)
+	m.SetMaintenanceMode(MaintenanceModeActive, message)
 
 	m.mu.Lock()
 	if duration > 0 {
@@ -433,7 +429,7 @@ func (m *MaintenanceService) EnableMaintenance(message string, duration time.Dur
 			case <-m.ctx.Done():
 				return
 			case <-time.After(duration):
-				if m.GetMode() == ModeMaintenance {
+				if m.GetMaintenanceMode() == MaintenanceModeActive {
 					m.DisableMaintenance()
 				}
 			}
@@ -447,7 +443,7 @@ func (m *MaintenanceService) DisableMaintenance() {
 	m.scheduledEnd = time.Time{}
 	m.mu.Unlock()
 
-	m.SetMode(ModeNormal, "")
+	m.SetMaintenanceMode(MaintenanceModeNormal, "")
 	slog.Info("Maintenance mode disabled")
 }
 
@@ -502,13 +498,13 @@ func (m *MaintenanceService) GetHealthStatus() map[string]*HealthStatus {
 
 // GetStatus returns the full maintenance status
 func (m *MaintenanceService) GetStatus() map[string]interface{} {
-	mode := m.GetMode()
+	maintenanceMode := m.GetMaintenanceMode()
 
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	status := map[string]interface{}{
-		"mode":          mode.String(),
+		"mode":          maintenanceMode.String(),
 		"message":       m.message,
 		"scheduled_end": m.scheduledEnd,
 		"health":        m.health,
@@ -553,173 +549,6 @@ func (m *MaintenanceService) CheckDatabaseIntegrity(db database.Reader) error {
 	return nil
 }
 
-// RepairDatabase attempts to repair a corrupted database
-// Per AI.md PART 6: Database corruption handling
-// Per AI.md PART 10: Path validation is NON-NEGOTIABLE for SQL operations.
-func (m *MaintenanceService) RepairDatabase(dbPath string) error {
-	// Validate and clean the path to prevent path traversal attacks.
-	// Per AI.md PART 10: All paths must be normalized with filepath.Clean().
-	cleanedPath := filepath.Clean(dbPath)
-	if cleanedPath != dbPath {
-		return fmt.Errorf("invalid database path: contains path traversal")
-	}
-
-	// Ensure the path is absolute to prevent relative path attacks
-	if !filepath.IsAbs(cleanedPath) {
-		return fmt.Errorf("invalid database path: must be absolute")
-	}
-
-	// Ensure the file exists and is a regular file (not a symlink to /etc/passwd, etc.)
-	info, err := os.Lstat(cleanedPath)
-	if err != nil {
-		return fmt.Errorf("invalid database path: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("invalid database path: not a regular file")
-	}
-
-	slog.Info("Attempting database repair", "path", cleanedPath)
-
-	// Create backup first
-	backupPath := cleanedPath + ".backup." + time.Now().Format("20060102-150405")
-	if err := copyFile(cleanedPath, backupPath); err != nil {
-		return fmt.Errorf("failed to create backup: %w", err)
-	}
-	slog.Info("Backup created", "path", backupPath)
-
-	// Try to recover using VACUUM
-	ctx, cancel := context.WithTimeout(m.ctx, 300*time.Second)
-	defer cancel()
-
-	// First try VACUUM INTO to create a clean copy.
-	// Per AI.md PART 10: validate the output path stays within the database directory.
-	vacuumPath := cleanedPath + ".clean"
-	dbDir := filepath.Dir(cleanedPath)
-	if filepath.Dir(filepath.Clean(vacuumPath)) != dbDir {
-		return fmt.Errorf("invalid vacuum output path: must be within database directory %s", dbDir)
-	}
-	vacuumed, err := database.RepairSQLite(ctx, cleanedPath, vacuumPath)
-	if err != nil {
-		slog.Warn("VACUUM INTO failed, trying reindex", "err", err)
-		return fmt.Errorf("repair failed: %w", err)
-	}
-	if !vacuumed {
-		slog.Info("REINDEX completed")
-		return nil
-	}
-
-	// Replace original with clean copy
-	if err := os.Rename(vacuumPath, cleanedPath); err != nil {
-		return fmt.Errorf("failed to replace with clean database: %w", err)
-	}
-
-	slog.Info("Database repair completed successfully")
-	return nil
-}
-
-// BackupDatabase creates a backup of the database
-func (m *MaintenanceService) BackupDatabase(dbPath, backupDir string) (string, error) {
-	if err := os.MkdirAll(backupDir, 0700); err != nil {
-		return "", fmt.Errorf("failed to create backup directory: %w", err)
-	}
-
-	timestamp := time.Now().Format("20060102-150405")
-	backupPath := filepath.Join(backupDir, filepath.Base(dbPath)+"."+timestamp)
-
-	if err := copyFile(dbPath, backupPath); err != nil {
-		return "", fmt.Errorf("failed to copy database: %w", err)
-	}
-
-	// Create checksum
-	checksum, err := fileChecksum(backupPath)
-	if err != nil {
-		slog.Warn("Failed to create checksum", "err", err)
-	} else {
-		checksumPath := backupPath + ".sha256"
-		if err := os.WriteFile(checksumPath, []byte(checksum), 0600); err != nil {
-			slog.Warn("Failed to write checksum", "err", err)
-		}
-	}
-
-	slog.Info("Database backup created", "path", backupPath)
-	return backupPath, nil
-}
-
-// RestoreDatabase restores a database from backup
-func (m *MaintenanceService) RestoreDatabase(backupPath, dbPath string) error {
-	// Verify backup exists
-	if _, err := os.Stat(backupPath); err != nil {
-		return fmt.Errorf("backup not found: %w", err)
-	}
-
-	// Verify checksum if available
-	checksumPath := backupPath + ".sha256"
-	if data, err := os.ReadFile(checksumPath); err == nil {
-		expectedChecksum := string(data)
-		actualChecksum, err := fileChecksum(backupPath)
-		if err != nil {
-			return fmt.Errorf("failed to verify backup: %w", err)
-		}
-		if actualChecksum != expectedChecksum {
-			return fmt.Errorf("backup checksum mismatch")
-		}
-		slog.Info("Backup checksum verified")
-	}
-
-	// Create backup of current database
-	if _, err := os.Stat(dbPath); err == nil {
-		currentBackup := dbPath + ".before-restore." + time.Now().Format("20060102-150405")
-		if err := copyFile(dbPath, currentBackup); err != nil {
-			slog.Warn("Failed to backup current database", "err", err)
-		}
-	}
-
-	// Restore backup
-	if err := copyFile(backupPath, dbPath); err != nil {
-		return fmt.Errorf("failed to restore database: %w", err)
-	}
-
-	slog.Info("Database restored", "path", backupPath)
-	return nil
-}
-
-// copyFile copies a file from src to dst
-func copyFile(src, dst string) error {
-	srcFile, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer closeutil.Close(srcFile)
-
-	dstFile, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer closeutil.Close(dstFile)
-
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		return err
-	}
-
-	return dstFile.Sync()
-}
-
-// fileChecksum calculates SHA256 checksum of a file
-func fileChecksum(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer closeutil.Close(f)
-
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // GracefulDegradation provides fallback behavior when services are unavailable
 // Per AI.md PART 6: Graceful degradation
 type GracefulDegradation struct {
@@ -752,8 +581,8 @@ func (g *GracefulDegradation) MarkHealthy(feature string) {
 	slog.Info("Feature marked as healthy", "feature", feature)
 }
 
-// IsDegraded checks if a feature is degraded
-func (g *GracefulDegradation) IsDegraded(feature string) bool {
+// IsFeatureDegraded reports whether a feature is degraded.
+func (g *GracefulDegradation) IsFeatureDegraded(feature string) bool {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.degradedFeatures[feature]
@@ -780,7 +609,7 @@ func (g *GracefulDegradation) GetFallback(feature string) interface{} {
 
 // Execute executes a function with graceful degradation
 func (g *GracefulDegradation) Execute(feature string, fn func() (interface{}, error)) (interface{}, error) {
-	if g.IsDegraded(feature) {
+	if g.IsFeatureDegraded(feature) {
 		if fallback := g.GetFallback(feature); fallback != nil {
 			return fallback, nil
 		}

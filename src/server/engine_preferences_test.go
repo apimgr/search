@@ -22,7 +22,7 @@ func TestEnginePreferenceMaskEncodesCategorySelectionsWithinCookieLimit(t *testi
 		}
 	}
 	if wantGeneral == "" {
-		t.Fatal("default registry has no enabled general engine")
+		t.Fatal("default registry has no available general engine")
 	}
 	encoded := encodeEnginePreferenceMask(registry, selected)
 	if len(encoded) > 64 {
@@ -66,7 +66,7 @@ func TestEnginePreferenceMaskPreventsEmptySupportedCategories(t *testing.T) {
 		for _, item := range preferenceEngines(registry) {
 			if item.IsEnabled() && item.SupportsCategory(category) {
 				if !found {
-					t.Errorf("supported category %s has no enabled engine", category)
+					t.Errorf("supported category %s has no available engine", category)
 				}
 				break
 			}

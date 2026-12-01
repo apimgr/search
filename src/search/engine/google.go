@@ -66,7 +66,7 @@ func NewGoogle() *Google {
 }
 
 // Search performs a Google search
-func (e *Google) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Google) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	switch query.Category {
 	case model.CategoryImages:
 		return e.searchImages(ctx, query)
@@ -132,7 +132,7 @@ func googleParams(query *model.Query) url.Values {
 }
 
 // searchGeneral performs a general web search
-func (e *Google) searchGeneral(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Google) searchGeneral(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	params := googleParams(query)
 	reqURL := "https://www.google.com/search?" + params.Encode()
 
@@ -159,10 +159,10 @@ func (e *Google) searchGeneral(ctx context.Context, query *model.Query) ([]model
 // parseWebResults parses organic results from a Google web search page.
 // Uses the structural "anchor containing h3" pattern which is more stable
 // than CSS class names that Google obfuscates and rotates.
-func (e *Google) parseWebResults(html string, query *model.Query) []model.Result {
+func (e *Google) parseWebResults(html string, query *model.Query) []model.SearchResult {
 	matches := gResultRe.FindAllStringSubmatchIndex(html, -1)
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0, min(len(matches), maxResults))
+	results := make([]model.SearchResult, 0, min(len(matches), maxResults))
 
 	for _, idx := range matches {
 		if len(results) >= maxResults {
@@ -191,7 +191,7 @@ func (e *Google) parseWebResults(html string, query *model.Query) []model.Result
 		}
 		snippet := extractTextBlock(html[snippetStart:snippetEnd])
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      realURL,
 			Content:  snippet,
@@ -205,7 +205,7 @@ func (e *Google) parseWebResults(html string, query *model.Query) []model.Result
 }
 
 // searchImages performs a Google Images search
-func (e *Google) searchImages(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Google) searchImages(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	params := googleParams(query)
 	params.Set("tbm", "isch")
 	reqURL := "https://www.google.com/search?" + params.Encode()
@@ -231,10 +231,10 @@ func (e *Google) searchImages(ctx context.Context, query *model.Query) ([]model.
 }
 
 // parseImageResults parses Google Images results from embedded JSON arrays.
-func (e *Google) parseImageResults(html string, query *model.Query) []model.Result {
+func (e *Google) parseImageResults(html string, query *model.Query) []model.SearchResult {
 	matches := gImgJSONRe.FindAllStringSubmatch(html, -1)
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0, min(len(matches), maxResults))
+	results := make([]model.SearchResult, 0, min(len(matches), maxResults))
 
 	for _, m := range matches {
 		if len(results) >= maxResults {
@@ -246,7 +246,7 @@ func (e *Google) parseImageResults(html string, query *model.Query) []model.Resu
 		}
 		width, _ := strconv.Atoi(m[2])
 		height, _ := strconv.Atoi(m[3])
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       fmt.Sprintf("Image %d", len(results)+1),
 			URL:         imgURL,
 			Thumbnail:   imgURL,
@@ -265,7 +265,7 @@ func (e *Google) parseImageResults(html string, query *model.Query) []model.Resu
 }
 
 // searchNews performs a Google News search
-func (e *Google) searchNews(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Google) searchNews(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	params := googleParams(query)
 	params.Set("tbm", "nws")
 	reqURL := "https://www.google.com/search?" + params.Encode()
@@ -292,12 +292,12 @@ func (e *Google) searchNews(ctx context.Context, query *model.Query) ([]model.Re
 
 // parseNewsResults parses Google News results.
 // Uses role="heading" (stable ARIA attribute) for titles and direct URL extraction.
-func (e *Google) parseNewsResults(html string, query *model.Query) []model.Result {
+func (e *Google) parseNewsResults(html string, query *model.Query) []model.SearchResult {
 	headings := gNewsHeadingRe.FindAllStringSubmatch(html, -1)
 	urlMatches := gDirectURLRe.FindAllStringSubmatch(html, -1)
 
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	urlIdx := 0
 	for _, h := range headings {
@@ -323,7 +323,7 @@ func (e *Google) parseNewsResults(html string, query *model.Query) []model.Resul
 			continue
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      resultURL,
 			Engine:   e.Name(),
@@ -336,7 +336,7 @@ func (e *Google) parseNewsResults(html string, query *model.Query) []model.Resul
 }
 
 // searchVideos performs a Google Videos search
-func (e *Google) searchVideos(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Google) searchVideos(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	params := googleParams(query)
 	params.Set("tbm", "vid")
 	reqURL := "https://www.google.com/search?" + params.Encode()
@@ -363,11 +363,11 @@ func (e *Google) searchVideos(ctx context.Context, query *model.Query) ([]model.
 
 // parseVideoResults parses Google Videos results using the same structural
 // anchor-containing-h3 pattern as web results, filtering to video host URLs.
-func (e *Google) parseVideoResults(html string, query *model.Query) []model.Result {
+func (e *Google) parseVideoResults(html string, query *model.Query) []model.SearchResult {
 	// Reuse the same structural matcher; video results also use /url?q= redirects.
 	matches := gResultRe.FindAllStringSubmatch(html, -1)
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	for _, m := range matches {
 		if len(results) >= maxResults {
@@ -381,7 +381,7 @@ func (e *Google) parseVideoResults(html string, query *model.Query) []model.Resu
 		if title == "" {
 			continue
 		}
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      realURL,
 			Engine:   e.Name(),

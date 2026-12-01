@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeCVE is the answer type for CVE lookups
@@ -98,13 +98,13 @@ func (h *CVEHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 
 	// Build content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong><br><br>", cve.ID)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong><br><br>", cve.ID)
 
 	// Description
 	if len(cve.Descriptions) > 0 {
 		for _, desc := range cve.Descriptions {
 			if desc.Lang == "en" {
-				fmt.Fprintf(&content, "<strong>Description:</strong><br>%s<br><br>", escapeHTML(desc.Value))
+				fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong><br>%s<br><br>", escapeHTML(desc.Value))
 				break
 			}
 		}
@@ -116,24 +116,24 @@ func (h *CVEHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		severity := cvss.CVSSData.BaseSeverity
 		score := cvss.CVSSData.BaseScore
 		severityClass := getSeverityClass(severity)
-		fmt.Fprintf(&content, "<strong>CVSS 3.1 Score:</strong> <span class=\"%s\">%.1f (%s)</span><br>", severityClass, score, severity)
-		fmt.Fprintf(&content, "<strong>Vector:</strong> <code>%s</code><br><br>", cvss.CVSSData.VectorString)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">CVSS 3.1 Score:</strong> <span class=\"%s\">%.1f (%s)</span><br>", severityClass, score, severity)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Vector:</strong> <code>%s</code><br><br>", cvss.CVSSData.VectorString)
 	} else if len(cve.Metrics.CVSSMetricV2) > 0 {
 		cvss := cve.Metrics.CVSSMetricV2[0]
 		severity := cvss.BaseSeverity
 		score := cvss.CVSSData.BaseScore
 		severityClass := getSeverityClass(severity)
-		fmt.Fprintf(&content, "<strong>CVSS 2.0 Score:</strong> <span class=\"%s\">%.1f (%s)</span><br>", severityClass, score, severity)
-		fmt.Fprintf(&content, "<strong>Vector:</strong> <code>%s</code><br><br>", cvss.CVSSData.VectorString)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">CVSS 2.0 Score:</strong> <span class=\"%s\">%.1f (%s)</span><br>", severityClass, score, severity)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Vector:</strong> <code>%s</code><br><br>", cvss.CVSSData.VectorString)
 	}
 
 	// Dates
-	fmt.Fprintf(&content, "<strong>Published:</strong> %s<br>", formatCVEDate(cve.Published))
-	fmt.Fprintf(&content, "<strong>Last Modified:</strong> %s<br><br>", formatCVEDate(cve.LastModified))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Published:</strong> %s<br>", formatCVEDate(cve.Published))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last Modified:</strong> %s<br><br>", formatCVEDate(cve.LastModified))
 
 	// References (first 5)
 	if len(cve.References) > 0 {
-		content.WriteString("<strong>References:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">References:</strong><br>")
 		maxRefs := 5
 		if len(cve.References) < maxRefs {
 			maxRefs = len(cve.References)

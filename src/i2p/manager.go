@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,7 +61,7 @@ func NewI2PManager(ctx context.Context, cfg *I2PConfig, clearnetAddr string) *I2
 }
 
 // Start initializes the eepsite if I2P is enabled and a provider is available.
-func (im *I2PManager) Start() error {
+func (im *I2PManager) StartI2PService() error {
 	if !im.Enabled() {
 		im.lifecycle.Store("disabled")
 		return nil
@@ -178,7 +179,16 @@ func (im *I2PManager) EepsiteAddressFromDisk() string {
 	if im == nil {
 		return ""
 	}
-	keys, err := readSAMKeys(filepath.Join(im.dataDir, "site", "site-keys.dat"))
+	return EepsiteAddressFromDataDir(im.dataDir)
+}
+
+// EepsiteAddressFromDataDir reads a persisted eepsite address without
+// starting an I2P provider. An empty result means the identity is unavailable.
+func EepsiteAddressFromDataDir(dataDir string) string {
+	if strings.TrimSpace(dataDir) == "" {
+		return ""
+	}
+	keys, err := readSAMKeys(filepath.Join(dataDir, "site", "site-keys.dat"))
 	if err != nil {
 		return ""
 	}
@@ -187,6 +197,12 @@ func (im *I2PManager) EepsiteAddressFromDisk() string {
 		return ""
 	}
 	return b32Address(destination)
+}
+
+// PersistedEepsiteAddress reads the configured data directory's I2P identity
+// without starting a provider or waiting for bootstrap.
+func PersistedEepsiteAddress() string {
+	return EepsiteAddressFromDataDir(filepath.Join(config.GetDataDir(), "i2p"))
 }
 
 // MarkAddressDisplayed records that the startup banner already showed the address.
@@ -233,9 +249,11 @@ func (im *I2PManager) Enabled() bool {
 // IsRunning reports whether the eepsite is live, feeding healthz
 // `features.i2p.running`.
 func (im *I2PManager) IsRunning() bool {
-	im.mu.Lock()
+	if im == nil || im.LifecycleState() != "running" || !im.mu.TryLock() {
+		return false
+	}
 	defer im.mu.Unlock()
-	return im.service != nil && i2pProviderHealthy(im.service)
+	return im.LifecycleState() == "running" && im.service != nil && i2pProviderHealthy(im.service)
 }
 
 // LifecycleState returns the stable I2P lifecycle enum used by health output.
@@ -245,10 +263,8 @@ func (im *I2PManager) LifecycleState() string {
 	}
 	if state := im.lifecycle.Load(); state != nil {
 		if value, ok := state.(string); ok && value != "" {
-			if value == "starting" || value == "building" {
-				return value
-			}
-			if value == "disabled" {
+			switch value {
+			case "disabled", "no_provider", "starting", "building", "running", "error":
 				return value
 			}
 		}

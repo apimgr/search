@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,37 +32,55 @@ const (
 // TimedRows keeps a query deadline alive until the result stream is closed.
 type TimedRows struct {
 	*sql.Rows
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	rowCount int64
+	onDone   func(int64, error)
+	once     sync.Once
 }
 
 // Next releases the context as soon as the stream reaches EOF.
 func (rows *TimedRows) Next() bool {
 	if rows.Rows.Next() {
+		rows.rowCount++
 		return true
 	}
-	rows.cancel()
+	rows.finish(rows.Err())
 	return false
 }
 
 // Close closes the result stream and releases its timeout context.
 func (rows *TimedRows) Close() error {
 	err := rows.Rows.Close()
-	rows.cancel()
+	rows.finish(err)
 	return err
+}
+
+func (rows *TimedRows) finish(err error) {
+	rows.once.Do(func() {
+		if rows.cancel != nil {
+			rows.cancel()
+		}
+		if rows.onDone != nil {
+			rows.onDone(rows.rowCount, err)
+		}
+	})
 }
 
 // TimedRow keeps a query deadline alive until the single row is scanned.
 type TimedRow struct {
-	row    *sql.Row
-	cancel context.CancelFunc
+	row      *sql.Row
+	cancel   context.CancelFunc
+	started  time.Time
+	observe  func(time.Duration, error)
+	diagnose func(int64, error)
 }
 
 type queryContextRunner interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryContext(context.Context, string, ...any) (*TimedRows, error)
 }
 
 type queryRowContextRunner interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryRowContext(context.Context, string, ...any) *TimedRow
 }
 
 type execContextRunner interface {
@@ -70,8 +89,21 @@ type execContextRunner interface {
 
 // Scan reads the row and releases its timeout context.
 func (row *TimedRow) Scan(dest ...any) error {
-	defer row.cancel()
-	return row.row.Scan(dest...)
+	if row.cancel != nil {
+		defer row.cancel()
+	}
+	err := row.row.Scan(dest...)
+	if row.observe != nil {
+		row.observe(time.Since(row.started), err)
+	}
+	if row.diagnose != nil {
+		count := int64(1)
+		if errors.Is(err, sql.ErrNoRows) {
+			count = 0
+		}
+		row.diagnose(count, err)
+	}
+	return err
 }
 
 // QueryContext executes a row query with a bounded context that remains active
@@ -83,14 +115,17 @@ func QueryContext(ctx context.Context, db queryContextRunner, timeout time.Durat
 		cancel()
 		return nil, err
 	}
-	return &TimedRows{Rows: rows, cancel: cancel}, nil
+	rows.cancel = cancel
+	return rows, nil
 }
 
 // QueryRowContext executes a single-row query with a bounded context. The
 // context is released when Scan finishes, including when Scan returns an error.
 func QueryRowContext(ctx context.Context, db queryRowContextRunner, timeout time.Duration, query string, args ...any) *TimedRow {
 	queryCtx, cancel := context.WithTimeout(ctx, timeout)
-	return &TimedRow{row: db.QueryRowContext(queryCtx, query, args...), cancel: cancel}
+	row := db.QueryRowContext(queryCtx, query, args...)
+	row.cancel = cancel
+	return row
 }
 
 // ExecContext executes a write with a bounded context.
@@ -102,7 +137,7 @@ func ExecContext(ctx context.Context, db execContextRunner, query string, args .
 
 // WithTransaction uses DB.Write's transaction budget: 10 seconds for SQLite
 // and 30 seconds for remote drivers, rolling back on errors and panics.
-func WithTransaction(ctx context.Context, db *DB, fn func(*sql.Tx) error) error {
+func WithTransaction(ctx context.Context, db *DB, fn func(Tx) error) error {
 	return db.Write(ctx, fn)
 }
 
@@ -129,7 +164,7 @@ func HandleQueryError(err error) error {
 // WithSerializableRetry runs fn in a SERIALIZABLE transaction, retrying on
 // serialization failures with a linear backoff.
 // AI.md PART 10 "Retry on Serialization Failure".
-func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(*sql.Tx) error) error {
+func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(Tx) error) error {
 	if db.Driver() == "sqlite" {
 		return db.Write(ctx, fn)
 	}
@@ -147,7 +182,7 @@ func WithSerializableRetry(ctx context.Context, db *DB, maxRetries int, fn func(
 			return err
 		}
 
-		if err := fn(tx); err != nil {
+		if err := fn(observedTx{tx: tx, ctx: ctx, observe: db.observeQueryDuration}); err != nil {
 			rollbackErr := tx.Rollback()
 			err = errors.Join(err, rollbackErr)
 			if IsSerializationError(err) && attempt < maxRetries-1 {

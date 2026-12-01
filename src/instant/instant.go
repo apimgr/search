@@ -300,7 +300,7 @@ func (m *Manager) Register(h Handler) {
 // If a handler claims it can handle the query but returns (nil, nil), the next
 // matching handler is tried — this lets specific handlers (e.g. IPHandler) take
 // priority over broad ones (e.g. DefinitionHandler's "what is …" pattern).
-func (m *Manager) Process(ctx context.Context, query string) (*Answer, error) {
+func (m *Manager) GenerateInstantAnswer(ctx context.Context, query string) (*Answer, error) {
 	query = strings.TrimSpace(query)
 
 	for _, handler := range m.handlers {

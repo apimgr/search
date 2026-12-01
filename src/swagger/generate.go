@@ -8,8 +8,8 @@ import (
 
 // GenerateJSON returns the deterministic, indented JSON artifact embedded by
 // the server and served through the OpenAPI routes.
-func GenerateJSON(cfg *config.Config, baseURL string) ([]byte, error) {
-	spec := GenerateSpec(cfg, baseURL)
+func GenerateJSON(cfg *config.ServerConfig, baseURL string, routes []Route) ([]byte, error) {
+	spec := GenerateSpec(cfg, baseURL, routes)
 	data, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		return nil, err

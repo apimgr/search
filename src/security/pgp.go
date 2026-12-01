@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -249,19 +249,19 @@ type KeyserverPublishResult struct {
 // policy: only transport errors, 429 and 5xx responses are retryable.
 type KeyserverPublishError struct {
 	StatusCode int
-	Err error
+	Err        error
 }
 
 type KeyserverRetryState struct {
-	Fingerprint string `json:"fingerprint"`
-	Servers map[string]KeyserverRetryEntry `json:"servers"`
+	Fingerprint string                         `json:"fingerprint"`
+	Servers     map[string]KeyserverRetryEntry `json:"servers"`
 }
 
 type KeyserverRetryEntry struct {
-	Attempts int `json:"attempts"`
-	NextAttempt time.Time `json:"next_attempt,omitempty"`
-	PublishedAt time.Time `json:"published_at,omitempty"`
-	PermanentFailure bool `json:"permanent_failure,omitempty"`
+	Attempts         int       `json:"attempts"`
+	NextAttempt      time.Time `json:"next_attempt,omitempty"`
+	PublishedAt      time.Time `json:"published_at,omitempty"`
+	PermanentFailure bool      `json:"permanent_failure,omitempty"`
 }
 
 // PublishKeyserversOnce skips hosts that succeeded, failed permanently, or
@@ -269,17 +269,25 @@ type KeyserverRetryEntry struct {
 // one-minute exponential schedule, capped at six hours and eight attempts.
 func PublishKeyserversOnce(ctx context.Context, httpClient *http.Client, configDir, pubArmor string, keyservers []string, now time.Time) ([]KeyserverPublishResult, error) {
 	fingerprint, err := KeyFingerprint(pubArmor)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.Join(configDir, PGPDirName, PGPKeyserversStateFilename)
 	state := KeyserverRetryState{Fingerprint: fingerprint, Servers: make(map[string]KeyserverRetryEntry)}
 	if data, readErr := os.ReadFile(path); readErr == nil {
 		var saved KeyserverRetryState
-		if json.Unmarshal(data, &saved) == nil && saved.Fingerprint == fingerprint && saved.Servers != nil { state = saved }
-	} else if !os.IsNotExist(readErr) { return nil, fmt.Errorf("read keyserver retry state: %w", readErr) }
+		if json.Unmarshal(data, &saved) == nil && saved.Fingerprint == fingerprint && saved.Servers != nil {
+			state = saved
+		}
+	} else if !os.IsNotExist(readErr) {
+		return nil, fmt.Errorf("read keyserver retry state: %w", readErr)
+	}
 	var due []string
 	for _, host := range keyservers {
 		entry := state.Servers[host]
-		if !entry.PublishedAt.IsZero() || entry.PermanentFailure || (!entry.NextAttempt.IsZero() && now.Before(entry.NextAttempt)) || entry.Attempts >= 8 { continue }
+		if !entry.PublishedAt.IsZero() || entry.PermanentFailure || (!entry.NextAttempt.IsZero() && now.Before(entry.NextAttempt)) || entry.Attempts >= 8 {
+			continue
+		}
 		due = append(due, host)
 	}
 	results := PublishToKeyservers(ctx, httpClient, pubArmor, due)
@@ -297,19 +305,32 @@ func PublishKeyserversOnce(ctx context.Context, httpClient *http.Client, configD
 				entry.Attempts++
 				if entry.Attempts < 8 {
 					delay := time.Minute * time.Duration(1<<min(entry.Attempts-1, 8))
-					if delay > 6*time.Hour { delay = 6*time.Hour }
+					if delay > 6*time.Hour {
+						delay = 6 * time.Hour
+					}
 					entry.NextAttempt = now.UTC().Add(delay)
-				} else { entry.NextAttempt = time.Time{} }
+				} else {
+					entry.NextAttempt = time.Time{}
+				}
 			}
 		}
 		state.Servers[result.Keyserver] = entry
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { return results, fmt.Errorf("create keyserver state directory: %w", err) }
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return results, fmt.Errorf("create keyserver state directory: %w", err)
+	}
 	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil { return results, err }
+	if err != nil {
+		return results, err
+	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil { return results, fmt.Errorf("write keyserver retry state: %w", err) }
-	if err := os.Rename(tmp, path); err != nil { _ = os.Remove(tmp); return results, fmt.Errorf("replace keyserver retry state: %w", err) }
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return results, fmt.Errorf("write keyserver retry state: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return results, fmt.Errorf("replace keyserver retry state: %w", err)
+	}
 	return results, nil
 }
 
@@ -366,7 +387,9 @@ func publishToOneKeyserver(ctx context.Context, httpClient *http.Client, keyserv
 		body = []byte(url.Values{"keytext": {pubArmor}}.Encode())
 		contentType = "application/x-www-form-urlencoded"
 	}
-	if err != nil { return fmt.Errorf("pgp: encode keyserver request: %w", err) }
+	if err != nil {
+		return fmt.Errorf("pgp: encode keyserver request: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
 	if err != nil {
 		return &KeyserverPublishError{StatusCode: http.StatusBadRequest, Err: fmt.Errorf("pgp: build request: %w", err)}
@@ -384,7 +407,10 @@ func publishToOneKeyserver(ctx context.Context, httpClient *http.Client, keyserv
 		return &KeyserverPublishError{StatusCode: resp.StatusCode, Err: fmt.Errorf("pgp: keyserver %s returned %d: %s", keyserver, resp.StatusCode, string(body))}
 	}
 	if strings.EqualFold(base.Hostname(), "keys.openpgp.org") {
-		var result struct { Fingerprint string `json:"key_fpr"`; Status string `json:"status"` }
+		var result struct {
+			Fingerprint string `json:"key_fpr"`
+			Status      string `json:"status"`
+		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result); err != nil {
 			return fmt.Errorf("pgp: decode keys.openpgp.org response: %w", err)
 		}

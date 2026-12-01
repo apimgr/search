@@ -9,10 +9,13 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/apimgr/search/src/common/timing"
 
 	// Database drivers per AI.md PART 5: only SQLite and libSQL allowed
 	// libSQL/Turso
@@ -37,30 +40,191 @@ func normalizeDriver(driver string) string {
 // DB represents a single database connection
 type DB struct {
 	// db and readDB are private store handles; integrations receive only Reader.
-	db           *sql.DB
-	readDB       *sql.DB
-	driver       string
-	dsn          string
-	mu           sync.RWMutex
-	ready        bool
-	busyObserver func(time.Duration, string)
+	db                 *sql.DB
+	readDB             *sql.DB
+	driver             string
+	dsn                string
+	mu                 sync.RWMutex
+	ready              bool
+	busyObserver       func(time.Duration, string)
+	queryObserver      QueryObserver
+	diagnosticObserver QueryDiagnosticObserver
+}
+
+// QueryObserver records a bounded SQL operation/table classification without
+// exposing query text or argument values to metrics or logs.
+type QueryObserver func(operation, table string, duration time.Duration, err error)
+
+// QueryDiagnosticObserver receives sanitized query text, elapsed time,
+// affected or returned rows, and a query error for debug-only diagnostics.
+type QueryDiagnosticObserver func(query string, operation, table string, duration time.Duration, rows int64, err error)
+
+var (
+	diagnosticSQLString       = regexp.MustCompile(`'(?:''|[^'])*'`)
+	diagnosticSQLNumber       = regexp.MustCompile(`\b[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\b`)
+	diagnosticSQLBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	diagnosticSQLLineComment  = regexp.MustCompile(`--[^\r\n]*`)
+)
+
+func sanitizeDiagnosticQuery(query string) string {
+	query = diagnosticSQLString.ReplaceAllString(query, "'[redacted]'")
+	query = diagnosticSQLBlockComment.ReplaceAllString(query, "[comment]")
+	query = diagnosticSQLLineComment.ReplaceAllString(query, "[comment]")
+	query = diagnosticSQLNumber.ReplaceAllString(query, "?")
+	query = strings.Join(strings.Fields(query), " ")
+	if len(query) > 4096 {
+		query = query[:4096] + "[truncated]"
+	}
+	return query
+}
+
+// Tx is the instrumented SQL transaction surface used by DB.Write callbacks.
+type Tx interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*TimedRows, error)
+	QueryRow(query string, args ...any) *TimedRow
+	QueryRowContext(context.Context, string, ...any) *TimedRow
+}
+
+type observedTx struct {
+	tx       *sql.Tx
+	ctx      context.Context
+	observe  func(string, time.Duration, error)
+	diagnose func(string, time.Duration, int64, error)
+}
+
+func (tx observedTx) Exec(query string, args ...any) (sql.Result, error) {
+	ctx := tx.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tx.ExecContext(ctx, query, args...)
+}
+
+func (tx observedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	started := time.Now()
+	result, err := tx.tx.ExecContext(ctx, query, args...)
+	duration := time.Since(started)
+	timing.AddDatabase(ctx, duration)
+	tx.observe(query, duration, err)
+	if tx.diagnose != nil {
+		tx.diagnose(query, duration, affectedRows(result, err), err)
+	}
+	return result, err
+}
+
+func (tx observedTx) QueryContext(ctx context.Context, query string, args ...any) (*TimedRows, error) {
+	started := time.Now()
+	rows, err := tx.tx.QueryContext(ctx, query, args...)
+	duration := time.Since(started)
+	if err != nil {
+		timing.AddDatabase(ctx, duration)
+	}
+	tx.observe(query, duration, err)
+	if err != nil {
+		if tx.diagnose != nil {
+			tx.diagnose(query, duration, 0, err)
+		}
+		return nil, err
+	}
+	wrapped := &TimedRows{Rows: rows}
+	wrapped.onDone = func(_ int64, _ error) { timing.AddDatabase(ctx, time.Since(started)) }
+	if tx.diagnose != nil {
+		previousOnDone := wrapped.onDone
+		wrapped.onDone = func(count int64, rowErr error) {
+			previousOnDone(count, rowErr)
+			tx.diagnose(query, time.Since(started), count, rowErr)
+		}
+	}
+	return wrapped, nil
+}
+
+func (tx observedTx) QueryRow(query string, args ...any) *TimedRow {
+	ctx := tx.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tx.QueryRowContext(ctx, query, args...)
+}
+
+func (tx observedTx) QueryRowContext(ctx context.Context, query string, args ...any) *TimedRow {
+	started := time.Now()
+	row := tx.tx.QueryRowContext(ctx, query, args...)
+	wrapped := &TimedRow{row: row, started: started}
+	wrapped.observe = func(duration time.Duration, err error) {
+		timing.AddDatabase(ctx, duration)
+		tx.observe(query, duration, err)
+	}
+	if tx.diagnose != nil {
+		wrapped.diagnose = func(count int64, err error) { tx.diagnose(query, time.Since(started), count, err) }
+	}
+	return wrapped
 }
 
 // Reader is the read-only database surface exposed to integrations. It keeps
 // the underlying pooled handle private and cannot execute writes.
 type Reader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*TimedRows, error)
+	QueryRowContext(context.Context, string, ...any) *TimedRow
 }
 
-type readStore struct{ db *sql.DB }
-
-func (store readStore) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return store.db.QueryContext(ctx, query, args...)
+type readStore struct {
+	db                 *sql.DB
+	queryObserver      QueryObserver
+	diagnosticObserver QueryDiagnosticObserver
 }
 
-func (store readStore) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	return store.db.QueryRowContext(ctx, query, args...)
+func (store readStore) QueryContext(ctx context.Context, query string, args ...any) (*TimedRows, error) {
+	started := time.Now()
+	rows, err := store.db.QueryContext(ctx, query, args...)
+	if store.queryObserver != nil {
+		operation, table := QueryMetricLabels(query)
+		if operation != "" {
+			store.queryObserver(operation, table, time.Since(started), err)
+		}
+	}
+	if err != nil {
+		timing.AddDatabase(ctx, time.Since(started))
+		if store.diagnosticObserver != nil {
+			operation, table := QueryMetricLabels(query)
+			store.diagnosticObserver(sanitizeDiagnosticQuery(query), operation, table, time.Since(started), 0, err)
+		}
+		return nil, err
+	}
+	wrapped := &TimedRows{Rows: rows}
+	wrapped.onDone = func(_ int64, _ error) { timing.AddDatabase(ctx, time.Since(started)) }
+	if store.diagnosticObserver != nil {
+		operation, table := QueryMetricLabels(query)
+		previousOnDone := wrapped.onDone
+		wrapped.onDone = func(count int64, rowErr error) {
+			previousOnDone(count, rowErr)
+			store.diagnosticObserver(sanitizeDiagnosticQuery(query), operation, table, time.Since(started), count, rowErr)
+		}
+	}
+	return wrapped, nil
+}
+
+func (store readStore) QueryRowContext(ctx context.Context, query string, args ...any) *TimedRow {
+	started := time.Now()
+	row := store.db.QueryRowContext(ctx, query, args...)
+	wrapped := &TimedRow{row: row, started: started}
+	wrapped.observe = func(duration time.Duration, err error) {
+		timing.AddDatabase(ctx, duration)
+		if store.queryObserver != nil {
+			operation, table := QueryMetricLabels(query)
+			if operation != "" {
+				store.queryObserver(operation, table, duration, err)
+			}
+		}
+	}
+	if store.diagnosticObserver != nil {
+		operation, table := QueryMetricLabels(query)
+		wrapped.diagnose = func(count int64, err error) {
+			store.diagnosticObserver(sanitizeDiagnosticQuery(query), operation, table, time.Since(started), count, err)
+		}
+	}
+	return wrapped
 }
 
 // DatabaseManager manages both server and users databases per AI.md PART 24
@@ -71,11 +235,12 @@ type DatabaseManager struct {
 	serverDB *DB
 	usersDB  *DB
 	dataDir  string
+	config   *DatabaseConfig
 	mu       sync.RWMutex
 }
 
-// Config holds database configuration
-type Config struct {
+// DatabaseConfig holds database configuration
+type DatabaseConfig struct {
 	// sqlite or libsql (turso)
 	Driver string `yaml:"driver"`
 	// connection string (for non-sqlite)
@@ -93,9 +258,9 @@ type Config struct {
 	IdleTime int `yaml:"max_idle_time"`
 }
 
-// DefaultConfig returns default database configuration
-func DefaultConfig() *Config {
-	return &Config{
+// DefaultDatabaseConfig returns default database configuration
+func DefaultDatabaseConfig() *DatabaseConfig {
+	return &DatabaseConfig{
 		Driver:   "sqlite",
 		DataDir:  "/data/db/sqlite",
 		MaxOpen:  10,
@@ -106,9 +271,9 @@ func DefaultConfig() *Config {
 }
 
 // NewDatabaseManager creates a new database manager with two databases
-func NewDatabaseManager(cfg *Config) (*DatabaseManager, error) {
+func NewDatabaseManager(cfg *DatabaseConfig) (*DatabaseManager, error) {
 	if cfg == nil {
-		cfg = DefaultConfig()
+		cfg = DefaultDatabaseConfig()
 	}
 
 	dm := &DatabaseManager{
@@ -137,9 +302,54 @@ func NewDatabaseManager(cfg *Config) (*DatabaseManager, error) {
 	return dm, nil
 }
 
+// NewRecoverableDatabaseManager preserves a manager handle after a failed
+// initial connection so the server can retry initialization in-process.
+func NewRecoverableDatabaseManager(cfg *DatabaseConfig) (*DatabaseManager, error) {
+	if cfg == nil {
+		cfg = DefaultDatabaseConfig()
+	}
+	configCopy := *cfg
+	dm := &DatabaseManager{dataDir: configCopy.DataDir, config: &configCopy}
+	if err := dm.Reconnect(); err != nil {
+		return dm, err
+	}
+	return dm, nil
+}
+
+// Reconnect fills any missing database handles using the manager's original
+// configuration. Existing live handles are preserved.
+func (dm *DatabaseManager) Reconnect() error {
+	if dm == nil {
+		return errors.New("database manager is nil")
+	}
+	dm.mu.Lock()
+	defer dm.mu.Unlock()
+	if dm.config == nil {
+		return errors.New("database manager has no recovery configuration")
+	}
+	if err := os.MkdirAll(dm.config.DataDir, 0755); err != nil {
+		return fmt.Errorf("failed to create database directory: %w", err)
+	}
+	if dm.serverDB == nil {
+		serverDB, err := dm.connectDatabase(dm.config, "server.db")
+		if err != nil {
+			return fmt.Errorf("failed to reconnect server database: %w", err)
+		}
+		dm.serverDB = serverDB
+	}
+	if dm.usersDB == nil {
+		usersDB, err := dm.connectDatabase(dm.config, "user.db")
+		if err != nil {
+			return fmt.Errorf("failed to reconnect users database: %w", err)
+		}
+		dm.usersDB = usersDB
+	}
+	return nil
+}
+
 // connectDatabase creates a connection to a specific database
 // Per AI.md PART 5: Multi-database driver support with config aliases
-func (dm *DatabaseManager) connectDatabase(cfg *Config, dbName string) (*DB, error) {
+func (dm *DatabaseManager) connectDatabase(cfg *DatabaseConfig, dbName string) (*DB, error) {
 	// Normalize driver name per AI.md PART 5
 	normalizedDriver := normalizeDriver(cfg.Driver)
 
@@ -213,7 +423,7 @@ func (dm *DatabaseManager) connectDatabase(cfg *Config, dbName string) (*DB, err
 
 // applyPoolSettings keeps SQLite writes on one connection and uses a pooled
 // read handle. Remote libSQL uses a single configured pool.
-func (db *DB) applyPoolSettings(cfg *Config) {
+func (db *DB) applyPoolSettings(cfg *DatabaseConfig) {
 	maxOpen := max(cfg.MaxOpen, 1)
 	idleTime := cfg.IdleTime
 	if idleTime <= 0 {
@@ -358,10 +568,35 @@ func (dm *DatabaseManager) SetBusyObserver(observer func(time.Duration, string))
 	}
 }
 
+// SetQueryObserver installs one observer on both managed databases.
+func (dm *DatabaseManager) SetQueryObserver(observer QueryObserver) {
+	dm.mu.Lock()
+	defer dm.mu.Unlock()
+	if dm.serverDB != nil {
+		dm.serverDB.SetQueryObserver(observer)
+	}
+	if dm.usersDB != nil {
+		dm.usersDB.SetQueryObserver(observer)
+	}
+}
+
+// SetQueryDiagnosticObserver installs a debug-only query observer on both
+// managed databases.
+func (dm *DatabaseManager) SetQueryDiagnosticObserver(observer QueryDiagnosticObserver) {
+	dm.mu.Lock()
+	defer dm.mu.Unlock()
+	if dm.serverDB != nil {
+		dm.serverDB.SetQueryDiagnosticObserver(observer)
+	}
+	if dm.usersDB != nil {
+		dm.usersDB.SetQueryDiagnosticObserver(observer)
+	}
+}
+
 // NewDB creates a new database connection (single-database mode for direct use)
-func NewDB(cfg *Config) (*DB, error) {
+func NewDB(cfg *DatabaseConfig) (*DB, error) {
 	if cfg == nil {
-		cfg = DefaultConfig()
+		cfg = DefaultDatabaseConfig()
 	}
 
 	db := &DB{
@@ -377,7 +612,7 @@ func NewDB(cfg *Config) (*DB, error) {
 }
 
 // connect establishes database connection
-func (db *DB) connect(cfg *Config) error {
+func (db *DB) connect(cfg *DatabaseConfig) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 
@@ -492,7 +727,19 @@ func (db *DB) Exec(ctx context.Context, query string, args ...interface{}) (sql.
 }
 
 // ExecWithTimeout executes a write with the caller-selected PART 10 timeout.
-func (db *DB) ExecWithTimeout(ctx context.Context, timeout time.Duration, query string, args ...interface{}) (sql.Result, error) {
+func (db *DB) ExecWithTimeout(ctx context.Context, timeout time.Duration, query string, args ...interface{}) (result sql.Result, err error) {
+	started := time.Now()
+	observeDirect := db.driver != "sqlite"
+	trackedByTransaction := false
+	defer func() {
+		if !trackedByTransaction {
+			timing.AddDatabase(ctx, time.Since(started))
+		}
+		if observeDirect {
+			db.observeQuery(query, started, err)
+			db.observeDiagnostic(query, time.Since(started), affectedRows(result, err), err)
+		}
+	}()
 	db.mu.RLock()
 	if !db.ready {
 		db.mu.RUnlock()
@@ -505,8 +752,8 @@ func (db *DB) ExecWithTimeout(ctx context.Context, timeout time.Duration, query 
 		return db.db.ExecContext(writeCtx, query, args...)
 	}
 	db.mu.RUnlock()
-	var result sql.Result
-	err := db.WriteWithTimeout(ctx, timeout, func(tx *sql.Tx) error {
+	trackedByTransaction = true
+	err = db.WriteWithTimeout(ctx, timeout, func(tx Tx) error {
 		var execErr error
 		result, execErr = tx.ExecContext(ctx, query, args...)
 		return execErr
@@ -521,7 +768,14 @@ func (db *DB) Query(ctx context.Context, query string, args ...interface{}) (*Ti
 
 // QueryWithTimeout executes a row query with the caller-selected PART 10
 // timeout class. The deadline remains active until rows are closed.
-func (db *DB) QueryWithTimeout(ctx context.Context, timeout time.Duration, query string, args ...interface{}) (*TimedRows, error) {
+func (db *DB) QueryWithTimeout(ctx context.Context, timeout time.Duration, query string, args ...interface{}) (rows *TimedRows, err error) {
+	started := time.Now()
+	defer func() {
+		if err != nil {
+			timing.AddDatabase(ctx, time.Since(started))
+		}
+		db.observeQuery(query, started, err)
+	}()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -533,7 +787,20 @@ func (db *DB) QueryWithTimeout(ctx context.Context, timeout time.Duration, query
 	if readDB == nil {
 		readDB = db.db
 	}
-	return QueryContext(ctx, readDB, timeout, query, args...)
+	queryCtx, cancel := context.WithTimeout(ctx, timeout)
+	rawRows, queryErr := readDB.QueryContext(queryCtx, query, args...)
+	if queryErr != nil {
+		cancel()
+		err = queryErr
+		db.observeDiagnostic(query, time.Since(started), 0, err)
+		return nil, err
+	}
+	rows = &TimedRows{Rows: rawRows, cancel: cancel}
+	rows.onDone = func(count int64, rowErr error) {
+		timing.AddDatabase(ctx, time.Since(started))
+		db.observeDiagnostic(query, time.Since(started), count, rowErr)
+	}
+	return rows, nil
 }
 
 // QueryRow executes a query that returns a single row
@@ -544,6 +811,7 @@ func (db *DB) QueryRow(ctx context.Context, query string, args ...interface{}) *
 // QueryRowWithTimeout executes a single-row query with the caller-selected
 // PART 10 timeout class. Its deadline remains active until Scan completes.
 func (db *DB) QueryRowWithTimeout(ctx context.Context, timeout time.Duration, query string, args ...interface{}) *TimedRow {
+	started := time.Now()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
@@ -551,7 +819,68 @@ func (db *DB) QueryRowWithTimeout(ctx context.Context, timeout time.Duration, qu
 	if readDB == nil {
 		readDB = db.db
 	}
-	return QueryRowContext(ctx, readDB, timeout, query, args...)
+	queryCtx, cancel := context.WithTimeout(ctx, timeout)
+	row := &TimedRow{row: readDB.QueryRowContext(queryCtx, query, args...), cancel: cancel}
+	row.observe = func(duration time.Duration, err error) {
+		timing.AddDatabase(ctx, duration)
+		db.observeQueryDuration(query, duration, err)
+	}
+	row.diagnose = func(count int64, err error) { db.observeDiagnostic(query, time.Since(started), count, err) }
+	row.started = started
+	return row
+}
+
+// SetQueryObserver configures the observer for database operations.
+func (db *DB) SetQueryObserver(observer QueryObserver) {
+	db.mu.Lock()
+	db.queryObserver = observer
+	db.mu.Unlock()
+}
+
+// SetQueryDiagnosticObserver configures the sanitized debug query observer.
+func (db *DB) SetQueryDiagnosticObserver(observer QueryDiagnosticObserver) {
+	db.mu.Lock()
+	db.diagnosticObserver = observer
+	db.mu.Unlock()
+}
+
+func (db *DB) observeQuery(query string, started time.Time, err error) {
+	db.observeQueryDuration(query, time.Since(started), err)
+}
+
+func (db *DB) observeQueryDuration(query string, duration time.Duration, err error) {
+	db.mu.RLock()
+	observer := db.queryObserver
+	db.mu.RUnlock()
+	if observer == nil {
+		return
+	}
+	operation, table := QueryMetricLabels(query)
+	if operation != "" {
+		observer(operation, table, duration, err)
+	}
+}
+
+func (db *DB) observeDiagnostic(query string, duration time.Duration, rows int64, err error) {
+	db.mu.RLock()
+	observer := db.diagnosticObserver
+	db.mu.RUnlock()
+	if observer == nil {
+		return
+	}
+	operation, table := QueryMetricLabels(query)
+	observer(sanitizeDiagnosticQuery(query), operation, table, duration, rows, err)
+}
+
+func affectedRows(result sql.Result, operationErr error) int64 {
+	if result == nil || operationErr != nil {
+		return 0
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return -1
+	}
+	return rows
 }
 
 // SetBusyObserver configures the callback invoked when a write waited over one second.
@@ -562,7 +891,7 @@ func (db *DB) SetBusyObserver(observer func(time.Duration, string)) {
 }
 
 // Write executes a short write transaction with bounded busy retries.
-func (db *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
+func (db *DB) Write(ctx context.Context, fn func(Tx) error) error {
 	timeout := TimeoutTransaction
 	if db.Driver() == "sqlite" {
 		timeout = TimeoutWrite
@@ -571,7 +900,7 @@ func (db *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 // WriteWithTimeout runs a single write transaction under an explicit budget.
-func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn func(*sql.Tx) error) error {
+func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn func(Tx) error) error {
 	if fn == nil {
 		return errors.New("write callback is required")
 	}
@@ -581,7 +910,9 @@ func (db *DB) WriteWithTimeout(ctx context.Context, timeout time.Duration, fn fu
 	var err error
 	for attempt := 0; attempt < 5; attempt++ {
 		attemptStart := time.Now()
-		err = db.writeOnce(ctx, fn)
+		err = db.writeOnce(ctx, func(tx *sql.Tx) error {
+			return fn(observedTx{tx: tx, ctx: ctx, observe: db.observeQueryDuration, diagnose: db.observeDiagnostic})
+		})
 		if IsSQLiteBusy(err) {
 			busyWait += time.Since(attemptStart)
 		}
@@ -671,13 +1002,93 @@ func (db *DB) Read(ctx context.Context) Reader {
 	}
 	db.mu.RLock()
 	defer db.mu.RUnlock()
+	store := func(handle *sql.DB) Reader {
+		if handle == nil {
+			return nil
+		}
+		return readStore{db: handle, queryObserver: db.queryObserver, diagnosticObserver: db.diagnosticObserver}
+	}
 	if db.readDB != nil {
-		return readStore{db: db.readDB}
+		return store(db.readDB)
 	}
 	if db.db == nil {
 		return nil
 	}
-	return readStore{db: db.db}
+	return store(db.db)
+}
+
+// QueryMetricLabels returns a bounded operation/table pair for CRUD statements.
+// Statements outside the supported query classes are excluded from query metrics.
+func QueryMetricLabels(query string) (operation, table string) {
+	query = stripLeadingSQLComments(strings.TrimSpace(query))
+	parts := strings.Fields(strings.ToUpper(query))
+	if len(parts) == 0 {
+		return "", ""
+	}
+	operationAt := 0
+	if parts[0] == "WITH" {
+		for i, part := range parts[1:] {
+			if part == "SELECT" || part == "INSERT" || part == "UPDATE" || part == "DELETE" {
+				operationAt = i + 1
+				break
+			}
+		}
+	}
+	operation = parts[operationAt]
+	parts = parts[operationAt:]
+	switch operation {
+	case "SELECT", "DELETE":
+		for i, part := range parts {
+			if part == "FROM" && i+1 < len(parts) {
+				return strings.ToLower(operation), cleanMetricTable(parts[i+1])
+			}
+		}
+	case "INSERT", "REPLACE":
+		for i, part := range parts {
+			if part == "INTO" && i+1 < len(parts) {
+				return "insert", cleanMetricTable(parts[i+1])
+			}
+		}
+	case "UPDATE":
+		if len(parts) > 1 {
+			tableAt := 1
+			if parts[1] == "OR" && len(parts) > 3 {
+				tableAt = 3
+			}
+			return "update", cleanMetricTable(parts[tableAt])
+		}
+	}
+	return "", ""
+}
+
+func stripLeadingSQLComments(query string) string {
+	for {
+		query = strings.TrimSpace(query)
+		switch {
+		case strings.HasPrefix(query, "--"):
+			if end := strings.IndexByte(query, '\n'); end >= 0 {
+				query = query[end+1:]
+			} else {
+				return ""
+			}
+		case strings.HasPrefix(query, "/*"):
+			if end := strings.Index(query[2:], "*/"); end >= 0 {
+				query = query[end+4:]
+			} else {
+				return ""
+			}
+		default:
+			return query
+		}
+	}
+}
+
+func cleanMetricTable(table string) string {
+	table = strings.Trim(table, "`\"[];,()")
+	if _, name, ok := strings.Cut(table, "."); ok {
+		table = name
+	}
+	return strings.ToLower(table)
 }
 
 // Stats returns connection-pool statistics without exposing the handle.

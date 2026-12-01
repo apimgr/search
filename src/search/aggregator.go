@@ -28,6 +28,14 @@ type Aggregator struct {
 	rotationOffset      atomic.Uint64
 	blockedDomainMu     sync.RWMutex
 	blockedDomainLookup func(string) bool
+	metrics             SearchMetrics
+}
+
+// SearchMetrics receives bounded per-engine search outcomes.
+type SearchMetrics interface {
+	RecordSearch(category string, duration time.Duration)
+	RecordEngineRequest(engine string)
+	RecordEngineError(engine string)
 }
 
 // AggregatorConfig holds aggregator configuration
@@ -90,6 +98,12 @@ func (a *Aggregator) SetBlockedDomainLookup(lookup func(string) bool) {
 	a.blockedDomainLookup = lookup
 }
 
+// SetMetrics wires optional search outcome metrics without coupling the
+// search package to a specific metrics implementation.
+func (a *Aggregator) SetMetrics(metrics SearchMetrics) {
+	a.metrics = metrics
+}
+
 func (a *Aggregator) filterBlockedDomains(results *model.SearchResults) *model.SearchResults {
 	if results == nil {
 		return nil
@@ -100,7 +114,7 @@ func (a *Aggregator) filterBlockedDomains(results *model.SearchResults) *model.S
 	if lookup == nil {
 		return results
 	}
-	filtered := make([]model.Result, 0, len(results.Results))
+	filtered := make([]model.SearchResult, 0, len(results.Results))
 	for _, result := range results.Results {
 		if !lookup(result.ExtractDomain()) {
 			filtered = append(filtered, result)
@@ -127,6 +141,12 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 	if err := query.ValidateSearchQuery(); err != nil {
 		return nil, err
 	}
+	searchStarted := time.Now()
+	defer func() {
+		if metrics := a.metrics; metrics != nil {
+			metrics.RecordSearch(string(query.Category), time.Since(searchStarted))
+		}
+	}()
 
 	engineQueryText, err := normalizeBooleanQuery(query.Text)
 	if err != nil {
@@ -148,7 +168,7 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 	// Check cache
 	cacheKey := a.generateCacheKey(query)
 	if a.cacheEnabled && a.cache != nil {
-		if cached := a.cache.Get(cacheKey); cached != nil {
+		if cached := a.cache.GetCachedSearchResults(cacheKey); cached != nil {
 			// Update search time to indicate cache hit
 			// Nearly instant
 			cached.SearchTime = 0.001
@@ -175,7 +195,7 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 	// Channel for collecting results
 	type engineResult struct {
 		engine  Engine
-		results []model.Result
+		results []model.SearchResult
 		err     error
 		latency time.Duration
 	}
@@ -202,6 +222,12 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 			engineQuery := *query
 			engineQuery.Text = engineQueryText
 			results, err := eng.Search(searchCtx, &engineQuery)
+			if metrics := a.metrics; metrics != nil {
+				metrics.RecordEngineRequest(eng.Name())
+				if err != nil {
+					metrics.RecordEngineError(eng.Name())
+				}
+			}
 			resultsChan <- engineResult{
 				engine:  eng,
 				results: results,
@@ -244,6 +270,7 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 	}
 
 	searchResults.Engines = usedEngines
+	searchResults.SanitizeResults()
 
 	// Deduplicate results
 	searchResults.Results = deduplicateResults(searchResults.Results)
@@ -264,7 +291,7 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 
 	// Cache results
 	if a.cacheEnabled && a.cache != nil && len(searchResults.Results) > 0 {
-		a.cache.Set(cacheKey, searchResults)
+		a.cache.StoreSearchResults(cacheKey, searchResults)
 	}
 	a.filterBlockedDomains(searchResults)
 
@@ -424,6 +451,12 @@ func (a *Aggregator) RefreshEngineHealth(ctx context.Context) error {
 
 			start := time.Now()
 			_, err := engine.Search(probeCtx, probeQuery)
+			if metrics := a.metrics; metrics != nil {
+				metrics.RecordEngineRequest(engine.Name())
+				if err != nil {
+					metrics.RecordEngineError(engine.Name())
+				}
+			}
 			if err != nil {
 				a.recordEngineFailure(engine, err)
 				return
@@ -589,7 +622,7 @@ func (a *Aggregator) healthProbeQuery(engine Engine) string {
 	}
 }
 
-// EngineNames returns the enabled engine names known to the aggregator.
+// EngineNames returns the currently available engine names known to the aggregator.
 func (a *Aggregator) EngineNames() []string {
 	names := make([]string, 0, len(a.engines))
 	for _, engine := range a.engines {
@@ -607,12 +640,12 @@ func min(a, b int) int {
 }
 
 // applyFilters applies post-search filters to results
-func (a *Aggregator) applyFilters(results []model.Result, query *model.Query) []model.Result {
+func (a *Aggregator) applyFilters(results []model.SearchResult, query *model.Query) []model.SearchResult {
 	if len(results) == 0 {
 		return results
 	}
 
-	filtered := make([]model.Result, 0, len(results))
+	filtered := make([]model.SearchResult, 0, len(results))
 
 	for _, r := range results {
 		// Site exclusion filter
@@ -717,10 +750,10 @@ func (a *Aggregator) generateCacheKey(query *model.Query) string {
 }
 
 // deduplicateResults removes duplicate results based on URL with improved merging
-func deduplicateResults(results []model.Result) []model.Result {
+func deduplicateResults(results []model.SearchResult) []model.SearchResult {
 	// URL -> index in unique slice
 	seen := make(map[string]int)
-	unique := make([]model.Result, 0)
+	unique := make([]model.SearchResult, 0)
 	duplicateCounts := make(map[string]int)
 	// URL -> list of engines
 	engineSources := make(map[string][]string)
@@ -807,7 +840,7 @@ func deduplicateResults(results []model.Result) []model.Result {
 }
 
 // sortResults sorts results based on the specified sort order
-func sortResults(results []model.Result, sortBy model.SortOrder) {
+func sortResults(results []model.SearchResult, sortBy model.SortOrder) {
 	switch sortBy {
 	case model.SortDate:
 		// Newest first
@@ -869,6 +902,6 @@ func sortResults(results []model.Result, sortBy model.SortOrder) {
 }
 
 // rankResults sorts results by score (backwards compatible)
-func rankResults(results []model.Result) {
+func rankResults(results []model.SearchResult) {
 	sortResults(results, model.SortRelevance)
 }

@@ -13,8 +13,8 @@ import (
 // Per AI.md PART 14 console output format
 const boxWidth = 72
 
-// Config holds banner configuration
-type Config struct {
+// BannerConfig holds banner configuration
+type BannerConfig struct {
 	AppName string
 	Version string
 	// production/development
@@ -32,27 +32,27 @@ type Config struct {
 
 // Print prints the banner based on terminal size
 // Per AI.md PART 7 and PART 14: Console Output (First Run)
-func Print(cfg Config) {
+func PrintStartupBanner(bannerConfig BannerConfig) {
 	size := terminal.GetSize()
-	printWithSize(cfg, size.Mode)
+	printWithSize(bannerConfig, size.Mode)
 }
 
-// printWithSize prints the banner for the given size mode (internal, testable)
-func printWithSize(cfg Config, mode terminal.SizeMode) {
+// printWithSize prints the banner for the given size terminalSizeMode (internal, testable)
+func printWithSize(bannerConfig BannerConfig, terminalSizeMode terminal.SizeMode) {
 	switch {
-	case mode >= terminal.SizeModeStandard:
-		printFull(cfg)
-	case mode >= terminal.SizeModeCompact:
-		printCompact(cfg)
-	case mode >= terminal.SizeModeMinimal:
-		printMinimal(cfg)
+	case terminalSizeMode >= terminal.SizeModeStandard:
+		printFull(bannerConfig)
+	case terminalSizeMode >= terminal.SizeModeCompact:
+		printCompact(bannerConfig)
+	case terminalSizeMode >= terminal.SizeModeMinimal:
+		printMinimal(bannerConfig)
 	default:
-		printMicro(cfg)
+		printMicro(bannerConfig)
 	}
 }
 
 // printFull prints full boxed banner per AI.md PART 14
-func printFull(cfg Config) {
+func printFull(bannerConfig BannerConfig) {
 	// Box characters come from the shared symbol set so terminals without
 	// Unicode support (TERM=dumb, non-UTF-8 locale) get the ASCII fallback
 	// per AI.md PART 7 and PART 32.
@@ -75,7 +75,7 @@ func printFull(cfg Config) {
 	printBoxLine(vertical, "", boxWidth)
 
 	// App name and version
-	title := fmt.Sprintf("%s %s", strings.ToUpper(cfg.AppName), cfg.Version)
+	title := fmt.Sprintf("%s %s", strings.ToUpper(bannerConfig.AppName), bannerConfig.Version)
 	printBoxLine(vertical, "   "+title, boxWidth)
 
 	// Empty line
@@ -83,7 +83,7 @@ func printFull(cfg Config) {
 
 	// Status line
 	status := "Status: Running"
-	if cfg.ShowSetup {
+	if bannerConfig.ShowSetup {
 		status = "Status: Running (first run - setup available)"
 	}
 	printBoxLine(vertical, "   "+status, boxWidth)
@@ -98,24 +98,24 @@ func printFull(cfg Config) {
 	printBoxLine(vertical, "", boxWidth)
 
 	// Web Interface URLs
-	if len(cfg.URLs) > 0 {
+	if len(bannerConfig.URLs) > 0 {
 		printBoxLine(vertical, "   "+display.Emoji("🌐", "[WEB]")+" Web Interface:", boxWidth)
-		for _, url := range cfg.URLs {
+		for _, url := range bannerConfig.URLs {
 			printBoxLine(vertical, "      "+url, boxWidth)
 		}
 		printBoxLine(vertical, "", boxWidth)
 	}
 
 	// SMTP Status
-	if cfg.SMTPStatus != "" {
-		printBoxLine(vertical, "   "+display.Emoji("📧", "[MAIL]")+" SMTP: "+cfg.SMTPStatus, boxWidth)
+	if bannerConfig.SMTPStatus != "" {
+		printBoxLine(vertical, "   "+display.Emoji("📧", "[MAIL]")+" SMTP: "+bannerConfig.SMTPStatus, boxWidth)
 		printBoxLine(vertical, "", boxWidth)
 	}
 
 	// Warning for first run
-	if cfg.ShowSetup {
+	if bannerConfig.ShowSetup {
 		printBoxLine(vertical, "   "+display.Emoji("⚠️", "[!]")+"  Save this operator token now:", boxWidth)
-		printBoxLine(vertical, "      "+cfg.SetupToken, boxWidth)
+		printBoxLine(vertical, "      "+bannerConfig.SetupToken, boxWidth)
 		printBoxLine(vertical, "", boxWidth)
 	}
 
@@ -140,51 +140,51 @@ func printBoxLine(border, content string, width int) {
 
 // printCompact prints compact banner (60-79 cols)
 // Per AI.md PART 8: Uses display.Emoji() for NO_COLOR fallback
-func printCompact(cfg Config) {
+func printCompact(bannerConfig BannerConfig) {
 	fmt.Println()
-	fmt.Printf("%s %s v%s\n", display.Emoji("🚀", "[*]"), cfg.AppName, cfg.Version)
+	fmt.Printf("%s %s v%s\n", display.Emoji("🚀", "[*]"), bannerConfig.AppName, bannerConfig.Version)
 
-	if cfg.Mode != "" {
+	if bannerConfig.Mode != "" {
 		var icon string
-		if cfg.Mode == "development" {
+		if bannerConfig.Mode == "development" {
 			icon = display.Emoji("🔧", "[DEV]")
 		} else {
 			icon = display.Emoji("🔒", "[PROD]")
 		}
-		fmt.Printf("%s Running in mode: %s\n", icon, cfg.Mode)
+		fmt.Printf("%s Running in terminalSizeMode: %s\n", icon, bannerConfig.Mode)
 	}
 
-	for _, url := range cfg.URLs {
+	for _, url := range bannerConfig.URLs {
 		fmt.Printf("%s %s\n", display.Emoji("🌐", "[WEB]"), url)
 	}
 
-	if cfg.ShowSetup {
-		fmt.Printf("%s Save this operator token now: %s\n", display.Emoji("⚠️", "[!]"), cfg.SetupToken)
+	if bannerConfig.ShowSetup {
+		fmt.Printf("%s Save this operator token now: %s\n", display.Emoji("⚠️", "[!]"), bannerConfig.SetupToken)
 	}
 	fmt.Println()
 }
 
 // printMinimal prints minimal banner (40-59 cols)
-func printMinimal(cfg Config) {
-	fmt.Printf("%s %s\n", cfg.AppName, cfg.Version)
-	if len(cfg.URLs) > 0 {
+func printMinimal(bannerConfig BannerConfig) {
+	fmt.Printf("%s %s\n", bannerConfig.AppName, bannerConfig.Version)
+	if len(bannerConfig.URLs) > 0 {
 		// Extract just host:port
-		fmt.Println(extractHostPort(cfg.URLs[0]))
+		fmt.Println(extractHostPort(bannerConfig.URLs[0]))
 	}
-	if cfg.ShowSetup {
-		fmt.Printf("Save this operator token now: %s\n", cfg.SetupToken)
+	if bannerConfig.ShowSetup {
+		fmt.Printf("Save this operator token now: %s\n", bannerConfig.SetupToken)
 	}
 }
 
 // printMicro prints micro banner (<40 cols)
-func printMicro(cfg Config) {
-	if len(cfg.URLs) > 0 {
-		fmt.Printf("%s %s\n", cfg.AppName, extractHostPort(cfg.URLs[0]))
+func printMicro(bannerConfig BannerConfig) {
+	if len(bannerConfig.URLs) > 0 {
+		fmt.Printf("%s %s\n", bannerConfig.AppName, extractHostPort(bannerConfig.URLs[0]))
 	} else {
-		fmt.Println(cfg.AppName)
+		fmt.Println(bannerConfig.AppName)
 	}
-	if cfg.ShowSetup {
-		fmt.Printf("Save operator token: %s\n", cfg.SetupToken)
+	if bannerConfig.ShowSetup {
+		fmt.Printf("Save operator token: %s\n", bannerConfig.SetupToken)
 	}
 }
 

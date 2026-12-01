@@ -1,12 +1,183 @@
 package server
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/xml"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/search/src/config"
 )
+
+func TestSecurityHeadersExposeBuildStampOnAPIResponses(t *testing.T) {
+	middleware := NewMiddleware(&config.ServerConfig{}, nil)
+	handler := middleware.SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+	}))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/search", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if got := response.Header().Get("X-Build"); got != buildAssetStamp() {
+		t.Fatalf("X-Build = %q, want %q", got, buildAssetStamp())
+	}
+}
+
+func TestPWAIconAssetsMatchManifest(t *testing.T) {
+	t.Parallel()
+
+	manifestData, err := GetStaticFile("manifest.json")
+	if err != nil {
+		t.Fatalf("GetStaticFile(manifest.json): %v", err)
+	}
+	var manifest struct {
+		Icons []struct {
+			Src     string `json:"src"`
+			Sizes   string `json:"sizes"`
+			Type    string `json:"type"`
+			Purpose string `json:"purpose"`
+		} `json:"icons"`
+		Shortcuts []struct {
+			Icons []struct {
+				Src   string `json:"src"`
+				Sizes string `json:"sizes"`
+			} `json:"icons"`
+		} `json:"shortcuts"`
+	}
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	if len(manifest.Icons) == 0 {
+		t.Fatal("manifest has no app icons")
+	}
+	for _, icon := range manifest.Icons {
+		path := strings.TrimPrefix(icon.Src, "/static/")
+		data, err := GetStaticFile(path)
+		if err != nil {
+			t.Errorf("manifest icon %q is unavailable: %v", icon.Src, err)
+			continue
+		}
+		switch icon.Type {
+		case "image/png":
+			config, err := png.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				t.Errorf("decode %s: %v", icon.Src, err)
+				continue
+			}
+			want := strings.Split(icon.Sizes, "x")
+			if len(want) != 2 {
+				t.Errorf("manifest PNG size %q is invalid", icon.Sizes)
+				continue
+			}
+			width, widthErr := strconv.Atoi(want[0])
+			height, heightErr := strconv.Atoi(want[1])
+			if widthErr != nil || heightErr != nil || config.Width != width || config.Height != height {
+				t.Errorf("%s dimensions = %dx%d, manifest says %s", icon.Src, config.Width, config.Height, icon.Sizes)
+			}
+		case "image/svg+xml":
+			decoder := xml.NewDecoder(bytes.NewReader(data))
+			foundViewBox := false
+			for {
+				token, err := decoder.Token()
+				if err != nil {
+					if err != io.EOF {
+						t.Errorf("parse %s: %v", icon.Src, err)
+					}
+					break
+				}
+				start, ok := token.(xml.StartElement)
+				if !ok {
+					continue
+				}
+				if start.Name.Local == "image" || start.Name.Local == "script" {
+					t.Errorf("%s contains forbidden <%s>", icon.Src, start.Name.Local)
+				}
+				for _, attr := range start.Attr {
+					if start.Name.Local == "svg" && attr.Name.Local == "viewBox" && attr.Value == "0 0 512 512" {
+						foundViewBox = true
+					}
+					if attr.Name.Local == "href" && !strings.HasPrefix(attr.Value, "#") {
+						t.Errorf("%s contains an external href", icon.Src)
+					}
+				}
+			}
+			if !foundViewBox {
+				t.Errorf("%s is missing the expected SVG viewBox", icon.Src)
+			}
+		default:
+			t.Errorf("manifest icon %s has unsupported test type %s", icon.Src, icon.Type)
+		}
+		if icon.Purpose == "maskable" && !strings.Contains(icon.Src, "icon-maskable-") {
+			t.Errorf("maskable icon points to non-maskable asset %s", icon.Src)
+		}
+	}
+	if len(manifest.Shortcuts) == 0 || len(manifest.Shortcuts[0].Icons) == 0 {
+		t.Fatal("manifest Preferences shortcut has no icon")
+	}
+	shortcutIcon := manifest.Shortcuts[0].Icons[0]
+	shortcutData, err := GetStaticFile(strings.TrimPrefix(shortcutIcon.Src, "/static/"))
+	if err != nil {
+		t.Fatalf("Preferences shortcut icon %q is unavailable: %v", shortcutIcon.Src, err)
+	}
+	shortcutConfig, err := png.DecodeConfig(bytes.NewReader(shortcutData))
+	if err != nil {
+		t.Fatalf("decode Preferences shortcut icon: %v", err)
+	}
+	if shortcutConfig.Width != 96 || shortcutConfig.Height != 96 || shortcutIcon.Sizes != "96x96" {
+		t.Errorf("Preferences shortcut icon is %dx%d with manifest size %s, want 96x96", shortcutConfig.Width, shortcutConfig.Height, shortcutIcon.Sizes)
+	}
+
+	ico, err := GetStaticFile("images/favicon.ico")
+	if err != nil {
+		t.Fatalf("GetStaticFile(images/favicon.ico): %v", err)
+	}
+	if len(ico) < 22 || binary.LittleEndian.Uint16(ico[0:2]) != 0 || binary.LittleEndian.Uint16(ico[2:4]) != 1 || binary.LittleEndian.Uint16(ico[4:6]) != 3 {
+		t.Errorf("favicon.ico does not contain the expected three-size icon directory")
+	}
+	worker, err := GetStaticFile("sw.js")
+	if err != nil {
+		t.Fatalf("GetStaticFile(sw.js): %v", err)
+	}
+	if !strings.Contains(string(worker), "'/static/images/favicon.ico?v=__CACHE_VERSION__'") {
+		t.Error("service worker does not precache favicon.ico")
+	}
+	if !strings.Contains(string(worker), "'/static/icons/shortcut-preferences.png?v=__CACHE_VERSION__'") {
+		t.Error("service worker does not precache the Preferences shortcut icon")
+	}
+}
+
+func TestRootFaviconServesEmbeddedIcon(t *testing.T) {
+	want, err := GetStaticFile("images/favicon.ico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(method, "/favicon.ico", nil)
+		server.handleFavicon(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Errorf("%s /favicon.ico status = %d, want %d", method, recorder.Code, http.StatusOK)
+		}
+		if got := recorder.Header().Get("Content-Type"); got != "image/x-icon" {
+			t.Errorf("%s /favicon.ico Content-Type = %q", method, got)
+		}
+		if method == http.MethodGet && !bytes.Equal(recorder.Body.Bytes(), want) {
+			t.Error("GET /favicon.ico did not serve the embedded favicon")
+		}
+		if method == http.MethodHead && recorder.Body.Len() != 0 {
+			t.Error("HEAD /favicon.ico returned a response body")
+		}
+	}
+}
 
 func TestHTMLResponsesUseBuildScopedETagWithoutReplacingPrivatePolicy(t *testing.T) {
 	for _, cacheControl := range []string{"", "private, no-store"} {
@@ -60,6 +231,23 @@ func TestHTMLCacheMiddlewareLeavesNonHTMLResponsesAlone(t *testing.T) {
 	}
 }
 
+func TestHTMLCacheMiddlewareAppliesWithoutHTMLAcceptHeader(t *testing.T) {
+	handler := HTMLCacheHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><body>page</body></html>"))
+	}))
+	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	request.Header.Set("Accept", "*/*")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", response.Header().Get("Cache-Control"))
+	}
+	if response.Header().Get("ETag") == "" {
+		t.Error("HTML response without an HTML Accept value must still receive an ETag")
+	}
+}
+
 func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -71,12 +259,12 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 		{name: "public about page", path: "/server/about", wantCache: true},
 		{name: "csrf cookie is permitted", path: "/server/about", cookie: &http.Cookie{Name: "csrf_token", Value: "csrf"}, wantCache: true},
 		{name: "build marker is permitted", path: "/server/about", cookie: &http.Cookie{Name: "search_build", Value: "build"}, wantCache: true},
-		{name: "language cookie varies body", path: "/server/about", cookie: &http.Cookie{Name: "lang", Value: "fr"}},
-		{name: "theme cookie varies body", path: "/server/about", cookie: &http.Cookie{Name: "theme", Value: "light"}},
+		{name: "language cookie uses a variant cache key", path: "/server/about", cookie: &http.Cookie{Name: "lang", Value: "fr"}, wantCache: true},
+		{name: "theme cookie uses a variant cache key", path: "/server/about", cookie: &http.Cookie{Name: "theme", Value: "light"}, wantCache: true},
 		{name: "font preference varies body", path: "/server/about", cookie: &http.Cookie{Name: "search_pref_font_size", Value: "large"}},
-		{name: "consent cookie varies body", path: "/server/about", cookie: &http.Cookie{Name: "cookie_consent", Value: "accepted"}},
+		{name: "consent cookie uses a variant cache key", path: "/server/about", cookie: &http.Cookie{Name: "cookie_consent", Value: "accepted"}, wantCache: true},
 		{name: "ccpa cookie varies body", path: "/server/privacy", cookie: &http.Cookie{Name: "ccpa_opt_out", Value: "true"}},
-		{name: "language header varies body", path: "/server/about", language: "fr,en;q=0.8"},
+		{name: "language header uses a variant cache key", path: "/server/about", language: "fr,en;q=0.8", wantCache: true},
 		{name: "search form page", path: "/search"},
 		{name: "contact form page", path: "/server/contact"},
 		{name: "owner token page", path: "/server/about", cookie: &http.Cookie{Name: ownerTokenCookie, Value: "owner-token"}},
@@ -111,12 +299,14 @@ func TestHTMLBuildStampCookiePurgesOnlyTopLevelStaleNavigation(t *testing.T) {
 		mode        string
 		status      int
 		wantPurge   bool
+		wantCookie  bool
 	}{
-		{name: "legacy browser", status: http.StatusOK, wantPurge: true},
-		{name: "top level navigation", destination: "document", mode: "navigate", status: http.StatusOK, wantPurge: true},
+		{name: "legacy browser", status: http.StatusOK, wantPurge: true, wantCookie: true},
+		{name: "top level navigation", destination: "document", mode: "navigate", status: http.StatusOK, wantPurge: true, wantCookie: true},
 		{name: "iframe", destination: "iframe", mode: "navigate", status: http.StatusOK},
 		{name: "fetch", destination: "empty", mode: "cors", status: http.StatusOK},
 		{name: "not found", destination: "document", mode: "navigate", status: http.StatusNotFound},
+		{name: "not modified", destination: "document", mode: "navigate", status: http.StatusNotModified},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := HTMLCacheHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +326,13 @@ func TestHTMLBuildStampCookiePurgesOnlyTopLevelStaleNavigation(t *testing.T) {
 			if got := w.Header().Get("Clear-Site-Data"); (got != "") != tc.wantPurge {
 				t.Errorf("Clear-Site-Data = %q, want purge %v", got, tc.wantPurge)
 			}
-			if cookies := w.Result().Cookies(); len(cookies) == 0 || cookies[0].Name != "search_build" || cookies[0].Value != buildAssetStamp() || !cookies[0].Secure {
-				t.Errorf("build stamp cookie = %#v, want secure current-build cookie", cookies)
+			cookies := w.Result().Cookies()
+			if tc.wantCookie {
+				if len(cookies) == 0 || cookies[0].Name != "search_build" || cookies[0].Value != buildAssetStamp() || !cookies[0].Secure {
+					t.Errorf("build stamp cookie = %#v, want secure current-build cookie", cookies)
+				}
+			} else if len(cookies) != 0 {
+				t.Errorf("build stamp cookies = %#v, want none outside successful top-level navigation", cookies)
 			}
 		})
 	}
@@ -198,6 +393,25 @@ func TestPWAAssetsAreRevalidatedNotCached(t *testing.T) {
 				t.Errorf("Content-Type = %q, want it to mention %q", ct, tt.contentType)
 			}
 		})
+	}
+}
+
+func TestManifestETagIncludesShortCommit(t *testing.T) {
+	previousCommit := config.CommitID
+	t.Cleanup(func() { config.CommitID = previousCommit })
+
+	s := &Server{}
+	config.CommitID = "abcdef0123456789"
+	first := serveOnce(s.handleManifest, "/manifest.json")
+	wantFirst := `"manifest-` + config.Version + "-abcdef0" + `"`
+	if got := first.Header().Get("ETag"); got != wantFirst {
+		t.Fatalf("manifest ETag = %q, want %q", got, wantFirst)
+	}
+
+	config.CommitID = "1234567890abcdef"
+	second := serveOnce(s.handleManifest, "/manifest.json")
+	if got := second.Header().Get("ETag"); got == first.Header().Get("ETag") {
+		t.Fatalf("manifest ETag did not change with commit: %q", got)
 	}
 }
 

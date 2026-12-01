@@ -63,22 +63,27 @@ func openMMDB(path string) (*mmdbReader, error) {
 // lookupRecord decodes the record for ip into a generic map. Returns nil when
 // the IP has no record or the reader is closed.
 func (r *mmdbReader) lookupRecord(ip net.IP) map[string]interface{} {
+	record, _, _ := r.lookupRecordStatus(ip)
+	return record
+}
+
+func (r *mmdbReader) lookupRecordStatus(ip net.IP) (map[string]interface{}, bool, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.reader == nil || ip == nil {
-		return nil
+		return nil, false, nil
 	}
 	var record interface{}
 	if err := r.reader.Lookup(ip, &record); err != nil {
-		return nil
+		return nil, false, err
 	}
 	if record == nil {
-		return nil
+		return nil, false, nil
 	}
 	if m, ok := record.(map[string]interface{}); ok {
-		return m
+		return m, true, nil
 	}
-	return nil
+	return nil, true, nil
 }
 
 // asString returns the string at key from a generic decoded map.
@@ -138,6 +143,20 @@ func asMap(m map[string]interface{}, key string) map[string]interface{} {
 // flat-format (country_code or iso_code at the top level).
 func (r *mmdbReader) LookupCountry(ip net.IP) string {
 	m := r.lookupRecord(ip)
+	return lookupCountryCode(m)
+}
+
+// LookupCountryStatus distinguishes an unknown address from an MMDB read
+// failure so request policy can fail open when the database lookup errors.
+func (r *mmdbReader) LookupCountryStatus(ip net.IP) (string, bool, error) {
+	record, found, err := r.lookupRecordStatus(ip)
+	if err != nil || !found {
+		return "", found, err
+	}
+	return lookupCountryCode(record), true, nil
+}
+
+func lookupCountryCode(m map[string]interface{}) string {
 	if m == nil {
 		return ""
 	}

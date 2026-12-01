@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 permissions:
@@ -45,6 +49,10 @@ jobs:
     env:
       CGO_ENABLED: "0"
       GOFLAGS: -buildvcs=false
+      PROJECT_TMP_DIR: /root/.local/tmp/apimgr/search
+      TMPDIR: /root/.local/tmp
+      GOMODCACHE: /root/.local/tmp/apimgr/search/go/mod
+      GOCACHE: /root/.local/tmp/apimgr/search/go/build
     strategy:
       matrix:
         include:
@@ -72,9 +80,7 @@ jobs:
 
       - name: Generate API specifications
         run: |
-          go mod download
-          go run ./src/apigen
-          go run ./src/swagger/cmd/openapi-gen -output src/swagger/openapi.json
+          bash scripts/check-generated.sh
 
       - name: Set build info
         run: |
@@ -97,15 +103,11 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go mod download
           LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/config.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/config.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/config.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/config.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/version.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/version.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/version.BuildEpoch=${BUILD_EPOCH}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "${OUTPUT}" ./src
 
       - name: Build CLI
@@ -114,15 +116,11 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go mod download
           CLI_LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/client/command.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/command.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/client/command.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/client/command.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/client/command.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/client/api.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/api.Version=${VERSION}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -ldflags "$CLI_LDFLAGS" -o "${CLI_OUTPUT}" ./src/client
 
       - name: Build GUI client
@@ -133,13 +131,10 @@ jobs:
           CGO_ENABLED: 0
         run: |
           CLI_LDFLAGS="-s -w \
-            -X 'github.com/apimgr/search/src/client/command.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/command.Version=${VERSION}' \
-            -X 'github.com/apimgr/search/src/client/command.CommitID=${COMMIT_ID}' \
-            -X 'github.com/apimgr/search/src/client/command.BuildEpoch=${BUILD_EPOCH}' \
-            -X 'github.com/apimgr/search/src/client/command.OfficialSite=${OFFICIAL_SITE}' \
-            -X 'github.com/apimgr/search/src/client/api.ProjectName=${PROJECTNAME}' \
-            -X 'github.com/apimgr/search/src/client/api.Version=${VERSION}'"
+            -X 'main.Version=${VERSION}' \
+            -X 'main.CommitID=${COMMIT_ID}' \
+            -X 'main.BuildEpoch=${BUILD_EPOCH}' \
+            -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -tags gui -ldflags "$CLI_LDFLAGS" \
             -o "${PROJECTNAME}-cli-gui-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src/client
 
@@ -199,7 +194,13 @@ jobs:
       # SBOM tooling lives in the build image — never install it on the runner
       - name: Generate SBOM (CycloneDX)
         run: |
-          docker run --rm -v "$PWD":/app -w /app -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/apimgr/search"
+          mkdir -p "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build" "$PROJECT_TMP_DIR/runs"
+          docker run --rm -v "$PWD":/app -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" -w /app \
+            -e GOMODCACHE="$PROJECT_TMP_DIR/go/mod" \
+            -e GOCACHE="$PROJECT_TMP_DIR/go/build" \
+            -e TMPDIR="$PROJECT_TMP_DIR/runs" \
+            -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false casjaysdev/go:latest \
             cyclonedx-gomod mod -json -output "binaries/${PROJECTNAME}-${VERSION}-sbom.cdx.json"
 
       - name: Generate checksums

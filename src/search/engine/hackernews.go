@@ -38,7 +38,7 @@ func NewHackerNews() *HackerNews {
 }
 
 // Search performs a Hacker News search using the Algolia API
-func (e *HackerNews) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *HackerNews) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// HN Algolia API
 	searchURL := "https://hn.algolia.com/api/v1/search"
 
@@ -84,7 +84,7 @@ func (e *HackerNews) Search(ctx context.Context, query *model.Query) ([]model.Re
 		return nil, err
 	}
 
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	for i, item := range data.Hits {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -119,7 +119,7 @@ func (e *HackerNews) Search(ctx context.Context, query *model.Query) ([]model.Re
 			}
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       item.Title,
 			URL:         resultURL,
 			Content:     content,

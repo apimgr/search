@@ -17,7 +17,7 @@ type Engine interface {
 	DisplayName() string
 
 	// Search performs a search and returns results
-	Search(ctx context.Context, query *model.Query) ([]model.Result, error)
+	Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error)
 
 	// IsEnabled returns whether the engine is enabled
 	IsEnabled() bool

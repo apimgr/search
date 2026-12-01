@@ -107,11 +107,11 @@ func (h *URLHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		Type:    AnswerTypeURL,
 		Query:   query,
 		Title:   i18n.T(lang, "instant.url_operation_title", operation),
-		Content: fmt.Sprintf("<strong>Input:</strong> %s<br><br><strong>%s:</strong> <code>%s</code> <button class=\"copy-btn\" data-copy=\"%s\">Copy</button>", escapeHTML(text), operation, escapeHTML(result), escapeHTML(result)),
+		Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Input:</strong> %s<br><br><strong class=\"instant-answer-emphasis\">%s:</strong> <code>%s</code> <button class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy</button>", escapeHTML(text), operation, escapeHTML(result), escapeHTML(result)),
 	}, nil
 }
 
 func urlParseRow(label, value string) string {
 	escaped := escapeHTML(value)
-	return fmt.Sprintf(`<strong>%s:</strong> %s <button class="copy-btn" data-copy="%s">Copy</button><br>`, escapeHTML(label), escaped, escaped)
+	return fmt.Sprintf(`<strong class="instant-answer-emphasis">%s:</strong> %s <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>`, escapeHTML(label), escaped, escaped)
 }

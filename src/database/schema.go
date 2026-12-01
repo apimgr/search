@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -35,6 +36,57 @@ func serverTablePrefix(db *DB) string {
 		return "srv_"
 	}
 	return ""
+}
+
+func migrateRateLimitSchema(ctx context.Context, db *DB, prefix string) error {
+	table := prefix + "rate_limits"
+	reader := db.Read(ctx)
+	if reader == nil {
+		return fmt.Errorf("rate-limit schema reader is unavailable")
+	}
+	rows, err := reader.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var index, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&index, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read %s columns: %w", table, err)
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("read %s columns: %w", table, err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close %s column rows: %w", table, err)
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{"key", "TEXT"},
+		{"prev_count", "INTEGER NOT NULL DEFAULT 0"},
+		{"updated_at", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if columns[column.name] {
+			continue
+		}
+		statement := "ALTER TABLE " + table + " ADD COLUMN " + column.name + " " + column.definition
+		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, statement); err != nil {
+			return fmt.Errorf("add %s.%s: %w", table, column.name, err)
+		}
+	}
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration,
+		"CREATE INDEX IF NOT EXISTS "+prefix+"idx_rate_limits_window ON "+table+"(window_start)"); err != nil {
+		return fmt.Errorf("index %s.window_start: %w", table, err)
+	}
+	return nil
 }
 
 // initServerSchema creates all tables for server.db.
@@ -80,6 +132,14 @@ func initServerSchema(ctx context.Context, db *DB) error {
 			error TEXT,
 			duration_ms INTEGER
 		)`,
+		`CREATE TABLE IF NOT EXISTS {prefix}update_check_state (
+			id TEXT PRIMARY KEY CHECK (id = 'server'),
+			branch TEXT NOT NULL,
+			current_version TEXT NOT NULL,
+			latest_version TEXT NOT NULL,
+			available INTEGER NOT NULL CHECK (available IN (0, 1)),
+			checked_at INTEGER NOT NULL
+		)`,
 		// Audit log
 		`CREATE TABLE IF NOT EXISTS {prefix}audit_log (
 			id TEXT PRIMARY KEY,
@@ -99,25 +159,13 @@ func initServerSchema(ctx context.Context, db *DB) error {
 		`CREATE INDEX IF NOT EXISTS {prefix}idx_audit_log_actor ON {prefix}audit_log(actor_type, actor_id)`,
 		`CREATE INDEX IF NOT EXISTS {prefix}idx_audit_log_action ON {prefix}audit_log(action)`,
 		`CREATE INDEX IF NOT EXISTS {prefix}idx_audit_log_resource ON {prefix}audit_log(resource_type, resource_id)`,
-		// Configuration key-value store
-		`CREATE TABLE IF NOT EXISTS {prefix}config (
-			key TEXT PRIMARY KEY,
-			value TEXT,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)`,
-		// Configuration defaults and restart flags
-		`CREATE TABLE IF NOT EXISTS {prefix}config_meta (
-			key TEXT PRIMARY KEY,
-			default_value TEXT,
-			requires_restart INTEGER NOT NULL DEFAULT 0
-		)`,
-		// Rate limiting counters
+		// Weighted sliding-window rate-limit counters; legacy columns are retained additively.
 		`CREATE TABLE IF NOT EXISTS {prefix}rate_limits (
-			ip TEXT NOT NULL,
-			endpoint TEXT NOT NULL,
-			count INTEGER NOT NULL DEFAULT 0,
-			window_start DATETIME NOT NULL,
-			PRIMARY KEY (ip, endpoint)
+			key TEXT PRIMARY KEY,
+			count INTEGER NOT NULL DEFAULT 1,
+			prev_count INTEGER NOT NULL DEFAULT 0,
+			window_start INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+			updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 		)`,
 		`CREATE TABLE IF NOT EXISTS {prefix}captcha_challenges (
 			id VARCHAR(32) PRIMARY KEY,
@@ -141,6 +189,7 @@ func initServerSchema(ctx context.Context, db *DB) error {
 			owner_id TEXT NOT NULL REFERENCES {prefix}owners(id) ON DELETE CASCADE,
 			kind TEXT NOT NULL CHECK (kind IN ('primary', 'linked')),
 			name TEXT,
+			scope TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global')),
 			token_hash TEXT NOT NULL UNIQUE,
 			token_prefix TEXT NOT NULL,
 			token_last4 TEXT NOT NULL,
@@ -301,18 +350,11 @@ func initServerSchema(ctx context.Context, db *DB) error {
 			keyservers_published TEXT,
 			revoked INTEGER NOT NULL DEFAULT 0
 		)`,
-		// Project-level cryptographic secrets per AI.md PART 11 "Cryptographic
-		// Keys": installation_secret, cookie_signing_key and csrf_token_secret
-		// live in server.db (not server.yml) because each has its own rotation
-		// lifecycle. Values are base64-encoded; previous_value holds the prior
-		// secret during its grace window so in-flight HMACs still validate.
+		// Project-level secrets and rotation rows per AI.md PART 10 and PART 11.
 		`CREATE TABLE IF NOT EXISTS {prefix}app_secrets (
 			name TEXT PRIMARY KEY,
 			value TEXT NOT NULL,
-			previous_value TEXT,
-			previous_expires_at DATETIME,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			rotated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			updated_at TEXT NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS {prefix}server_request_stats_hourly (
 			hour INTEGER PRIMARY KEY,
@@ -324,6 +366,12 @@ func initServerSchema(ctx context.Context, db *DB) error {
 		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, sql); err != nil {
 			return fmt.Errorf("schema statement failed: %w\nSQL: %s", err, sql)
 		}
+	}
+	if err := migrateRateLimitSchema(ctx, db, prefix); err != nil {
+		return fmt.Errorf("migrate rate-limit schema: %w", err)
+	}
+	if err := migrateAppSecrets(ctx, db, prefix+"app_secrets"); err != nil {
+		return fmt.Errorf("migrate app secrets: %w", err)
 	}
 	if err := renameColumnIfNeeded(ctx, db, prefix+"scheduler_tasks", "task_id", "id"); err != nil {
 		return fmt.Errorf("rename scheduler task identifier: %w", err)
@@ -390,6 +438,7 @@ func initServerSchema(ctx context.Context, db *DB) error {
 	}{
 		{"owner_id", "TEXT REFERENCES " + prefix + "owners(id)"},
 		{"kind", "TEXT NOT NULL DEFAULT 'primary' CHECK (kind IN ('primary', 'linked'))"},
+		{"scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"},
 		{"token_last4", "TEXT NOT NULL DEFAULT ''"},
 		{"token_enc", "TEXT NOT NULL DEFAULT ''"},
 		{"rotated_at", "INTEGER"},
@@ -401,6 +450,9 @@ func initServerSchema(ctx context.Context, db *DB) error {
 		if err := ensureColumn(ctx, db, apiTokens, column.name, column.ddl); err != nil {
 			return fmt.Errorf("add owner token column %s: %w", column.name, err)
 		}
+	}
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `UPDATE `+apiTokens+` SET scope = 'global' WHERE kind = 'primary' AND scope <> 'global'`); err != nil {
+		return fmt.Errorf("promote primary owner token scopes: %w", err)
 	}
 	if active, err := hasColumn(ctx, db, apiTokens, "active"); err != nil {
 		return fmt.Errorf("inspect legacy owner token activity: %w", err)
@@ -422,6 +474,50 @@ func initServerSchema(ctx context.Context, db *DB) error {
 	return nil
 }
 
+// migrateAppSecrets upgrades the legacy inline rotation columns additively.
+// Legacy columns remain in place, while their values move to canonical rows.
+func migrateAppSecrets(ctx context.Context, db *DB, table string) error {
+	if err := ensureColumn(ctx, db, table, "updated_at", "TEXT"); err != nil {
+		return err
+	}
+	columns, err := tableColumns(ctx, db, table)
+	if err != nil {
+		return err
+	}
+	updatedFrom := []string{"NULLIF(updated_at, '')"}
+	if columns["rotated_at"] != "" {
+		updatedFrom = append(updatedFrom, "strftime('%Y-%m-%dT%H:%M:%fZ', rotated_at)")
+	}
+	if columns["created_at"] != "" {
+		updatedFrom = append(updatedFrom, "strftime('%Y-%m-%dT%H:%M:%fZ', created_at)")
+	}
+	updatedFrom = append(updatedFrom, "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `UPDATE `+table+` SET updated_at = COALESCE(`+strings.Join(updatedFrom, ", ")+`) WHERE updated_at IS NULL OR updated_at = ''`); err != nil {
+		return fmt.Errorf("backfill updated_at: %w", err)
+	}
+	if columns["previous_value"] != "" {
+		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `INSERT INTO `+table+` (name, value, updated_at) SELECT name || '_previous', previous_value, updated_at FROM `+table+` WHERE previous_value IS NOT NULL AND previous_value <> '' ON CONFLICT(name) DO NOTHING`); err != nil {
+			return fmt.Errorf("migrate previous secret values: %w", err)
+		}
+	}
+	if columns["previous_expires_at"] != "" {
+		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `INSERT INTO `+table+` (name, value, updated_at) SELECT name || '_previous_until', COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', previous_expires_at), CAST(previous_expires_at AS TEXT)), updated_at FROM `+table+` WHERE previous_expires_at IS NOT NULL AND CAST(previous_expires_at AS TEXT) <> '' ON CONFLICT(name) DO NOTHING`); err != nil {
+			return fmt.Errorf("migrate previous secret expiries: %w", err)
+		}
+	}
+	if columns["previous_value"] != "" {
+		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `UPDATE `+table+` AS legacy SET previous_value = NULL WHERE previous_value IS NOT NULL AND EXISTS (SELECT 1 FROM `+table+` AS migrated WHERE migrated.name = legacy.name || '_previous')`); err != nil {
+			return fmt.Errorf("clear migrated previous secret values: %w", err)
+		}
+	}
+	if columns["previous_expires_at"] != "" {
+		if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, `UPDATE `+table+` AS legacy SET previous_expires_at = NULL WHERE previous_expires_at IS NOT NULL AND EXISTS (SELECT 1 FROM `+table+` AS migrated WHERE migrated.name = legacy.name || '_previous_until')`); err != nil {
+			return fmt.Errorf("clear migrated previous secret expiries: %w", err)
+		}
+	}
+	return nil
+}
+
 // renameColumnIfNeeded upgrades a known legacy column in place and keeps every
 // stored value. Column and table names are internal schema constants.
 func renameColumnIfNeeded(ctx context.Context, db *DB, table, oldName, newName string) error {
@@ -437,8 +533,11 @@ func renameColumnIfNeeded(ctx context.Context, db *DB, table, oldName, newName s
 	if !hasOld {
 		return nil
 	}
-	_, err = db.ExecWithTimeout(ctx, TimeoutMigration, "ALTER TABLE "+table+" RENAME COLUMN "+oldName+" TO "+newName)
-	return err
+	statement := "ALTER TABLE " + table + " RENAME COLUMN " + oldName + " TO " + newName
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, statement); err != nil {
+		return fmt.Errorf("table %s statement %q failed: %w", table, statement, err)
+	}
+	return nil
 }
 
 // migrateOwnerTokenIdentifiers moves legacy sequential token IDs out of the
@@ -534,8 +633,10 @@ func tableColumns(ctx context.Context, db *DB, table string) (map[string]string,
 
 func ensureSecurityReportColumns(ctx context.Context, db *DB, prefix string) error {
 	table := prefix + "security_reports"
+	if err := migrateSecurityReportIDWindow(ctx, db, table); err != nil {
+		return fmt.Errorf("migrate security report id_window: %w", err)
+	}
 	columns := []struct{ name, definition string }{
-		{"id_window", "BIGINT NOT NULL DEFAULT 0"},
 		{"severity", "VARCHAR(16) NOT NULL DEFAULT 'informational'"},
 		{"component", "VARCHAR(255) NOT NULL DEFAULT ''"},
 		{"status", "VARCHAR(16) NOT NULL DEFAULT 'received'"},
@@ -604,6 +705,108 @@ func ensureSecurityReportColumns(ctx context.Context, db *DB, prefix string) err
 	return nil
 }
 
+func migrateSecurityReportIDWindow(ctx context.Context, db *DB, table string) error {
+	columns, err := tableColumns(ctx, db, table)
+	if err != nil {
+		return err
+	}
+	if _, hasCreatedAt := columns["created_at"]; !hasCreatedAt {
+		var rowCount int64
+		if err := db.QueryRowWithTimeout(ctx, TimeoutMigration, "SELECT COUNT(*) FROM "+table).Scan(&rowCount); err != nil {
+			return fmt.Errorf("count legacy rows without created_at: %w", err)
+		}
+		if rowCount != 0 {
+			return fmt.Errorf("cannot derive id_window for %d legacy rows without created_at", rowCount)
+		}
+		if err := ensureColumn(ctx, db, table, "created_at", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"); err != nil {
+			return fmt.Errorf("add created_at to empty security report table: %w", err)
+		}
+		columns["created_at"] = "TIMESTAMP"
+	}
+	_, hasIDWindow := columns["id_window"]
+	return db.WriteWithTimeout(ctx, TimeoutMigration, func(tx Tx) error {
+		if !hasIDWindow {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN id_window BIGINT"); err != nil {
+				return fmt.Errorf("add nullable id_window column: %w", err)
+			}
+		}
+		query := "SELECT tracking_id, created_at FROM " + table
+		if hasIDWindow {
+			query += " WHERE id_window IS NULL OR id_window = 0"
+		}
+		rows, err := tx.QueryContext(ctx, query)
+		if err != nil {
+			return fmt.Errorf("read rows to backfill id_window: %w", err)
+		}
+		type backfillRow struct {
+			trackingID string
+			createdAt  any
+		}
+		var pending []backfillRow
+		for rows.Next() {
+			var row backfillRow
+			if err := rows.Scan(&row.trackingID, &row.createdAt); err != nil {
+				return errors.Join(fmt.Errorf("read legacy security report timestamp: %w", err), rows.Close())
+			}
+			pending = append(pending, row)
+		}
+		if err := rows.Err(); err != nil {
+			return errors.Join(fmt.Errorf("iterate security report timestamps: %w", err), rows.Close())
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close security report timestamp rows: %w", err)
+		}
+		for _, row := range pending {
+			createdAt, err := parseSecurityReportCreatedAt(row.createdAt)
+			if err != nil {
+				return fmt.Errorf("security report %s has unparseable created_at: %w", row.trackingID, err)
+			}
+			window := createdAt.Unix() / 172800
+			if createdAt.Unix() < 0 && createdAt.Unix()%172800 != 0 {
+				window--
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET id_window = ? WHERE tracking_id = ?", window, row.trackingID); err != nil {
+				return fmt.Errorf("backfill security report %s id_window: %w", row.trackingID, err)
+			}
+		}
+		return nil
+	})
+}
+
+func parseSecurityReportCreatedAt(value any) (time.Time, error) {
+	if parsed, ok := value.(time.Time); ok {
+		return parsed.UTC(), nil
+	}
+	var text string
+	switch parsed := value.(type) {
+	case string:
+		text = parsed
+	case []byte:
+		text = string(parsed)
+	default:
+		return time.Time{}, fmt.Errorf("unexpected timestamp type %T", value)
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	} {
+		var parsed time.Time
+		var err error
+		if strings.Contains(layout, "Z07:00") {
+			parsed, err = time.Parse(layout, text)
+		} else {
+			parsed, err = time.ParseInLocation(layout, text, time.UTC)
+		}
+		if err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unsupported timestamp format")
+}
+
 func hasColumn(ctx context.Context, db *DB, table, column string) (bool, error) {
 	rows, err := db.QueryWithTimeout(ctx, TimeoutMigration, "PRAGMA table_info("+table+")")
 	if err != nil {
@@ -638,8 +841,11 @@ func ensureColumn(ctx context.Context, db *DB, table, column, definition string)
 	if found {
 		return nil
 	}
-	_, err = db.ExecWithTimeout(ctx, TimeoutMigration, "ALTER TABLE "+table+" ADD COLUMN "+column+" "+definition)
-	return err
+	statement := "ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition
+	if _, err := db.ExecWithTimeout(ctx, TimeoutMigration, statement); err != nil {
+		return fmt.Errorf("table %s statement %q failed: %w", table, statement, err)
+	}
+	return nil
 }
 
 // initUsersSchema creates all tables for user.db.

@@ -9,15 +9,19 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/miekg/dns"
 )
 
 func TestNewManager(t *testing.T) {
@@ -388,15 +392,15 @@ func TestManagerGetCertInfoWithLeafSet(t *testing.T) {
 	}
 }
 
-func TestManagerGetCertInfoExpiringSoon(t *testing.T) {
-	// Generate a cert that expires inside the 7-day renewal threshold
+func TestManagerGetCertInfoExpiringWithinThirtyDays(t *testing.T) {
+	// Generate a cert that expires inside the 30-day renewal threshold
 	tempDir, err := os.MkdirTemp("", "tls-test-expiring-")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
 	defer os.RemoveAll(tempDir)
 
-	certFile, keyFile, err := generateTestCertWithExpiry(tempDir, 5*24*time.Hour)
+	certFile, keyFile, err := generateTestCertWithExpiry(tempDir, 20*24*time.Hour)
 	if err != nil {
 		t.Fatalf("Failed to generate test cert: %v", err)
 	}
@@ -418,7 +422,7 @@ func TestManagerGetCertInfoExpiringSoon(t *testing.T) {
 	}
 
 	if !info.IsExpiring {
-		t.Error("IsExpiring should be true for cert expiring in 5 days")
+		t.Error("IsExpiring should be true for cert expiring in 20 days")
 	}
 }
 
@@ -663,6 +667,13 @@ func TestManagerLoadOrCreateAccountKeyInvalidExisting(t *testing.T) {
 	// A corrupt existing account key must fail safely instead of being overwritten.
 	if _, err := m.loadOrCreateAccountKey(); err == nil {
 		t.Fatal("loadOrCreateAccountKey() should reject a corrupt existing account key")
+	}
+}
+
+func TestManagerLoadOrCreateAccountKeyRequiresPersistence(t *testing.T) {
+	m := &Manager{config: &config.SSLConfig{}, dataDir: t.TempDir()}
+	if _, err := m.loadOrCreateAccountKey(); err == nil {
+		t.Fatal("loadOrCreateAccountKey() should fail when the account key cannot be persisted")
 	}
 }
 
@@ -1188,10 +1199,9 @@ func TestIsDevTLDCaseInsensitive(t *testing.T) {
 }
 
 func TestGetFQDN(t *testing.T) {
-	// This test just verifies the function returns a non-empty string
 	fqdn := GetFQDN("testproject")
-	if fqdn == "" {
-		t.Error("GetFQDN() returned empty string")
+	if strings.EqualFold(fqdn, "localhost") {
+		t.Error("GetFQDN() returned localhost instead of an unresolved empty value")
 	}
 }
 
@@ -1229,9 +1239,8 @@ func TestGetFQDNWithHostnameEnv(t *testing.T) {
 	os.Setenv("HOSTNAME", "myserver.example.com")
 
 	fqdn := GetFQDN("test")
-	// Should return hostname or fall through to other methods
-	if fqdn == "" {
-		t.Error("GetFQDN() returned empty string")
+	if fqdn == "localhost" {
+		t.Error("GetFQDN() returned localhost")
 	}
 }
 
@@ -1247,9 +1256,9 @@ func TestGetFQDNWithLocalhostHostname(t *testing.T) {
 	os.Setenv("HOSTNAME", "localhost")
 
 	fqdn := GetFQDN("test")
-	// Should skip localhost and try other methods
-	if fqdn == "" {
-		t.Error("GetFQDN() returned empty string")
+	// Should skip localhost and use a public IP if one is available, otherwise remain unresolved.
+	if strings.EqualFold(fqdn, "localhost") {
+		t.Error("GetFQDN() returned localhost")
 	}
 }
 
@@ -1439,9 +1448,7 @@ func TestCreateDNSProviderMissingCredentials(t *testing.T) {
 		{"namecheap", map[string]string{"api_user": "user", "api_key": "key"}},
 		// missing api_key and client_ip
 		{"namecheap", map[string]string{"api_user": "user"}},
-		// missing tsig
-		{"rfc2136", map[string]string{"nameserver": "ns1.example.com:53"}},
-		// missing tsig_secret
+		// incomplete TSIG credentials
 		{"rfc2136", map[string]string{"nameserver": "ns", "tsig_key": "key"}},
 	}
 
@@ -1620,9 +1627,8 @@ func TestGetDisplayURLWithDevTLD(t *testing.T) {
 	// Test with dev TLD - should try to use IP instead
 	os.Setenv("DOMAIN", "app.localhost")
 	url := GetDisplayURL("testproject", 443, true)
-	// Should return something (may be the localhost or an IP)
-	if url == "" {
-		t.Error("GetDisplayURL() returned empty string")
+	if strings.Contains(url, "localhost") || strings.Contains(url, "127.0.0.1") {
+		t.Errorf("GetDisplayURL() returned a loopback URL %q", url)
 	}
 }
 
@@ -1638,8 +1644,8 @@ func TestGetDisplayURLNoEnv(t *testing.T) {
 	os.Unsetenv("HOSTNAME")
 
 	url := GetDisplayURL("testproject", 8080, false)
-	if url == "" {
-		t.Error("GetDisplayURL() returned empty string")
+	if fqdn := GetFQDN("testproject"); fqdn == "" && url != "" {
+		t.Errorf("GetDisplayURL() = %q, want empty when FQDN is unresolved", url)
 	}
 }
 
@@ -1800,5 +1806,203 @@ func TestManagerConcurrentAccess(t *testing.T) {
 
 	for i := 0; i < 10; i++ {
 		<-done
+	}
+}
+
+func TestRFC2136AllowsUnsignedUpdatesAndPortlessNameserver(t *testing.T) {
+	provider, err := CreateDNSProviderFromEnv("rfc2136", map[string]string{
+		"DNSUPDATE_NAMESERVER": "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatalf("CreateDNSProviderFromEnv() unsigned RFC 2136 provider: %v", err)
+	}
+	if provider == nil {
+		t.Fatal("CreateDNSProviderFromEnv() returned nil provider")
+	}
+	legacyProvider, err := CreateDNSProviderFromEnv("rfc2136", map[string]string{
+		"RFC2136_NAMESERVER": "127.0.0.1",
+	})
+	if err != nil {
+		t.Fatalf("CreateDNSProviderFromEnv() legacy RFC2136 spelling: %v", err)
+	}
+	if legacyProvider == nil {
+		t.Fatal("CreateDNSProviderFromEnv() returned nil provider for RFC2136 spelling")
+	}
+}
+
+func TestRFC2136SignedUpdatesInsertThenRemoveChallengeTXT(t *testing.T) {
+	secret := base64.StdEncoding.EncodeToString([]byte("test-rfc2136-secret"))
+	keyName := "acme.example."
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for DNS UPDATE: %v", err)
+	}
+	updates := make(chan string, 8)
+	server := &dns.Server{
+		PacketConn: packetConn,
+		TsigSecret: map[string]string{keyName: secret},
+		MsgAcceptFunc: func(header dns.Header) dns.MsgAcceptAction {
+			if int(header.Bits>>11)&0xf == dns.OpcodeUpdate {
+				return dns.MsgAccept
+			}
+			return dns.DefaultMsgAcceptFunc(header)
+		},
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, request *dns.Msg) {
+			if request.Opcode != dns.OpcodeUpdate {
+				response := new(dns.Msg)
+				response.SetReply(request)
+				response.Rcode = dns.RcodeNameError
+				_ = w.WriteMsg(response)
+				return
+			}
+			if request.IsTsig() == nil || w.TsigStatus() != nil {
+				t.Errorf("DNS UPDATE was not authenticated with a valid TSIG")
+			}
+			for _, rr := range request.Ns {
+				if record, ok := rr.(*dns.TXT); ok && record.Hdr.Name == "_acme-challenge.www.example.test." && (record.Hdr.Class == dns.ClassINET || record.Hdr.Class == dns.ClassNONE) {
+					updates <- fmt.Sprintf("class=%d value=%s", record.Hdr.Class, strings.Join(record.Txt, ""))
+				}
+			}
+			response := new(dns.Msg)
+			response.SetReply(request)
+			_ = w.WriteMsg(response)
+		}),
+	}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() {
+		_ = server.Shutdown()
+	})
+
+	t.Setenv("DNSUPDATE_ZONES", "example.test")
+	provider, err := CreateDNSProviderFromEnv("rfc2136", map[string]string{
+		"DNSUPDATE_NAMESERVER":     packetConn.LocalAddr().String(),
+		"DNSUPDATE_TSIG_KEY":       keyName,
+		"DNSUPDATE_TSIG_SECRET":    secret,
+		"DNSUPDATE_TSIG_ALGORITHM": "hmac-sha256.",
+	})
+	if err != nil {
+		t.Fatalf("create RFC 2136 provider: %v", err)
+	}
+	if err := provider.Present("www.example.test", "token", "key-auth"); err != nil {
+		t.Fatalf("present challenge: %v", err)
+	}
+	if err := provider.CleanUp("www.example.test", "token", "key-auth"); err != nil {
+		t.Fatalf("clean up challenge: %v", err)
+	}
+
+	insert := <-updates
+	remove := <-updates
+	if !strings.HasPrefix(insert, "class=1 value=") {
+		t.Fatalf("first challenge update = %q, want TXT insertion", insert)
+	}
+	if !strings.HasPrefix(remove, "class=254 value=") {
+		t.Fatalf("second challenge update = %q, want one TXT removal", remove)
+	}
+	if strings.TrimPrefix(insert, "class=1 value=") != strings.TrimPrefix(remove, "class=254 value=") {
+		t.Fatalf("insert/remove TXT values differ: %q vs %q", insert, remove)
+	}
+}
+
+func TestRFC2136RejectsBadSignatureWithoutLeakingSecrets(t *testing.T) {
+	correctSecret := base64.StdEncoding.EncodeToString([]byte("correct-secret"))
+	wrongSecret := base64.StdEncoding.EncodeToString([]byte("wrong-secret"))
+	keyName := "acme.example."
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for DNS UPDATE: %v", err)
+	}
+	responseWritten := make(chan error, 1)
+	serverStarted := make(chan struct{})
+	server := &dns.Server{
+		PacketConn: packetConn,
+		NotifyStartedFunc: func() { close(serverStarted) },
+		TsigSecret: map[string]string{keyName: correctSecret},
+		MsgAcceptFunc: func(header dns.Header) dns.MsgAcceptAction {
+			if int(header.Bits>>11)&0xf == dns.OpcodeUpdate {
+				return dns.MsgAccept
+			}
+			return dns.DefaultMsgAcceptFunc(header)
+		},
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, request *dns.Msg) {
+			response := new(dns.Msg)
+			response.SetReply(request)
+			if w.TsigStatus() != nil {
+				response.Rcode = dns.RcodeNotAuth
+				response.SetTsig(keyName, dns.HmacSHA256, 300, time.Now().Unix())
+				response.IsTsig().Error = dns.RcodeBadSig
+			}
+			responseWritten <- w.WriteMsg(response)
+		}),
+	}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() { _ = server.Shutdown() })
+	select {
+	case <-serverStarted:
+	case <-time.After(time.Second):
+		t.Fatal("DNS UPDATE server did not start")
+	}
+	t.Setenv("DNSUPDATE_ZONES", "example.test")
+	provider, err := CreateDNSProviderFromEnv("rfc2136", map[string]string{
+		"DNSUPDATE_NAMESERVER":     packetConn.LocalAddr().String(),
+		"DNSUPDATE_TSIG_KEY":       keyName,
+		"DNSUPDATE_TSIG_SECRET":    wrongSecret,
+		"DNSUPDATE_TSIG_ALGORITHM": "hmac-sha256.",
+	})
+	if err != nil {
+		t.Fatalf("create RFC 2136 provider: %v", err)
+	}
+	presentErr := provider.Present("www.example.test", "token", "key-auth")
+	select {
+	case err := <-responseWritten:
+		if err != nil {
+			t.Fatalf("write bad-signature response: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("DNS UPDATE handler did not produce a response")
+	}
+	badSignatureResponse := presentErr != nil && (strings.Contains(strings.ToUpper(presentErr.Error()), "BADSIG") || strings.Contains(strings.ToLower(presentErr.Error()), "bad authentication"))
+	if !badSignatureResponse {
+		t.Fatalf("Present() error = %v, want BADSIG", presentErr)
+	}
+	if strings.Contains(presentErr.Error(), wrongSecret) {
+		t.Fatal("RFC 2136 error exposed the TSIG secret")
+	}
+}
+
+func TestRFC2136UnsignedUpdateIsAcceptedByTrustedServer(t *testing.T) {
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for DNS UPDATE: %v", err)
+	}
+	updates := make(chan bool, 1)
+	server := &dns.Server{
+		PacketConn: packetConn,
+		MsgAcceptFunc: func(header dns.Header) dns.MsgAcceptAction {
+			if int(header.Bits>>11)&0xf == dns.OpcodeUpdate {
+				return dns.MsgAccept
+			}
+			return dns.DefaultMsgAcceptFunc(header)
+		},
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, request *dns.Msg) {
+			updates <- request.Opcode == dns.OpcodeUpdate && request.IsTsig() == nil
+			response := new(dns.Msg)
+			response.SetReply(request)
+			_ = w.WriteMsg(response)
+		}),
+	}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() { _ = server.Shutdown() })
+	t.Setenv("DNSUPDATE_ZONES", "example.test")
+	provider, err := CreateDNSProviderFromEnv("rfc2136", map[string]string{
+		"DNSUPDATE_NAMESERVER": packetConn.LocalAddr().String(),
+	})
+	if err != nil {
+		t.Fatalf("create unsigned RFC 2136 provider: %v", err)
+	}
+	if err := provider.Present("www.example.test", "token", "key-auth"); err != nil {
+		t.Fatalf("unsigned Present(): %v", err)
+	}
+	if acceptedUnsigned := <-updates; !acceptedUnsigned {
+		t.Fatal("trusted server did not receive an unsigned RFC 2136 update")
 	}
 }

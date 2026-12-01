@@ -13,13 +13,13 @@ import (
 	"github.com/apimgr/search/src/config"
 )
 
-// Tests for Config
+// Tests for EmailConfig
 
 func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 
 	if cfg == nil {
-		t.Fatal("DefaultConfig() returned nil")
+		t.Fatal("DefaultEmailConfig() returned nil")
 	}
 	if cfg.Enabled {
 		t.Error("Enabled should be false by default")
@@ -29,6 +29,29 @@ func TestDefaultConfig(t *testing.T) {
 	}
 	if cfg.SMTP.TLS != "auto" {
 		t.Errorf("SMTP.TLS = %q, want auto", cfg.SMTP.TLS)
+	}
+}
+
+func TestAutoDetectSMTPProbesLocalRelayWithoutFQDN(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	path := filepath.Join(t.TempDir(), "server.yml")
+	cfg.SetPath(path)
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
+		t.Fatalf("save initial config: %v", err)
+	}
+
+	originalDetector := detectSMTP
+	detectSMTP = func(fqdn, globalIPv4 string) *DetectedSMTP {
+		if fqdn != "" || globalIPv4 != "" {
+			t.Fatalf("detectSMTP(%q, %q), want local-only probe inputs", fqdn, globalIPv4)
+		}
+		return &DetectedSMTP{Host: "127.0.0.1", Port: 25}
+	}
+	t.Cleanup(func() { detectSMTP = originalDetector })
+
+	available, err := AutoDetectSMTP(cfg)
+	if err != nil || !available {
+		t.Fatalf("AutoDetectSMTP() = (%t, %v), want (true, nil)", available, err)
 	}
 }
 
@@ -46,7 +69,7 @@ func TestSMTPProbePortsFollowSpecificationPriority(t *testing.T) {
 }
 
 func TestConfigStruct(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host:     "smtp.example.com",
@@ -73,8 +96,40 @@ func TestConfigStruct(t *testing.T) {
 	}
 }
 
+func TestSecurityReportStatusMessageUsesCustomizableTemplateDataOnly(t *testing.T) {
+	mailer := NewMailer(&EmailConfig{Lang: "en"})
+	message, err := mailer.securityReportStatusMessage("researcher@example.test", "sec_0123456789abcdef", "triaged")
+	if err != nil {
+		t.Fatalf("securityReportStatusMessage() error = %v", err)
+	}
+	if message.Subject != "Security report status updated" {
+		t.Fatalf("subject = %q", message.Subject)
+	}
+	if message.Body != "The status of security report sec_0123456789abcdef is now Triaged." {
+		t.Fatalf("body = %q", message.Body)
+	}
+	if len(message.To) != 1 || message.To[0] != "researcher@example.test" {
+		t.Fatalf("recipients = %v, want researcher only", message.To)
+	}
+	if strings.Contains(strings.ToLower(message.Body), "summary") || strings.Contains(strings.ToLower(message.Body), "endpoint") {
+		t.Fatalf("body contains report details: %q", message.Body)
+	}
+}
+
+func TestMailerI2PTemplateVariablesFollowAvailableAddress(t *testing.T) {
+	mailer := NewMailer(&EmailConfig{})
+	if vars := mailer.baseVars(); vars["i2p_address"] != "" || vars["i2p_url"] != "" {
+		t.Fatalf("I2P variables before address availability = (%q, %q), want empty", vars["i2p_address"], vars["i2p_url"])
+	}
+	mailer.SetI2PAddress("exampleb32address.b32.i2p")
+	vars := mailer.baseVars()
+	if vars["i2p_address"] != "exampleb32address.b32.i2p" || vars["i2p_url"] != "http://exampleb32address.b32.i2p" {
+		t.Fatalf("I2P variables after address availability = (%q, %q)", vars["i2p_address"], vars["i2p_url"])
+	}
+}
+
 func TestNewMailerDefaultsUnknownTLSModeToAuto(t *testing.T) {
-	cfg := &Config{SMTP: SMTPConfig{TLS: "unrecognized"}}
+	cfg := &EmailConfig{SMTP: SMTPConfig{TLS: "unrecognized"}}
 	mailer := NewMailer(cfg)
 	if got := mailer.config.SMTP.TLS; got != "auto" {
 		t.Fatalf("mailer TLS mode = %q, want auto", got)
@@ -87,7 +142,7 @@ func TestNewMailerDefaultsUnknownTLSModeToAuto(t *testing.T) {
 // Tests for Mailer
 
 func TestNewMailer(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "smtp.example.com",
@@ -122,9 +177,36 @@ func TestNewMailerNilConfig(t *testing.T) {
 	}
 }
 
+func TestSendNowRequiresServerFQDN(t *testing.T) {
+	mailer := NewMailer(&EmailConfig{
+		Enabled: true,
+		SMTP:    SMTPConfig{Host: "127.0.0.1", Port: 25, TLS: "none"},
+		From:    FromConfig{Email: "no-reply@example.com"},
+	})
+	message := NewMessage([]string{"admin@example.com"}, "Test", "Message body")
+	if err := mailer.SendNow(message); err == nil || !strings.Contains(err.Error(), "FQDN") {
+		t.Fatalf("SendNow() error = %v, want missing FQDN error", err)
+	}
+}
+
+func TestNewMessageIDRequiresValidFQDN(t *testing.T) {
+	for _, fqdn := range []string{"", " example.com", "example.com\n"} {
+		if messageID, err := newMessageID(fqdn); err == nil {
+			t.Errorf("newMessageID(%q) = %q, want an error", fqdn, messageID)
+		}
+	}
+	messageID, err := newMessageID("search.example.com")
+	if err != nil {
+		t.Fatalf("newMessageID(valid FQDN): %v", err)
+	}
+	if !strings.HasSuffix(messageID, "@search.example.com>") {
+		t.Errorf("Message-ID = %q, want configured FQDN", messageID)
+	}
+}
+
 func TestNewMailerFromConfigRequiresFQDN(t *testing.T) {
 	for _, customFrom := range []string{"", "operator@example.net"} {
-		cfg := &config.Config{}
+		cfg := &config.ServerConfig{}
 		cfg.Server.Notifications.Email.SMTP.Host = "smtp.example.net"
 		cfg.Server.BaseURL = "https://example.net"
 		cfg.Server.Notifications.Email.From.Email = customFrom
@@ -136,7 +218,7 @@ func TestNewMailerFromConfigRequiresFQDN(t *testing.T) {
 }
 
 func TestNewMailerFromConfigUsesConfiguredFQDN(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	cfg.Server.FQDN = "search.example.net"
 	cfg.Server.Notifications.Email.SMTP.Host = "smtp.example.net"
 	mailer, ok := NewMailerFromConfig(cfg)
@@ -149,11 +231,11 @@ func TestNewMailerFromConfigUsesConfiguredFQDN(t *testing.T) {
 }
 
 func TestAutoDetectSMTPPersistsDetectedRelay(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.FQDN = "search.example.net"
 	path := filepath.Join(t.TempDir(), "server.yml")
 	cfg.SetPath(path)
-	if err := cfg.Save(path); err != nil {
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("save initial config: %v", err)
 	}
 
@@ -170,7 +252,7 @@ func TestAutoDetectSMTPPersistsDetectedRelay(t *testing.T) {
 	if err != nil || !available {
 		t.Fatalf("AutoDetectSMTP() = (%t, %v), want (true, nil)", available, err)
 	}
-	if got := cfg.Get().Notifications.Email.SMTP; got.Host != "127.0.0.1" || got.Port != 25 || got.TLS != "auto" {
+	if got := cfg.GetServerSettingsSnapshot().Notifications.Email.SMTP; got.Host != "127.0.0.1" || got.Port != 25 || got.TLS != "auto" {
 		t.Fatalf("in-memory SMTP config = %+v, want detected host, port, and auto TLS", got)
 	}
 	persisted, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "notifications.yml"))
@@ -183,7 +265,7 @@ func TestAutoDetectSMTPPersistsDetectedRelay(t *testing.T) {
 }
 
 func TestBootstrapMailerDisablesUnreachableSMTP(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.FQDN = "search.example.net"
 	cfg.Server.Notifications.Email.SMTP.Host = "127.0.0.1"
 	cfg.Server.Notifications.Email.SMTP.Port = 587
@@ -202,7 +284,7 @@ func TestBootstrapMailerDisablesUnreachableSMTP(t *testing.T) {
 }
 
 func TestBootstrapMailerSkipsWhenFQDNIsEmpty(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Notifications.Email.SMTP.Host = "127.0.0.1"
 
 	originalDetector := detectSMTP
@@ -219,7 +301,7 @@ func TestBootstrapMailerSkipsWhenFQDNIsEmpty(t *testing.T) {
 }
 
 func TestMailerIsEnabled(t *testing.T) {
-	cfg := &Config{Enabled: true}
+	cfg := &EmailConfig{Enabled: true}
 	ml := NewMailer(cfg)
 
 	if !ml.IsEnabled() {
@@ -307,7 +389,7 @@ func TestMessageStruct(t *testing.T) {
 // Tests for Send (without actual SMTP server)
 
 func TestMailerSendDisabled(t *testing.T) {
-	cfg := &Config{Enabled: false}
+	cfg := &EmailConfig{Enabled: false}
 	ml := NewMailer(cfg)
 	msg := NewMessage([]string{"user@example.com"}, "Test", "Body")
 
@@ -321,7 +403,7 @@ func TestMailerSendDisabled(t *testing.T) {
 }
 
 func TestMailerSendNoRecipients(t *testing.T) {
-	cfg := &Config{Enabled: true}
+	cfg := &EmailConfig{Enabled: true}
 	ml := NewMailer(cfg)
 	msg := NewMessage([]string{}, "Test", "Body")
 
@@ -337,7 +419,7 @@ func TestMailerSendNoRecipients(t *testing.T) {
 // Tests for SendToAdmins
 
 func TestMailerSendToAdminsNoAdmins(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     true,
 		AdminEmails: []string{},
 	}
@@ -355,7 +437,7 @@ func TestMailerSendToAdminsNoAdmins(t *testing.T) {
 // Tests for formatAddress
 
 func TestFormatAddress(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	tests := []struct {
@@ -379,7 +461,7 @@ func TestFormatAddress(t *testing.T) {
 // Tests for encodeHeader
 
 func TestEncodeHeader(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	tests := []struct {
@@ -453,7 +535,7 @@ func TestFromConfigStruct(t *testing.T) {
 func TestTLSModes(t *testing.T) {
 	modes := []string{"auto", "starttls", "tls", "none"}
 	for _, mode := range modes {
-		cfg := &Config{
+		cfg := &EmailConfig{
 			Enabled: true,
 			SMTP: SMTPConfig{
 				Host: "smtp.example.com",
@@ -474,7 +556,7 @@ func TestTLSModes(t *testing.T) {
 // Tests for SendAlert
 
 func TestMailerSendAlert(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     false,
 		AdminEmails: []string{"admin@example.com"},
 	}
@@ -487,7 +569,7 @@ func TestMailerSendAlert(t *testing.T) {
 }
 
 func TestMailerSendAlertNoAdmins(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     true,
 		AdminEmails: []string{},
 	}
@@ -505,7 +587,7 @@ func TestMailerSendAlertNoAdmins(t *testing.T) {
 // configured — that is a no-op, not an error. Every sender short-circuits
 // with `return nil` when CanSend() is false.
 func TestMailerSendSecurityAlert(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     false,
 		AdminEmails: []string{"admin@example.com"},
 		Events:      config.EmailEventsConfig{SecurityAlert: true},
@@ -520,7 +602,7 @@ func TestMailerSendSecurityAlert(t *testing.T) {
 // Enabled is true but SMTP.Host is empty, so CanSend() is still false and the
 // call must no-op before it ever reaches the empty AdminEmails check.
 func TestMailerSendSecurityAlertNoAdmins(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     true,
 		AdminEmails: []string{},
 		Events:      config.EmailEventsConfig{SecurityAlert: true},
@@ -535,7 +617,7 @@ func TestMailerSendSecurityAlertNoAdmins(t *testing.T) {
 // Tests for TestConnection
 
 func TestMailerTestConnectionDisabled(t *testing.T) {
-	cfg := &Config{Enabled: false}
+	cfg := &EmailConfig{Enabled: false}
 	ml := NewMailer(cfg)
 
 	err := ml.TestConnection()
@@ -548,7 +630,7 @@ func TestMailerTestConnectionDisabled(t *testing.T) {
 }
 
 func TestMailerTestConnectionNoHost(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "",
@@ -611,7 +693,7 @@ func TestDetectedSMTPStructTLS(t *testing.T) {
 // Tests for DetectAndConfigure
 
 func TestDetectAndConfigureNoSMTP(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 
 	if cfg.Enabled {
 		t.Error("Default config should not be enabled")
@@ -655,10 +737,10 @@ func TestMessageWithHeaders(t *testing.T) {
 	}
 }
 
-// Tests for Config YAML tags
+// Tests for EmailConfig YAML tags
 
 func TestConfigYAMLTags(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host:     "smtp.example.com",
@@ -682,7 +764,7 @@ func TestConfigYAMLTags(t *testing.T) {
 // Tests for encodeHeader edge cases
 
 func TestEncodeHeaderEdgeCases(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	tests := []struct {
@@ -715,7 +797,7 @@ func TestEncodeHeaderEdgeCases(t *testing.T) {
 // Tests for formatAddress edge cases
 
 func TestFormatAddressEdgeCases(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	tests := []struct {
@@ -752,7 +834,7 @@ func TestSMTPPortConfigurations(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{
+			cfg := &EmailConfig{
 				Enabled: true,
 				SMTP: SMTPConfig{
 					Host: "smtp.example.com",
@@ -775,7 +857,7 @@ func TestSMTPPortConfigurations(t *testing.T) {
 // Tests for Send with various message configurations
 
 func TestMailerSendWithHTML(t *testing.T) {
-	cfg := &Config{Enabled: false}
+	cfg := &EmailConfig{Enabled: false}
 	ml := NewMailer(cfg)
 	msg := NewMessage([]string{"user@example.com"}, "Test", "Plain body")
 	msg.SetHTML("<h1>Hello</h1>")
@@ -793,7 +875,7 @@ func TestMailerSendWithHTML(t *testing.T) {
 }
 
 func TestMailerSendNilMessage(t *testing.T) {
-	cfg := &Config{Enabled: true}
+	cfg := &EmailConfig{Enabled: true}
 	ml := NewMailer(cfg)
 
 	msg := NewMessage([]string{}, "Test", "Body")
@@ -806,7 +888,7 @@ func TestMailerSendNilMessage(t *testing.T) {
 // Tests for multiple admin emails
 
 func TestConfigMultipleAdminEmails(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		AdminEmails: []string{
 			"admin1@example.com",
@@ -995,7 +1077,7 @@ func TestEmailTemplateRenderUpdateStagedAcrossSupportedLocales(t *testing.T) {
 }
 
 func TestSendUpdateStagedHonorsEventSetting(t *testing.T) {
-	mailer := NewMailer(&Config{
+	mailer := NewMailer(&EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: "smtp.example.com", Port: 587, TLS: "auto"},
 		Events:  config.EmailEventsConfig{UpdateStaged: false},
@@ -1029,6 +1111,7 @@ func TestEmailTemplatePreviewTemplate(t *testing.T) {
 
 	templates := []TemplateType{
 		TemplateSecurityAlert,
+		TemplateSecurityReportAck,
 		TemplateSchedulerError,
 		TemplateBackupCompleted,
 		TemplateUpdateAvailable,
@@ -1052,6 +1135,69 @@ func TestEmailTemplatePreviewTemplate(t *testing.T) {
 				t.Errorf("PreviewTemplate(%s) returned empty body", tmplType)
 			}
 		})
+	}
+}
+
+func TestSecurityReportAckTemplateContractAndLocalization(t *testing.T) {
+	et := NewEmailTemplate()
+	vars := map[string]string{
+		"app_name":    "Search Test",
+		"tracking_id":  "sec_0123456789abcdef",
+		"status_url":   "https://search.example.test/server/security/report/sec_0123456789abcdef?token=one-shot-token",
+	}
+	subject, body, err := et.RenderLocalized(TemplateSecurityReportAck, "en", vars)
+	if err != nil {
+		t.Fatalf("RenderLocalized(ack, en): %v", err)
+	}
+	wantSubject := strings.ReplaceAll(i18n.T("en", "email.security_report.ack_subject"), "{app_name}", vars["app_name"])
+	if subject != wantSubject {
+		t.Errorf("subject = %q, want %q", subject, wantSubject)
+	}
+	for _, want := range []string{vars["tracking_id"], vars["status_url"]} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"submitted report body", "researcher@example.test", "raw-report-secret"} {
+		if strings.Contains(subject+body, forbidden) {
+			t.Errorf("ACK contains forbidden report data %q", forbidden)
+		}
+	}
+
+	deSubject, deBody, err := et.RenderLocalized(TemplateSecurityReportAck, "de", vars)
+	if err != nil {
+		t.Fatalf("RenderLocalized(ack, de): %v", err)
+	}
+	if deSubject == subject || deBody == body {
+		t.Error("German ACK did not use request-language translations")
+	}
+	if !strings.Contains(deBody, i18n.T("de", "email.security_report.ack_heading")) {
+		t.Errorf("German ACK body lacks translated heading: %q", deBody)
+	}
+}
+
+func TestSecurityReportAckTemplateCanBeCustomized(t *testing.T) {
+	configDir := t.TempDir()
+	config.SetConfigDirOverride(configDir)
+	t.Cleanup(func() { config.SetConfigDirOverride("") })
+	templateDir := filepath.Join(configDir, "template", "email")
+	if err := os.MkdirAll(templateDir, 0o700); err != nil {
+		t.Fatalf("create template directory: %v", err)
+	}
+	custom := "Subject: Receipt {tracking_id}\n---\n{tracking_id}\n{status_url}\n"
+	if err := os.WriteFile(filepath.Join(templateDir, "security_report_ack.txt"), []byte(custom), 0o600); err != nil {
+		t.Fatalf("write custom template: %v", err)
+	}
+	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSecurityReportAck, "en", map[string]string{
+		"app_name": "Search",
+		"tracking_id": "sec_custom",
+		"status_url": "https://search.example.test/status?token=one-shot",
+	})
+	if err != nil {
+		t.Fatalf("render custom ACK: %v", err)
+	}
+	if subject != "Receipt sec_custom" || !strings.Contains(body, "https://search.example.test/status?token=one-shot") {
+		t.Errorf("custom ACK template not applied: subject=%q body=%q", subject, body)
 	}
 }
 
@@ -1111,6 +1257,7 @@ func TestGetAllTemplateTypes(t *testing.T) {
 		TemplateBackupCompleted,
 		TemplateUpdateFailed,
 		TemplateUpdateStaged,
+		TemplateMaintenanceRecovered,
 	}
 
 	for _, tt := range expectedTypes {
@@ -1221,8 +1368,11 @@ func TestTemplateDataVarsMap(t *testing.T) {
 	if vars["app_url"] != "https://mysite.com" {
 		t.Errorf("app_url = %q", vars["app_url"])
 	}
-	if vars["fqdn"] != "https://mysite.com" {
-		t.Errorf("fqdn = %q", vars["fqdn"])
+	if vars["fqdn"] != "mysite.com" {
+		t.Errorf("fqdn = %q, want hostname without scheme", vars["fqdn"])
+	}
+	if vars["notification_reply_to"] != "help@mysite.com" {
+		t.Errorf("notification_reply_to = %q, want support email", vars["notification_reply_to"])
 	}
 	if vars["year"] == "" {
 		t.Error("year should not be empty")
@@ -1652,7 +1802,7 @@ func TestTemplateTypeConstantsPart18(t *testing.T) {
 }
 
 // The scheduler_error template takes task variables — there is no
-// "admin_alert" template; PART 17 defines exactly ten, and this is the one
+// "admin_alert" template; PART 17 lists the supported templates, and this is the one
 // that reports a failed scheduled task.
 func TestEmailTemplateRenderSchedulerErrorCritical(t *testing.T) {
 	et := NewEmailTemplate()
@@ -1768,6 +1918,7 @@ func TestGetAllTemplateTypesIncludesOperatorTemplates(t *testing.T) {
 		TemplateSSLRenewed,
 		TemplateSchedulerError,
 		TemplateUpdateStaged,
+		TemplateMaintenanceRecovered,
 		TemplateTest,
 	}
 
@@ -1837,7 +1988,7 @@ func TestMessageMultipleRecipients(t *testing.T) {
 // Tests for Send building message with all components
 
 func TestMailerSendWithHTMLAndHeaders(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -1866,7 +2017,7 @@ func TestMailerSendWithHTMLAndHeaders(t *testing.T) {
 // Tests for Send with UTF-8 subject
 
 func TestMailerSendWithUTF8Subject(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -1886,10 +2037,66 @@ func TestMailerSendWithUTF8Subject(t *testing.T) {
 	}
 }
 
+func TestBuildRawMessageFoldsHeadersAt78Octets(t *testing.T) {
+	mailer := newTestMailer("127.0.0.1", 25, "none", "", "")
+	subject := strings.TrimSpace(strings.Repeat("Long subject word ", 8))
+	message := NewMessage([]string{"user@example.com"}, subject, "Body")
+	raw, err := mailer.buildRawMessage(message, "user@example.com")
+	if err != nil {
+		t.Fatalf("buildRawMessage() error = %v", err)
+	}
+	parts := strings.SplitN(string(raw), "\r\n\r\n", 2)
+	if len(parts) != 2 {
+		t.Fatalf("raw message has no header/body separator: %q", raw)
+	}
+	lines := strings.Split(parts[0], "\r\n")
+	var unfoldedSubject string
+	subjectStarted := false
+	for _, line := range lines {
+		if len(line) > 998 {
+			t.Errorf("header line is %d octets, exceeds 998: %q", len(line), line)
+		}
+		if len(line) > 78 {
+			t.Errorf("breakable header line is %d octets, exceeds preferred 78: %q", len(line), line)
+		}
+		if strings.HasPrefix(line, "Subject: ") {
+			unfoldedSubject = strings.TrimPrefix(line, "Subject: ")
+			subjectStarted = true
+		} else if subjectStarted {
+			if strings.HasPrefix(line, " ") {
+				unfoldedSubject += line
+			} else {
+				subjectStarted = false
+			}
+		}
+	}
+	if unfoldedSubject != subject {
+		t.Fatalf("unfolded subject = %q, want %q", unfoldedSubject, subject)
+	}
+}
+
+func TestBuildRawMessageRejectsUnfoldableHeaderOver998Octets(t *testing.T) {
+	mailer := newTestMailer("127.0.0.1", 25, "none", "", "")
+	message := NewMessage([]string{"user@example.com"}, strings.Repeat("x", 1000), "Body")
+	_, err := mailer.buildRawMessage(message, "user@example.com")
+	if err == nil || !strings.Contains(err.Error(), "exceeds 998 octets") {
+		t.Fatalf("buildRawMessage() error = %v, want the 998-octet limit error", err)
+	}
+}
+
+func TestBuildRawMessageRejectsHeaderLineInjection(t *testing.T) {
+	mailer := newTestMailer("127.0.0.1", 25, "none", "", "")
+	message := NewMessage([]string{"user@example.com"}, "Subject", "Body")
+	message.Headers["X-Injected"] = "safe\r\nInjected: yes"
+	if _, err := mailer.buildRawMessage(message, "user@example.com"); err == nil {
+		t.Fatal("buildRawMessage() accepted CR/LF in a custom header")
+	}
+}
+
 // Tests for encodeHeader boundary
 
 func TestEncodeHeaderBoundary(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	result127 := ml.encodeHeader("test\x7fvalue")
@@ -1930,7 +2137,7 @@ func TestDetectAndConfigureFull(t *testing.T) {
 // Tests for TestConnection with different TLS modes
 
 func TestMailerTestConnectionTLSMode(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -1947,7 +2154,7 @@ func TestMailerTestConnectionTLSMode(t *testing.T) {
 }
 
 func TestMailerTestConnectionSTARTTLSMode(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -1970,7 +2177,7 @@ func TestMailerTestConnectionNoneMode(t *testing.T) {
 		return nil, fmt.Errorf("connection refused")
 	}
 
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "192.0.2.1",
@@ -1989,7 +2196,7 @@ func TestMailerTestConnectionNoneMode(t *testing.T) {
 // Tests for Send with CC recipients
 
 func TestMailerSendWithCC(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2014,7 +2221,7 @@ func TestMailerSendWithCC(t *testing.T) {
 // Tests for Send with BCC recipients
 
 func TestMailerSendWithBCC(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2038,7 +2245,7 @@ func TestMailerSendWithBCC(t *testing.T) {
 // Tests for Send with custom headers
 
 func TestMailerSendWithCustomHeaders(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2063,7 +2270,7 @@ func TestMailerSendWithCustomHeaders(t *testing.T) {
 // Tests for Send with TLS mode
 
 func TestMailerSendWithTLSMode(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2092,7 +2299,7 @@ func TestMailerSendWithNoneTLSMode(t *testing.T) {
 		return nil, fmt.Errorf("connection refused")
 	}
 
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "192.0.2.1",
@@ -2115,7 +2322,7 @@ func TestMailerSendWithNoneTLSMode(t *testing.T) {
 // Tests for formatAddress with UTF-8 name
 
 func TestFormatAddressUTF8Name(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	result := ml.formatAddress("Café Owner", "test@example.com")
@@ -2130,7 +2337,7 @@ func TestFormatAddressUTF8Name(t *testing.T) {
 // Tests for formatAddress with special characters in name
 
 func TestFormatAddressSpecialChars(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultEmailConfig()
 	ml := NewMailer(cfg)
 
 	tests := []struct {
@@ -2177,7 +2384,7 @@ func TestTryDetectSMTPDifferentPorts(t *testing.T) {
 // Tests for Send with uppercase TLS mode
 
 func TestMailerSendWithUppercaseTLSMode(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2198,7 +2405,7 @@ func TestMailerSendWithUppercaseTLSMode(t *testing.T) {
 }
 
 func TestMailerSendWithUppercaseTLS(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2219,7 +2426,7 @@ func TestMailerSendWithUppercaseTLS(t *testing.T) {
 }
 
 func TestMailerSendWithUppercaseSTARTTLS(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2242,7 +2449,7 @@ func TestMailerSendWithUppercaseSTARTTLS(t *testing.T) {
 // Tests for SendToAdmins with disabled email
 
 func TestMailerSendToAdminsDisabled(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled:     false,
 		AdminEmails: []string{"admin@example.com"},
 	}
@@ -2260,7 +2467,7 @@ func TestMailerSendToAdminsDisabled(t *testing.T) {
 // Tests for SendAlert with enabled email but invalid server
 
 func TestMailerSendAlertWithServer(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2282,7 +2489,7 @@ func TestMailerSendAlertWithServer(t *testing.T) {
 // Tests for SendSecurityAlert with enabled email but invalid server
 
 func TestMailerSendSecurityAlertWithServer(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host: "invalid.host.example.com",
@@ -2305,7 +2512,7 @@ func TestMailerSendSecurityAlertWithServer(t *testing.T) {
 // Tests for TestConnection with credentials
 
 func TestMailerTestConnectionWithCredentials(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host:     "invalid.host.example.com",
@@ -2368,10 +2575,10 @@ func TestDetectedSMTPAllCombinations(t *testing.T) {
 	}
 }
 
-// Tests for Config with all fields
+// Tests for EmailConfig with all fields
 
 func TestConfigAllFields(t *testing.T) {
-	cfg := &Config{
+	cfg := &EmailConfig{
 		Enabled: true,
 		SMTP: SMTPConfig{
 			Host:     "smtp.example.com",

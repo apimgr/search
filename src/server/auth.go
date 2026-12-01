@@ -33,11 +33,11 @@ import (
 //   - server.token is empty in the configuration (no operator configured)
 //   - the Authorization header is missing or malformed
 //   - the token does not match
-func ValidateOperatorToken(r *http.Request, cfg *config.Config) bool {
+func ValidateOperatorToken(r *http.Request, cfg *config.ServerConfig) bool {
 	if cfg == nil {
 		return false
 	}
-	expected := cfg.Get().Token
+	expected := cfg.GetServerSettingsSnapshot().Token
 	if expected == "" {
 		return false
 	}
@@ -77,6 +77,18 @@ func (s *Server) RequireOperator(next http.HandlerFunc) http.HandlerFunc {
 		authStarted := time.Now()
 		clientIP := getClientIPSimple(r)
 		if !ValidateOperatorToken(r, s.config) {
+			authReason := "invalid_token"
+			if s.config == nil || s.config.GetServerSettingsSnapshot().Token == "" {
+				authReason = "operator_token_unconfigured"
+			} else if _, present := extractBearerToken(r); !present {
+				authReason = "bearer_token_missing_or_malformed"
+			}
+			if s.rateLimiter != nil {
+				s.rateLimiter.RecordAuthFailure("ip:" + s.middleware.clientIdentity(r))
+			}
+			if s.metrics != nil {
+				s.metrics.RecordAuthAttempt("operator_token", "failure")
+			}
 			if delay := 100*time.Millisecond - time.Since(authStarted); delay > 0 {
 				time.Sleep(delay)
 			}
@@ -93,7 +105,7 @@ func (s *Server) RequireOperator(next http.HandlerFunc) http.HandlerFunc {
 					},
 					Target: &logging.AuditTarget{
 						Type: "endpoint",
-						ID:   r.URL.Path,
+						ID:   requestLogPath(r),
 					},
 					Result: "failure",
 					Details: map[string]any{
@@ -102,8 +114,11 @@ func (s *Server) RequireOperator(next http.HandlerFunc) http.HandlerFunc {
 				})
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="operator"`)
-			localizedHTTPError(w, r, http.StatusUnauthorized, "errors.unauthorized")
+			localizedHTTPError(w, withErrorDebugContext(r, map[string]any{"check": "authentication", "reason": authReason}), http.StatusUnauthorized, "errors.unauthorized")
 			return
+		}
+		if s.metrics != nil {
+			s.metrics.RecordAuthAttempt("operator_token", "success")
 		}
 		// Log successful auth to audit log
 		if s.logManager != nil && s.logManager.Audit() != nil {
@@ -118,7 +133,7 @@ func (s *Server) RequireOperator(next http.HandlerFunc) http.HandlerFunc {
 				},
 				Target: &logging.AuditTarget{
 					Type: "endpoint",
-					ID:   r.URL.Path,
+					ID:   requestLogPath(r),
 				},
 				Result: "success",
 				Details: map[string]any{

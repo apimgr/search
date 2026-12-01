@@ -19,5 +19,5 @@ import "net/http"
 // It is intended for tests and for embedding the server in another process;
 // a running service reaches the same handler through Start.
 func (s *Server) Handler() http.Handler {
-	return s.setupRoutes()
+	return s.overlayURLContext(s.setupRoutes())
 }

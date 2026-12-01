@@ -7,8 +7,8 @@ import (
 )
 
 func TestNewConfigSync(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "/test/path")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "/test/path")
 
 	if cs == nil {
 		t.Fatal("NewConfigSync() returned nil")
@@ -22,8 +22,8 @@ func TestNewConfigSync(t *testing.T) {
 }
 
 func TestConfigSyncLastSync(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "/test/path")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "/test/path")
 
 	if !cs.LastSync().IsZero() {
 		t.Error("LastSync() should return zero time initially")
@@ -49,8 +49,8 @@ func TestConfigSyncSaveSetting(t *testing.T) {
 
 	configPath := tmpDir + "/server.yml"
 
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, configPath)
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, configPath)
 
 	// SaveSetting writes to server.yml (source of truth)
 	err = cs.SaveSetting("server.title", "TestTitle")
@@ -64,8 +64,8 @@ func TestConfigSyncSaveSetting(t *testing.T) {
 }
 
 func TestConfigSyncLoadFromSource(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "/test/path")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "/test/path")
 
 	// Single-instance mode: always returns nil (config already loaded from server.yml)
 	err := cs.LoadFromSource()
@@ -75,23 +75,13 @@ func TestConfigSyncLoadFromSource(t *testing.T) {
 }
 
 func TestConfigSyncSyncToLocal(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "/test/path")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "/test/path")
 
 	// Single-instance mode: always returns nil (server.yml is always current)
 	err := cs.SyncToLocal()
 	if err != nil {
 		t.Errorf("SyncToLocal() in standalone mode should return nil, got %v", err)
-	}
-}
-
-func TestConfigSyncWriteToDatabaseNoDb(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "/test/path")
-
-	err := cs.writeToDatabase("key", "value")
-	if err == nil {
-		t.Error("writeToDatabase() without database should return error")
 	}
 }
 
@@ -104,9 +94,9 @@ func TestConfigSyncSaveToYml(t *testing.T) {
 
 	configPath := tmpDir + "/server.yml"
 
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "SaveToYmlTest"
-	cs := NewConfigSync(nil, cfg, configPath)
+	cs := NewConfigSync(cfg, configPath)
 
 	err = cs.saveToYml()
 	if err != nil {
@@ -117,7 +107,7 @@ func TestConfigSyncSaveToYml(t *testing.T) {
 		t.Error("saveToYml() did not create config file")
 	}
 
-	loaded, err := Load(configPath)
+	loaded, err := LoadServerConfigFromFile(configPath)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -135,9 +125,9 @@ func TestConfigSyncSyncToLocalConfig(t *testing.T) {
 
 	configPath := tmpDir + "/server.yml"
 
-	cfg := DefaultConfig()
+	cfg := DefaultServerConfig()
 	cfg.Server.Title = "SyncToLocalConfigTest"
-	cs := NewConfigSync(nil, cfg, configPath)
+	cs := NewConfigSync(cfg, configPath)
 
 	err = cs.syncToLocalConfig()
 	if err != nil {
@@ -154,8 +144,8 @@ func TestConfigSyncSyncToLocalConfig(t *testing.T) {
 }
 
 func TestConfigSyncSyncToLocalConfigNoPath(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "")
 
 	err := cs.syncToLocalConfig()
 	if err == nil {

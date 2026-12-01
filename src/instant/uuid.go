@@ -47,9 +47,9 @@ func (h *UUIDHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 		Query: query,
 		Title: "UUID Generator",
 		Content: fmt.Sprintf(`<div class="uuid-result">
-<strong>UUID v4:</strong> <code data-uuid-format="standard">%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>
-<strong>Uppercase:</strong> <code data-uuid-format="uppercase">%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>
-<strong>No dashes:</strong> <code data-uuid-format="compact">%s</code> <button class="copy-btn" data-copy="%s">Copy</button><br>
+<strong class="instant-answer-emphasis">UUID v4:</strong> <code data-uuid-format="standard">%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>
+<strong class="instant-answer-emphasis">Uppercase:</strong> <code data-uuid-format="uppercase">%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>
+<strong class="instant-answer-emphasis">No dashes:</strong> <code data-uuid-format="compact">%s</code> <button class="copy-btn" data-js-copy data-copy="%s">Copy</button><br>
 <button type="button" data-action="uuid-regenerate">Generate another</button>
 </div>`,
 			id.String(), id.String(),

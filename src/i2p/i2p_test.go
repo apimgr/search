@@ -36,7 +36,7 @@ func newTestKeyBlob(certLen, privLen int) []byte {
 func TestDefaultI2PConfigIsOptIn(t *testing.T) {
 	cfg := DefaultI2PConfig()
 	if cfg.Enabled {
-		t.Fatal("I2P must be disabled by default per AI.md PART 31.2")
+		t.Fatal("bare-metal I2P config default must remain opt-in; container default is resolved at runtime")
 	}
 	if cfg.SAMAddress != "127.0.0.1:7656" {
 		t.Errorf("SAMAddress = %q, want 127.0.0.1:7656", cfg.SAMAddress)
@@ -263,9 +263,10 @@ func TestUpdateI2PTunnelsWritesRestrictedFile(t *testing.T) {
 }
 
 func TestGetI2PDConfDisablesNonSAMServices(t *testing.T) {
-	conf := getI2PDConf(64321, "/var/log/search/i2pd.log")
+	conf := getI2PDConf(64321, "/var/log/search/i2pd.log", "/usr/share/i2pd/certificates")
 	for _, want := range []string{
 		"daemon = false", "notransit = true", "floodfill = false",
+		"certsdir = /usr/share/i2pd/certificates",
 		"logfile = /var/log/search/i2pd.log", "[sam]", "enabled = true",
 		"address = 127.0.0.1", "port = 64321", "[http]", "[httpproxy]",
 		"[socksproxy]", "[bob]", "[i2cp]", "[i2pcontrol]", "[upnp]",
@@ -276,6 +277,57 @@ func TestGetI2PDConfDisablesNonSAMServices(t *testing.T) {
 	}
 	if strings.Contains(conf, "enabled = true\n[httpproxy]") || strings.Contains(conf, "[site]") {
 		t.Fatalf("i2pd.conf enables an unrelated service or tunnel:\n%s", conf)
+	}
+}
+
+func TestEnforceI2PPrivateRepairsExistingModesAndChecksFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceI2PPrivate(dir, 0o700); err != nil {
+		t.Fatalf("enforce private directory: %v", err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("directory mode = %v, error = %v; want 0700", info, err)
+	}
+	file := filepath.Join(dir, "secret")
+	if err := os.WriteFile(file, []byte("key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforceI2PPrivate(file, 0o600); err != nil {
+		t.Fatalf("enforce private file: %v", err)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode = %v, error = %v; want 0600", info, err)
+	}
+}
+
+func TestWriteI2PHostnamePublishesOnlyPublicAddressWithPublicMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "site", "hostname")
+	address := strings.Repeat("a", 52) + ".b32.i2p"
+	if err := writeI2PHostname(path, address); err != nil {
+		t.Fatalf("writeI2PHostname: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read hostname: %v", err)
+	}
+	if string(data) != address {
+		t.Fatalf("hostname = %q, want only public address %q", data, address)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat hostname: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0644 {
+		t.Errorf("hostname permissions = %o, want 644", got)
+	}
+}
+
+func TestWriteI2PHostnameRejectsNonAddress(t *testing.T) {
+	if err := writeI2PHostname(filepath.Join(t.TempDir(), "hostname"), "PRIV=secret"); err == nil {
+		t.Fatal("writeI2PHostname accepted non-public address")
 	}
 }
 
@@ -379,7 +431,8 @@ func TestReadSAMReplyRejectsWrongCommand(t *testing.T) {
 
 func TestWriteSAMKeysUses0600(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "site", "site-keys.dat")
-	if err := writeSAMKeys(path, []byte("key-material")); err != nil {
+	keyMaterial := []byte("key-material")
+	if err := writeSAMKeys(path, keyMaterial); err != nil {
 		t.Fatalf("writeSAMKeys: %v", err)
 	}
 	info, err := os.Stat(path)
@@ -388,6 +441,14 @@ func TestWriteSAMKeysUses0600(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("site-keys.dat perm = %o, want 600", perm)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read site-keys.dat: %v", err)
+	}
+	want := i2pBase64.EncodeToString(keyMaterial)
+	if string(data) != want {
+		t.Errorf("site-keys.dat = %q, want bare PRIV value %q without trailing newline", data, want)
 	}
 }
 
@@ -429,8 +490,8 @@ func TestLoadOrCreateSAMDestinationMigratesLegacyBinaryKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read migrated key: %v", err)
 	}
-	if string(persisted) != dest.priv+"\n" {
-		t.Fatalf("migrated key file = %q, want one SAM PRIV base64 line", persisted)
+	if string(persisted) != dest.priv {
+		t.Fatalf("migrated key file = %q, want one SAM PRIV base64 line without a newline", persisted)
 	}
 }
 
@@ -630,7 +691,7 @@ func TestStartSAMEepsiteFullFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read persisted keys: %v", err)
 	}
-	if string(persisted) != i2pBase64.EncodeToString(blob)+"\n" {
+	if string(persisted) != i2pBase64.EncodeToString(blob) {
 		t.Error("persisted destination is not one canonical SAM PRIV base64 line")
 	}
 }
@@ -689,7 +750,7 @@ func TestStartSAMEepsiteRetriesDuplicatedSessionID(t *testing.T) {
 					if firstID == "" {
 						firstID = strings.TrimPrefix(field, "ID=")
 					} else {
-					retryID = strings.TrimPrefix(field, "ID=")
+						retryID = strings.TrimPrefix(field, "ID=")
 					}
 				}
 			}
@@ -715,7 +776,7 @@ func TestStartSAMEepsiteDoesNotRegenerateInvalidPersistedKey(t *testing.T) {
 	}
 	commands := make(chan samCommandObservation, 8)
 	addr := startFakeSAMWithSequence(t, map[string][]string{
-		"HELLO VERSION": {"HELLO REPLY RESULT=OK VERSION=3.3\n"},
+		"HELLO VERSION":  {"HELLO REPLY RESULT=OK VERSION=3.3\n"},
 		"SESSION CREATE": {"SESSION STATUS RESULT=INVALID_KEY MESSAGE=corrupt\n"},
 	}, commands)
 	cfg := DefaultI2PConfig()
@@ -892,10 +953,33 @@ func TestManagerDisabledReportsDisabled(t *testing.T) {
 	}
 }
 
+func TestManagerIsRunningDoesNotWaitForLifecycleLock(t *testing.T) {
+	cfg := DefaultI2PConfig()
+	mgr := NewI2PManager(context.Background(), &cfg, "127.0.0.1:8080")
+	mgr.lifecycle.Store("running")
+	mgr.mu.Lock()
+	done := make(chan bool, 1)
+	go func() {
+		done <- mgr.IsRunning()
+	}()
+
+	select {
+	case running := <-done:
+		if running {
+			t.Fatal("IsRunning = true without an active service")
+		}
+	case <-time.After(100 * time.Millisecond):
+		mgr.mu.Unlock()
+		<-done
+		t.Fatal("IsRunning blocked on the lifecycle lock")
+	}
+	mgr.mu.Unlock()
+}
+
 func TestManagerStartDisabledIsSilentNoop(t *testing.T) {
 	cfg := DefaultI2PConfig()
 	mgr := NewI2PManager(context.Background(), &cfg, "127.0.0.1:8080")
-	if err := mgr.Start(); err != nil {
+	if err := mgr.StartI2PService(); err != nil {
 		t.Errorf("Start() with disabled I2P returned error: %v", err)
 	}
 	if mgr.Status() != "Disabled" {

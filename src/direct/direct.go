@@ -427,7 +427,7 @@ func (m *Manager) IsDirectAnswer(query string) bool {
 }
 
 // Process handles a direct answer query
-func (m *Manager) Process(ctx context.Context, query string) (*Answer, error) {
+func (m *Manager) GenerateDirectAnswer(ctx context.Context, query string) (*Answer, error) {
 	answerType, term := m.Parse(query)
 	if answerType == "" {
 		return nil, nil

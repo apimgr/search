@@ -11,6 +11,20 @@ import (
 
 func (h *Handler) strictOwnerAction(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		h.managerMu.RLock()
+		check := h.strictRateLimit
+		h.managerMu.RUnlock()
+		if check != nil {
+			if allowed, retry, debugValues := check(r); !allowed {
+				retryAfter := int(math.Ceil(retry.Seconds()))
+				if retryAfter < 1 { retryAfter = 1 }
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				h.errorResponseWithDebug(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests", r, debugValues)
+				return
+			}
+			next(w, r)
+			return
+		}
 		limit := 10
 		window := 15 * time.Minute
 		if h.config != nil {
@@ -44,7 +58,11 @@ func (h *Handler) strictOwnerAction(next http.HandlerFunc) http.HandlerFunc {
 				retryAfter = 1
 			}
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			h.errorResponse(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests", r)
+			h.errorResponseWithDebug(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests", r, map[string]any{
+				"check": "rate_limit", "rate_limit_class": "strict", "rate_limit_count": len(fresh),
+				"rate_limit_window_seconds": int(window.Seconds()), "rate_limit_threshold": limit,
+				"rate_limit_reset_seconds": retryAfter,
+			})
 			return
 		}
 		h.strictAttempts[ip] = append(fresh, now)

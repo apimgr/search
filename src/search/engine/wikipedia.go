@@ -49,7 +49,7 @@ type wikipediaExtractsResponse struct {
 
 // Search performs a Wikipedia search using the generator+extracts API which
 // returns the first 3 sentences of each article intro as plain text.
-func (e *WikipediaEngine) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *WikipediaEngine) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	params := url.Values{}
 	params.Set("action", "query")
 	params.Set("format", "json")
@@ -107,14 +107,14 @@ func (e *WikipediaEngine) Search(ctx context.Context, query *model.Query) ([]mod
 		return pages[i].Index < pages[j].Index
 	})
 
-	results := make([]model.Result, 0, len(pages))
+	results := make([]model.SearchResult, 0, len(pages))
 	position := 0
 	for _, page := range pages {
 		extract := page.Extract
 		if len(extract) > 500 {
 			extract = extract[:500] + "…"
 		}
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:       page.Title,
 			URL:         fmt.Sprintf("https://en.wikipedia.org/?curid=%d", page.PageID),
 			Content:     extract,

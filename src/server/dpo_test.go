@@ -9,7 +9,7 @@ import (
 )
 
 func TestDPOContactUsesPublicFallbackOnly(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	s.config.Server.Contact.Admin.Email = "admin@example.test"
 	s.config.Server.Contact.General.Email = "general@example.test"
 

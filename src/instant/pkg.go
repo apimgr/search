@@ -19,7 +19,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/httputil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 )
@@ -222,17 +222,17 @@ func (h *PkgHandler) fetchNPM(ctx context.Context, pkgName string) (*Answer, err
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong> <code>v%s</code><br><br>", escapeHTML(npmPkg.Name), latestVersion)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong> <code>v%s</code><br><br>", escapeHTML(npmPkg.Name), latestVersion)
 
 	if npmPkg.Description != "" {
-		fmt.Fprintf(&content, "<strong>Description:</strong> %s<br><br>", escapeHTML(npmPkg.Description))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong> %s<br><br>", escapeHTML(npmPkg.Description))
 	}
 
-	content.WriteString("<strong>Install:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Install:</strong><br>")
 	fmt.Fprintf(&content, "<code>npm install %s</code><br><br>", escapeHTML(pkgName))
 
 	if npmPkg.License != "" {
-		fmt.Fprintf(&content, "<strong>License:</strong> %s<br>", escapeHTML(npmPkg.License))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">License:</strong> %s<br>", escapeHTML(npmPkg.License))
 	}
 
 	writePackageLink(&content, "Homepage", npmPkg.Homepage)
@@ -243,18 +243,18 @@ func (h *PkgHandler) fetchNPM(ctx context.Context, pkgName string) (*Answer, err
 	}
 
 	if len(versionInfo.Keywords) > 0 {
-		fmt.Fprintf(&content, "<strong>Keywords:</strong> %s<br>", escapeHTML(strings.Join(versionInfo.Keywords[:min(5, len(versionInfo.Keywords))], ", ")))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Keywords:</strong> %s<br>", escapeHTML(strings.Join(versionInfo.Keywords[:min(5, len(versionInfo.Keywords))], ", ")))
 	}
 	weeklyDownloads, hasWeeklyDownloads := h.weeklyDownloads(ctx, "npm", pkgName)
 	if hasWeeklyDownloads {
-		fmt.Fprintf(&content, "<strong>Weekly downloads:</strong> %d<br>", weeklyDownloads)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> %d<br>", weeklyDownloads)
 	} else {
-		content.WriteString("<strong>Weekly downloads:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> unavailable<br>")
 	}
 	dependencyCount := len(versionInfo.Dependencies)
-	fmt.Fprintf(&content, "<strong>Dependencies:</strong> %d<br>", dependencyCount)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Dependencies:</strong> %d<br>", dependencyCount)
 	if published := npmPkg.Time.Modified; published != "" {
-		fmt.Fprintf(&content, "<strong>Last updated:</strong> %s<br>", escapeHTML(published))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last updated:</strong> %s<br>", escapeHTML(published))
 	}
 	writePackagePreview(&content, npmPkg.Readme)
 
@@ -314,44 +314,44 @@ func (h *PkgHandler) fetchPyPI(ctx context.Context, pkgName string) (*Answer, er
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong> <code>v%s</code><br><br>", escapeHTML(info.Name), info.Version)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong> <code>v%s</code><br><br>", escapeHTML(info.Name), info.Version)
 
 	if info.Summary != "" {
-		fmt.Fprintf(&content, "<strong>Description:</strong> %s<br><br>", escapeHTML(info.Summary))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong> %s<br><br>", escapeHTML(info.Summary))
 	}
 
-	content.WriteString("<strong>Install:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Install:</strong><br>")
 	fmt.Fprintf(&content, "<code>pip install %s</code><br><br>", escapeHTML(pkgName))
 
 	if info.License != "" {
-		fmt.Fprintf(&content, "<strong>License:</strong> %s<br>", escapeHTML(info.License))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">License:</strong> %s<br>", escapeHTML(info.License))
 	}
 
 	if info.Author != "" {
-		fmt.Fprintf(&content, "<strong>Author:</strong> %s<br>", escapeHTML(info.Author))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Author:</strong> %s<br>", escapeHTML(info.Author))
 	}
 
 	if info.RequiresPython != "" {
-		fmt.Fprintf(&content, "<strong>Python:</strong> %s<br>", escapeHTML(info.RequiresPython))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Python:</strong> %s<br>", escapeHTML(info.RequiresPython))
 	}
 
 	writePackageLink(&content, "Homepage", info.HomePage)
 	writePackageLink(&content, "Project URL", info.ProjectURL)
 
 	if len(info.Keywords) > 0 {
-		fmt.Fprintf(&content, "<strong>Keywords:</strong> %s<br>", escapeHTML(info.Keywords))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Keywords:</strong> %s<br>", escapeHTML(info.Keywords))
 	}
 	weeklyDownloads, hasWeeklyDownloads := h.weeklyDownloads(ctx, "pypi", pkgName)
 	if hasWeeklyDownloads {
-		fmt.Fprintf(&content, "<strong>Weekly downloads:</strong> %d<br>", weeklyDownloads)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> %d<br>", weeklyDownloads)
 	} else {
-		content.WriteString("<strong>Weekly downloads:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> unavailable<br>")
 	}
 	dependencyCount := len(info.RequiresDist)
-	fmt.Fprintf(&content, "<strong>Dependencies:</strong> %d<br>", dependencyCount)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Dependencies:</strong> %d<br>", dependencyCount)
 	updatedAt := pypiPkg.latestReleaseTime(info.Version)
 	if updatedAt != "" {
-		fmt.Fprintf(&content, "<strong>Last updated:</strong> %s<br>", escapeHTML(updatedAt))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last updated:</strong> %s<br>", escapeHTML(updatedAt))
 	}
 	writePackagePreview(&content, info.Description)
 
@@ -477,10 +477,10 @@ func packagePreview(raw string) string {
 func writePackagePreview(content *strings.Builder, raw string) {
 	preview := packagePreview(raw)
 	if preview == "" {
-		content.WriteString("<strong>README preview:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">README preview:</strong> unavailable<br>")
 		return
 	}
-	fmt.Fprintf(content, "<strong>README preview:</strong><br><pre>%s</pre>", escapeHTML(preview))
+	fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">README preview:</strong><br><pre>%s</pre>", escapeHTML(preview))
 }
 
 // fetchGoPkg loads public module metadata through the Go module proxy.
@@ -515,36 +515,36 @@ func (h *PkgHandler) fetchGoPkg(ctx context.Context, pkgName string) (*Answer, e
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong><br><br>", escapeHTML(pkgName))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong><br><br>", escapeHTML(pkgName))
 
-	content.WriteString("<strong>Install:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Install:</strong><br>")
 	fmt.Fprintf(&content, "<code>go get %s</code><br><br>", escapeHTML(pkgName))
 
-	content.WriteString("<strong>Import:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Import:</strong><br>")
 	fmt.Fprintf(&content, "<code>import \"%s\"</code><br><br>", escapeHTML(pkgName))
 
 	if latestVersion != "" {
-		fmt.Fprintf(&content, "<strong>Latest Version:</strong> %s<br><br>", escapeHTML(latestVersion))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Latest Version:</strong> %s<br><br>", escapeHTML(latestVersion))
 	}
-	content.WriteString("<strong>Weekly downloads:</strong> unavailable from the Go module proxy<br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> unavailable from the Go module proxy<br>")
 	if dependencyCount < 0 {
-		content.WriteString("<strong>Dependencies:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Dependencies:</strong> unavailable<br>")
 	} else {
-		fmt.Fprintf(&content, "<strong>Dependencies:</strong> %d direct<br>", dependencyCount)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Dependencies:</strong> %d direct<br>", dependencyCount)
 	}
 	if license != "" {
-		fmt.Fprintf(&content, "<strong>License:</strong> %s<br>", escapeHTML(license))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">License:</strong> %s<br>", escapeHTML(license))
 	} else {
-		content.WriteString("<strong>License:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">License:</strong> unavailable<br>")
 	}
 	if updatedAt != "" {
-		fmt.Fprintf(&content, "<strong>Last updated:</strong> %s<br>", escapeHTML(updatedAt))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last updated:</strong> %s<br>", escapeHTML(updatedAt))
 	} else {
-		content.WriteString("<strong>Last updated:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Last updated:</strong> unavailable<br>")
 	}
 	writePackagePreview(&content, readme)
 
-	content.WriteString("<strong>Links:</strong><br>")
+	content.WriteString("<strong class=\"instant-answer-emphasis\">Links:</strong><br>")
 	fmt.Fprintf(&content, "&bull; <a href=\"https://pkg.go.dev/%s\" target=\"_blank\">pkg.go.dev</a><br>", url.PathEscape(pkgName))
 
 	// Add source link if it looks like a GitHub package
@@ -699,28 +699,28 @@ func (h *PkgHandler) fetchCrate(ctx context.Context, name string) (*Answer, erro
 		}
 	}
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong> <code>v%s</code><br><br>", escapeHTML(c.Name), escapeHTML(c.Version))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong> <code>v%s</code><br><br>", escapeHTML(c.Name), escapeHTML(c.Version))
 	if c.Description != "" {
-		fmt.Fprintf(&content, "<strong>Description:</strong> %s<br><br>", escapeHTML(c.Description))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong> %s<br><br>", escapeHTML(c.Description))
 	}
-	fmt.Fprintf(&content, "<strong>Install:</strong><br><code>cargo add %s</code><br><br>", escapeHTML(c.Name))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Install:</strong><br><code>cargo add %s</code><br><br>", escapeHTML(c.Name))
 	if c.License != "" {
-		fmt.Fprintf(&content, "<strong>License:</strong> %s<br>", escapeHTML(c.License))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">License:</strong> %s<br>", escapeHTML(c.License))
 	}
-	fmt.Fprintf(&content, "<strong>Downloads:</strong> %d total, %d in the last 90 days<br>", c.Downloads, c.RecentDownloads)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Downloads:</strong> %d total, %d in the last 90 days<br>", c.Downloads, c.RecentDownloads)
 	if c.Updated != "" {
-		fmt.Fprintf(&content, "<strong>Last updated:</strong> %s<br>", escapeHTML(c.Updated))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last updated:</strong> %s<br>", escapeHTML(c.Updated))
 	}
 	if dependencyCount < 0 {
-		content.WriteString("<strong>Dependencies:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Dependencies:</strong> unavailable<br>")
 	} else {
-		fmt.Fprintf(&content, "<strong>Dependencies:</strong> %d<br>", dependencyCount)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Dependencies:</strong> %d<br>", dependencyCount)
 	}
 	writePackageLink(&content, "Repository", c.Repository)
 	if hasWeeklyDownloads {
-		fmt.Fprintf(&content, "<strong>Weekly downloads:</strong> %d<br>", weeklyDownloads)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> %d<br>", weeklyDownloads)
 	} else {
-		content.WriteString("<strong>Weekly downloads:</strong> unavailable<br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> unavailable<br>")
 	}
 	writePackagePreview(&content, readme)
 	return &Answer{Type: AnswerTypePkg, Query: "pkg:crates/" + name, Title: "crates.io: " + c.Name, Content: content.String(), Source: "crates.io", SourceURL: "https://crates.io/crates/" + url.PathEscape(c.Name), Data: map[string]interface{}{"name": c.Name, "version": c.Version, "description": c.Description, "license": c.License, "downloads": c.Downloads, "recent_downloads": c.RecentDownloads, "weekly_downloads": optionalCount(weeklyDownloads, hasWeeklyDownloads), "dependencies": dependencyCount, "updated_at": c.Updated, "repository": c.Repository, "readme_preview": packagePreview(readme), "registry": "crates.io"}}, nil
@@ -748,17 +748,17 @@ func (h *PkgHandler) fetchRubyGem(ctx context.Context, name string) (*Answer, er
 		return h.errorAnswer(name, "RubyGems", "Package metadata is incomplete"), nil
 	}
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>%s</strong> <code>v%s</code><br><br>", escapeHTML(gem.Name), escapeHTML(gem.Version))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">%s</strong> <code>v%s</code><br><br>", escapeHTML(gem.Name), escapeHTML(gem.Version))
 	if gem.Info != "" {
-		fmt.Fprintf(&content, "<strong>Description:</strong> %s<br><br>", escapeHTML(gem.Info))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong> %s<br><br>", escapeHTML(gem.Info))
 	}
-	fmt.Fprintf(&content, "<strong>Install:</strong><br><code>gem install %s</code><br><br>", escapeHTML(gem.Name))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Install:</strong><br><code>gem install %s</code><br><br>", escapeHTML(gem.Name))
 	if len(gem.Licenses) > 0 {
-		fmt.Fprintf(&content, "<strong>License:</strong> %s<br>", escapeHTML(strings.Join(gem.Licenses, ", ")))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">License:</strong> %s<br>", escapeHTML(strings.Join(gem.Licenses, ", ")))
 	}
-	fmt.Fprintf(&content, "<strong>Downloads:</strong> %d total<br><strong>Weekly downloads:</strong> unavailable from the registry API<br><strong>Dependencies:</strong> %d runtime<br>", gem.Downloads, len(gem.Dependencies.Runtime))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Downloads:</strong> %d total<br><strong class=\"instant-answer-emphasis\">Weekly downloads:</strong> unavailable from the registry API<br><strong class=\"instant-answer-emphasis\">Dependencies:</strong> %d runtime<br>", gem.Downloads, len(gem.Dependencies.Runtime))
 	if gem.Updated != "" {
-		fmt.Fprintf(&content, "<strong>Last updated:</strong> %s<br>", escapeHTML(gem.Updated))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last updated:</strong> %s<br>", escapeHTML(gem.Updated))
 	}
 	writePackageLink(&content, "Homepage", gem.Project)
 	writePackageLink(&content, "Repository", gem.Repository)
@@ -908,7 +908,7 @@ func writePackageLink(content *strings.Builder, label, raw string) {
 		return
 	}
 	link := parsed.String()
-	fmt.Fprintf(content, "<strong>%s:</strong> <a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a><br>", escapeHTML(label), escapeHTML(link), escapeHTML(truncateString(link, 50)))
+	fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">%s:</strong> <a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\">%s</a><br>", escapeHTML(label), escapeHTML(link), escapeHTML(truncateString(link, 50)))
 }
 
 // NPM response structures

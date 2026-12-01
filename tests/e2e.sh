@@ -14,50 +14,77 @@
 # the sidecar image and the tests talk to it over the shared Docker network.
 set -eo pipefail
 
-read_idea_value() {
+PROJECT_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$PROJECT_ROOT"
+
+__read_idea_value() {
   [ -r IDEA.md ] || return 0
   sed -n "/^$1:[[:space:]]*/ { s/^$1:[[:space:]]*//; p; q; }" IDEA.md | tr -d '[:space:]'
 }
 
 ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
-PROJECTNAME=$(read_idea_value project_name)
-PROJECTORG=$(read_idea_value project_org)
+PROJECTNAME=$(__read_idea_value project_name)
+PROJECTORG=$(__read_idea_value project_org)
 if [ -z "$PROJECTNAME" ]; then
   PROJECTNAME=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*/([^/]+)$|\1|; s/\.git$//')
 fi
 if [ -z "$PROJECTORG" ]; then
   PROJECTORG=$(printf '%s\n' "$ORIGIN_URL" | sed -E 's|.*[:/]([^/:]+)/[^/]+(\.git)?$|\1|')
 fi
-PROJECTNAME=${PROJECTNAME:-$(basename "$PWD")}
-PROJECTORG=${PROJECTORG:-$(basename "$(dirname "$PWD")")}
-INTERNAL_NAME=$(read_idea_value internal_name)
+PROJECTNAME=${PROJECTNAME:-${PWD##*/}}
+PROJECTORG=${PROJECTORG:-${PWD%/*}}
+PROJECTORG=${PROJECTORG##*/}
+INTERNAL_NAME=$(__read_idea_value internal_name)
 INTERNAL_NAME=${INTERNAL_NAME:-$PROJECTNAME}
-random_suffix() {
-  head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8
+__random_suffix() {
+  od -An -N4 -tx1 /dev/urandom | tr -d ' \n'
 }
-NET="${PROJECTNAME}-e2e-$(random_suffix)"
-SIDECAR="${PROJECTNAME}-$(random_suffix)"
-TEST_CONTAINER="${PROJECTNAME}-$(random_suffix)"
+NET="${PROJECTNAME}-e2e-$(__random_suffix)"
+SIDECAR="${PROJECTNAME}-$(__random_suffix)"
+TEST_CONTAINER="${PROJECTNAME}-$(__random_suffix)"
+HOST_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
+PROJECT_TMP_DIR="${HOST_TMP_ROOT}/${PROJECTORG}/${INTERNAL_NAME}"
+GO_CACHE="${GO_CACHE:-${PROJECT_TMP_DIR}/go/mod}"
+GO_BUILD="${GO_BUILD:-${PROJECT_TMP_DIR}/go/build}"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "${PROJECT_TMP_DIR}/runs"
 
-# Org-structured temp dir per AI.md PART 29 for the suite's ephemeral output.
-mkdir -p "${TMPDIR:-/tmp}/${PROJECTORG}"
-E2E_TMP=$(mktemp -d "${TMPDIR:-/tmp}/${PROJECTORG}/${INTERNAL_NAME}-XXXXXX")
-chmod 0700 "$E2E_TMP"
-cleanup() {
-  docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
-  docker network rm "$NET" >/dev/null 2>&1 || true
-  case "$E2E_TMP" in
-    "${TMPDIR:-/tmp}/${PROJECTORG}/${INTERNAL_NAME}-"*) rm -rf -- "$E2E_TMP" ;;
-    *) printf 'Refusing to remove unexpected test directory: %s\n' "$E2E_TMP" >&2; return 1 ;;
-  esac
+# Project-scoped temp run directory per AI.md PART 29 for ephemeral output.
+E2E_TMP=""
+NETWORK_CREATED=0
+SIDECAR_STARTED=0
+# ShellCheck does not recognize cleanup functions invoked through trap.
+# shellcheck disable=SC2329
+__cleanup() {
+  if [ "$SIDECAR_STARTED" -eq 1 ]; then
+    docker rm -f "$SIDECAR" >/dev/null 2>&1 || true
+  fi
+  if [ "$NETWORK_CREATED" -eq 1 ]; then
+    docker network rm "$NET" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$E2E_TMP" ]; then
+    case "$E2E_TMP" in
+      "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-"*) rm -rf -- "$E2E_TMP" ;;
+      *)
+        printf 'Refusing to remove unexpected test directory: %s\n' "$E2E_TMP" >&2
+        return 1
+        ;;
+    esac
+  fi
 }
-trap cleanup EXIT INT TERM
+trap __cleanup EXIT INT TERM
+
+E2E_TMP=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX")
+chmod 0700 "$E2E_TMP"
 
 # Resolve Go modules before creating the isolated network. The test process
 # itself runs with GOPROXY=off and cannot reach external hosts.
-docker run --rm --name "${PROJECTNAME}-$(random_suffix)" \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "${PROJECTNAME}-$(__random_suffix)" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" \
-  -v "${HOME}/go/pkg/mod:/usr/local/share/go/pkg/mod" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false \
@@ -66,10 +93,22 @@ docker run --rm --name "${PROJECTNAME}-$(random_suffix)" \
 # Sidecar: the internal-only network prevents both Chromium and the test
 # process from reaching public hosts. The test joins the sidecar namespace, so
 # CDP remains available over loopback without publishing a host port.
-docker network create --internal "$NET" >/dev/null
+if network_output=$(docker network create --internal "$NET" 2>&1); then
+  NETWORK_CREATED=1
+elif printf '%s' "$network_output" | grep -qi -- 'predefined address pools have been fully subnetted'; then
+  NET=none
+  echo 'WARNING: Docker has no free internal subnet; using its isolated none network for this run.' >&2
+else
+  printf 'ERROR: unable to create the browser test network: %s\n' "$network_output" >&2
+  exit 1
+fi
 
 echo "Starting chromedp/headless-shell sidecar..."
-docker run --rm --name "$SIDECAR" --network "$NET" \
+SIDECAR_STARTED=1
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "$SIDECAR" --network "$NET" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   chromedp/headless-shell:latest >/dev/null 2>&1 &
 SIDECAR_PID=$!
 
@@ -83,7 +122,12 @@ done
 
 # Probe from a temporary container in the sidecar namespace because the
 # headless-shell image intentionally has no shell or diagnostic utilities.
-if ! docker run --rm --name "${PROJECTNAME}-$(random_suffix)" --network "container:${SIDECAR}" alpine:latest sh -c '
+# The container shell must expand variables and commands at runtime.
+# shellcheck disable=SC2016
+if ! timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "${PROJECTNAME}-$(__random_suffix)" --network "container:${SIDECAR}" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" alpine:latest sh -c '
   for _ in $(seq 1 30); do
     wget -q -O /dev/null http://127.0.0.1:9222/json/version && exit 0
     sleep 0.5
@@ -100,20 +144,31 @@ export CHROMEDP_WS="ws://127.0.0.1:9222"
 
 echo "Running browser E2E suite (Tiers 1-3) in Docker..."
 EXIT=0
-docker run --rm --name "$TEST_CONTAINER" \
+timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "$TEST_CONTAINER" \
+  --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
+  --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   --network "container:${SIDECAR}" \
   -v "$PWD:/app" \
-  -v "${HOME}/go/pkg/mod:/usr/local/share/go/pkg/mod" \
-  -v "${HOME}/.cache/go-build/${PROJECTNAME}:/usr/local/share/go/cache" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -v "${HOST_TMP_ROOT}/${PROJECTORG}:/tmp/${PROJECTORG}" \
   -v "${E2E_TMP}:/out" \
   -w /app \
   -e CGO_ENABLED=0 \
   -e GOFLAGS=-buildvcs=false \
   -e GOPROXY=off \
+  -e "TMPDIR=/tmp/${PROJECTORG}" \
+  -e CONFIG_DIR=/out/config \
+  -e DATA_DIR=/out/data \
+  -e LOG_DIR=/out/log \
+  -e CACHE_DIR=/out/cache \
+  -e BACKUP_DIR=/out/backup \
+  -e DATABASE_DIR=/out/database \
   -e CHROMEDP_WS \
   -e "PWA_SCREENSHOT_DIR=${PWA_SCREENSHOT_DIR:+/out/screenshots}" \
   casjaysdev/go:latest \
-  go test -tags e2e -count=1 -v "$@" ./tests/e2e/... || EXIT=$?
+  go test -tags e2e -timeout "${E2E_TEST_TIMEOUT:-30m}" -count=1 -v "$@" ./tests/e2e/... || EXIT=$?
 
 kill "$SIDECAR_PID" 2>/dev/null || true
 wait "$SIDECAR_PID" 2>/dev/null || true

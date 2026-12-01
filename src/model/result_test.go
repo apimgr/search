@@ -77,7 +77,7 @@ func TestStripHTML(t *testing.T) {
 }
 
 func TestResultSanitize(t *testing.T) {
-	r := &Result{
+	r := &SearchResult{
 		Title:       "  Test Title  ",
 		URL:         "  https://example.com  ",
 		Content:     "  Description  ",
@@ -124,8 +124,38 @@ func TestResultSanitize(t *testing.T) {
 	}
 }
 
+func TestSearchResultsDropNonAbsoluteDestinations(t *testing.T) {
+	results := NewSearchResults("query", CategoryGeneral)
+	results.AddResults([]SearchResult{
+		{Title: "Relative redirect", URL: "/go/v1/encrypted-token", Engine: "fixture"},
+		{Title: "Protocol-relative", URL: "//example.com/path", Engine: "fixture"},
+		{Title: "Unsupported scheme", URL: "javascript:alert(1)", Engine: "fixture"},
+		{Title: "Credential-bearing URL", URL: "https://user:password@example.com/path", Engine: "fixture"},
+		{Title: "Valid result", URL: "https://example.com/path?utm_source=fixture", Engine: "fixture"},
+	})
+	results.SanitizeResults()
+	if len(results.Results) != 1 {
+		t.Fatalf("results = %d, want only the valid absolute destination", len(results.Results))
+	}
+	if results.Results[0].URL != "https://example.com/path" {
+		t.Fatalf("valid result URL = %q, want tracking parameters stripped", results.Results[0].URL)
+	}
+	if results.TotalResults != 1 {
+		t.Fatalf("total results = %d, want 1", results.TotalResults)
+	}
+}
+
+func TestAddResultDropsNonAbsoluteDestination(t *testing.T) {
+	results := NewSearchResults("query", CategoryGeneral)
+	results.AddResult(SearchResult{Title: "Broken local link", URL: "/go/v1/encrypted-token"})
+	results.SanitizeResults()
+	if len(results.Results) != 0 || results.TotalResults != 0 {
+		t.Fatalf("relative result was retained: results=%#v total=%d", results.Results, results.TotalResults)
+	}
+}
+
 func TestResultSanitizeStripsHTML(t *testing.T) {
-	r := &Result{
+	r := &SearchResult{
 		Title:   `<span class="searchmatch">Google</span> Search`,
 		Content: `The <span class="searchmatch">Google</span> search engine &amp; more`,
 		URL:     "https://example.com?foo=bar&baz=qux",
@@ -183,7 +213,7 @@ func TestSanitizeURLStripsTrackingParams(t *testing.T) {
 }
 
 func TestResultSanitizeStripsTrackingParams(t *testing.T) {
-	r := &Result{
+	r := &SearchResult{
 		URL:       "https://example.com/page?utm_source=rss&id=123",
 		Thumbnail: "https://cdn.example.com/thumb.jpg?fbclid=test",
 	}
@@ -215,7 +245,7 @@ func TestResultExtractDomain(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Result{URL: tt.url, Domain: tt.domain}
+			r := &SearchResult{URL: tt.url, Domain: tt.domain}
 			got := r.ExtractDomain()
 			if got != tt.want {
 				t.Errorf("ExtractDomain() = %q, want %q", got, tt.want)
@@ -230,7 +260,7 @@ func TestResultExtractDomain(t *testing.T) {
 
 func TestResultAge(t *testing.T) {
 	// Test with zero time
-	r := &Result{}
+	r := &SearchResult{}
 	if r.Age() != 0 {
 		t.Error("Age() should return 0 for zero PublishedAt")
 	}
@@ -258,7 +288,7 @@ func TestResultIsRecent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Result{PublishedAt: tt.publishedAt}
+			r := &SearchResult{PublishedAt: tt.publishedAt}
 			got := r.IsRecent(tt.hours)
 			if got != tt.want {
 				t.Errorf("IsRecent(%d) = %v, want %v", tt.hours, got, tt.want)
@@ -302,7 +332,7 @@ func TestNewSearchResults(t *testing.T) {
 func TestSearchResultsAddResult(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
-	result := Result{
+	result := SearchResult{
 		Title:    "  Test Title  ",
 		URL:      "https://example.com/page",
 		Content:  "Test content",
@@ -334,7 +364,7 @@ func TestSearchResultsAddResult(t *testing.T) {
 func TestSearchResultsAddResults(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
-	results := []Result{
+	results := []SearchResult{
 		{Title: "  Result 1  ", URL: "https://a.com", Language: "en"},
 		{Title: "  Result 2  ", URL: "https://b.com", Language: "de"},
 		{Title: "  Result 3  ", URL: "https://a.com/page", Language: "en"},
@@ -398,7 +428,7 @@ func TestSearchResultsGetPage(t *testing.T) {
 
 	// Add 5 results
 	for i := 1; i <= 5; i++ {
-		sr.Results = append(sr.Results, Result{Title: string(rune('A' + i - 1))})
+		sr.Results = append(sr.Results, SearchResult{Title: string(rune('A' + i - 1))})
 	}
 
 	tests := []struct {
@@ -427,7 +457,7 @@ func TestSearchResultsGetPage(t *testing.T) {
 
 func TestSearchResultsToJSON(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{Title: "Test", URL: "https://example.com", Engine: "google"})
+	sr.AddResult(SearchResult{Title: "Test", URL: "https://example.com", Engine: "google"})
 
 	var buf bytes.Buffer
 	err := sr.ToJSON(&buf, false)
@@ -446,7 +476,7 @@ func TestSearchResultsToJSON(t *testing.T) {
 
 func TestSearchResultsToJSONPretty(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{Title: "Test", URL: "https://example.com", Engine: "google"})
+	sr.AddResult(SearchResult{Title: "Test", URL: "https://example.com", Engine: "google"})
 
 	var buf bytes.Buffer
 	err := sr.ToJSON(&buf, true)
@@ -463,7 +493,7 @@ func TestSearchResultsToJSONPretty(t *testing.T) {
 
 func TestSearchResultsToCSV(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:       "Test Result",
 		URL:         "https://example.com",
 		Content:     "Test content",
@@ -506,7 +536,7 @@ func TestSearchResultsToCSV(t *testing.T) {
 
 func TestSearchResultsToCSVNoPublishedAt(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:  "Test Result",
 		URL:    "https://example.com",
 		Engine: "google",
@@ -528,7 +558,7 @@ func TestSearchResultsToCSVNoPublishedAt(t *testing.T) {
 func TestSearchResultsToRSS(t *testing.T) {
 	sr := NewSearchResults("test query", CategoryGeneral)
 	sr.Engines = []string{"google", "bing"}
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:       "Test Result",
 		URL:         "https://example.com",
 		Content:     "Test description",
@@ -567,7 +597,7 @@ func TestSearchResultsToRSS(t *testing.T) {
 
 func TestSearchResultsToRSSNoPubDate(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:  "Test",
 		URL:    "https://example.com",
 		Engine: "google",
@@ -582,7 +612,7 @@ func TestSearchResultsToRSSNoPubDate(t *testing.T) {
 
 func TestSearchResultsToAtom(t *testing.T) {
 	sr := NewSearchResults("test query", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:       "Test Result",
 		URL:         "https://example.com",
 		Content:     "Test summary",
@@ -620,7 +650,7 @@ func TestSearchResultsToAtom(t *testing.T) {
 
 func TestSearchResultsToAtomNoAuthor(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:  "Test",
 		URL:    "https://example.com",
 		Engine: "google",
@@ -641,7 +671,7 @@ func TestSearchResultsToAtomNoAuthor(t *testing.T) {
 
 func TestSearchResultsToAtomNoPubDate(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:  "Test",
 		URL:    "https://example.com",
 		Engine: "google",
@@ -656,7 +686,7 @@ func TestSearchResultsToAtomNoPubDate(t *testing.T) {
 
 func TestResultStruct(t *testing.T) {
 	now := time.Now()
-	r := Result{
+	r := SearchResult{
 		Title:          "Test Title",
 		URL:            "https://example.com/page",
 		Content:        "Test content description",
@@ -700,7 +730,7 @@ func TestSearchResultsStruct(t *testing.T) {
 	sr := &SearchResults{
 		Query:        "test",
 		Category:     CategoryNews,
-		Results:      []Result{{Title: "Test"}},
+		Results:      []SearchResult{{Title: "Test"}},
 		TotalResults: 1,
 		Page:         2,
 		PerPage:      10,
@@ -725,7 +755,7 @@ func TestSearchResultsStruct(t *testing.T) {
 }
 
 func TestResultJSONMarshal(t *testing.T) {
-	r := Result{
+	r := SearchResult{
 		Title:    "Test",
 		URL:      "https://example.com",
 		Content:  "Description",
@@ -738,7 +768,7 @@ func TestResultJSONMarshal(t *testing.T) {
 		t.Fatalf("json.Marshal error = %v", err)
 	}
 
-	var decoded Result
+	var decoded SearchResult
 	err = json.Unmarshal(data, &decoded)
 	if err != nil {
 		t.Fatalf("json.Unmarshal error = %v", err)
@@ -815,7 +845,7 @@ func TestSearchResultsUpdateFacetsEmptyDomain(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
 	// Add a result with empty URL which will result in empty domain
-	result := Result{
+	result := SearchResult{
 		Title:    "Test",
 		URL:      "",
 		Language: "en",
@@ -837,7 +867,7 @@ func TestSearchResultsUpdateFacetsEmptyLanguage(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
 	// Add a result with no language
-	result := Result{
+	result := SearchResult{
 		Title:    "Test",
 		URL:      "https://example.com",
 		Language: "",
@@ -857,7 +887,7 @@ func TestSearchResultsUpdateFacetsEmptyLanguage(t *testing.T) {
 
 func TestSearchResultsAddResultsEmpty(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResults([]Result{})
+	sr.AddResults([]SearchResult{})
 
 	if len(sr.Results) != 0 {
 		t.Errorf("Results length = %d, want %d", len(sr.Results), 0)
@@ -868,7 +898,7 @@ func TestSearchResultsAddResultsEmpty(t *testing.T) {
 }
 
 func TestResultExtractDomainEmptyURL(t *testing.T) {
-	r := &Result{URL: ""}
+	r := &SearchResult{URL: ""}
 	domain := r.ExtractDomain()
 	if domain != "" {
 		t.Errorf("ExtractDomain() = %q for empty URL, want empty string", domain)
@@ -876,7 +906,7 @@ func TestResultExtractDomainEmptyURL(t *testing.T) {
 }
 
 func TestResultExtractDomainNoProtocol(t *testing.T) {
-	r := &Result{URL: "example.com/path"}
+	r := &SearchResult{URL: "example.com/path"}
 	domain := r.ExtractDomain()
 	if domain != "example.com" {
 		t.Errorf("ExtractDomain() = %q, want %q", domain, "example.com")
@@ -884,7 +914,7 @@ func TestResultExtractDomainNoProtocol(t *testing.T) {
 }
 
 func TestResultExtractDomainWWWOnly(t *testing.T) {
-	r := &Result{URL: "www.example.com"}
+	r := &SearchResult{URL: "www.example.com"}
 	domain := r.ExtractDomain()
 	if domain != "example.com" {
 		t.Errorf("ExtractDomain() = %q, want %q", domain, "example.com")
@@ -897,7 +927,7 @@ func TestSearchResultsGetPageStartAtEnd(t *testing.T) {
 
 	// Add exactly 10 results
 	for i := 0; i < 10; i++ {
-		sr.Results = append(sr.Results, Result{Title: string(rune('A' + i))})
+		sr.Results = append(sr.Results, SearchResult{Title: string(rune('A' + i))})
 	}
 
 	// Page 2 should return empty since we only have 10 results
@@ -912,7 +942,7 @@ func TestSearchResultsGetPageFirstPage(t *testing.T) {
 	sr.PerPage = 5
 
 	for i := 0; i < 12; i++ {
-		sr.Results = append(sr.Results, Result{Title: string(rune('A' + i))})
+		sr.Results = append(sr.Results, SearchResult{Title: string(rune('A' + i))})
 	}
 
 	results := sr.GetPage(1)
@@ -927,9 +957,9 @@ func TestSearchResultsGetPageFirstPage(t *testing.T) {
 func TestSearchResultsMultipleAddResult(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
-	sr.AddResult(Result{Title: "First", URL: "https://a.com", Language: "en"})
-	sr.AddResult(Result{Title: "Second", URL: "https://a.com/page", Language: "en"})
-	sr.AddResult(Result{Title: "Third", URL: "https://b.com", Language: "de"})
+	sr.AddResult(SearchResult{Title: "First", URL: "https://a.com", Language: "en"})
+	sr.AddResult(SearchResult{Title: "Second", URL: "https://a.com/page", Language: "en"})
+	sr.AddResult(SearchResult{Title: "Third", URL: "https://b.com", Language: "de"})
 
 	if len(sr.Results) != 3 {
 		t.Errorf("Results length = %d, want %d", len(sr.Results), 3)
@@ -943,7 +973,7 @@ func TestSearchResultsMultipleAddResult(t *testing.T) {
 }
 
 func TestResultSanitizeEmptyFields(t *testing.T) {
-	r := &Result{
+	r := &SearchResult{
 		Title:       "",
 		URL:         "",
 		Content:     "",
@@ -966,7 +996,7 @@ func TestResultSanitizeEmptyFields(t *testing.T) {
 
 func TestResultIsRecentEdgeCase(t *testing.T) {
 	// Test exactly at boundary
-	r := &Result{PublishedAt: time.Now().Add(-24 * time.Hour)}
+	r := &SearchResult{PublishedAt: time.Now().Add(-24 * time.Hour)}
 
 	// Should NOT be recent when checking for 24 hours (equal time)
 	if r.IsRecent(24) {
@@ -981,7 +1011,7 @@ func TestResultIsRecentEdgeCase(t *testing.T) {
 
 func TestResultAgeFuture(t *testing.T) {
 	// Test with future date
-	r := &Result{PublishedAt: time.Now().Add(1 * time.Hour)}
+	r := &SearchResult{PublishedAt: time.Now().Add(1 * time.Hour)}
 	age := r.Age()
 	if age >= 0 {
 		t.Errorf("Age() for future date should be negative, got %v", age)
@@ -990,7 +1020,7 @@ func TestResultAgeFuture(t *testing.T) {
 
 func TestSearchResultsToJSONEncoding(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:    "Test [Title] & \"Special\"",
 		URL:      "https://example.com?foo=bar&baz=qux",
 		Content:  "Content with special chars: []&\"'",
@@ -1019,13 +1049,13 @@ func TestSearchResultsToJSONEncoding(t *testing.T) {
 
 func TestSearchResultsToCSVMultipleRows(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:   "Result 1",
 		URL:     "https://a.com",
 		Content: "Content 1",
 		Engine:  "google",
 	})
-	sr.AddResult(Result{
+	sr.AddResult(SearchResult{
 		Title:   "Result 2",
 		URL:     "https://b.com",
 		Content: "Content 2",
@@ -1050,7 +1080,7 @@ func TestSearchResultsToRSSMultipleItems(t *testing.T) {
 	sr.Engines = []string{"google"}
 
 	for i := 0; i < 3; i++ {
-		sr.AddResult(Result{
+		sr.AddResult(SearchResult{
 			Title:  string(rune('A' + i)),
 			URL:    "https://example.com/" + string(rune('a'+i)),
 			Engine: "google",
@@ -1075,7 +1105,7 @@ func TestSearchResultsToAtomMultipleEntries(t *testing.T) {
 	sr := NewSearchResults("test", CategoryGeneral)
 
 	for i := 0; i < 3; i++ {
-		sr.AddResult(Result{
+		sr.AddResult(SearchResult{
 			Title:  string(rune('A' + i)),
 			URL:    "https://example.com/" + string(rune('a'+i)),
 			Engine: "google",

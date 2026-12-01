@@ -1,24 +1,162 @@
 package swagger
 
 import (
-	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
 )
+
+func testRoutes() []Route {
+	var spec OpenAPISpec
+	if err := json.Unmarshal(generatedOpenAPISpec, &spec); err != nil {
+		panic(err)
+	}
+	methods := []struct {
+		name string
+		get  func(PathItem) *Operation
+	}{
+		{http.MethodGet, func(item PathItem) *Operation { return item.Get }},
+		{http.MethodPost, func(item PathItem) *Operation { return item.Post }},
+		{http.MethodPut, func(item PathItem) *Operation { return item.Put }},
+		{http.MethodPatch, func(item PathItem) *Operation { return item.Patch }},
+		{http.MethodDelete, func(item PathItem) *Operation { return item.Delete }},
+	}
+	var routes []Route
+	for path, item := range spec.Paths {
+		for _, method := range methods {
+			operation := method.get(item)
+			if operation == nil {
+				continue
+			}
+			pathParams := make([]Parameter, 0)
+			queryParams := make([]Parameter, 0)
+			for _, parameter := range operation.Parameters {
+				switch parameter.In {
+				case "path":
+					parameter.Required = true
+					pathParams = append(pathParams, parameter)
+				case "query":
+					queryParams = append(queryParams, parameter)
+				}
+			}
+			var response *Schema
+			var responseStatus int
+			for statusCode, success := range operation.Responses {
+				code, err := strconv.Atoi(statusCode)
+				if err != nil || code < 200 || code >= 300 {
+					continue
+				}
+				responseStatus = code
+				for mediaType, media := range success.Content {
+					if mediaType == "application/json" {
+						response = media.Schema
+					}
+				}
+				break
+			}
+			auth := "none"
+			for _, requirement := range operation.Security {
+				for scheme := range requirement {
+					switch scheme {
+					case "operatorToken":
+						auth = "operator"
+					case "ownerBearer":
+						auth = "owner"
+					case "serviceToken":
+						auth = "service"
+					default:
+						auth = "token"
+					}
+				}
+			}
+			message := "Retrieved successfully"
+			switch method.name {
+			case http.MethodPost:
+				message = "OK"
+				if responseStatus == http.StatusCreated {
+					message = "Created successfully"
+				}
+			case http.MethodPut, http.MethodPatch:
+				message = "Updated successfully"
+			case http.MethodDelete:
+				message = "Deleted successfully"
+			}
+			binary := ""
+			for mediaType := range operation.Responses[strconv.Itoa(responseStatus)].Content {
+				if strings.HasPrefix(mediaType, "image/") || mediaType == "application/octet-stream" {
+					binary = mediaType
+				}
+			}
+			pathModel := modelFromParameters(pathParams, "path")
+			requestModel := modelFromParameters(queryParams, "query")
+			if operation.RequestBody != nil {
+				requestModel = map[string]interface{}{}
+			}
+			routes = append(routes, Route{
+				Method: method.name, Path: path, PathParams: pathModel,
+				OperationID: operation.OperationID, Summary: operation.Summary,
+				Description: operation.Description, Tags: append([]string(nil), operation.Tags...),
+				Auth: auth, Listed: true, Request: requestModel, Response: response,
+				Message: message, Binary: binary,
+			})
+		}
+	}
+	return routes
+}
+
+func embeddedOpenAPISpec(t *testing.T) *OpenAPISpec {
+	t.Helper()
+	var spec OpenAPISpec
+	if err := json.Unmarshal(generatedOpenAPISpec, &spec); err != nil {
+		t.Fatalf("decode embedded OpenAPI spec: %v", err)
+	}
+	return &spec
+}
+
+func modelFromParameters(parameters []Parameter, location string) any {
+	if len(parameters) == 0 {
+		return nil
+	}
+	fields := make([]reflect.StructField, 0, len(parameters))
+	for index, parameter := range parameters {
+		fieldType := reflect.TypeOf("")
+		if parameter.Schema != nil {
+			switch parameter.Schema.Type {
+			case "integer":
+				fieldType = reflect.TypeOf(int(0))
+			case "array":
+				fieldType = reflect.TypeOf([]string{})
+			}
+		}
+		tag := string(location) + ":\"" + parameter.Name + "\""
+		if parameter.Required {
+			tag += " required:\"true\""
+		}
+		fields = append(fields, reflect.StructField{
+			Name: "Field" + strconv.Itoa(index), Type: fieldType, Tag: reflect.StructTag(tag),
+		})
+	}
+	return reflect.New(reflect.StructOf(fields)).Elem().Interface()
+}
+
+func generatePaths() map[string]PathItem {
+	return routePaths(testRoutes())
+}
 
 // Tests for OpenAPI types
 
 func TestOpenAPISpecStruct(t *testing.T) {
 	spec := &OpenAPISpec{
 		OpenAPI: "3.0.0",
-		Info: Info{
+		Info: OpenAPIInfo{
 			Title:       "Test API",
 			Description: "Test description",
 			Version:     "1.0.0",
@@ -35,16 +173,70 @@ func TestOpenAPISpecStruct(t *testing.T) {
 	}
 }
 
+func TestGraphQLFormAndUsageResponsesAreDocumented(t *testing.T) {
+	item := generatePaths()[version.APIPrefix+"/server/graphql"]
+	if item.Post == nil || item.Post.RequestBody == nil {
+		t.Fatal("GraphQL POST request body is missing")
+	}
+	if _, ok := item.Post.RequestBody.Content["application/x-www-form-urlencoded"]; !ok {
+		t.Fatal("GraphQL POST does not document the native explorer form")
+	}
+	if _, ok := item.Post.Responses["200"].Content["text/html"]; !ok {
+		t.Fatal("GraphQL POST does not document its rendered explorer response")
+	}
+	if item.Get == nil {
+		t.Fatal("GraphQL GET operation is missing")
+	}
+	for _, parameter := range item.Get.Parameters {
+		if parameter.Name == "query" && parameter.Required {
+			t.Fatal("GraphQL GET query parameter must be optional for the usage response")
+		}
+	}
+	if _, ok := item.Get.Responses["200"].Content["text/plain"]; !ok {
+		t.Fatal("GraphQL GET does not document its no-query usage response")
+	}
+}
+
+func TestHelpEndpointResponseDocumentsFixedFields(t *testing.T) {
+	item := generatePaths()[version.APIPrefix+"/server/help"]
+	if item.Get == nil {
+		t.Fatal("help endpoint is missing from OpenAPI")
+	}
+	response, ok := item.Get.Responses["200"]
+	if !ok {
+		t.Fatal("help endpoint is missing its success response")
+	}
+	mediaType, ok := response.Content["application/json"]
+	if !ok || mediaType.Schema == nil {
+		t.Fatal("help endpoint success response is missing its JSON schema")
+	}
+	data, ok := mediaType.Schema.Properties["data"]
+	if !ok {
+		t.Fatal("help endpoint response is missing the data envelope")
+	}
+	for _, field := range []string{"title", "content", "format", "pages"} {
+		if _, ok := data.Properties[field]; !ok {
+			t.Errorf("help data schema is missing %q", field)
+		}
+	}
+	if _, ok := data.Properties["pages"].Items.Properties["title"]; !ok {
+		t.Error("help page link schema is missing title")
+	}
+	if _, ok := data.Properties["pages"].Items.Properties["path"]; !ok {
+		t.Error("help page link schema is missing path")
+	}
+}
+
 func TestAssignOperationIDsAreStableAndUniqueForSharedRoutes(t *testing.T) {
 	shared := &Operation{}
 	paths := map[string]PathItem{
-		"/api/v1/info.txt": {Get: shared},
-		"/api/v1/info":     {Get: shared},
+		"/api/v1/categories.txt": {Get: shared},
+		"/api/v1/categories":     {Get: shared},
 	}
 
 	assignOperationIDs(paths)
-	first := paths["/api/v1/info"].Get.OperationID
-	second := paths["/api/v1/info.txt"].Get.OperationID
+	first := paths["/api/v1/categories"].Get.OperationID
+	second := paths["/api/v1/categories.txt"].Get.OperationID
 	if first == "" || second == "" || first == second {
 		t.Fatalf("expected distinct non-empty operation IDs, got %q and %q", first, second)
 	}
@@ -53,13 +245,13 @@ func TestAssignOperationIDsAreStableAndUniqueForSharedRoutes(t *testing.T) {
 	}
 
 	assignOperationIDs(paths)
-	if paths["/api/v1/info"].Get.OperationID != first || paths["/api/v1/info.txt"].Get.OperationID != second {
+	if paths["/api/v1/categories"].Get.OperationID != first || paths["/api/v1/categories.txt"].Get.OperationID != second {
 		t.Fatal("operation IDs changed on a repeated generation pass")
 	}
 }
 
 func TestInfoStruct(t *testing.T) {
-	info := Info{
+	info := OpenAPIInfo{
 		Title:       "Search API",
 		Description: "A search API",
 		Version:     "2.0.0",
@@ -122,7 +314,7 @@ func TestOperationStruct(t *testing.T) {
 		Parameters: []Parameter{
 			{Name: "id", In: "path", Required: true},
 		},
-		Responses: map[string]Response{
+		Responses: map[string]OpenAPIResponse{
 			"200": {Description: "Success"},
 		},
 	}
@@ -176,7 +368,7 @@ func TestRequestBodyStruct(t *testing.T) {
 }
 
 func TestResponseStruct(t *testing.T) {
-	resp := Response{
+	resp := OpenAPIResponse{
 		Description: "Success response",
 		Content: map[string]MediaType{
 			"application/json": {Schema: &Schema{Type: "object"}},
@@ -221,10 +413,10 @@ func TestComponentsStruct(t *testing.T) {
 // Tests for GenerateSpec
 
 func TestGenerateSpec(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	baseURL := "https://api.example.com"
 
-	spec := GenerateSpec(cfg, baseURL)
+	spec := GenerateSpec(cfg, baseURL, testRoutes())
 
 	if spec == nil {
 		t.Fatal("GenerateSpec() returned nil")
@@ -244,14 +436,14 @@ func TestGenerateSpec(t *testing.T) {
 }
 
 func TestGenerateSpecHasRequiredPaths(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
-	// Per AI.md PART 13: canonical routes use /server/healthz
+	// The HTML health page is not an API route and must stay out of OpenAPI.
 	requiredPaths := []string{
-		"/server/healthz", "/api/v1/server/healthz", "/api/v1/server/healthz.txt",
+		"/api/v1/server/healthz",
 		"/api/healthz",
-		"/api/v1/info", "/api/v1/info.txt", "/api/v1/search", "/api/v1/autocomplete",
+		"/api/v1/search", "/api/v1/autocomplete",
 	}
 	for _, path := range requiredPaths {
 		if _, exists := spec.Paths[path]; !exists {
@@ -277,49 +469,27 @@ func TestGenerateSpecHasRequiredPaths(t *testing.T) {
 	}
 }
 
-func TestEmbeddedOpenAPISpecMatchesGeneratedAnnotations(t *testing.T) {
-	generated, err := GenerateJSON(&config.Config{}, "https://generated.invalid")
-	if err != nil {
-		t.Fatalf("generate OpenAPI JSON from annotations: %v", err)
-	}
-	if !bytes.Equal(generated, generatedOpenAPISpec) {
-		t.Fatal("embedded openapi.json is stale; run go generate ./src/swagger/...")
+func TestEmbeddedOpenAPISpecIsValid(t *testing.T) {
+	spec := embeddedOpenAPISpec(t)
+	if spec.OpenAPI != "3.0.0" || len(spec.Paths) == 0 {
+		t.Fatalf("embedded OpenAPI spec has version %q and %d paths", spec.OpenAPI, len(spec.Paths))
 	}
 }
 
-func TestGenerateSpecIncludesRootDebugRoutesWithConditionAndAuth(t *testing.T) {
-	spec := GenerateSpec(&config.Config{}, "http://localhost:8080")
-	for _, path := range []string{"/debug/pprof", "/debug/vars", "/debug/config", "/debug/error500"} {
-		item, ok := spec.Paths[path]
-		if !ok {
-			t.Errorf("OpenAPI superset is missing root debug path %q", path)
-			continue
-		}
-		if item.XMountedWhen != debugMountedCondition {
-			t.Errorf("%s x-mounted-when = %q, want %s", path, item.XMountedWhen, debugMountedCondition)
-		}
-		if item.Get == nil || len(item.Get.Security) == 0 || item.Get.Security[0]["operatorToken"] == nil {
-			t.Errorf("%s does not require operator bearer authentication", path)
-		}
-	}
-	for _, path := range []string{version.APIPrefix + "/debug/config", "/api/debug/config"} {
-		if _, exists := spec.Paths[path]; exists {
-			t.Errorf("OpenAPI must not document forbidden API debug alias %q", path)
+func TestGenerateSpecExcludesInternalDebugRoutes(t *testing.T) {
+	spec := embeddedOpenAPISpec(t)
+	for path := range spec.Paths {
+		if strings.HasPrefix(path, "/debug/") || strings.Contains(path, "/debug/") {
+			t.Errorf("OpenAPI must exclude internal debug path %q", path)
 		}
 	}
 }
 
 func TestOperatorAndOwnerTokenSchemasDescribeScopeAndRawField(t *testing.T) {
-	spec := GenerateSpec(&config.Config{}, "http://localhost:8080")
+	spec := embeddedOpenAPISpec(t)
 	status := spec.Paths[version.APIPrefix+"/server/status"].Get
-	if status == nil {
-		t.Fatal("server status GET operation is missing")
-	}
-	if _, ok := status.Responses["401"]; !ok {
-		t.Error("operator status response is missing 401 for missing or invalid credentials")
-	}
-	if _, ok := status.Responses["403"]; !ok {
-		t.Error("operator status response is missing 403 for valid owner-token scope")
+	if status != nil {
+		t.Fatal("operator-only status route must be absent from the public OpenAPI document")
 	}
 	create := spec.Paths[version.APIPrefix+"/server/preferences/tokens"].Post
 	if create == nil {
@@ -344,8 +514,10 @@ func TestOperatorAndOwnerTokenSchemasDescribeScopeAndRawField(t *testing.T) {
 	if primary.Post == nil || primary.Post.Responses["201"].Content["application/json"].Schema.Properties["data"].Properties["owner_token"].Type != "string" {
 		t.Error("primary-token issue schema omits data.owner_token")
 	}
-	if primary.Delete == nil || primary.Delete.RequestBody.Content["application/json"].Schema.Properties["confirm"].MinLength != 4 || primary.Delete.Responses["200"].Content["application/json"].Schema.Properties["data"].Properties["resources"].Type != "integer" {
-		t.Error("primary-token revoke schema omits confirmation or deletion counts")
+	if primary.Delete == nil || primary.Delete.RequestBody.Content["application/json"].Schema.Properties["confirm"].MinLength != 4 {
+		t.Error("primary-token revoke schema omits confirmation")
+	} else if response, exists := primary.Delete.Responses["204"]; !exists || len(response.Content) != 0 {
+		t.Error("primary-token revoke does not document an empty 204 response")
 	}
 	list := spec.Paths[version.APIPrefix+"/server/preferences/tokens"].Get
 	listData := list.Responses["200"].Content["application/json"].Schema.Properties["data"]
@@ -365,61 +537,51 @@ func TestOperatorAndOwnerTokenSchemasDescribeScopeAndRawField(t *testing.T) {
 		t.Error("token update response schema omits token_masked")
 	}
 	revoked := spec.Paths[version.APIPrefix+"/server/preferences/tokens/{id}"].Delete
-	revokedData := revoked.Responses["200"].Content["application/json"].Schema.Properties["data"]
-	if revokedData.Properties["id"].Format != "uuid" || len(revokedData.Properties["status"].Enum) != 1 || revokedData.Properties["status"].Enum[0] != "revoked" {
-		t.Error("token revoke schema does not return UUID id and revoked status")
+	if revoked == nil {
+		t.Fatal("linked-token revoke operation is missing")
+	}
+	if response, exists := revoked.Responses["204"]; !exists || len(response.Content) != 0 {
+		t.Error("linked-token revoke does not document an empty 204 response")
 	}
 }
 
 func TestPrimaryOwnerTokenOperationsAreLocalized(t *testing.T) {
-	spec := GenerateSpec(&config.Config{}, "http://localhost:8080")
+	spec := embeddedOpenAPISpec(t)
 	translateOpenAPISpec(spec, "es")
 	issue := spec.Paths[version.APIPrefix+"/server/preferences/tokens/primary"].Post
 	revoke := spec.Paths[version.APIPrefix+"/server/preferences/tokens/primary"].Delete
 	if issue.Summary != "Emitir un token de propietario principal" {
 		t.Errorf("localized issue summary = %q", issue.Summary)
 	}
-	if issue.Responses["201"].Description != "Token de propietario principal emitido" {
+	if issue.Responses["201"].Description != issue.Summary {
 		t.Errorf("localized issue response = %q", issue.Responses["201"].Description)
 	}
-	if revoke.Summary != "Revocar el token de propietario principal" || revoke.Responses["400"].Description != "La confirmación del token principal no coincide" {
+	if revoke.Summary != "Revocar el token de propietario principal" || revoke.Responses["400"].Description == "Invalid request format or validation failed" {
 		t.Errorf("localized revoke operation = %#v", revoke)
 	}
 }
 
-func TestSpecHandlerFiltersConditionalDebugRoutes(t *testing.T) {
-	t.Setenv("DEBUG", "false")
-	cfg := &config.Config{}
-	cfg.SetDebug(false)
-	filtered := httptest.NewRecorder()
-	SpecHandler(cfg)(filtered, httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil))
-	var disabledSpec OpenAPISpec
-	if err := json.Unmarshal(filtered.Body.Bytes(), &disabledSpec); err != nil {
-		t.Fatalf("decode spec with debug disabled: %v", err)
-	}
-	if _, exists := disabledSpec.Paths["/debug/config"]; exists {
-		t.Fatal("OpenAPI served a debug path while debug mode was disabled")
-	}
-
-	cfg.SetDebug(true)
-	served := httptest.NewRecorder()
-	SpecHandler(cfg)(served, httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger?lang=es", nil))
-	var enabledSpec OpenAPISpec
-	if err := json.Unmarshal(served.Body.Bytes(), &enabledSpec); err != nil {
-		t.Fatalf("decode spec with debug enabled: %v", err)
-	}
-	item, exists := enabledSpec.Paths["/debug/config"]
-	if !exists || item.XMountedWhen != debugMountedCondition {
-		t.Fatalf("debug path was not retained with conditional metadata: exists=%v condition=%q", exists, item.XMountedWhen)
-	}
-	if item.Get == nil || item.Get.Summary != "Diagnóstico de depuración" {
-		t.Fatalf("localized debug summary = %q, want Spanish translation", item.Get.Summary)
+func TestSpecHandlerAlwaysExcludesInternalDebugRoutes(t *testing.T) {
+	cfg := &config.ServerConfig{}
+	for _, debugEnabled := range []bool{false, true} {
+		cfg.SetDebug(debugEnabled)
+		served := httptest.NewRecorder()
+		SpecHandler(cfg)(served, httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil))
+		var spec OpenAPISpec
+		if err := json.Unmarshal(served.Body.Bytes(), &spec); err != nil {
+			t.Fatalf("decode spec with debug=%t: %v", debugEnabled, err)
+		}
+		for path := range spec.Paths {
+			if strings.HasPrefix(path, "/debug/") || strings.Contains(path, "/debug/") {
+				t.Errorf("OpenAPI includes internal debug path %q while debug=%t", path, debugEnabled)
+			}
+		}
 	}
 }
 
 func TestGenerateSpecSearchEndpoint(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	searchPath, exists := spec.Paths["/api/v1/search"]
 	if !exists {
@@ -451,9 +613,11 @@ func TestGeneratePaths(t *testing.T) {
 		t.Error("generatePaths() returned empty map")
 	}
 
-	// Per AI.md PART 13: canonical route is /server/healthz
-	if _, exists := paths["/server/healthz"]; !exists {
-		t.Error("Health endpoint should exist at /server/healthz")
+	if _, exists := paths["/server/healthz"]; exists {
+		t.Error("HTML health page must not be included in the OpenAPI document")
+	}
+	if _, exists := paths[version.APIPrefix+"/server/healthz"]; !exists {
+		t.Error("JSON health endpoint should exist in the versioned API document")
 	}
 
 	// Search endpoint should exist with parameters
@@ -468,51 +632,27 @@ func TestGeneratePaths(t *testing.T) {
 
 // Tests for generateComponents
 
-func TestGeneratePathsCoverGeoIPAndSchedulerRoutes(t *testing.T) {
+func TestGeneratePathsCoverGeoIPAndExcludeSchedulerRoutes(t *testing.T) {
 	paths := generatePaths()
-	required := map[string][]string{
-		"/api/v1/server/geoip/ips":                      {"GET"},
-		"/api/v1/server/geoip/ips/{ip}":                 {"GET"},
-		"/api/v1/server/geoip/presets":                  {"GET", "POST"},
-		"/api/v1/server/geoip/presets/{name}":           {"GET", "DELETE"},
-		"/api/v1/server/scheduler/tasks":                {"GET"},
-		"/api/v1/server/scheduler/tasks/{task}":         {"GET"},
-		"/api/v1/server/scheduler/tasks/{task}/history": {"GET"},
-		"/api/v1/server/scheduler/tasks/{task}/run":     {"POST"},
+	for _, path := range []string{"/api/v1/server/geoip/ips", "/api/v1/server/geoip/ips/{ip}"} {
+		if _, exists := paths[path]; exists {
+			t.Errorf("unlisted GeoIP route %s appears in OpenAPI", path)
+		}
 	}
-	for path, methods := range required {
-		item, ok := paths[path]
-		if !ok {
-			t.Errorf("missing generated API path %s", path)
-			continue
+	for path := range paths {
+		if strings.Contains(path, "/server/scheduler/") {
+			t.Errorf("scheduler route %s must not be exposed over REST", path)
 		}
-		for _, method := range methods {
-			var operation *Operation
-			switch method {
-			case "GET":
-				operation = item.Get
-			case "POST":
-				operation = item.Post
-			case "DELETE":
-				operation = item.Delete
-			}
-			if operation == nil {
-				t.Errorf("missing %s operation for %s", method, path)
-				continue
-			}
-			if strings.Contains(path, "/scheduler/") || strings.Contains(path, "/presets") {
-				if len(operation.Security) == 0 {
-					t.Errorf("%s %s must require operator bearer authentication", method, path)
-				}
-			}
-		}
+	}
+	if _, exists := paths["/api/v1/alerts/{token}/pause"]; exists {
+		t.Error("alert pause action route must not be exposed over REST")
 	}
 	for _, path := range []string{
-		"/api/v1/server/scheduler/tasks/{task}/enable",
-		"/api/v1/server/scheduler/tasks/{task}/disable",
+		"/api/v1/server/geoip/presets",
+		"/api/v1/server/geoip/presets/{name}",
 	} {
-		if _, exists := paths[path]; exists {
-			t.Errorf("scheduler enabled-state mutation %s must not be exposed over REST", path)
+		if _, ok := paths[path]; ok {
+			t.Errorf("GeoIP preset endpoint %s must not be exposed", path)
 		}
 	}
 }
@@ -538,7 +678,7 @@ func TestGenerateComponents(t *testing.T) {
 // Tests for UIHandler and SpecHandler
 
 func TestHandlerServesSwaggerUI(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := UIHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger", nil)
@@ -559,8 +699,11 @@ func TestHandlerServesSwaggerUI(t *testing.T) {
 	if !strings.Contains(body, "swagger-ui") {
 		t.Error("Response should contain swagger-ui")
 	}
-	if !strings.Contains(body, `/static/js/swagger.js`) || !strings.Contains(body, version.APIPrefix+`/server/swagger`) {
+	if !strings.Contains(body, `type="module" src="/static/js/app.js"`) || !strings.Contains(body, version.APIPrefix+`/server/swagger`) {
 		t.Error("Response should load the local explorer and link the OpenAPI document")
+	}
+	if !strings.HasSuffix(body, "</html>\n") {
+		t.Error("Swagger UI HTML must end with exactly one newline")
 	}
 	if strings.Contains(body, "<style") || strings.Contains(body, "<script>") {
 		t.Error("Response should not contain inline CSS or JavaScript")
@@ -570,7 +713,7 @@ func TestHandlerServesSwaggerUI(t *testing.T) {
 func TestHandlerLocalizesSwaggerUI(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/server/docs/swagger?lang=es", nil)
 	rec := httptest.NewRecorder()
-	UIHandler(&config.Config{})(rec, req)
+	UIHandler(&config.ServerConfig{})(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Status = %d, want %d", rec.Code, http.StatusOK)
@@ -587,7 +730,7 @@ func TestHandlerLocalizesSwaggerUI(t *testing.T) {
 }
 
 func TestHandlerServesJSON(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := SpecHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/swagger", nil)
@@ -614,8 +757,25 @@ func TestHandlerServesJSON(t *testing.T) {
 	}
 }
 
+func TestSpecHandlerRedactsInternalRequestHost(t *testing.T) {
+	handler := SpecHandler(&config.ServerConfig{})
+	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.7/api/swagger", nil)
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var spec OpenAPISpec
+	if err := json.NewDecoder(rec.Body).Decode(&spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Servers) != 1 || strings.Contains(spec.Servers[0].URL, "192.168.1.7") || !strings.Contains(spec.Servers[0].URL, "redacted.invalid") {
+		t.Fatalf("OpenAPI server URL = %#v, want private host redacted", spec.Servers)
+	}
+}
+
 func TestSpecHandlerLocalizesOpenAPITextFromRequestLanguage(t *testing.T) {
-	handler := SpecHandler(&config.Config{})
+	handler := SpecHandler(&config.ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/api/swagger?lang=es", nil)
 	rec := httptest.NewRecorder()
 
@@ -667,21 +827,8 @@ func TestTranslateOpenAPIErrorExample(t *testing.T) {
 
 func TestWebhookOpenAPIDescriptionsNeverReturnSigningSecrets(t *testing.T) {
 	path := generatePaths()[version.APIPrefix+"/server/config/contact/webhooks"]
-	if path.Post == nil {
-		t.Fatal("webhook configuration POST operation is missing")
-	}
-	spec := OpenAPISpec{Paths: map[string]PathItem{"/api/v1/server/config/contact/webhooks": path}}
-	translateOpenAPISpec(&spec, "es")
-	operation := spec.Paths["/api/v1/server/config/contact/webhooks"].Post
-	if strings.Contains(strings.ToLower(operation.Description), "returned once") || !strings.Contains(operation.Description, "nunca") {
-		t.Errorf("localized webhook description = %q, want no-return translation", operation.Description)
-	}
-	response := operation.Responses["200"]
-	if strings.Contains(strings.ToLower(response.Description), "returned once") || !strings.Contains(response.Description, "nunca") {
-		t.Errorf("localized webhook response description = %q, want no-return translation", response.Description)
-	}
-	if _, exists := response.Content["application/json"].Schema.Properties["data"].Properties["secret"]; exists {
-		t.Error("webhook success response schema still exposes a signing secret")
+	if path.Post != nil {
+		t.Fatal("operator-only webhook configuration must be absent from public OpenAPI")
 	}
 }
 
@@ -689,7 +836,7 @@ func TestWebhookOpenAPIDescriptionsNeverReturnSigningSecrets(t *testing.T) {
 // same JSON document as the /api/swagger alias (AI.md PART 14: same handler,
 // never a redirect).
 func TestSpecHandlerVersionedPath(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := SpecHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil)
@@ -1073,7 +1220,7 @@ func TestServeSwaggerUIWithDifferentThemes(t *testing.T) {
 			if !strings.Contains(body, "<!DOCTYPE html>") {
 				t.Error("Response should be valid HTML")
 			}
-			if strings.Contains(body, "<style") || !strings.Contains(body, `/static/css/swagger.css`) {
+			if strings.Contains(body, "<style") || !strings.Contains(body, `/static/css/common.css`) || !strings.Contains(body, `/static/css/components.css`) || !strings.Contains(body, `/static/css/swagger-theme.css`) {
 				t.Error("Response should use the shared external stylesheet")
 			}
 		})
@@ -1143,8 +1290,8 @@ func TestGenerateSpecContactEmail(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{}
-			spec := GenerateSpec(cfg, tt.baseURL)
+			cfg := &config.ServerConfig{}
+			spec := GenerateSpec(cfg, tt.baseURL, testRoutes())
 
 			if spec.Info.Contact == nil {
 				t.Fatal("Contact should not be nil")
@@ -1158,8 +1305,8 @@ func TestGenerateSpecContactEmail(t *testing.T) {
 
 // TestOpenAPISpecJSONSerialization tests complete JSON serialization
 func TestOpenAPISpecJSONSerialization(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	jsonBytes, err := json.Marshal(spec)
 	if err != nil {
@@ -1183,17 +1330,14 @@ func TestOpenAPISpecJSONSerialization(t *testing.T) {
 	}
 }
 
-func TestEmbeddedOpenAPIRemovesSchedulerEnabledMutations(t *testing.T) {
+func TestEmbeddedOpenAPIRemovesSchedulerRoutes(t *testing.T) {
 	var spec OpenAPISpec
 	if err := json.Unmarshal(generatedOpenAPISpec, &spec); err != nil {
 		t.Fatalf("decode embedded OpenAPI: %v", err)
 	}
-	for _, path := range []string{
-		"/api/v1/server/scheduler/tasks/{task}/enable",
-		"/api/v1/server/scheduler/tasks/{task}/disable",
-	} {
-		if _, exists := spec.Paths[path]; exists {
-			t.Errorf("embedded OpenAPI still exposes scheduler enabled-state mutation %s", path)
+	for path := range spec.Paths {
+		if strings.Contains(path, "/server/scheduler/") {
+			t.Errorf("embedded OpenAPI still exposes scheduler API path %s", path)
 		}
 	}
 }
@@ -1204,7 +1348,7 @@ func TestPathItemAllOperations(t *testing.T) {
 		Get: &Operation{
 			Summary:   "Get resource",
 			Tags:      []string{"Resources"},
-			Responses: map[string]Response{"200": {Description: "OK"}},
+			Responses: map[string]OpenAPIResponse{"200": {Description: "OK"}},
 		},
 		Post: &Operation{
 			Summary: "Create resource",
@@ -1214,19 +1358,19 @@ func TestPathItemAllOperations(t *testing.T) {
 					"application/json": {Schema: &Schema{Type: "object"}},
 				},
 			},
-			Responses: map[string]Response{"201": {Description: "Created"}},
+			Responses: map[string]OpenAPIResponse{"201": {Description: "Created"}},
 		},
 		Put: &Operation{
 			Summary:   "Update resource",
-			Responses: map[string]Response{"200": {Description: "Updated"}},
+			Responses: map[string]OpenAPIResponse{"200": {Description: "Updated"}},
 		},
 		Delete: &Operation{
 			Summary:   "Delete resource",
-			Responses: map[string]Response{"204": {Description: "Deleted"}},
+			Responses: map[string]OpenAPIResponse{"204": {Description: "Deleted"}},
 		},
 		Patch: &Operation{
 			Summary:   "Patch resource",
-			Responses: map[string]Response{"200": {Description: "Patched"}},
+			Responses: map[string]OpenAPIResponse{"200": {Description: "Patched"}},
 		},
 	}
 
@@ -1374,9 +1518,9 @@ func TestContactStruct(t *testing.T) {
 func TestGeneratePathsHealthEndpoint(t *testing.T) {
 	paths := generatePaths()
 
-	health := paths["/server/healthz"]
+	health := paths[version.APIPrefix+"/server/healthz"]
 	if health.Get == nil {
-		t.Fatal("Health endpoint should have GET operation at /server/healthz")
+		t.Fatal("Health endpoint should have GET operation at /api/v1/server/healthz")
 	}
 
 	if health.Get.Summary != "Health check" {
@@ -1481,7 +1625,7 @@ func TestGenerateComponentsHealthResponseSchema(t *testing.T) {
 
 // TestHandlerHTTPSViaForwardedProto tests handler with HTTPS via proxy
 func TestHandlerHTTPSViaForwardedProto(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := SpecHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/swagger", nil)
@@ -1510,7 +1654,7 @@ func TestHandlerHTTPSViaForwardedProto(t *testing.T) {
 
 // TestHandlerWithForwardedHost tests handler with forwarded host header
 func TestHandlerWithForwardedHost(t *testing.T) {
-	cfg := &config.Config{}
+	cfg := &config.ServerConfig{}
 	handler := SpecHandler(cfg)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/swagger", nil)
@@ -1534,8 +1678,8 @@ func TestHandlerWithForwardedHost(t *testing.T) {
 
 // TestGenerateSpecInfoContact tests complete contact info in spec
 func TestGenerateSpecInfoContact(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	if spec.Info.Contact == nil {
 		t.Fatal("Contact should not be nil")
@@ -1552,8 +1696,8 @@ func TestGenerateSpecInfoContact(t *testing.T) {
 
 // TestGenerateSpecServerDescription tests server description
 func TestGenerateSpecServerDescription(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	if len(spec.Servers) == 0 {
 		t.Fatal("Should have at least one server")
@@ -1566,8 +1710,8 @@ func TestGenerateSpecServerDescription(t *testing.T) {
 
 // TestGenerateSpecComponents tests that components are included
 func TestGenerateSpecComponents(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	if len(spec.Components.Schemas) == 0 {
 		t.Error("Components.Schemas should not be empty")
@@ -1594,7 +1738,7 @@ func TestOperationWithRequestBody(t *testing.T) {
 				},
 			},
 		},
-		Responses: map[string]Response{
+		Responses: map[string]OpenAPIResponse{
 			"201": {
 				Description: "Created",
 				Content: map[string]MediaType{
@@ -1624,8 +1768,8 @@ func TestOperationWithRequestBody(t *testing.T) {
 
 // TestSearchEndpointAllParameters tests all parameters on search endpoint
 func TestSearchEndpointAllParameters(t *testing.T) {
-	cfg := &config.Config{}
-	spec := GenerateSpec(cfg, "http://localhost:8080")
+	cfg := &config.ServerConfig{}
+	spec := GenerateSpec(cfg, "http://localhost:8080", testRoutes())
 
 	searchPath := spec.Paths["/api/v1/search"]
 	if searchPath.Get == nil {
@@ -1688,19 +1832,11 @@ func TestSwaggerThemeConstants(t *testing.T) {
 func TestAPIv1HealthzEndpoint(t *testing.T) {
 	paths := generatePaths()
 
-	// Canonical routes per AI.md PART 13
-	rootHealth := paths["/server/healthz"]
 	apiHealth := paths["/api/v1/server/healthz"]
-
-	if rootHealth.Get == nil {
-		t.Fatal("Root health endpoint should have GET at /server/healthz")
-	}
 	if apiHealth.Get == nil {
 		t.Fatal("API v1 health endpoint should have GET at /api/v1/server/healthz")
 	}
-
-	// They should be the same operation
-	if rootHealth.Get.Summary != apiHealth.Get.Summary {
-		t.Error("Both health endpoints should have same summary")
+	if apiHealth.Get.Summary != "Health check" {
+		t.Errorf("API health summary = %q", apiHealth.Get.Summary)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	_ "time/tzdata"
 
@@ -44,6 +45,7 @@ const (
 	TaskSecurityCleanup TaskID = "security_cleanup"
 	TaskKeyserverRetry  TaskID = "keyserver_retry"
 	TaskTokenCleanup    TaskID = "token_cleanup"
+	TaskIPBlockCleanup  TaskID = "ip_block_cleanup"
 	TaskLogRotation     TaskID = "log_rotation"
 	TaskBackupDaily     TaskID = "backup_daily"
 	TaskBackupHourly    TaskID = "backup_hourly"
@@ -64,11 +66,11 @@ const (
 type TaskStatus string
 
 const (
-	StatusSuccess  TaskStatus = "success"
-	StatusFailed   TaskStatus = "failed"
-	StatusSkipped  TaskStatus = "skipped"
-	StatusRunning  TaskStatus = "running"
-	StatusRetrying TaskStatus = "retrying"
+	StatusSuccess     TaskStatus = "success"
+	StatusFailed      TaskStatus = "failed"
+	StatusSkipped     TaskStatus = "skipped"
+	StatusRunning     TaskStatus = "running"
+	StatusInterrupted TaskStatus = "interrupted"
 )
 
 // TaskType determines how a task acquires a run lock.
@@ -84,8 +86,9 @@ const (
 
 // Default retry policy values per AI.md PART 18
 const (
-	DefaultMaxRetries = 3
-	DefaultRetryDelay = 5 * time.Minute
+	DefaultMaxRetries  = 3
+	DefaultRetryDelay  = 5 * time.Minute
+	DefaultTaskTimeout = time.Hour
 )
 
 // shutdownGracePeriod bounds how long StopTaskScheduler waits for running
@@ -134,6 +137,8 @@ type Task struct {
 	MaxRetries int
 	// Base delay between retries (default: 5m)
 	RetryDelay time.Duration
+	// Timeout bounds one handler attempt. The default is one hour.
+	Timeout time.Duration
 	// RetryDisabled disables retries for this task when configured.
 	RetryDisabled bool
 
@@ -149,7 +154,7 @@ type Task struct {
 	// Retry state
 	// Current retry attempt (0 = first run)
 	RetryCount int
-	// Scheduled retry time (if retrying)
+	// Scheduled retry time after a failed attempt.
 	NextRetry time.Time
 
 	// DB-level deduplication lock (per AI.md line 2055: single instance)
@@ -207,6 +212,11 @@ type TaskExecution struct {
 // executions logged".
 type AuditFunc func(execution *TaskExecution)
 
+// TaskMetricsStartFunc and TaskMetricsEndFunc let the host record scheduler
+// execution metrics without coupling the scheduler package to a metrics backend.
+type TaskMetricsStartFunc func(task string)
+type TaskMetricsEndFunc func(task string, duration time.Duration, err error)
+
 // TaskHistoryEntry is one persisted execution history record.
 // Per AI.md PART 18 CLI Commands: `{project_name} --maintenance scheduler history <id>`.
 type TaskHistoryEntry struct {
@@ -223,6 +233,7 @@ type TaskHistoryEntry struct {
 // The scheduler is ALWAYS RUNNING - no enable/disable option exists
 type Scheduler struct {
 	mu                   sync.RWMutex
+	dbMu                 sync.RWMutex
 	tasks                map[TaskID]*Task
 	db                   database.Reader
 	legacyDB             *sql.DB
@@ -233,13 +244,16 @@ type Scheduler struct {
 	ctx                  context.Context
 	cancel               context.CancelFunc
 	running              bool
+	lastHeartbeat        atomic.Int64
 	wg                   sync.WaitGroup
 	timezone             *time.Location
 	catchUpWindow        time.Duration
 	// Per AI.md PART 18: Task failure notifications
 	notifyFunc NotifyFunc
 	// Per AI.md PART 18: every task execution is written to the audit log
-	auditFunc AuditFunc
+	auditFunc        AuditFunc
+	taskMetricsStart TaskMetricsStartFunc
+	taskMetricsEnd   TaskMetricsEndFunc
 	// taskWG tracks in-progress task goroutines so shutdown can wait for
 	// them per AI.md PART 18 "Shutdown Behavior" (max 30 seconds).
 	taskWG sync.WaitGroup
@@ -264,6 +278,44 @@ func NewSchedulerWithDB(db *database.DB, nodeID string) *Scheduler {
 		return NewScheduler(nil, nodeID)
 	}
 	return newScheduler(db.Read(context.Background()), db, nil, nodeID)
+}
+
+// AttachDatabase reconnects a scheduler that started while the database was
+// unavailable, then restores the persisted task state.
+func (s *Scheduler) AttachDatabase(db *database.DB) error {
+	if s == nil || db == nil {
+		return errors.New("scheduler database is unavailable")
+	}
+	s.mu.Lock()
+	s.dbMu.Lock()
+	if s.db == nil {
+		s.db = db.Read(context.Background())
+		s.writer = db
+	}
+	s.dbMu.Unlock()
+
+	s.initDatabase()
+	for _, task := range s.tasks {
+		if s.inFlight[task.ID] {
+			continue
+		}
+		s.loadTaskState(task)
+	}
+	s.mu.Unlock()
+	s.recoverAbandonedRuns()
+	return nil
+}
+
+func (s *Scheduler) databaseReader() database.Reader {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	return s.db
+}
+
+func (s *Scheduler) databaseWriter() *database.DB {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	return s.writer
 }
 
 func newScheduler(db database.Reader, writer *database.DB, legacyDB *sql.DB, nodeID string) *Scheduler {
@@ -299,14 +351,15 @@ func newScheduler(db database.Reader, writer *database.DB, legacyDB *sql.DB, nod
 }
 
 func (s *Scheduler) execWrite(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
-	if s.writer == nil {
+	writer := s.databaseWriter()
+	if writer == nil {
 		if s.legacyDB == nil {
 			return nil, errors.New("scheduler write store unavailable")
 		}
 		return database.ExecContext(ctx, s.legacyDB, query, args...)
 	}
 	var result sql.Result
-	err := s.writer.Write(ctx, func(tx *sql.Tx) error {
+	err := writer.Write(ctx, func(tx database.Tx) error {
 		var err error
 		result, err = database.ExecContext(ctx, tx, query, args...)
 		return err
@@ -349,6 +402,14 @@ func (s *Scheduler) SetAuditFunc(fn AuditFunc) {
 	s.mu.Unlock()
 }
 
+// SetTaskMetricsFuncs installs callbacks for task execution start and finish.
+func (s *Scheduler) SetTaskMetricsFuncs(start TaskMetricsStartFunc, end TaskMetricsEndFunc) {
+	s.mu.Lock()
+	s.taskMetricsStart = start
+	s.taskMetricsEnd = end
+	s.mu.Unlock()
+}
+
 // SetTaskSchedule overrides a task's schedule from configuration.
 // Per AI.md PART 18 "Task Configuration": every built-in task's schedule is
 // configurable through server.scheduler.tasks.<task>.schedule.
@@ -368,7 +429,7 @@ func (s *Scheduler) SetTaskSchedule(id TaskID, schedule string) error {
 	task.Schedule = schedule
 	task.NextRun = s.calculateNextRunLocked(schedule)
 
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.saveTaskState(task)
 	}
 
@@ -409,6 +470,22 @@ func (s *Scheduler) SetTaskRetryEnabled(id TaskID, enabled bool) error {
 	return nil
 }
 
+// SetTaskTimeout sets the per-task execution timeout used by both handler
+// contexts and the database-lock lease calculation.
+func (s *Scheduler) SetTaskTimeout(id TaskID, timeout time.Duration) error {
+	if timeout <= 0 {
+		return fmt.Errorf("task timeout must be positive")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task, ok := s.tasks[id]
+	if !ok {
+		return fmt.Errorf("task not found: %s", id)
+	}
+	task.Timeout = timeout
+	return nil
+}
+
 // Register adds a task to the scheduler
 func (s *Scheduler) Register(task *Task) error {
 	s.mu.Lock()
@@ -437,7 +514,7 @@ func (s *Scheduler) Register(task *Task) error {
 	s.tasks[task.ID] = task
 
 	// Load persisted state if available
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.loadTaskState(task)
 	}
 
@@ -451,7 +528,7 @@ func (s *Scheduler) RegisterBuiltinTasks(handlers *TaskHandlers) {
 		if err := s.Register(&Task{
 			ID:          TaskSSLRenewal,
 			Name:        "SSL Certificate Renewal",
-			Description: "Check and renew SSL certificates 7 days before expiry",
+			Description: "Check daily and renew SSL certificates when 30 days or fewer remain",
 			Schedule:    "0 3 * * *",
 			TaskType:    TaskTypeGlobal,
 			Run:         handlers.SSLRenewal,
@@ -566,6 +643,15 @@ func (s *Scheduler) RegisterBuiltinTasks(handlers *TaskHandlers) {
 			Enabled:     true,
 		}); err != nil {
 			slog.Error("failed to register token cleanup task", "error", err)
+		}
+	}
+	if handlers.IPBlockCleanup != nil {
+		if err := s.Register(&Task{
+			ID: TaskIPBlockCleanup, Name: "Expired IP Block Cleanup",
+			Description: "Lift IP blocks whose duration has expired", Schedule: "@every 1m",
+			TaskType: TaskTypeLocal, Run: handlers.IPBlockCleanup, Skippable: false, Enabled: true,
+		}); err != nil {
+			slog.Error("failed to register IP block cleanup task", "error", err)
 		}
 	}
 
@@ -769,6 +855,7 @@ type TaskHandlers struct {
 	CVEUpdate             func(ctx context.Context) error
 	UpdateCheck           func(ctx context.Context) error
 	TokenCleanup          func(ctx context.Context) error
+	IPBlockCleanup        func(ctx context.Context) error
 	LogRotation           func(ctx context.Context) error
 	BackupDaily           func(ctx context.Context) error
 	BackupHourly          func(ctx context.Context) error
@@ -797,12 +884,14 @@ func (s *Scheduler) StartTaskScheduler() {
 		return
 	}
 	s.running = true
+	s.lastHeartbeat.Store(time.Now().UnixNano())
 	s.mu.Unlock()
 
 	// Initialize database tables
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.initDatabase()
 	}
+	s.recoverAbandonedRuns()
 
 	// Check for missed tasks (catch-up logic)
 	s.catchUpMissedTasks()
@@ -850,6 +939,7 @@ func (s *Scheduler) run() {
 		case <-s.ctx.Done():
 			return
 		case now := <-ticker.C:
+			s.lastHeartbeat.Store(now.UnixNano())
 			s.checkAndRunTasks(now)
 		}
 	}
@@ -930,7 +1020,7 @@ func (s *Scheduler) runTask(task *Task) {
 		task.LastStatus = StatusSkipped
 		s.mu.Unlock()
 
-		if s.db != nil {
+		if s.databaseReader() != nil {
 			s.saveTaskState(task)
 		}
 
@@ -943,9 +1033,16 @@ func (s *Scheduler) runTask(task *Task) {
 	// execStart is the wall-clock start of this execution; it is the history
 	// and audit start timestamp for every exit path, including a panic.
 	execStart := time.Now()
+	s.mu.RLock()
+	metricsStart, metricsEnd := s.taskMetricsStart, s.taskMetricsEnd
+	s.mu.RUnlock()
+	metricsStarted := false
+	metricsStartedAt := time.Time{}
+	metricsErr := error(nil)
 
 	defer func() {
 		if r := recover(); r != nil {
+			metricsErr = fmt.Errorf("task panic: %v", r)
 			slog.Error("Task panicked - recovered to prevent server crash",
 				"task", task.ID,
 				"panic", r,
@@ -960,7 +1057,7 @@ func (s *Scheduler) runTask(task *Task) {
 			failCount := task.FailCount
 			s.mu.Unlock()
 
-			if s.db != nil {
+			if s.databaseReader() != nil {
 				s.saveTaskState(task)
 			}
 
@@ -979,10 +1076,13 @@ func (s *Scheduler) runTask(task *Task) {
 				})
 			}
 		}
+		if metricsStarted && metricsEnd != nil {
+			metricsEnd(string(task.ID), time.Since(metricsStartedAt), metricsErr)
+		}
 	}()
 
 	// For global tasks, acquire a DB lock to prevent duplicate concurrent runs.
-	if task.TaskType == TaskTypeGlobal && s.db != nil {
+	if task.TaskType == TaskTypeGlobal && s.databaseReader() != nil {
 		if !s.acquireTaskLock(task) {
 			// Lock not acquired — either another node is already running the
 			// task, or the lock query itself failed (e.g. DB contention).
@@ -996,6 +1096,11 @@ func (s *Scheduler) runTask(task *Task) {
 		}
 		defer s.releaseTaskLock(task)
 	}
+	metricsStartedAt = time.Now()
+	if metricsStart != nil {
+		metricsStart(string(task.ID))
+	}
+	metricsStarted = true
 
 	// Get retry settings with defaults
 	maxRetries := task.MaxRetries
@@ -1016,12 +1121,14 @@ func (s *Scheduler) runTask(task *Task) {
 			// Exponential backoff: 5m, 10m, 20m per spec
 			backoffDelay := retryDelay * time.Duration(1<<(attempt-1))
 			s.mu.Lock()
-			task.LastStatus = StatusRetrying
+			// The persisted status vocabulary remains the PART 18 schema value
+			// `running`; retry timing is represented by RetryCount/NextRetry.
+			task.LastStatus = StatusRunning
 			task.RetryCount = attempt
 			task.NextRetry = time.Now().Add(backoffDelay)
 			s.mu.Unlock()
 
-			if s.db != nil {
+			if s.databaseReader() != nil {
 				s.saveTaskState(task)
 			}
 
@@ -1030,6 +1137,7 @@ func (s *Scheduler) runTask(task *Task) {
 			// Wait for backoff duration or context cancellation
 			select {
 			case <-s.ctx.Done():
+				metricsErr = s.ctx.Err()
 				return
 			case <-time.After(backoffDelay):
 			}
@@ -1045,7 +1153,11 @@ func (s *Scheduler) runTask(task *Task) {
 
 		// Execute task with timeout
 		attemptStart := time.Now()
-		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Minute)
+		timeout := task.Timeout
+		if timeout <= 0 {
+			timeout = DefaultTaskTimeout
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, timeout)
 		lastErr = task.Run(ctx)
 		cancel()
 		attemptEnd := time.Now()
@@ -1060,7 +1172,7 @@ func (s *Scheduler) runTask(task *Task) {
 			task.NextRun = s.calculateNextRunLocked(task.Schedule)
 			s.mu.Unlock()
 
-			if s.db != nil {
+			if s.databaseReader() != nil {
 				s.saveTaskState(task)
 			}
 
@@ -1075,6 +1187,7 @@ func (s *Scheduler) runTask(task *Task) {
 	}
 
 	// All retries exhausted - task failed
+	metricsErr = lastErr
 	s.mu.Lock()
 	task.LastStatus = StatusFailed
 	task.LastError = lastErr.Error()
@@ -1085,7 +1198,7 @@ func (s *Scheduler) runTask(task *Task) {
 	notifyFn := s.notifyFunc
 	s.mu.Unlock()
 
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.saveTaskState(task)
 	}
 
@@ -1186,10 +1299,14 @@ func parseCronField(field string, fieldMin, fieldMax int) ([]bool, error) {
 // Supports @every <duration>, @hourly, @daily, @weekly, @monthly, and standard
 // 5-field cron expressions (minute hour day-of-month month day-of-week).
 func calculateNextRunWithLoc(schedule string, loc *time.Location) time.Time {
+	return calculateNextRunAfter(schedule, loc, time.Now())
+}
+
+func calculateNextRunAfter(schedule string, loc *time.Location, base time.Time) time.Time {
 	if loc == nil {
 		loc = time.Local
 	}
-	now := time.Now().In(loc)
+	now := base.In(loc)
 
 	// Handle @every <duration> directly.
 	if strings.HasPrefix(schedule, "@every ") {
@@ -1264,7 +1381,8 @@ func calculateNextRunWithLoc(schedule string, loc *time.Location) time.Time {
 
 // catchUpMissedTasks runs tasks that were missed during downtime
 func (s *Scheduler) catchUpMissedTasks() {
-	if s.db == nil {
+	db := s.databaseReader()
+	if db == nil {
 		return
 	}
 
@@ -1403,10 +1521,11 @@ func (s *Scheduler) initDatabase() {
 }
 
 func (s *Scheduler) renameLegacyTaskColumns(ctx context.Context) error {
-	if s.db == nil {
+	db := s.databaseReader()
+	if db == nil {
 		return nil
 	}
-	rows, err := database.QueryContext(ctx, s.db, database.TimeoutMigration, "PRAGMA table_info(scheduler_tasks)")
+	rows, err := database.QueryContext(ctx, db, database.TimeoutMigration, "PRAGMA table_info(scheduler_tasks)")
 	if err != nil {
 		return fmt.Errorf("inspect scheduler task columns: %w", err)
 	}
@@ -1444,7 +1563,7 @@ func (s *Scheduler) renameLegacyTaskColumns(ctx context.Context) error {
 }
 
 func (s *Scheduler) migrateSchedulerHistory(ctx context.Context) error {
-	if s.db == nil {
+	if s.databaseReader() == nil {
 		return nil
 	}
 	columns, err := s.inspectTableColumns(ctx, "scheduler_history")
@@ -1500,7 +1619,7 @@ func (s *Scheduler) migrateSchedulerHistory(ctx context.Context) error {
 }
 
 func (s *Scheduler) inspectTableColumns(ctx context.Context, table string) (map[string]string, error) {
-	rows, err := database.QueryContext(ctx, s.db, database.TimeoutMigration, "PRAGMA table_info("+table+")")
+	rows, err := database.QueryContext(ctx, s.databaseReader(), database.TimeoutMigration, "PRAGMA table_info("+table+")")
 	if err != nil {
 		return nil, fmt.Errorf("inspect %s columns: %w", table, err)
 	}
@@ -1537,7 +1656,7 @@ func (s *Scheduler) loadTaskState(task *Task) {
 	// Per AI.md PART 10: SELECT queries must use context with 5s timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := database.QueryRowContext(ctx, s.db, database.TimeoutSimpleQuery, query, string(task.ID)).Scan(
+	err := database.QueryRowContext(ctx, s.databaseReader(), database.TimeoutSimpleQuery, query, string(task.ID)).Scan(
 		&lastRun, &lastStatus, &lastError, &nextRun, &runCount, &failCount, &enabled, &retryCount, &nextRetry,
 	)
 
@@ -1575,6 +1694,127 @@ func (s *Scheduler) loadTaskState(task *Task) {
 	task.RunCount = runCount
 	task.FailCount = failCount
 	task.RetryCount = retryCount
+}
+
+func (s *Scheduler) recoverAbandonedRuns() {
+	db := s.databaseReader()
+	if db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	rows, err := db.QueryContext(ctx, `SELECT id, last_status, locked_by, CAST(locked_at AS VARCHAR), locked_at FROM scheduler_tasks`)
+	if err != nil {
+		cancel()
+		slog.Warn("could not inspect scheduler task states during recovery", "error", err)
+		return
+	}
+	type recoveredState struct {
+		id           string
+		status       sql.NullString
+		lockedBy     sql.NullString
+		lockedAtText sql.NullString
+		lockedAtTime sql.NullTime
+	}
+	states := make([]recoveredState, 0)
+	for rows.Next() {
+		var state recoveredState
+		if err := rows.Scan(&state.id, &state.status, &state.lockedBy, &state.lockedAtText, &state.lockedAtTime); err != nil {
+			_ = rows.Close()
+			cancel()
+			slog.Warn("could not read scheduler task state during recovery", "error", err)
+			return
+		}
+		states = append(states, state)
+	}
+	rowsErr := rows.Err()
+	if err := rows.Close(); err != nil && rowsErr == nil {
+		rowsErr = err
+	}
+	cancel()
+	if rowsErr != nil {
+		slog.Warn("could not finish reading scheduler task states during recovery", "error", rowsErr)
+		return
+	}
+	for _, state := range states {
+		if !state.status.Valid || isKnownTaskStatus(TaskStatus(state.status.String)) && TaskStatus(state.status.String) != StatusRunning {
+			continue
+		}
+		s.mu.RLock()
+		task := s.tasks[TaskID(state.id)]
+		s.mu.RUnlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if !s.previousRunIsAbandoned(task, state.lockedBy, state.lockedAtTime) {
+			cancel()
+			continue
+		}
+		now := time.Now()
+		var lockedBy any
+		var lockedAt any
+		if state.lockedBy.Valid {
+			lockedBy = state.lockedBy.String
+		}
+		if state.lockedAtText.Valid {
+			lockedAt = state.lockedAtText.String
+		}
+		result, updateErr := s.execWrite(ctx,
+			`UPDATE scheduler_tasks SET last_status = ?, next_run = ?, locked_by = NULL, locked_at = NULL WHERE id = ? AND last_status = ? AND ((locked_by = ?) OR (locked_by IS NULL AND ? IS NULL)) AND ((CAST(locked_at AS VARCHAR) = ?) OR (locked_at IS NULL AND ? IS NULL))`,
+			string(StatusInterrupted), now, state.id, state.status.String, lockedBy, lockedBy, lockedAt, lockedAt)
+		cancel()
+		if updateErr != nil {
+			slog.Warn("could not normalize scheduler task state", "task", state.id, "error", updateErr)
+			continue
+		}
+		changed, changedErr := result.RowsAffected()
+		if changedErr != nil || changed != 1 {
+			continue
+		}
+		if task != nil {
+			s.mu.Lock()
+			task.LastStatus = StatusInterrupted
+			task.NextRun = now
+			task.LockedBy = ""
+			task.LockedAt = time.Time{}
+			s.mu.Unlock()
+		}
+		slog.Warn("Scheduler task state normalized to interrupted for retry", "task", state.id, "previous_status", state.status.String)
+	}
+}
+
+func isKnownTaskStatus(status TaskStatus) bool {
+	switch status {
+	case StatusSuccess, StatusFailed, StatusRunning, StatusSkipped, StatusInterrupted:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Scheduler) previousRunIsAbandoned(task *Task, lockedBy sql.NullString, lockedAt sql.NullTime) bool {
+	if !lockedBy.Valid || strings.TrimSpace(lockedBy.String) == "" || lockedBy.String == s.nodeID {
+		return true
+	}
+	if strings.HasPrefix(lockedBy.String, "cli:") {
+		pid, err := strconv.Atoi(strings.TrimPrefix(lockedBy.String, "cli:"))
+		if err != nil || pid <= 0 || !processExists(pid) {
+			return true
+		}
+	}
+	if !lockedAt.Valid {
+		return false
+	}
+	return time.Since(lockedAt.Time) > schedulerLockLease(task)
+}
+
+func schedulerLockLease(task *Task) time.Duration {
+	timeout := DefaultTaskTimeout
+	if task != nil && task.Timeout > 0 {
+		timeout = task.Timeout
+	}
+	lease := 2 * timeout
+	if lease < 10*time.Minute {
+		lease = 10 * time.Minute
+	}
+	return lease
 }
 
 // saveTaskState persists task state to database
@@ -1630,7 +1870,7 @@ func newHistoryID() string {
 // `{project_name} --maintenance scheduler history <id>` and the task detail view's
 // "RECENT HISTORY" section.
 func (s *Scheduler) recordHistory(task *Task, startedAt, finishedAt time.Time, status TaskStatus, errMsg string) {
-	if s.db == nil {
+	if s.databaseReader() == nil {
 		return
 	}
 
@@ -1675,7 +1915,8 @@ func (s *Scheduler) recordHistory(task *Task, startedAt, finishedAt time.Time, s
 // GetHistory returns the most recent execution records for a task, newest
 // first. Per AI.md PART 18 CLI Commands: `scheduler history <id>`.
 func (s *Scheduler) GetHistory(id TaskID, limit int) ([]*TaskHistoryEntry, error) {
-	if s.db == nil {
+	db := s.databaseReader()
+	if db == nil {
 		return nil, fmt.Errorf("scheduler history requires a database")
 	}
 	if limit <= 0 || limit > historyRetainPerTask {
@@ -1688,7 +1929,7 @@ func (s *Scheduler) GetHistory(id TaskID, limit int) ([]*TaskHistoryEntry, error
 	query := `SELECT started_at, finished_at, status, error, duration_ms
 		FROM scheduler_history WHERE task_id = ? ORDER BY started_at DESC LIMIT ?`
 
-	rows, err := database.QueryContext(ctx, s.db, database.TimeoutSimpleQuery, query, string(id), limit)
+	rows, err := database.QueryContext(ctx, db, database.TimeoutSimpleQuery, query, string(id), limit)
 	if err != nil {
 		return nil, fmt.Errorf("query task history: %w", err)
 	}
@@ -1795,8 +2036,7 @@ func (s *Scheduler) emitAudit(task *Task, status TaskStatus, errMsg string, atte
 
 // acquireTaskLock attempts to acquire a distributed lock for a task
 func (s *Scheduler) acquireTaskLock(task *Task) bool {
-	// Lock timeout is 5 minutes per spec
-	lockTimeout := 5 * time.Minute
+	lockTimeout := schedulerLockLease(task)
 	now := time.Now()
 
 	// Try to acquire lock or take over expired lock
@@ -1813,7 +2053,11 @@ func (s *Scheduler) acquireTaskLock(task *Task) bool {
 		return false
 	}
 
-	rows, _ := result.RowsAffected()
+	rows, err := result.RowsAffected()
+	if err != nil {
+		slog.Warn("Failed to inspect task lock update", "task", task.ID, "err", err)
+		return false
+	}
 	return rows > 0
 }
 
@@ -1847,7 +2091,7 @@ func (s *Scheduler) Enable(id TaskID) error {
 	// self-deadlock on the non-recursive RWMutex.
 	task.NextRun = s.calculateNextRunLocked(task.Schedule)
 
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.saveTaskState(task)
 	}
 
@@ -1870,7 +2114,7 @@ func (s *Scheduler) Disable(id TaskID) error {
 
 	task.Enabled = false
 
-	if s.db != nil {
+	if s.databaseReader() != nil {
 		s.saveTaskState(task)
 	}
 
@@ -1895,6 +2139,36 @@ func (s *Scheduler) RunNow(id TaskID) error {
 	}
 
 	go s.runTask(task)
+	return nil
+}
+
+// RunNowAndWait executes one task in the caller's process and waits for its
+// state and history to be persisted. It shares beginTask and the database lock
+// protocol with scheduled executions, so it cannot overlap a live run.
+func (s *Scheduler) RunNowAndWait(id TaskID) error {
+	s.mu.RLock()
+	task, ok := s.tasks[id]
+	s.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("task not found: %s", id)
+	}
+	if !s.beginTask(task) {
+		return fmt.Errorf("task %s is already running or the scheduler is shutting down", id)
+	}
+	s.runTask(task)
+
+	s.mu.RLock()
+	status, lastError := task.LastStatus, task.LastError
+	s.mu.RUnlock()
+	if status == StatusFailed {
+		if lastError == "" {
+			return fmt.Errorf("task %s failed", id)
+		}
+		return fmt.Errorf("task %s failed: %s", id, lastError)
+	}
+	if status == StatusSkipped {
+		return fmt.Errorf("task %s was skipped", id)
+	}
 	return nil
 }
 
@@ -1937,6 +2211,23 @@ func (s *Scheduler) StopTaskScheduler() {
 	slog.Info("Scheduler stopped")
 }
 
+// Close releases the scheduler context for a local CLI instance that never
+// started the recurring dispatch loop.
+func (s *Scheduler) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	running := s.running
+	s.mu.RUnlock()
+	if running {
+		s.StopTaskScheduler()
+		return
+	}
+	s.cancel()
+	s.taskWG.Wait()
+}
+
 // markInterruptedTasks flags tasks still executing at the shutdown deadline so
 // they are retried on the next start.
 // Per AI.md PART 18 "Shutdown Behavior": "Mark interrupted tasks for retry on
@@ -1945,9 +2236,8 @@ func (s *Scheduler) markInterruptedTasks() {
 	s.mu.Lock()
 	interrupted := make([]*Task, 0)
 	for _, task := range s.tasks {
-		if task.LastStatus == StatusRunning || task.LastStatus == StatusRetrying {
-			task.LastStatus = StatusFailed
-			task.LastError = "interrupted by shutdown"
+		if task.LastStatus == StatusRunning {
+			task.LastStatus = StatusInterrupted
 			// Due immediately on the next start so the catch-up pass picks it up.
 			task.NextRun = time.Now()
 			interrupted = append(interrupted, task)
@@ -1964,7 +2254,7 @@ func (s *Scheduler) markInterruptedTasks() {
 // Per AI.md PART 18 "Shutdown Behavior": release all locks (force release when
 // the grace period expires).
 func (s *Scheduler) forceReleaseLocks() {
-	if s.db == nil {
+	if s.databaseReader() == nil {
 		return
 	}
 
@@ -1980,7 +2270,7 @@ func (s *Scheduler) forceReleaseLocks() {
 // saveAllTaskState persists every task's state at shutdown.
 // Per AI.md PART 18 "Shutdown Behavior": "Save scheduler state to database."
 func (s *Scheduler) saveAllTaskState() {
-	if s.db == nil {
+	if s.databaseReader() == nil {
 		return
 	}
 
@@ -2001,6 +2291,63 @@ func (s *Scheduler) IsRunning() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.running
+}
+
+// Healthy reports whether the scheduler heartbeat is newer than twice the
+// shortest interval among enabled tasks.
+func (s *Scheduler) Healthy(now time.Time) bool {
+	if s == nil || !s.IsRunning() {
+		return false
+	}
+	heartbeat := s.lastHeartbeat.Load()
+	if heartbeat == 0 {
+		return false
+	}
+	s.mu.RLock()
+	loc := s.timezone
+	schedules := make([]string, 0, len(s.tasks))
+	for _, task := range s.tasks {
+		if task.Enabled {
+			schedules = append(schedules, task.Schedule)
+		}
+	}
+	s.mu.RUnlock()
+	shortest := time.Duration(0)
+	for _, schedule := range schedules {
+		interval, known := fixedScheduleInterval(schedule)
+		if !known {
+			continue
+		}
+		if interval > 0 && (shortest == 0 || interval < shortest) {
+			shortest = interval
+		}
+	}
+	if shortest == 0 || shortest > time.Minute {
+		for _, schedule := range schedules {
+			if _, known := fixedScheduleInterval(schedule); known {
+				continue
+			}
+			first := calculateNextRunAfter(schedule, loc, now)
+			second := calculateNextRunAfter(schedule, loc, first)
+			interval := second.Sub(first)
+			if interval > 0 && (shortest == 0 || interval < shortest) {
+				shortest = interval
+			}
+		}
+	}
+	if shortest <= 0 {
+		return false
+	}
+	last := time.Unix(0, heartbeat)
+	return !last.After(now) && now.Sub(last) <= 2*shortest
+}
+
+func fixedScheduleInterval(schedule string) (time.Duration, bool) {
+	if strings.HasPrefix(schedule, "@every ") {
+		interval, err := time.ParseDuration(strings.TrimPrefix(schedule, "@every "))
+		return interval, err == nil
+	}
+	return 0, false
 }
 
 // GetTasks returns all registered tasks

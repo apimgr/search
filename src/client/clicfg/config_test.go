@@ -15,13 +15,42 @@ func reset(t *testing.T) {
 
 func TestSetAndGetString(t *testing.T) {
 	reset(t)
-	Set("client.name", "search")
+	SetCLIConfigValue("client.name", "search")
 	if got := GetString("client.name"); got != "search" {
 		t.Errorf("GetString() = %q, want %q", got, "search")
 	}
 	// Case-insensitive key access mirrors viper.
 	if got := GetString("CLIENT.NAME"); got != "search" {
 		t.Errorf("GetString() case-insensitive = %q, want %q", got, "search")
+	}
+}
+
+func TestCreateConfigIfMissingIsPrivateAndNeverOverwrites(t *testing.T) {
+	reset(t)
+	SetDefault("server.primary", "")
+	SetDefault("output.format", "table")
+	file := filepath.Join(t.TempDir(), "cli.yml")
+	created, err := CreateConfigIfMissing(file)
+	if err != nil || !created {
+		t.Fatalf("CreateConfigIfMissing() = (%v, %v), want (true, nil)", created, err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("config mode = %04o, want 0600", info.Mode().Perm())
+	}
+	if err := os.WriteFile(file, []byte("preserve: me\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	created, err = CreateConfigIfMissing(file)
+	if err != nil || created {
+		t.Fatalf("CreateConfigIfMissing(existing) = (%v, %v), want (false, nil)", created, err)
+	}
+	contents, err := os.ReadFile(file)
+	if err != nil || string(contents) != "preserve: me\n" {
+		t.Fatalf("existing file changed: contents = %q, err = %v", contents, err)
 	}
 }
 
@@ -38,7 +67,7 @@ func TestDefaultsLowestPriority(t *testing.T) {
 	if got := GetInt("port"); got != 8080 {
 		t.Errorf("GetInt(default) = %d, want 8080", got)
 	}
-	Set("port", 9090)
+	SetCLIConfigValue("port", 9090)
 	if got := GetInt("port"); got != 9090 {
 		t.Errorf("GetInt(override) = %d, want 9090", got)
 	}
@@ -50,7 +79,7 @@ func TestIsSetSemantics(t *testing.T) {
 	if IsSet("only.default") {
 		t.Error("IsSet should be false for a default-only key")
 	}
-	Set("explicit", "y")
+	SetCLIConfigValue("explicit", "y")
 	if !IsSet("explicit") {
 		t.Error("IsSet should be true for an explicitly set key")
 	}
@@ -77,7 +106,7 @@ func TestGetBool(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			Set("k", tt.set)
+			SetCLIConfigValue("k", tt.set)
 			if got := GetBool("k"); got != tt.want {
 				t.Errorf("GetBool(%v) = %v, want %v", tt.set, got, tt.want)
 			}
@@ -109,7 +138,7 @@ func TestGetInt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			Set("k", tt.set)
+			SetCLIConfigValue("k", tt.set)
 			if got := GetInt("k"); got != tt.want {
 				t.Errorf("GetInt(%v) = %d, want %d", tt.set, got, tt.want)
 			}
@@ -139,7 +168,7 @@ func TestGetStringConversions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			Set("k", tt.set)
+			SetCLIConfigValue("k", tt.set)
 			if got := GetString("k"); got != tt.want {
 				t.Errorf("GetString(%v) = %q, want %q", tt.set, got, tt.want)
 			}
@@ -220,8 +249,8 @@ func TestReadInConfigBadYAMLErrors(t *testing.T) {
 func TestWriteConfigAsRoundTrip(t *testing.T) {
 	reset(t)
 	SetDefault("client.timeout", 30)
-	Set("client.name", "search")
-	Set("client.port", 8080)
+	SetCLIConfigValue("client.name", "search")
+	SetCLIConfigValue("client.port", 8080)
 	out := filepath.Join(t.TempDir(), "sub", "out.yml")
 	if err := WriteConfigAs(out); err != nil {
 		t.Fatalf("WriteConfigAs() error = %v", err)
@@ -245,7 +274,7 @@ func TestWriteConfigAsRoundTrip(t *testing.T) {
 
 func TestResetClearsState(t *testing.T) {
 	reset(t)
-	Set("k", "v")
+	SetCLIConfigValue("k", "v")
 	SetConfigFile("/tmp/x.yml")
 	AddConfigPath("/tmp")
 	SetConfigName("x")

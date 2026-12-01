@@ -166,11 +166,11 @@ func (h *CalendarHandler) handleDaysUntil(query, dateStr string) (*Answer, error
 
 	var message string
 	if days > 0 {
-		message = fmt.Sprintf("There are <strong>%d days</strong> until %s", days, target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> until %s", days, target.Format("Monday, January 2, 2006"))
 	} else if days < 0 {
-		message = fmt.Sprintf("%s was <strong>%d days</strong> ago", target.Format("Monday, January 2, 2006"), -days)
+		message = fmt.Sprintf("%s was <strong class=\"instant-answer-emphasis\">%d days</strong> ago", target.Format("Monday, January 2, 2006"), -days)
 	} else {
-		message = fmt.Sprintf("%s is <strong>today</strong>", target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", target.Format("Monday, January 2, 2006"))
 	}
 
 	return &Answer{
@@ -204,11 +204,11 @@ func (h *CalendarHandler) handleDaysSince(query, dateStr string) (*Answer, error
 
 	var message string
 	if days > 0 {
-		message = fmt.Sprintf("It has been <strong>%d days</strong> since %s", days, target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("It has been <strong class=\"instant-answer-emphasis\">%d days</strong> since %s", days, target.Format("Monday, January 2, 2006"))
 	} else if days < 0 {
-		message = fmt.Sprintf("%s is <strong>%d days</strong> in the future", target.Format("Monday, January 2, 2006"), -days)
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">%d days</strong> in the future", target.Format("Monday, January 2, 2006"), -days)
 	} else {
-		message = fmt.Sprintf("%s is <strong>today</strong>", target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", target.Format("Monday, January 2, 2006"))
 	}
 
 	return &Answer{
@@ -257,7 +257,7 @@ func (h *CalendarHandler) handleDaysBetween(query, dateStr1, dateStr2 string) (*
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Days Between",
-		Content: calendarAnswerContent(fmt.Sprintf("There are <strong>%d days</strong> between %s and %s", absDays, d1.Format("Monday, January 2, 2006"), d2.Format("Monday, January 2, 2006")), d1, d2),
+		Content: calendarAnswerContent(fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> between %s and %s", absDays, d1.Format("Monday, January 2, 2006"), d2.Format("Monday, January 2, 2006")), d1, d2),
 		Data: map[string]interface{}{
 			"days":  absDays,
 			"date1": d1.Format("2006-01-02"),
@@ -288,7 +288,7 @@ func (h *CalendarHandler) handleDateArithmetic(query, dateStr, operator, daysStr
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Arithmetic",
-		Content: calendarAnswerContent(fmt.Sprintf("%s %s %s days = <strong>%s</strong>", baseDate.Format("January 2, 2006"), operator, daysStr, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(fmt.Sprintf("%s %s %s days = <strong class=\"instant-answer-emphasis\">%s</strong>", baseDate.Format("January 2, 2006"), operator, daysStr, resultDate.Format("Monday, January 2, 2006")), resultDate),
 		Data: map[string]interface{}{
 			"baseDate":   baseDate.Format("2006-01-02"),
 			"days":       days,
@@ -315,7 +315,7 @@ func (h *CalendarHandler) handleWhatDay(query, dateStr string) (*Answer, error) 
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Weekday Lookup",
-		Content: calendarAnswerContent(fmt.Sprintf("%s is a <strong>%s</strong><br><small>Week %d of %d</small>", targetDate.Format("January 2, 2006"), weekday, week, targetDate.Year()), targetDate),
+		Content: calendarAnswerContent(fmt.Sprintf("%s is a <strong class=\"instant-answer-emphasis\">%s</strong><br><small>Week %d of %d</small>", targetDate.Format("January 2, 2006"), weekday, week, targetDate.Year()), targetDate),
 		Data: map[string]interface{}{
 			"date":       targetDate.Format("2006-01-02"),
 			"weekday":    weekday,
@@ -339,7 +339,7 @@ func (h *CalendarHandler) handleRelativeDate(query string, days int, unit string
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Calculator",
-		Content: calendarAnswerContent(fmt.Sprintf("<strong>%s</strong> is <strong>%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
 		Data: map[string]interface{}{
 			"days":       days,
 			"resultDate": resultDate.Format("2006-01-02"),
@@ -366,7 +366,7 @@ func (h *CalendarHandler) handleRelativeDateMonths(query string, months int) (*A
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Calculator",
-		Content: calendarAnswerContent(fmt.Sprintf("<strong>%s</strong> is <strong>%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
 		Data: map[string]interface{}{
 			"months":     months,
 			"resultDate": resultDate.Format("2006-01-02"),
@@ -376,7 +376,7 @@ func (h *CalendarHandler) handleRelativeDateMonths(query string, months int) (*A
 
 func calendarAnswerContent(message string, dates ...time.Time) string {
 	var content strings.Builder
-	content.WriteString(`<div class="calendar-result"><p>`)
+	content.WriteString(`<div class="calendar-result"><p class="calendar-result-summary">`)
 	content.WriteString(message)
 	content.WriteString(`</p><div class="calendar-previews">`)
 	seen := make(map[string]struct{}, len(dates))
@@ -396,19 +396,19 @@ func renderCalendarMonth(date time.Time) string {
 	first := time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, date.Location())
 	dayCount := time.Date(date.Year(), date.Month()+1, 0, 0, 0, 0, 0, date.Location()).Day()
 	var content strings.Builder
-	fmt.Fprintf(&content, `<table class="calendar-preview" aria-label="%s"><caption>%s</caption><thead><tr>`, date.Format("January 2006"), date.Format("January 2006"))
+	fmt.Fprintf(&content, `<table class="calendar-preview" aria-label="%s"><caption class="calendar-preview-caption">%s</caption><thead><tr>`, date.Format("January 2006"), date.Format("January 2006"))
 	for _, day := range []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"} {
-		fmt.Fprintf(&content, `<th scope="col">%s</th>`, day)
+		fmt.Fprintf(&content, `<th class="calendar-preview-head-cell" scope="col">%s</th>`, day)
 	}
 	content.WriteString(`</tr></thead><tbody><tr>`)
 	for blank := 0; blank < int(first.Weekday()); blank++ {
-		content.WriteString(`<td aria-hidden="true"></td>`)
+		content.WriteString(`<td class="calendar-preview-cell" aria-hidden="true"></td>`)
 	}
 	for day := 1; day <= dayCount; day++ {
 		if day == date.Day() {
-			fmt.Fprintf(&content, `<td aria-current="date"><strong>%d</strong></td>`, day)
+			fmt.Fprintf(&content, `<td class="calendar-preview-cell" aria-current="date"><strong class="instant-answer-emphasis">%d</strong></td>`, day)
 		} else {
-			fmt.Fprintf(&content, `<td>%d</td>`, day)
+			fmt.Fprintf(&content, `<td class="calendar-preview-cell">%d</td>`, day)
 		}
 		if (int(first.Weekday())+day)%7 == 0 && day != dayCount {
 			content.WriteString(`</tr><tr>`)
@@ -416,7 +416,7 @@ func renderCalendarMonth(date time.Time) string {
 	}
 	remaining := (7 - (int(first.Weekday())+dayCount)%7) % 7
 	for blank := 0; blank < remaining; blank++ {
-		content.WriteString(`<td aria-hidden="true"></td>`)
+		content.WriteString(`<td class="calendar-preview-cell" aria-hidden="true"></td>`)
 	}
 	content.WriteString(`</tr></tbody></table>`)
 	return content.String()

@@ -1,3 +1,6 @@
+@layer reset, tokens, base, components, pages, utilities;
+
+@layer tokens {
 /* Search - Privacy-Respecting Metasearch Engine
  * Main stylesheet with Dracula theme (dark) and light theme
  * Mobile-first responsive design
@@ -6,7 +9,8 @@
 /* CSS Variables - Dracula Theme (Dark) - Default */
 /* Per AI.md PART 16: CSS Variable Reference - Apply theme class to <html> element: theme-light, theme-dark, theme-auto */
 :root,
-html.theme-dark {
+html.theme-dark,
+[data-gallery-theme="dark"] {
     /* Spacing scale (4px base) - per AI.md PART 16 CSS Variable Reference */
     --space-0:  0;
     --space-px: 1px;
@@ -24,25 +28,26 @@ html.theme-dark {
     --space-20: 5rem;     /* 80px */
     --space-24: 6rem;     /* 96px */
 
-    /* Touch target minimum - per AI.md PART 16 (44px) */
-    --touch-target: 44px;
-
     /* Typography scale - per AI.md PART 16 CSS Variable Reference */
-    --font-size-xs:   0.75rem;
-    --font-size-sm:   0.875rem;
+    --font-size-xs: 0.75rem;
+    --font-size-sm: 0.875rem;
     --font-size-base: 1rem;
-    --font-size-lg:   1.125rem;
-    --font-size-xl:   1.25rem;
+    --font-size-lg: 1.125rem;
+    --font-size-xl: 1.25rem;
     --font-size-2xl:  1.5rem;
     --font-size-3xl:  1.875rem;
     --font-size-4xl:  2.25rem;
-    --line-height-tight:   1.25;
-    --line-height-normal:  1.5;
+    --font-size-5xl:  2.5rem;
+    --font-size-6xl:  3rem;
+    --font-size-7xl:  4rem;
+    --font-size-print: 12pt;
+    --line-height-tight: 1.25;
+    --line-height-normal: 1.5;
     --line-height-relaxed: 1.75;
-    --font-weight-normal:   400;
-    --font-weight-medium:   500;
+    --font-weight-normal: 400;
+    --font-weight-medium: 500;
     --font-weight-semibold: 600;
-    --font-weight-bold:     700;
+    --font-weight-bold: 700;
 
     /* Font family stacks - per AI.md PART 16 CSS Font Family Variables */
     --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace,
@@ -54,40 +59,47 @@ html.theme-dark {
 
     /* Border radius scale - per AI.md PART 16 CSS Variable Reference */
     --radius-none: 0;
-    --radius-sm:   0.125rem;
+    --radius-sm: 0.125rem;
     --radius-base: 0.25rem;
-    --radius-md:   0.375rem;
-    --radius-lg:   0.5rem;
-    --radius-xl:   0.75rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+    --radius-xl: 0.75rem;
     --radius-2xl:  1rem;
     --radius-3xl:  1.5rem;
+    --radius-px: 1px;
     --radius-full: 9999px;
+    --color-print-bg: #ffffff;
+    --color-print-text: #000000;
+    --border-width-strong: 2px;
 
     /* Shadow scale - per AI.md PART 16 CSS Variable Reference */
-    --shadow-sm:    0 1px 2px 0 rgb(0 0 0 / 0.05);
-    --shadow-base:  0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
-    --shadow-md:    0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-    --shadow-lg:    0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-    --shadow-xl:    0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+    --shadow-base: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+    --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
     --shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
 
     /* Z-index layer scale - per AI.md PART 16 CSS Variable Reference */
-    --z-below:    -1;
-    --z-base:      0;
-    --z-raised:    10;
-    --z-dropdown:  100;
-    --z-sticky:    200;
-    --z-overlay:   300;
-    --z-drawer:    350;
-    --z-modal:     400;
-    --z-banner:    450;
-    --z-toast:     500;
-    --z-tooltip:   600;
+    --z-below: -1;
+    --z-base: 0;
+    --z-raised: 10;
+    --z-dropdown: 100;
+    --z-sticky: 200;
+    --z-overlay: 300;
+    --z-drawer: 350;
+    --z-modal: 400;
+    --z-banner: 250;
+    --z-toast: 500;
+    --z-tooltip: 600;
 
     /* Transition durations - per AI.md PART 16 CSS Variable Reference */
-    --transition-fast:   150ms ease;
-    --transition-base:   250ms ease;
-    --transition-slow:   400ms ease;
+    --transition-instant: 0s;
+    --transition-fast: 150ms ease;
+    --transition-base: 250ms ease;
+    --transition-slow: 400ms ease;
+    --transition-delay-base: 250ms;
+    --transition-spin: 800ms linear;
     --transition-spring: 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
 
     /* Focus ring - per AI.md PART 16 CSS Variable Reference */
@@ -120,9 +132,9 @@ html.theme-dark {
     --color-bg: var(--palette-background);
     --color-bg-secondary: var(--palette-surface-alt);
     --color-bg-card: var(--palette-surface);
-    --color-bg-hover: color-mix(in srgb, var(--palette-surface) 85%, var(--palette-foreground));
-    --color-bg-active: var(--palette-border);
-    --color-code-bg: rgba(255, 255, 255, 0.1);
+    --color-bg-hover: #343746;
+    --color-bg-active: #44475a;
+    --color-code-bg: rgba(255, 255, 255, 0.05);
 
     /* Text */
     --color-text: var(--palette-foreground);
@@ -131,6 +143,7 @@ html.theme-dark {
     /* Borders */
     --color-border: var(--palette-border);
     --color-border-hover: var(--palette-muted);
+    --color-border-strong: var(--palette-foreground);
 
     /* Status colors */
     --color-success: var(--palette-success);
@@ -141,6 +154,8 @@ html.theme-dark {
     --color-warning: var(--palette-warning);
     --color-warning-bg: color-mix(in srgb, var(--palette-warning) 15%, transparent);
     --color-warning-text: var(--palette-warning);
+    --color-success-text: var(--palette-success);
+    --color-error-text: var(--palette-error);
     --color-primary: var(--palette-primary);
     --color-primary-bg: color-mix(in srgb, var(--palette-primary) 15%, transparent);
     --color-secondary: var(--palette-secondary);
@@ -148,14 +163,14 @@ html.theme-dark {
     --color-info-bg: color-mix(in srgb, var(--palette-info) 15%, transparent);
     --color-info-text: var(--palette-info);
     --color-accent: var(--palette-accent);
-    --color-on-error: #ffffff;
+    --color-on-error: #282a36;
 
     /* Shadows and form inputs (project-specific, not in the shared reference palette) */
     --color-shadow: rgba(0, 0, 0, 0.3);
     --color-input-border: var(--palette-muted);
 
     /* Foreground on filled/colored surfaces (project-specific) */
-    --color-on-primary: #ffffff;
+    --color-on-primary: #282a36;
     --color-on-overlay: #ffffff;
 
     /* Scrims and translucent overlays (project-specific) */
@@ -172,7 +187,8 @@ html.theme-dark {
 
 /* Light Theme - based on GitHub Light - per AI.md PART 16 CSS Variable Reference */
 /* Per AI.md PART 16: Apply theme class to <html> element */
-html.theme-light {
+html.theme-light,
+[data-gallery-theme="light"] {
     /* Shared semantic colors are filled from src/common/theme.ThemePaletteLight. */
     --palette-background: __LIGHT_BACKGROUND__;
     --palette-foreground: __LIGHT_FOREGROUND__;
@@ -199,8 +215,8 @@ html.theme-light {
     --color-bg: var(--palette-background);
     --color-bg-secondary: var(--palette-surface);
     --color-bg-card: var(--palette-surface);
-    --color-bg-hover: var(--palette-surface-alt);
-    --color-bg-active: var(--palette-border);
+    --color-bg-hover: #eff2f5;
+    --color-bg-active: #e6eaef;
     --color-code-bg: rgba(0, 0, 0, 0.05);
 
     /* Text */
@@ -210,6 +226,7 @@ html.theme-light {
     /* Borders */
     --color-border: var(--palette-border);
     --color-border-hover: var(--palette-muted);
+    --color-border-strong: var(--palette-foreground);
 
     /* Status colors */
     --color-success: var(--palette-success);
@@ -220,6 +237,8 @@ html.theme-light {
     --color-warning: var(--palette-warning);
     --color-warning-bg: color-mix(in srgb, var(--palette-warning) 12%, transparent);
     --color-warning-text: var(--palette-warning);
+    --color-success-text: var(--palette-success);
+    --color-error-text: var(--palette-error);
     --color-primary: var(--palette-primary);
     --color-primary-bg: color-mix(in srgb, var(--palette-primary) 12%, transparent);
     --color-secondary: var(--palette-secondary);
@@ -271,13 +290,14 @@ html.theme-light {
         --color-bg: var(--palette-background);
         --color-bg-secondary: var(--palette-surface);
         --color-bg-card: var(--palette-surface);
-        --color-bg-hover: var(--palette-surface-alt);
-        --color-bg-active: var(--palette-border);
+        --color-bg-hover: #eff2f5;
+        --color-bg-active: #e6eaef;
         --color-code-bg: rgba(0, 0, 0, 0.05);
         --color-text: var(--palette-foreground);
         --color-muted: var(--palette-muted);
         --color-border: var(--palette-border);
         --color-border-hover: var(--palette-muted);
+        --color-border-strong: var(--palette-foreground);
         --color-success: var(--palette-success);
         --color-success-bg: color-mix(in srgb, var(--palette-success) 12%, transparent);
         --color-error: var(--palette-error);
@@ -286,6 +306,8 @@ html.theme-light {
         --color-warning: var(--palette-warning);
         --color-warning-bg: color-mix(in srgb, var(--palette-warning) 12%, transparent);
         --color-warning-text: var(--palette-warning);
+        --color-success-text: var(--palette-success);
+        --color-error-text: var(--palette-error);
         --color-primary: var(--palette-primary);
         --color-primary-bg: color-mix(in srgb, var(--palette-primary) 12%, transparent);
         --color-secondary: var(--palette-secondary);
@@ -306,42 +328,69 @@ html.theme-light {
     }
 }
 
+}
+
+@layer reset {
 /* Reset */
 *, *::before, *::after {
     box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+    margin-block: var(--space-0);
+    margin-inline: var(--space-0);
+    padding-block: var(--space-0);
+    padding-inline: var(--space-0);
 }
 
-/* Responsive Container (per AI.md PART 16)
- * >=720px: 90% width with 5% margins
- * <720px: 98% width with 1% margins
- */
-.container {
-    width: 98%;
-    margin: 0 auto;
-    max-width: 1400px;
 }
 
-/* Tablet+ (>=768px) */
-@media (min-width: 768px) {
-    .container {
-        width: 90%;
-    }
-}
-
+@layer base {
 /* Base */
 html {
-    font-size: 16px;
+    font-size: var(--font-size-base);
     scroll-behavior: smooth;
 }
 
+}
+
+@layer tokens {
+    :root {
+        --border-width: 1px;
+        --tap-target: 2.75rem;
+        --opacity-disabled: 0.5;
+        --container-sm: 40rem;
+        --container-md: 56rem;
+        --container-lg: 72rem;
+        --search-swagger-min-block-size: 60vh;
+        --size-sm: 2rem;
+        --size-md: 2.75rem;
+        --size-lg: 3.25rem;
+        --size-xl: 3.75rem;
+        --icon-sm: 1rem;
+        --icon-md: 1.25rem;
+        --icon-lg: 1.5rem;
+        --icon-xl: 2rem;
+        --icon-hero: 4rem;
+    }
+}
+
+@layer base {
+    svg {
+        flex-shrink: 0;
+        max-inline-size: 100%;
+    }
+
+    svg:not([width]):not([height]) {
+        inline-size: var(--icon-md);
+        block-size: var(--icon-md);
+    }
+}
+
+@layer base {
 html.font-size-small {
-    font-size: 14px;
+    font-size: var(--font-size-sm);
 }
 
 html.font-size-large {
-    font-size: 18px;
+    font-size: var(--font-size-lg);
 }
 
 body {
@@ -349,18 +398,120 @@ body {
     background-color: var(--color-bg);
     color: var(--color-text);
     line-height: 1.6;
-    min-height: 100dvh;
+    min-block-size: 100dvh;
     display: flex;
     flex-direction: column;
 }
 
+summary {
+    min-block-size: var(--tap-target);
+    cursor: pointer;
+}
+
 a {
+    display: inline-block;
+    min-inline-size: var(--tap-target);
+    min-block-size: var(--tap-target);
+    vertical-align: middle;
     color: var(--color-info);
-    text-decoration: none;
-    transition: color 0.2s ease;
+    text-decoration: underline;
+    transition: color var(--transition-base);
+}
+
+/* md */
+@media (min-width: 768px) {
+    a { min-block-size: var(--size-sm); }
 }
 
 a:hover {
     color: var(--color-primary);
     text-decoration: underline;
+}
+}
+
+@layer utilities {
+@media (prefers-reduced-motion: reduce) {
+.random-result.is-rolling .random-value {
+        animation: none;
+    }
+
+*,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+@media print {
+/* Hide non-essential elements */
+    .site-header,
+    .site-footer,
+    .nav-toggle,
+    .nav-panel,
+    .nav-overlay,
+    .theme-button,
+    .cookie-banner,
+    .site-banner,
+    .btn,
+    button:not([type="submit"]),
+    .search-form,
+    .pagination,
+    .modal,
+    .toast-container {
+        display: none !important;
+    }
+
+    /* Reset colors for print */
+    body {
+        background: var(--color-print-bg) !important;
+        color: var(--color-print-text) !important;
+        font-size: var(--font-size-print);
+        line-height: 1.5;
+    }
+
+    /* Ensure links are visible */
+    a {
+        color: var(--color-print-text) !important;
+        text-decoration: underline;
+    }
+
+    /* Show URL after links */
+    a[href^="http"]:after {
+        content: " (" attr(href) ")";
+        font-size: var(--font-size-xs);
+        color: var(--color-muted);
+    }
+
+    /* Don't break inside important elements */
+    .result-item,
+    .widget,
+    table tr {
+        page-break-inside: avoid;
+    }
+
+    /* Ensure tables print properly */
+    table {
+        border-collapse: collapse;
+    }
+
+    table th,
+    table td {
+        border: var(--border-width) solid var(--color-border);
+        padding-block: var(--space-2);
+        padding-inline: var(--space-2);
+    }
+
+    /* Print headings clearly */
+    h1, h2, h3, h4, h5, h6 {
+        color: var(--color-print-text) !important;
+        page-break-after: avoid;
+    }
+
+    /* Ensure images don't overflow */
+    img {
+        max-inline-size: 100% !important;
+    }
+}
 }

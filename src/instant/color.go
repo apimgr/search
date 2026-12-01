@@ -109,12 +109,12 @@ func (h *ColorHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	colorNamesJSON, _ := json.Marshal(namedColors)
 	content := fmt.Sprintf(`<div class="color-result" data-color-names="%s">
 <input class="color-preview" type="color" value="#%s" aria-label="Choose a color">
-<strong>HEX:</strong> <span data-color-value="hex">#%s</span> <button class="copy-btn" data-color-copy="hex" data-copy="#%s">Copy HEX</button><br>
-<strong>RGB:</strong> <span data-color-value="rgb">%s</span> <button class="copy-btn" data-color-copy="rgb" data-copy="%s">Copy RGB</button><br>
-<strong>HSL:</strong> <span data-color-value="hsl">%s</span> <button class="copy-btn" data-color-copy="hsl" data-copy="%s">Copy HSL</button><br>
-<strong>CMYK:</strong> <span data-color-value="cmyk">%s</span> <button class="copy-btn" data-color-copy="cmyk" data-copy="%s">Copy CMYK</button><br>
-<strong>Name:</strong> <span data-color-value="name">%s</span><br>
-<strong>Complementary:</strong> <span data-color-value="complementary">#%s</span> <button class="copy-btn" data-color-copy="complementary" data-copy="#%s">Copy</button>
+<strong class="instant-answer-emphasis">HEX:</strong> <span data-color-value="hex">#%s</span> <button class="copy-btn" data-js-copy data-color-copy="hex" data-copy="#%s">Copy HEX</button><br>
+<strong class="instant-answer-emphasis">RGB:</strong> <span data-color-value="rgb">%s</span> <button class="copy-btn" data-js-copy data-color-copy="rgb" data-copy="%s">Copy RGB</button><br>
+<strong class="instant-answer-emphasis">HSL:</strong> <span data-color-value="hsl">%s</span> <button class="copy-btn" data-js-copy data-color-copy="hsl" data-copy="%s">Copy HSL</button><br>
+<strong class="instant-answer-emphasis">CMYK:</strong> <span data-color-value="cmyk">%s</span> <button class="copy-btn" data-js-copy data-color-copy="cmyk" data-copy="%s">Copy CMYK</button><br>
+<strong class="instant-answer-emphasis">Name:</strong> <span data-color-value="name">%s</span><br>
+<strong class="instant-answer-emphasis">Complementary:</strong> <span data-color-value="complementary">#%s</span> <button class="copy-btn" data-js-copy data-color-copy="complementary" data-copy="#%s">Copy</button>
 </div>`,
 		escapeHTML(string(colorNamesJSON)), hex, strings.ToUpper(hex), strings.ToUpper(hex), rgb, rgb, hsl, hsl, cmyk, cmyk,
 		escapeHTML(name), strings.ToUpper(complement), strings.ToUpper(complement))

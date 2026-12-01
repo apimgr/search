@@ -18,17 +18,17 @@ const torStatusControlTimeout = 500 * time.Millisecond
 // and key material.
 func (t *TorService) ControlStatus() map[string]any {
 	t.mu.RLock()
-	running := t.running && t.tor != nil
+	running := t.running && t.ctrl != nil
 	onionAddress := t.onionAddr
-	torInstance := t.tor
+	controlConn := t.ctrl
 	dataDir := t.dataDir
 	t.mu.RUnlock()
 
 	version := ""
 	bootstrapPercent := 0
 	circuitEstablished := false
-	if running && torInstance.Control != nil {
-		if info, ok := readTorStatusControl(&t.statusQueryMu, torInstance.Control, torStatusControlTimeout); ok {
+	if running && controlConn != nil {
+		if info, ok := readTorStatusControl(&t.statusQueryMu, controlConn, torStatusControlTimeout); ok {
 			version = info["version"]
 			bootstrapPercent = torBootstrapPercent(info["status/bootstrap-phase"])
 			circuitEstablished = torCircuitEstablished(info["circuit-status"])

@@ -47,9 +47,8 @@ var (
 
 type Manager struct {
 	db           database.Reader
-	legacyDB     *sql.DB
 	writer       *database.DB
-	serverConfig *config.Config
+	serverConfig *config.ServerConfig
 	aggregator   *search.Aggregator
 	mailer       *email.Mailer
 	templates    *email.EmailTemplate
@@ -57,40 +56,40 @@ type Manager struct {
 }
 
 type Alert struct {
-	ID             string
+	ID             string `json:"id"`
 	OwnerID        string `json:"-"`
-	Email          string
-	Query          string
-	Category       string
-	Language       string
-	Region         string
-	Engines        []string
-	SafeSearch     int
-	Frequency      Frequency
-	DeliverEmail   bool
-	DeliverRSS     bool
-	DeliverWebhook bool
-	WebhookURL     string
-	Status         string
-	BaseURL        string
-	LastCheckedAt  *time.Time
-	LastSentAt     *time.Time
-	LastError      string
-	CreatedFromIP  string
-	CreatedAt      time.Time
-	PausedAt       *time.Time
+	Email          string     `json:"email,omitempty"`
+	Query          string     `json:"query"`
+	Category       string     `json:"category"`
+	Language       string     `json:"language"`
+	Region         string     `json:"region"`
+	Engines        []string   `json:"engines"`
+	SafeSearch     int        `json:"safe_search"`
+	Frequency      Frequency  `json:"frequency"`
+	DeliverEmail   bool       `json:"deliver_email"`
+	DeliverRSS     bool       `json:"deliver_rss"`
+	DeliverWebhook bool       `json:"deliver_webhook"`
+	WebhookURL     string     `json:"webhook_url,omitempty"`
+	Status         string     `json:"status"`
+	BaseURL        string     `json:"-"`
+	LastCheckedAt  *time.Time `json:"last_checked_at,omitempty"`
+	LastSentAt     *time.Time `json:"last_sent_at,omitempty"`
+	LastError      string     `json:"last_error,omitempty" sensitive:"true"`
+	CreatedFromIP  string     `json:"created_from_ip,omitempty" sensitive:"true"`
+	CreatedAt      time.Time  `json:"created_at"`
+	PausedAt       *time.Time `json:"paused_at,omitempty"`
 }
 
 type AlertResult struct {
-	ID                string
-	Title             string
-	URL               string
-	Content           string
-	Engine            string
-	PublishedAt       *time.Time
-	FirstSeenAt       time.Time
-	NotifiedEmailAt   *time.Time
-	NotifiedWebhookAt *time.Time
+	ID                string     `json:"id"`
+	Title             string     `json:"title"`
+	URL               string     `json:"url"`
+	Content           string     `json:"content"`
+	Engine            string     `json:"engine"`
+	PublishedAt       *time.Time `json:"published_at,omitempty"`
+	FirstSeenAt       time.Time  `json:"first_seen_at"`
+	NotifiedEmailAt   *time.Time `json:"-" private:"true"`
+	NotifiedWebhookAt *time.Time `json:"-" private:"true"`
 }
 
 type CreateRequest struct {
@@ -130,6 +129,7 @@ type UpdateRequest struct {
 	DeliverWebhook bool
 	WebhookURL     string
 	SafeSearch     int
+	Paused         *bool
 }
 
 type Feed struct {
@@ -138,7 +138,7 @@ type Feed struct {
 	FeedURL string
 }
 
-func NewManager(db database.Reader, serverConfig *config.Config, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
+func NewManager(db database.Reader, serverConfig *config.ServerConfig, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
 	return &Manager{
 		db:           db,
 		serverConfig: serverConfig,
@@ -156,7 +156,7 @@ func NewManager(db database.Reader, serverConfig *config.Config, aggregator *sea
 	}
 }
 
-func NewManagerWithDB(db *database.DB, serverConfig *config.Config, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
+func NewManagerWithDB(db *database.DB, serverConfig *config.ServerConfig, aggregator *search.Aggregator, mailer *email.Mailer) *Manager {
 	manager := NewManager(db.Read(context.Background()), serverConfig, aggregator, mailer)
 	manager.writer = db
 	return manager
@@ -164,13 +164,10 @@ func NewManagerWithDB(db *database.DB, serverConfig *config.Config, aggregator *
 
 func (m *Manager) execWrite(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 	if m.writer == nil {
-		if m.legacyDB == nil {
-			return nil, errors.New("alert write store unavailable")
-		}
-		return database.ExecContext(ctx, m.legacyDB, query, args...)
+		return nil, errors.New("alert write store unavailable")
 	}
 	var result sql.Result
-	err := m.writer.Write(ctx, func(tx *sql.Tx) error {
+	err := m.writer.Write(ctx, func(tx database.Tx) error {
 		var err error
 		result, err = database.ExecContext(ctx, tx, query, args...)
 		return err
@@ -178,7 +175,7 @@ func (m *Manager) execWrite(ctx context.Context, query string, args ...interface
 	return result, err
 }
 
-func (m *Manager) Create(ctx context.Context, req CreateRequest) (*CreateResponse, error) {
+func (m *Manager) CreateAlert(ctx context.Context, req CreateRequest) (*CreateResponse, error) {
 	if m.db == nil {
 		return nil, fmt.Errorf("alert storage unavailable")
 	}
@@ -305,7 +302,7 @@ func (m *Manager) prepareCreate(req CreateRequest) (CreateRequest, model.Categor
 		return req, "", fmt.Errorf("%w: query is required", ErrInvalidInput)
 	}
 	category := model.ParseCategory(req.Category)
-	if !category.IsValid() {
+	if !category.IsCategoryValid() {
 		return req, "", fmt.Errorf("%w: category is invalid", ErrInvalidInput)
 	}
 	if !isValidFrequency(req.Frequency) {
@@ -361,7 +358,7 @@ func (m *Manager) RSSTokenForManageToken(ctx context.Context, manageToken string
 	return token, nil
 }
 
-func (m *Manager) Update(ctx context.Context, manageToken string, req UpdateRequest) (*Alert, error) {
+func (m *Manager) UpdateAlert(ctx context.Context, manageToken string, req UpdateRequest) (*Alert, error) {
 	alert, err := m.GetByManageToken(ctx, manageToken)
 	if err != nil {
 		return nil, err
@@ -377,7 +374,7 @@ func (m *Manager) Update(ctx context.Context, manageToken string, req UpdateRequ
 	if strings.TrimSpace(req.Category) == "" {
 		category = model.ParseCategory(alert.Category)
 	}
-	if !category.IsValid() {
+	if !category.IsCategoryValid() {
 		return nil, fmt.Errorf("%w: category is invalid", ErrInvalidInput)
 	}
 	req.Language = normalizeAlertLanguage(req.Language)
@@ -404,13 +401,27 @@ func (m *Manager) Update(ctx context.Context, manageToken string, req UpdateRequ
 			return nil, fmt.Errorf("ensure webhook secret: %w", err)
 		}
 	}
+	status := alert.Status
+	var pausedAt any
+	if alert.PausedAt != nil {
+		pausedAt = *alert.PausedAt
+	}
+	if req.Paused != nil {
+		if *req.Paused {
+			status = StatusPaused
+			pausedAt = time.Now().UTC()
+		} else {
+			status = StatusActive
+			pausedAt = nil
+		}
+	}
 
 	_, err = m.execWrite(ctx, `
 		UPDATE search_alerts
-		SET query = ?, category = ?, language = ?, region = ?, engines_json = ?, frequency = ?, safe_search = ?, deliver_email = ?, deliver_rss = ?, deliver_webhook = ?, webhook_url = ?, paused_at = NULL
+		SET query = ?, category = ?, language = ?, region = ?, engines_json = ?, frequency = ?, safe_search = ?, deliver_email = ?, deliver_rss = ?, deliver_webhook = ?, webhook_url = ?, status = ?, paused_at = ?
 		WHERE manage_token_hash = ?
 	`,
-		req.Query, category.String(), req.Language, req.Region, marshalAlertEngines(req.Engines), string(req.Frequency), req.SafeSearch, boolToInt(req.DeliverEmail), boolToInt(req.DeliverRSS), boolToInt(req.DeliverWebhook), req.WebhookURL, hashTokenHex(manageToken),
+		req.Query, category.String(), req.Language, req.Region, marshalAlertEngines(req.Engines), string(req.Frequency), req.SafeSearch, boolToInt(req.DeliverEmail), boolToInt(req.DeliverRSS), boolToInt(req.DeliverWebhook), req.WebhookURL, status, pausedAt, hashTokenHex(manageToken),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("update alert: %w", err)
@@ -429,19 +440,25 @@ func (m *Manager) SetPaused(ctx context.Context, manageToken string, paused bool
 	if err != nil {
 		return fmt.Errorf("update alert status: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read alert status update result: %w", err)
+	}
 	if affected == 0 {
 		return ErrNotFound
 	}
 	return nil
 }
 
-func (m *Manager) Delete(ctx context.Context, manageToken string) error {
+func (m *Manager) DeleteAlert(ctx context.Context, manageToken string) error {
 	result, err := m.execWrite(ctx, `DELETE FROM search_alerts WHERE manage_token_hash = ?`, hashTokenHex(manageToken))
 	if err != nil {
 		return fmt.Errorf("delete alert: %w", err)
 	}
-	affected, _ := result.RowsAffected()
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read alert delete result: %w", err)
+	}
 	if affected == 0 {
 		return ErrNotFound
 	}
@@ -890,7 +907,7 @@ func (m *Manager) getAlertByTokenHash(ctx context.Context, column, tokenHash str
 	return alert, nil
 }
 
-func (m *Manager) insertResult(ctx context.Context, alertID string, result model.Result) error {
+func (m *Manager) insertResult(ctx context.Context, alertID string, result model.SearchResult) error {
 	fingerprint := fingerprintResult(result)
 	resultID, err := randomToken(16)
 	if err != nil {
@@ -1233,7 +1250,7 @@ func randomToken(bytesLen int) (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func fingerprintResult(result model.Result) string {
+func fingerprintResult(result model.SearchResult) string {
 	key := strings.Join([]string{
 		strings.TrimSpace(result.URL),
 		strings.TrimSpace(result.Title),

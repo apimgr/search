@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -24,13 +25,12 @@ import (
 	"github.com/apimgr/search/src/config"
 )
 
-// BackupMetadata contains information about a backup
-// Per AI.md PART 25: manifest.json format with required fields
+// BackupMetadata contains the current manifest fields and legacy import state.
 type BackupMetadata struct {
 	Type         string               `json:"type,omitempty"`
 	SnapshotAt   time.Time            `json:"snapshot_at,omitempty"`
 	SHA256       string               `json:"sha256,omitempty"`
-	FileManifest []BackupFileMetadata `json:"file_manifest,omitempty"`
+	FileManifest []BackupFileMetadata `json:"-"`
 	BaseBackup   string               `json:"base_backup,omitempty"`
 	BaseSHA256   string               `json:"base_sha256,omitempty"`
 	Deleted      []string             `json:"deleted,omitempty"`
@@ -38,17 +38,17 @@ type BackupMetadata struct {
 	Version string `json:"version"`
 	// When backup was created
 	CreatedAt time.Time `json:"created_at"`
-	// Who created the backup (per PART 25)
+	// Who created the backup.
 	CreatedBy string `json:"created_by"`
-	// Application version (per PART 25)
+	// Application version.
 	AppVersion string `json:"app_version"`
 	// List of files/directories in backup
 	Contents []string `json:"contents"`
-	// SHA256 checksums per file
-	Checksums map[string]string `json:"checksums"`
-	// Overall archive checksum (per PART 25)
-	Checksum string `json:"checksum"`
-	// Per AI.md PART 25
+	// Legacy checksum map, retained only for importing older archives.
+	Checksums map[string]string `json:"-"`
+	// Legacy checksum field, retained only for importing older archives.
+	Checksum string `json:"-"`
+	// Whether the archive content is encrypted.
 	Encrypted bool `json:"encrypted"`
 	// "AES-256-GCM" if encrypted
 	EncryptionMethod string `json:"encryption_method"`
@@ -57,16 +57,94 @@ type BackupMetadata struct {
 	ServerTitle string `json:"server_title,omitempty"`
 	// Total size in bytes (optional)
 	Size int64 `json:"size,omitempty"`
-	// Deprecated: use Contents
-	Files []string `json:"files,omitempty"`
+	// Legacy string-list representation accepted only while importing older archives.
+	Files []string `json:"-"`
 }
 
 // BackupFileMetadata stores the source state represented by one archive entry.
 type BackupFileMetadata struct {
 	Path       string    `json:"path"`
 	Size       int64     `json:"size"`
-	ModifiedAt time.Time `json:"modified_at"`
+	ModifiedAt time.Time `json:"-"`
 	SHA256     string    `json:"sha256"`
+}
+
+// MarshalJSON writes the PART 21 file manifest representation. ModifiedAt is
+// represented as Unix seconds so the same value can be compared across hosts.
+func (m BackupFileMetadata) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Path   string `json:"path"`
+		Size   int64  `json:"size"`
+		MTime  int64  `json:"mtime"`
+		SHA256 string `json:"sha256"`
+	}{Path: m.Path, Size: m.Size, MTime: m.ModifiedAt.Unix(), SHA256: m.SHA256})
+}
+
+// UnmarshalJSON accepts current file records and the previous timestamp field
+// spelling so existing backups remain restorable.
+func (m *BackupFileMetadata) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Path       string          `json:"path"`
+		Size       int64           `json:"size"`
+		MTime      json.RawMessage `json:"mtime"`
+		ModifiedAt json.RawMessage `json:"modified_at"`
+		SHA256     string          `json:"sha256"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*m = BackupFileMetadata{Path: raw.Path, Size: raw.Size, SHA256: raw.SHA256}
+	if len(raw.MTime) > 0 && string(raw.MTime) != "null" {
+		var seconds int64
+		if err := json.Unmarshal(raw.MTime, &seconds); err != nil {
+			return fmt.Errorf("invalid manifest mtime: %w", err)
+		}
+		m.ModifiedAt = time.Unix(seconds, 0).UTC()
+	} else if len(raw.ModifiedAt) > 0 && string(raw.ModifiedAt) != "null" {
+		if err := json.Unmarshal(raw.ModifiedAt, &m.ModifiedAt); err != nil {
+			return fmt.Errorf("invalid legacy manifest modified_at: %w", err)
+		}
+	}
+	return nil
+}
+
+// MarshalJSON emits only the canonical PART 21 checksum and file-list fields.
+func (m BackupMetadata) MarshalJSON() ([]byte, error) {
+	type manifestBase BackupMetadata
+	return json.Marshal(struct {
+		manifestBase
+		Files []BackupFileMetadata `json:"files,omitempty"`
+	}{manifestBase: manifestBase(m), Files: m.FileManifest})
+}
+
+// UnmarshalJSON reads the current manifest and the older checksum/file-list
+// encodings written by previous versions of this project.
+func (m *BackupMetadata) UnmarshalJSON(data []byte) error {
+	type manifestBase BackupMetadata
+	var raw struct {
+		manifestBase
+		Files        json.RawMessage      `json:"files"`
+		FileManifest []BackupFileMetadata `json:"file_manifest"`
+		Checksums    map[string]string    `json:"checksums"`
+		Checksum     string               `json:"checksum"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*m = BackupMetadata(raw.manifestBase)
+	m.Checksums = raw.Checksums
+	m.Checksum = raw.Checksum
+	if len(raw.Files) > 0 && string(raw.Files) != "null" {
+		if err := json.Unmarshal(raw.Files, &m.FileManifest); err != nil {
+			if err := json.Unmarshal(raw.Files, &m.Files); err != nil {
+				return fmt.Errorf("invalid backup manifest files: %w", err)
+			}
+		}
+	}
+	if len(m.FileManifest) == 0 && len(raw.FileManifest) > 0 {
+		m.FileManifest = raw.FileManifest
+	}
+	return nil
 }
 
 // Manager handles backup and restore operations
@@ -80,9 +158,12 @@ type Manager struct {
 	serverDB    interface {
 		SnapshotTo(context.Context, string) error
 	}
-	beforeRestore func() error
+	beforeRestore          func() error
+	remoteKeyMaterialCheck func(context.Context, []byte, string) ([]string, error)
 	// Backup encryption password (never stored on disk)
-	password string
+	password           string
+	appSecretsJSON     []byte
+	appSecretsRestorer func(context.Context, []byte, string) error
 	// Username of who created the backup (per PART 25)
 	createdBy     string
 	restoreLimits RestoreLimits
@@ -99,12 +180,11 @@ type RestoreLimits struct {
 	MaxArchiveSize  int64
 	MaxExpandedSize int64
 	MaxFiles        int64
-	MaxFileSize     int64
-	MaxRatio        int64
+	MaxPathLength   int64
 }
 
 func defaultRestoreLimits() RestoreLimits {
-	return RestoreLimits{MaxArchiveSize: 1 << 30, MaxExpandedSize: 4 << 30, MaxFiles: 10000, MaxFileSize: 512 << 20, MaxRatio: 100}
+	return RestoreLimits{MaxArchiveSize: 20 << 30, MaxExpandedSize: 50 << 30, MaxFiles: 1000000, MaxPathLength: 4096}
 }
 
 // RestoreLimitsFromConfig resolves server.restore values with AI.md defaults.
@@ -118,17 +198,13 @@ func RestoreLimitsFromConfig(cfg config.RestoreConfig) (RestoreLimits, error) {
 	if err != nil {
 		return RestoreLimits{}, fmt.Errorf("max_expanded_size: %w", err)
 	}
-	fileSize, err := parseRestoreSize(cfg.MaxFileSize, defaults.MaxFileSize)
-	if err != nil {
-		return RestoreLimits{}, fmt.Errorf("max_file_size: %w", err)
-	}
 	limits := defaults
-	limits.MaxArchiveSize, limits.MaxExpandedSize, limits.MaxFileSize = archive, expanded, fileSize
+	limits.MaxArchiveSize, limits.MaxExpandedSize = archive, expanded
 	if cfg.MaxFiles > 0 {
 		limits.MaxFiles = int64(cfg.MaxFiles)
 	}
-	if cfg.MaxRatio > 0 {
-		limits.MaxRatio = int64(cfg.MaxRatio)
+	if cfg.MaxPathLength > 0 {
+		limits.MaxPathLength = int64(cfg.MaxPathLength)
 	}
 	return limits, nil
 }
@@ -171,11 +247,8 @@ func (m *Manager) effectiveRestoreLimits() RestoreLimits {
 	if limits.MaxFiles <= 0 {
 		limits.MaxFiles = defaults.MaxFiles
 	}
-	if limits.MaxFileSize <= 0 {
-		limits.MaxFileSize = defaults.MaxFileSize
-	}
-	if limits.MaxRatio <= 0 {
-		limits.MaxRatio = defaults.MaxRatio
+	if limits.MaxPathLength <= 0 {
+		limits.MaxPathLength = defaults.MaxPathLength
 	}
 	return limits
 }
@@ -219,10 +292,137 @@ func (m *Manager) SetCreatedBy(username string) {
 	m.createdBy = username
 }
 
+// PrepareScheduledBackup recreates the cached backup directory if it vanished,
+// verifies write access with a temporary probe, and removes only known
+// incomplete artifacts from an earlier run.
+func (m *Manager) PrepareScheduledBackup() error {
+	path := m.backupDir
+	permission := config.GetDirectoryPermissions()
+	if err := os.MkdirAll(path, permission); err == nil {
+		err = os.Chmod(path, permission)
+		if err == nil {
+			err = m.backupWriteProbe(path)
+		}
+		if err == nil {
+			err = m.sweepIncompleteBackups(path)
+		}
+		if err == nil {
+			return nil
+		}
+		return fmt.Errorf("backup.failed: directory %s is not writable (owner=%s mode=%s running_user=%s): %w", path, backupDirectoryOwner(path), backupDirectoryMode(path), backupRunningUser(), err)
+	} else {
+		return fmt.Errorf("backup.failed: directory %s is not writable (owner=%s mode=%s running_user=%s): %w", path, backupDirectoryOwner(path), backupDirectoryMode(path), backupRunningUser(), err)
+	}
+}
+
+func (m *Manager) backupWriteProbe(directory string) error {
+	probe, err := os.CreateTemp(directory, ".backup-write-probe-")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	if _, err := probe.Write([]byte{0}); err != nil {
+		closeErr := probe.Close()
+		removeErr := os.Remove(name)
+		return errors.Join(err, closeErr, removeErr)
+	}
+	if err := probe.Sync(); err != nil {
+		closeErr := probe.Close()
+		removeErr := os.Remove(name)
+		return errors.Join(err, closeErr, removeErr)
+	}
+	if err := probe.Close(); err != nil {
+		removeErr := os.Remove(name)
+		return errors.Join(err, removeErr)
+	}
+	return os.Remove(name)
+}
+
+func (m *Manager) sweepIncompleteBackups(directory string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !isIncompleteBackupArtifact(name) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove incomplete backup artifact %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func isIncompleteBackupArtifact(name string) bool {
+	if strings.HasPrefix(name, ".backup-stage-") {
+		return true
+	}
+	if !strings.Contains(name, ".tar.gz.tmp-") && !strings.Contains(name, ".tar.gz.enc.tmp-") {
+		return false
+	}
+	return strings.HasPrefix(name, config.InternalName+"_backup_") ||
+	strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.tmp-") ||
+	strings.HasPrefix(name, config.InternalName+"-daily.tar.gz.enc.tmp-") ||
+	strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.tmp-") ||
+	strings.HasPrefix(name, config.InternalName+"-hourly.tar.gz.enc.tmp-")
+}
+
+func backupDirectoryOwner(path string) string {
+	uid, _, err := config.GetFileOwnership(path)
+	if err != nil {
+		return "unknown"
+	}
+	owner, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return strconv.Itoa(uid)
+	}
+	return owner.Username
+}
+
+func backupDirectoryMode(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%04o", info.Mode().Perm())
+}
+
+func backupRunningUser() string {
+	current, err := user.Current()
+	if err != nil {
+		return "unknown"
+	}
+	return current.Username
+}
+
 // SetPassword sets the backup encryption password
 // Per AI.md PART 24: Password is NEVER stored - derived on-demand
 func (m *Manager) SetPassword(password string) {
 	m.password = password
+}
+
+// SetAppSecretsJSON stores the complete database secret snapshot for backup.
+func (m *Manager) SetAppSecretsJSON(data []byte) error {
+	if !json.Valid(data) {
+		return fmt.Errorf("app secrets snapshot is not valid JSON")
+	}
+	m.appSecretsJSON = append([]byte(nil), data...)
+	return nil
+}
+
+// SetAppSecretsRestorer installs the callback that imports app_secrets.json
+// after filesystem restore staging is active but before the restore commits.
+func (m *Manager) SetAppSecretsRestorer(restore func(context.Context, []byte, string) error) {
+	m.appSecretsRestorer = restore
+}
+
+// SetRemoteKeyMaterialCheck compares archived key material with the live
+// remote database before restored files are activated. A nonempty result keeps
+// the remote host's current secret and PGP files in place.
+func (m *Manager) SetRemoteKeyMaterialCheck(check func(context.Context, []byte, string) ([]string, error)) {
+	m.remoteKeyMaterialCheck = check
 }
 
 // NewManager creates a new backup manager
@@ -286,7 +486,7 @@ func normalizeBackupFilename(filename string) string {
 // complianceRequiresEncryption reports whether compliance mode is enabled for
 // this server. Per AI.md PART 21 an unencrypted backup is refused in that mode.
 func (m *Manager) complianceRequiresEncryption() bool {
-	cfg, err := config.Load(filepath.Join(m.configDir, "server.yml"))
+	cfg, err := config.LoadServerConfigFromFile(filepath.Join(m.configDir, "server.yml"))
 	if err != nil || cfg == nil {
 		return false
 	}
@@ -341,10 +541,151 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// blankBackupSecrets removes credentials that must be supplied by the restore target.
+func blankBackupSecrets(contents []byte) ([]byte, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(contents, &document); err != nil {
+		return nil, errors.New("secrets.yml is not valid YAML")
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind == yaml.ScalarNode && document.Content[0].Tag == "!!null" {
+		return contents, nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil, errors.New("secrets.yml root must be a mapping")
+	}
+	server := yamlMappingValue(root, "server")
+	if server == nil {
+		return contents, nil
+	}
+	if server.Kind != yaml.MappingNode {
+		return nil, errors.New("secrets.yml server value must be a mapping")
+	}
+	setBlankString(server, "token")
+	backup := yamlMappingValue(server, "backup")
+	if backup != nil {
+		if backup.Kind != yaml.MappingNode {
+			return nil, errors.New("secrets.yml server.backup value must be a mapping")
+		}
+		setBlankString(backup, "encryption_password")
+	}
+	output, err := yaml.Marshal(&document)
+	if err != nil {
+		return nil, errors.New("could not serialize sanitized secrets.yml")
+	}
+	return output, nil
+}
+
+// readOperatorToken captures the restore target's operator credential before its config is replaced.
+func readOperatorToken(configDir string) (string, error) {
+	contents, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(contents, &document); err != nil {
+		return "", errors.New("target secrets.yml is not valid YAML")
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind == yaml.ScalarNode && document.Content[0].Tag == "!!null" {
+		return "", nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return "", errors.New("target secrets.yml root must be a mapping")
+	}
+	server := yamlMappingValue(root, "server")
+	if server == nil {
+		return "", nil
+	}
+	if server.Kind != yaml.MappingNode {
+		return "", errors.New("target secrets.yml server value must be a mapping")
+	}
+	token := yamlMappingValue(server, "token")
+	if token == nil || token.Tag == "!!null" {
+		return "", nil
+	}
+	if token.Kind != yaml.ScalarNode || token.Tag != "!!str" {
+		return "", errors.New("target secrets.yml server.token must be a string")
+	}
+	return token.Value, nil
+}
+
+// setOperatorToken restores the target credential after archived and deleted paths are applied.
+func setOperatorToken(configDir, token string) error {
+	path := filepath.Join(configDir, "secrets.yml")
+	contents, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if token == "" {
+			return nil
+		}
+		contents = []byte("server: {}\n")
+	} else if err != nil {
+		return err
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(contents, &document); err != nil {
+		return errors.New("restored secrets.yml is not valid YAML")
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind == yaml.ScalarNode && document.Content[0].Tag == "!!null" {
+		document.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return errors.New("restored secrets.yml root must be a mapping")
+	}
+	server := yamlMappingValue(root, "server")
+	if server == nil {
+		server = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "server"}, server)
+	}
+	if server.Kind != yaml.MappingNode {
+		return errors.New("restored secrets.yml server value must be a mapping")
+	}
+	setString(server, "token", token)
+	output, err := yaml.Marshal(&document)
+	if err != nil {
+		return errors.New("could not serialize restored secrets.yml")
+	}
+	return writeFileAtomic(path, output, 0o600)
+}
+
+func yamlMappingValue(mapping *yaml.Node, key string) *yaml.Node {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(mapping.Content); index += 2 {
+		if mapping.Content[index].Kind == yaml.ScalarNode && mapping.Content[index].Value == key {
+			return mapping.Content[index+1]
+		}
+	}
+	return nil
+}
+
+func setBlankString(mapping *yaml.Node, key string) {
+	setString(mapping, key, "")
+}
+
+func setString(mapping *yaml.Node, key, value string) {
+	if node := yamlMappingValue(mapping, key); node != nil {
+		node.Kind = yaml.ScalarNode
+		node.Tag = "!!str"
+		node.Value = value
+		node.Style = yaml.DoubleQuotedStyle
+		return
+	}
+	mapping.Content = append(mapping.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: value},
+	)
+}
+
 // Create creates a new backup archive
 // Per AI.md PART 21: the archive is built in memory and written crash-safely;
 // under compliance mode an unencrypted backup is refused outright.
-func (m *Manager) Create(filename string) (string, error) {
+func (m *Manager) CreateBackup(filename string) (string, error) {
 	return m.CreateAt(filename, time.Now().UTC())
 }
 
@@ -375,6 +716,7 @@ func (m *Manager) CreateAt(filename string, snapshotAt time.Time) (string, error
 }
 
 func (m *Manager) buildArchiveAt(snapshotAt time.Time) ([]byte, error) {
+	snapshotAt = snapshotAt.UTC().Truncate(time.Second)
 	var buf bytes.Buffer
 
 	gzWriter := gzip.NewWriter(&buf)
@@ -410,8 +752,8 @@ func (m *Manager) buildArchiveAt(snapshotAt time.Time) ([]byte, error) {
 
 	// Load configuration so referenced TLS files and external manual server
 	// certificates can be included even when the optional SSL directory is not.
-	cfg := config.DefaultConfig()
-	loadedConfig, err := config.Load(filepath.Join(m.configDir, "server.yml"))
+	cfg := config.DefaultServerConfig()
+	loadedConfig, err := config.LoadServerConfigFromFile(filepath.Join(m.configDir, "server.yml"))
 	if err == nil {
 		cfg = loadedConfig
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -456,21 +798,44 @@ func (m *Manager) buildArchiveAt(snapshotAt time.Time) ([]byte, error) {
 		totalSize += size
 		checksums[name] = checksum
 	}
+	appSecrets := m.appSecretsJSON
+	if len(appSecrets) == 0 {
+		appSecrets = []byte("[]")
+	}
+	secretHeader := &tar.Header{
+		Name:    "app_secrets.json",
+		Size:    int64(len(appSecrets)),
+		Mode:    0o600,
+		ModTime: snapshotAt,
+	}
+	if err := tarWriter.WriteHeader(secretHeader); err != nil {
+		return nil, fmt.Errorf("write app secrets backup header: %w", err)
+	}
+	written, err := tarWriter.Write(appSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("write app secrets backup data: %w", err)
+	}
+	if written != len(appSecrets) {
+		return nil, io.ErrShortWrite
+	}
+	files = append(files, secretHeader.Name)
+	totalSize += int64(written)
+	secretDigest := sha256.Sum256(appSecrets)
+	checksums[secretHeader.Name] = hex.EncodeToString(secretDigest[:])
 
 	serverTitle := "Search"
 	serverTitle = cfg.Server.Title
 
-	// Determine created_by (per AI.md PART 25)
+	// Determine the operator recorded in the manifest.
 	createdBy := m.createdBy
 	if createdBy == "" {
 		// Default for CLI/scheduled backups
 		createdBy = "system"
 	}
 
-	// Calculate overall checksum from individual file checksums (per AI.md PART 25)
-	// This provides a single verification value for the entire backup
+	// Calculate the canonical PART 21 digest from the content file checksums.
 	overallChecksum := computeOverallChecksum(checksums)
-	fileManifest, err := m.fileManifest(files, checksums, databaseSnapshot, extraSources)
+	fileManifest, err := m.fileManifest(files, checksums, databaseSnapshot, extraSources, snapshotAt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build file manifest: %w", err)
 	}
@@ -532,9 +897,20 @@ func (m *Manager) buildArchiveAt(snapshotAt time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (m *Manager) fileManifest(files []string, checksums map[string]string, databaseSnapshot string, extraSources map[string]string) ([]BackupFileMetadata, error) {
+func (m *Manager) fileManifest(files []string, checksums map[string]string, databaseSnapshot string, extraSources map[string]string, snapshotAt time.Time) ([]BackupFileMetadata, error) {
 	manifest := make([]BackupFileMetadata, 0, len(files))
 	for _, name := range files {
+		if filepath.ToSlash(name) == "app_secrets.json" {
+			appSecrets := m.appSecretsJSON
+			if len(appSecrets) == 0 {
+				appSecrets = []byte("[]")
+			}
+			manifest = append(manifest, BackupFileMetadata{
+				Path: filepath.ToSlash(name), Size: int64(len(appSecrets)),
+				ModifiedAt: time.Unix(0, 0).UTC(), SHA256: checksums[name],
+			})
+			continue
+		}
 		var sourcePath string
 		switch {
 		case strings.HasPrefix(name, "config/"):
@@ -552,9 +928,21 @@ func (m *Manager) fileManifest(files []string, checksums map[string]string, data
 		if err != nil {
 			return nil, fmt.Errorf("stat %s: %w", name, err)
 		}
+		size := info.Size()
+		if filepath.ToSlash(name) == "config/secrets.yml" {
+			contents, err := os.ReadFile(sourcePath)
+			if err != nil {
+				return nil, fmt.Errorf("read sanitized backup source %s: %w", name, err)
+			}
+			contents, err = blankBackupSecrets(contents)
+			if err != nil {
+				return nil, fmt.Errorf("sanitize backup manifest source %s: %w", name, err)
+			}
+			size = int64(len(contents))
+		}
 		manifest = append(manifest, BackupFileMetadata{
 			Path:       filepath.ToSlash(name),
-			Size:       info.Size(),
+			Size:       size,
 			ModifiedAt: info.ModTime().UTC(),
 			SHA256:     checksums[name],
 		})
@@ -563,7 +951,7 @@ func (m *Manager) fileManifest(files []string, checksums map[string]string, data
 	return manifest, nil
 }
 
-func (m *Manager) addReferencedSSLFiles(tw *tar.Writer, cfg *config.Config, files *[]string, checksums map[string]string, totalSize *int64, extraSources map[string]string) error {
+func (m *Manager) addReferencedSSLFiles(tw *tar.Writer, cfg *config.ServerConfig, files *[]string, checksums map[string]string, totalSize *int64, extraSources map[string]string) error {
 	sslRoot, err := filepath.Abs(filepath.Join(m.configDir, "ssl"))
 	if err != nil {
 		return err
@@ -761,7 +1149,7 @@ func (m *Manager) latestFullBackup() (string, *BackupMetadata, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	sort.Slice(backups, func(i, j int) bool { return backups[i].CreatedAt.After(backups[j].CreatedAt) })
+	sort.Slice(backups, func(i, j int) bool { return backupOrderingTime(backups[i]).After(backupOrderingTime(backups[j])) })
 	for _, item := range backups {
 		metadata, err := m.GetMetadata(item.Path)
 		if err != nil || metadata == nil || metadata.Type == "incremental" {
@@ -782,7 +1170,7 @@ func (m *Manager) latestFullBackupForDaily() (string, *BackupMetadata, bool, str
 	if err != nil {
 		return "", nil, false, "", err
 	}
-	sort.Slice(backups, func(i, j int) bool { return backups[i].CreatedAt.After(backups[j].CreatedAt) })
+	sort.Slice(backups, func(i, j int) bool { return backupOrderingTime(backups[i]).After(backupOrderingTime(backups[j])) })
 	for _, item := range backups {
 		if isIncrementalBackup(item.Filename) {
 			continue
@@ -886,7 +1274,7 @@ func (m *Manager) buildIncrementalArchiveFromFull(fullArchive []byte, base *Back
 	for _, entry := range current.FileManifest {
 		currentFiles[entry.Path] = true
 		old, ok := baseFiles[entry.Path]
-		if ok && old.Size == entry.Size && old.ModifiedAt.Equal(entry.ModifiedAt) && old.SHA256 == entry.SHA256 {
+		if ok && old.Size == entry.Size && old.ModifiedAt.Unix() == entry.ModifiedAt.Unix() && old.SHA256 == entry.SHA256 {
 			continue
 		}
 		changed[entry.Path] = true
@@ -1051,6 +1439,34 @@ func (m *Manager) addDirectoryToTar(tw *tar.Writer, srcDir, prefix string) ([]st
 			return err
 		}
 		header.Name = filepath.ToSlash(filepath.Join(prefix, relPath))
+		if prefix == "config" && filepath.Clean(relPath) == "secrets.yml" {
+			// Keep service credentials while omitting the operator token and archive password.
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("read secrets.yml for backup: %w", err)
+			}
+			contents, err = blankBackupSecrets(contents)
+			if err != nil {
+				return fmt.Errorf("sanitize secrets.yml for backup: %w", err)
+			}
+			header.Size = int64(len(contents))
+			if err := tw.WriteHeader(header); err != nil {
+				return err
+			}
+			written, err := tw.Write(contents)
+			if err != nil {
+				return err
+			}
+			if written != len(contents) {
+				return io.ErrShortWrite
+			}
+			hash := sha256.Sum256(contents)
+			name := header.Name
+			files = append(files, name)
+			totalSize += int64(written)
+			checksums[name] = hex.EncodeToString(hash[:])
+			return nil
+		}
 
 		if err := tw.WriteHeader(header); err != nil {
 			return err
@@ -1135,8 +1551,7 @@ func addFileToTar(tw *tar.Writer, sourcePath, archivePath string) (string, int64
 	return header.Name, written, hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// computeOverallChecksum calculates a combined checksum from individual file checksums
-// Per AI.md PART 25: overall checksum for backup verification
+// computeOverallChecksum hashes the sorted PART 21 checksum lines.
 func computeOverallChecksum(checksums map[string]string) string {
 	// Sort keys for deterministic output
 	keys := make([]string, 0, len(checksums))
@@ -1148,10 +1563,32 @@ func computeOverallChecksum(checksums map[string]string) string {
 	// Combine all checksums into one hash
 	hash := sha256.New()
 	for _, k := range keys {
-		hash.Write([]byte(k))
-		hash.Write([]byte(checksums[k]))
+		_, _ = io.WriteString(hash, checksums[k]+"  "+k+"\n")
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// computeLegacyOverallChecksum verifies manifests produced before PART 21
+// standardized the canonical checksum line format.
+func computeLegacyOverallChecksum(checksums map[string]string) string {
+	keys := make([]string, 0, len(checksums))
+	for path := range checksums {
+		keys = append(keys, path)
+	}
+	sort.Strings(keys)
+	hash := sha256.New()
+	for _, path := range keys {
+		_, _ = io.WriteString(hash, path+checksums[path])
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func checksumFromManifest(files []BackupFileMetadata) string {
+	checksums := make(map[string]string, len(files))
+	for _, file := range files {
+		checksums[file.Path] = file.SHA256
+	}
+	return computeOverallChecksum(checksums)
 }
 
 // Restore restores from a backup archive.
@@ -1202,7 +1639,7 @@ func (m *Manager) readArchive(backupPath string) ([]byte, error) {
 		return nil, fmt.Errorf("failed to stat backup file: %w", err)
 	}
 	if info.Size() > m.effectiveRestoreLimits().MaxArchiveSize {
-		return nil, fmt.Errorf("restore max_archive_size exceeded: %d > %d", info.Size(), m.effectiveRestoreLimits().MaxArchiveSize)
+		return nil, fmt.Errorf("ERR_RESTORE_LIMIT: max_archive_size exceeded: %d > %d", info.Size(), m.effectiveRestoreLimits().MaxArchiveSize)
 	}
 	raw, err := os.ReadFile(backupPath)
 	if err != nil {
@@ -1260,13 +1697,27 @@ func (m *Manager) restoreFromData(data []byte) error {
 }
 
 func (m *Manager) restoreFromLayers(archives [][]byte, deleted []string) error {
+	appSecrets, hasAppSecrets, err := m.readAppSecretsFromArchives(archives)
+	if err != nil {
+		return fmt.Errorf("read app secrets from backup: %w", err)
+	}
+	sqliteDatabasePath, err := m.restoreSQLiteDatabasePath(archives)
+	if err != nil {
+		return fmt.Errorf("read SQLite database location from backup: %w", err)
+	}
+	// A restore must retain this host's operator identity, not import one from the archive.
+	operatorToken, err := readOperatorToken(m.configDir)
+	if err != nil {
+		return fmt.Errorf("read target operator credential before restore: %w", err)
+	}
+
 	// Create backup of current state before restoring
 	preRestoreName := fmt.Sprintf("pre-restore-%s.tar.gz", time.Now().Format("20060102-150405"))
 	var preRestoreErr error
 	if m.password != "" {
 		_, preRestoreErr = m.CreateEncrypted(preRestoreName)
 	} else {
-		_, preRestoreErr = m.Create(preRestoreName)
+		_, preRestoreErr = m.CreateBackup(preRestoreName)
 	}
 	if preRestoreErr != nil {
 		// Non-fatal, just warn
@@ -1331,6 +1782,28 @@ func (m *Manager) restoreFromLayers(archives [][]byte, deleted []string) error {
 			return fmt.Errorf("failed to apply deleted path %q: %w", name, err)
 		}
 	}
+	if err := setOperatorToken(staging["config"], operatorToken); err != nil {
+		removeAll(staging)
+		return fmt.Errorf("preserve target operator credential during restore: %w", err)
+	}
+	remoteKeyMaterialMismatch := false
+	if m.remoteKeyMaterialCheck != nil {
+		mismatches, err := m.remoteKeyMaterialCheck(context.Background(), appSecrets, staging["config"])
+		if err != nil {
+			removeAll(staging)
+			return fmt.Errorf("compare remote restore key material: %w", err)
+		}
+		if len(mismatches) > 0 {
+			if err := preserveRemoteKeyMaterial(m.configDir, staging["config"]); err != nil {
+				removeAll(staging)
+				return fmt.Errorf("preserve live remote key material: %w", err)
+			}
+			remoteKeyMaterialMismatch = true
+			hasAppSecrets = false
+			sqliteDatabasePath = ""
+			slog.Warn("restore.key_material_kept", "mismatch", strings.Join(mismatches, ","))
+		}
+	}
 
 	// Swap staged directories into place, rolling back on failure
 	var swapped []string
@@ -1358,6 +1831,16 @@ func (m *Manager) restoreFromLayers(archives [][]byte, deleted []string) error {
 		}
 		swapped = append(swapped, prefix)
 	}
+	if m.appSecretsRestorer != nil && !remoteKeyMaterialMismatch && (hasAppSecrets || sqliteDatabasePath != "") {
+		if !hasAppSecrets {
+			appSecrets = []byte("[]")
+		}
+		if err := m.appSecretsRestorer(context.Background(), appSecrets, sqliteDatabasePath); err != nil {
+			rollbackSwap(swapped, targets, replaced)
+			removeAll(staging)
+			return fmt.Errorf("restore app secrets: %w", err)
+		}
+	}
 
 	// Restore succeeded: drop the superseded directories
 	for _, previous := range replaced {
@@ -1367,6 +1850,173 @@ func (m *Manager) restoreFromLayers(archives [][]byte, deleted []string) error {
 	}
 
 	return nil
+}
+
+func preserveRemoteKeyMaterial(sourceConfigDir, stagedConfigDir string) error {
+	if err := preserveRestoreFile(filepath.Join(sourceConfigDir, "secrets.yml"), filepath.Join(stagedConfigDir, "secrets.yml"), 0o600); err != nil {
+		return fmt.Errorf("preserve secrets.yml: %w", err)
+	}
+	sourceSecurity := filepath.Join(sourceConfigDir, "security")
+	stagedSecurity := filepath.Join(stagedConfigDir, "security")
+	if err := os.MkdirAll(stagedSecurity, 0o700); err != nil {
+		return fmt.Errorf("prepare staged security directory: %w", err)
+	}
+	if err := os.Chmod(stagedSecurity, 0o700); err != nil {
+		return fmt.Errorf("secure staged security directory: %w", err)
+	}
+	stagedEntries, err := os.ReadDir(stagedSecurity)
+	if err != nil {
+		return fmt.Errorf("list staged security files: %w", err)
+	}
+	for _, entry := range stagedEntries {
+		if !isRemoteKeyMaterialFilename(entry.Name()) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(stagedSecurity, entry.Name())); err != nil {
+			return fmt.Errorf("remove archived key material %s: %w", entry.Name(), err)
+		}
+	}
+	sourceInfo, err := os.Lstat(sourceSecurity)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect live security directory: %w", err)
+	}
+	if !sourceInfo.IsDir() || sourceInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("live security path is not a regular directory")
+	}
+	sourceEntries, err := os.ReadDir(sourceSecurity)
+	if err != nil {
+		return fmt.Errorf("list live security files: %w", err)
+	}
+	for _, entry := range sourceEntries {
+		if !isRemoteKeyMaterialFilename(entry.Name()) {
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if strings.Contains(entry.Name(), ".priv.") || entry.Name() == "keyservers.state" {
+			mode = 0o600
+		}
+		if err := preserveRestoreFile(filepath.Join(sourceSecurity, entry.Name()), filepath.Join(stagedSecurity, entry.Name()), mode); err != nil {
+			return fmt.Errorf("preserve %s: %w", entry.Name(), err)
+		}
+	}
+	return nil
+}
+
+func isRemoteKeyMaterialFilename(name string) bool {
+	return strings.HasPrefix(name, "pgp.") || name == "keyservers.state"
+}
+
+func preserveRestoreFile(source, destination string, mode os.FileMode) error {
+	info, err := os.Lstat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		if removeErr := os.Remove(destination); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return removeErr
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("source is not a regular file")
+	}
+	contents, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(destination, contents, mode)
+}
+
+func (m *Manager) restoreSQLiteDatabasePath(archives [][]byte) (string, error) {
+	selected := ""
+	for _, archive := range archives {
+		reader, err := gzip.NewReader(bytes.NewReader(archive))
+		if err != nil {
+			return "", fmt.Errorf("open archive: %w", err)
+		}
+		tarReader := tar.NewReader(reader)
+		for {
+			header, nextErr := tarReader.Next()
+			if nextErr == io.EOF {
+				break
+			}
+			if nextErr != nil {
+				return "", errors.Join(fmt.Errorf("read archive entry: %w", nextErr), reader.Close())
+			}
+			if header.Typeflag != tar.TypeReg {
+				continue
+			}
+			switch {
+			case header.Name == "database/server.db":
+				if rel, withinData := m.databaseIsWithinData(); withinData {
+					selected = filepath.Join(m.dataDir, rel, "server.db")
+				} else {
+					selected = filepath.Join(m.databaseDir, "server.db")
+				}
+			case strings.HasPrefix(header.Name, "data/") && filepath.Base(header.Name) == "server.db":
+				rel := strings.TrimPrefix(header.Name, "data/")
+				if _, err := restoreTargetPath(m.dataDir, rel); err != nil {
+					return "", errors.Join(fmt.Errorf("unsafe database path: %w", err), reader.Close())
+				}
+				selected = filepath.Join(m.dataDir, filepath.FromSlash(rel))
+			}
+		}
+		if err := reader.Close(); err != nil {
+			return "", fmt.Errorf("close archive: %w", err)
+		}
+	}
+	return selected, nil
+}
+
+func (m *Manager) readAppSecretsFromArchives(archives [][]byte) ([]byte, bool, error) {
+	var latest []byte
+	found := false
+	maxBytes := m.effectiveRestoreLimits().MaxExpandedSize
+	for _, archive := range archives {
+		reader, err := gzip.NewReader(bytes.NewReader(archive))
+		if err != nil {
+			return nil, false, fmt.Errorf("open archive: %w", err)
+		}
+		tarReader := tar.NewReader(reader)
+		for {
+			header, nextErr := tarReader.Next()
+			if nextErr == io.EOF {
+				break
+			}
+			if nextErr != nil {
+				closeErr := reader.Close()
+				return nil, false, errors.Join(fmt.Errorf("read archive entry: %w", nextErr), closeErr)
+			}
+			if header.Name != "app_secrets.json" {
+				continue
+			}
+			if header.Typeflag != tar.TypeReg || header.Size < 0 || header.Size > maxBytes {
+				closeErr := reader.Close()
+				return nil, false, errors.Join(fmt.Errorf("invalid app_secrets.json archive entry"), closeErr)
+			}
+			data, readErr := io.ReadAll(io.LimitReader(tarReader, maxBytes+1))
+			if readErr != nil {
+				closeErr := reader.Close()
+				return nil, false, errors.Join(fmt.Errorf("read app_secrets.json: %w", readErr), closeErr)
+			}
+			if int64(len(data)) != header.Size || int64(len(data)) > maxBytes || !json.Valid(data) {
+				closeErr := reader.Close()
+				return nil, false, errors.Join(fmt.Errorf("invalid app_secrets.json content"), closeErr)
+			}
+			latest = data
+			found = true
+		}
+		if err := reader.Close(); err != nil {
+			return nil, false, fmt.Errorf("close archive reader: %w", err)
+		}
+	}
+	return latest, found, nil
 }
 
 func archivesContainServerDatabase(archives [][]byte) bool {
@@ -1435,6 +2085,20 @@ func (m *Manager) applyArchiveToStaging(data []byte, staging map[string]string) 
 		case strings.HasPrefix(header.Name, "database/") && staging["database"] != "":
 			stageRoot = staging["database"]
 			relPath = strings.TrimPrefix(header.Name, "database/")
+		case strings.HasPrefix(header.Name, "database/"):
+			databaseRel, withinData := m.databaseIsWithinData()
+			if !withinData {
+				return fmt.Errorf("backup database entry has no restore target")
+			}
+			stageRoot = staging["data"]
+			relPath = filepath.ToSlash(databaseRel)
+			if relPath == "." {
+				relPath = ""
+			}
+			if relPath != "" {
+				relPath += "/"
+			}
+			relPath += strings.TrimPrefix(header.Name, "database/")
 		default:
 			// Skip unknown paths
 			continue
@@ -1449,18 +2113,18 @@ func (m *Manager) applyArchiveToStaging(data []byte, staging map[string]string) 
 		}
 
 		// Create parent directories
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o700); err != nil {
 			return fmt.Errorf("failed to create directory: %w", err)
 		}
 
 		// Handle based on file type
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(targetPath, os.FileMode(header.Mode)); err != nil {
+			if err := os.MkdirAll(targetPath, 0o700); err != nil {
 				return fmt.Errorf("failed to create directory %s: %w", targetPath, err)
 			}
 		case tar.TypeReg:
-			outFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode))
+			outFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
 				return fmt.Errorf("failed to create file %s: %w", targetPath, err)
 			}
@@ -1470,6 +2134,8 @@ func (m *Manager) applyArchiveToStaging(data []byte, staging map[string]string) 
 			if err := outFile.Close(); err != nil {
 				return fmt.Errorf("failed to write file %s: %w", targetPath, err)
 			}
+		default:
+			return fmt.Errorf("restore archive contains unsupported entry %q", header.Name)
 		}
 	}
 
@@ -1635,7 +2301,7 @@ func (m *Manager) List() ([]BackupInfo, error) {
 		if metadata != nil {
 			backups[i].Version = metadata.Version
 			backups[i].ServerTitle = metadata.ServerTitle
-			backups[i].FileCount = len(metadata.Files)
+			backups[i].FileCount = len(metadata.FileManifest)
 		}
 	}
 	return backups, nil
@@ -1664,6 +2330,51 @@ func (m *Manager) listBackupFiles() ([]BackupInfo, error) {
 	return backups, nil
 }
 
+// NewestFullBackupPath selects the full backup with the newest UTC date in its
+// canonical filename. A tie on the date uses the later file modification time.
+func (m *Manager) NewestFullBackupPath() (string, error) {
+	backups, err := m.listBackupFiles()
+	if err != nil {
+		return "", err
+	}
+	var selected BackupInfo
+	var selectedDate time.Time
+	for _, item := range backups {
+		date, ok := fullBackupFilenameDate(item.Filename)
+		if !ok {
+			continue
+		}
+		if selected.Path == "" || date.After(selectedDate) ||
+			(date.Equal(selectedDate) && item.CreatedAt.After(selected.CreatedAt)) {
+			selected = item
+			selectedDate = date
+		}
+	}
+	if selected.Path == "" {
+		return "", fmt.Errorf("no full backups found in %s", m.backupDir)
+	}
+	return selected.Path, nil
+}
+
+func fullBackupFilenameDate(filename string) (time.Time, bool) {
+	filename = strings.TrimSuffix(filename, ".enc")
+	if !strings.HasSuffix(filename, ".tar.gz") {
+		return time.Time{}, false
+	}
+	stem := strings.TrimSuffix(filename, ".tar.gz")
+	prefix := config.InternalName + "_backup_"
+	if !strings.HasPrefix(stem, prefix) {
+		return time.Time{}, false
+	}
+	value := strings.TrimPrefix(stem, prefix)
+	for _, layout := range []string{"2006-01-02_150405", "2006-01-02"} {
+		if parsed, err := time.ParseInLocation(layout, value, time.UTC); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // GetMetadata reads metadata from a backup archive
 // Looks for manifest.json (per AI.md PART 26) or legacy backup.json
 func (m *Manager) GetMetadata(backupPath string) (*BackupMetadata, error) {
@@ -1675,7 +2386,7 @@ func (m *Manager) GetMetadata(backupPath string) (*BackupMetadata, error) {
 }
 
 // Delete deletes a backup file
-func (m *Manager) Delete(filename string) error {
+func (m *Manager) DeleteBackup(filename string) error {
 	backupPath := filepath.Join(m.backupDir, filename)
 
 	// Verify it's in the backup directory (security check): the resolved path
@@ -1719,7 +2430,7 @@ func (bi BackupInfo) FormatSize() string {
 // date, delete oldest first, and never count the fixed-name incrementals.
 func (m *Manager) ScheduledBackup(keepCount int) error {
 	// Create new backup
-	_, err := m.Create("")
+	_, err := m.CreateBackup("")
 	if err != nil {
 		return err
 	}
@@ -1762,7 +2473,8 @@ type RetentionPolicy struct {
 }
 
 // DefaultRetentionPolicy returns the default retention policy
-// Per AI.md PART 21: default settings keep 2 files total (1 full + 1 incremental)
+// Per AI.md PART 21, the rolling daily restore set normally contains today's
+// full, its previous full base, and the daily incremental; the first run has no base.
 func DefaultRetentionPolicy() RetentionPolicy {
 	return RetentionPolicy{
 		// Keep 1 full/daily backup by default
@@ -1834,7 +2546,7 @@ func (m *Manager) ApplyRetention(policy RetentionPolicy) error {
 	}
 
 	sort.Slice(countable, func(i, j int) bool {
-		return countable[i].CreatedAt.Before(countable[j].CreatedAt)
+		return backupOrderingTime(countable[i]).Before(backupOrderingTime(countable[j]))
 	})
 
 	kept := make(map[string]bool)
@@ -1842,17 +2554,18 @@ func (m *Manager) ApplyRetention(policy RetentionPolicy) error {
 
 	// Yearly: Jan 1st, highest priority
 	remaining = markKeep(remaining, kept, policy.Year, func(b BackupInfo) bool {
-		return b.CreatedAt.Month() == time.January && b.CreatedAt.Day() == 1
+		date := backupOrderingTime(b)
+		return date.Month() == time.January && date.Day() == 1
 	})
 
 	// Monthly: 1st of month
 	remaining = markKeep(remaining, kept, policy.Month, func(b BackupInfo) bool {
-		return b.CreatedAt.Day() == 1
+		return backupOrderingTime(b).Day() == 1
 	})
 
 	// Weekly: Sunday
 	remaining = markKeep(remaining, kept, policy.Week, func(b BackupInfo) bool {
-		return b.CreatedAt.Weekday() == time.Sunday
+		return backupOrderingTime(b).Weekday() == time.Sunday
 	})
 
 	// Daily: whatever is left, up to max_backups, oldest deleted first
@@ -1880,10 +2593,10 @@ func (m *Manager) ApplyRetention(policy RetentionPolicy) error {
 		}
 	}
 	sort.Slice(toDelete, func(i, j int) bool {
-		return toDelete[i].CreatedAt.Before(toDelete[j].CreatedAt)
+		return backupOrderingTime(toDelete[i]).Before(backupOrderingTime(toDelete[j]))
 	})
 	for _, b := range toDelete {
-		if err := m.Delete(b.Filename); err != nil {
+		if err := m.DeleteBackup(b.Filename); err != nil {
 			slog.Warn("failed to delete old backup", "file", b.Filename, "err", err)
 		}
 	}
@@ -1939,6 +2652,13 @@ func (m *Manager) retainedIncrementalBases() map[string]bool {
 	return protected
 }
 
+func backupOrderingTime(item BackupInfo) time.Time {
+	if date, ok := fullBackupFilenameDate(item.Filename); ok {
+		return date
+	}
+	return item.CreatedAt
+}
+
 // enforceMaxTotalSize prunes oldest backups first until total backup-directory
 // size is under maxTotalSize. Per AI.md PART 21 this overrides count-based
 // retention limits and runs after bucket pruning. Full/timestamped backups are
@@ -1960,7 +2680,7 @@ func (m *Manager) enforceMaxTotalSize(maxTotalSize string) error {
 	}
 
 	sort.Slice(backups, func(i, j int) bool {
-		return backups[i].CreatedAt.Before(backups[j].CreatedAt)
+		return backupOrderingTime(backups[i]).Before(backupOrderingTime(backups[j]))
 	})
 
 	var total int64
@@ -1978,25 +2698,11 @@ func (m *Manager) enforceMaxTotalSize(maxTotalSize string) error {
 			}
 		}
 		if candidate < 0 {
-			for i, b := range backups {
-				if !isIncrementalBackup(b.Filename) {
-					continue
-				}
-				baseName, known := m.incrementalBaseName(b)
-				if known && !protected[baseName] {
-					candidate = i
-					break
-				}
-			}
-		}
-		if candidate < 0 {
-			if len(protected) > 0 {
-				slog.Warn("backup.cap_exceeded_protected_base", "total_bytes", total, "max_total_size_bytes", limitBytes, "protected_bases", protected)
-			}
+			slog.Warn("backup.cap_exceeded_protected_restore_set", "total_bytes", total, "max_total_size_bytes", limitBytes, "protected_bases", protected)
 			break
 		}
 		b := backups[candidate]
-		if err := m.Delete(b.Filename); err != nil {
+		if err := m.DeleteBackup(b.Filename); err != nil {
 			slog.Warn("failed to delete backup over max_total_size", "file", b.Filename, "err", err)
 			backups = append(backups[:candidate], backups[candidate+1:]...)
 			continue
@@ -2006,24 +2712,6 @@ func (m *Manager) enforceMaxTotalSize(maxTotalSize string) error {
 	}
 
 	return nil
-}
-
-func (m *Manager) incrementalBaseName(item BackupInfo) (string, bool) {
-	if IsEncrypted(item.Path) {
-		header, err := readBackupHeaderFromFile(item.Path)
-		if err != nil {
-			return "", false
-		}
-		if header.BaseName == "" {
-			return "", false
-		}
-		return header.BaseName, true
-	}
-	metadata, err := m.GetMetadata(item.Path)
-	if err != nil || metadata == nil || metadata.BaseBackup == "" {
-		return "", false
-	}
-	return metadata.BaseBackup, true
 }
 
 // parseMaxTotalSize resolves a max_total_size setting ("10%", "50G", or a
@@ -2096,8 +2784,8 @@ func (m *Manager) CheckDiskSpace(thresholdPercent int) (ok bool, freeBytes uint6
 
 	backups, listErr := m.List()
 	if listErr == nil && len(backups) > 0 {
-		sort.Slice(backups, func(i, j int) bool {
-			return backups[i].CreatedAt.Before(backups[j].CreatedAt)
+			sort.Slice(backups, func(i, j int) bool {
+			return backupOrderingTime(backups[i]).Before(backupOrderingTime(backups[j]))
 		})
 		mostRecent := backups[len(backups)-1]
 		if mostRecent.Size > 0 && free < uint64(mostRecent.Size)*2 {
@@ -2215,7 +2903,7 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 		DecryptValid: true,
 		BaseValid:    true,
 	}
-	var compressedTotal int64
+	var largestArchiveSize int64
 
 	// Check 1: File exists
 	info, err := os.Stat(backupPath)
@@ -2224,7 +2912,7 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 		return result, nil
 	}
 	result.FileExists = true
-	compressedTotal = info.Size()
+	largestArchiveSize = info.Size()
 
 	// Check 2: Size > 0
 	if info.Size() == 0 {
@@ -2234,7 +2922,7 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 	}
 	if enforceRestoreLimits && info.Size() > m.effectiveRestoreLimits().MaxArchiveSize {
 		result.SizeValid = false
-		result.Errors = append(result.Errors, fmt.Sprintf("restore max_archive_size exceeded: %d > %d", info.Size(), m.effectiveRestoreLimits().MaxArchiveSize))
+		result.Errors = append(result.Errors, fmt.Sprintf("ERR_RESTORE_LIMIT: max_archive_size exceeded: %d > %d", info.Size(), m.effectiveRestoreLimits().MaxArchiveSize))
 		return result, nil
 	}
 
@@ -2275,10 +2963,16 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 	// Check 3: Manifest readable
 	metadata, err := m.verifyManifestFromData(dataToVerify)
 	combinedArchives := [][]byte{dataToVerify}
+	type archiveManifest struct {
+		data     []byte
+		manifest []BackupFileMetadata
+	}
+	contentArchives := []archiveManifest{{data: dataToVerify}}
 	if err != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("manifest verification failed: %v", err))
 	} else {
 		result.ManifestValid = true
+		contentArchives[0].manifest = metadata.FileManifest
 		if isEncrypted {
 			header, headerErr := readBackupHeaderFromFile(backupPath)
 			if headerErr != nil {
@@ -2299,18 +2993,31 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 				result.Errors = append(result.Errors, baseErr.Error())
 			} else {
 				combinedArchives = append(combinedArchives, baseData)
+				baseMetadata, manifestErr := m.verifyManifestFromData(baseData)
+				if manifestErr != nil {
+					result.BaseValid = false
+					result.Errors = append(result.Errors, fmt.Sprintf("base manifest verification failed: %v", manifestErr))
+				} else {
+					contentArchives = append(contentArchives, archiveManifest{data: baseData, manifest: baseMetadata.FileManifest})
+				}
 				baseInfo, statErr := os.Stat(filepath.Join(filepath.Dir(backupPath), metadata.BaseBackup))
-				if statErr == nil {
-					compressedTotal += baseInfo.Size()
+				if statErr == nil && baseInfo.Size() > largestArchiveSize {
+					largestArchiveSize = baseInfo.Size()
 				}
 			}
 		}
 
 		// Check 4: Checksum valid (verify stored checksum)
 		if metadata.Checksum != "" && metadata.Checksums != nil {
-			expectedChecksum := computeOverallChecksum(metadata.Checksums)
+			expectedChecksum := computeLegacyOverallChecksum(metadata.Checksums)
 			storedChecksum := strings.TrimPrefix(metadata.Checksum, "sha256:")
 			if expectedChecksum == storedChecksum && (metadata.SHA256 == "" || expectedChecksum == metadata.SHA256) {
+				result.ChecksumValid = true
+			} else {
+				result.Errors = append(result.Errors, "checksum mismatch: backup may be corrupted")
+			}
+		} else if metadata.SHA256 != "" && len(metadata.FileManifest) > 0 {
+			if checksumFromManifest(metadata.FileManifest) == metadata.SHA256 {
 				result.ChecksumValid = true
 			} else {
 				result.Errors = append(result.Errors, "checksum mismatch: backup may be corrupted")
@@ -2322,17 +3029,21 @@ func (m *Manager) verifyBackup(backupPath string, enforceRestoreLimits bool) (*V
 	}
 	limitsValid := true
 	if enforceRestoreLimits {
-		if limitErr := m.validateRestoreLimits(combinedArchives, compressedTotal); limitErr != nil {
+		if limitErr := m.validateRestoreLimits(combinedArchives, largestArchiveSize); limitErr != nil {
 			limitsValid = false
 			result.Errors = append(result.Errors, limitErr.Error())
 		}
 	}
 
 	// Check 5 & 6: Content extraction and database integrity
-	contentValid, databaseValid, contentErrs := m.verifyContentAndDatabase(dataToVerify)
-	result.ContentValid = contentValid && limitsValid
-	result.DatabaseValid = databaseValid
-	result.Errors = append(result.Errors, contentErrs...)
+	result.ContentValid = limitsValid
+	result.DatabaseValid = true
+	for _, archive := range contentArchives {
+		contentValid, databaseValid, contentErrs := m.verifyContentAndDatabase(archive.data, archive.manifest)
+		result.ContentValid = result.ContentValid && contentValid
+		result.DatabaseValid = result.DatabaseValid && databaseValid
+		result.Errors = append(result.Errors, contentErrs...)
+	}
 
 	// Determine overall result
 	result.AllPassed = result.FileExists && result.SizeValid && result.ChecksumValid && result.ManifestValid &&
@@ -2378,10 +3089,10 @@ func (m *Manager) verifyIncrementalBase(incrementalPath string, incremental *Bac
 	return baseData, nil
 }
 
-func (m *Manager) validateRestoreLimits(archives [][]byte, compressedTotal int64) error {
+func (m *Manager) validateRestoreLimits(archives [][]byte, largestArchiveSize int64) error {
 	limits := m.effectiveRestoreLimits()
-	if compressedTotal > limits.MaxArchiveSize {
-		return fmt.Errorf("restore max_archive_size exceeded: %d > %d", compressedTotal, limits.MaxArchiveSize)
+	if largestArchiveSize > limits.MaxArchiveSize {
+		return fmt.Errorf("ERR_RESTORE_LIMIT: max_archive_size exceeded: %d > %d", largestArchiveSize, limits.MaxArchiveSize)
 	}
 	var expanded, files int64
 	for _, data := range archives {
@@ -2399,28 +3110,37 @@ func (m *Manager) validateRestoreLimits(archives [][]byte, compressedTotal int64
 				_ = reader.Close()
 				return fmt.Errorf("read restore archive: %w", err)
 			}
+			if int64(len(header.Name)) > limits.MaxPathLength {
+				_ = reader.Close()
+				return fmt.Errorf("ERR_RESTORE_LIMIT: max_path_length exceeded: %d > %d", len(header.Name), limits.MaxPathLength)
+			}
 			name := filepath.FromSlash(header.Name)
 			if name == "" || filepath.IsAbs(name) || strings.HasPrefix(name, ".."+string(os.PathSeparator)) || name == ".." || (len(name) > 1 && name[1] == ':') {
 				_ = reader.Close()
 				return fmt.Errorf("restore archive contains unsafe path %q", header.Name)
 			}
-			if header.Size < 0 || header.Size > limits.MaxFileSize {
+			if header.Size < 0 {
 				_ = reader.Close()
-				return fmt.Errorf("restore max_file_size exceeded for %q", header.Name)
+				return fmt.Errorf("invalid negative size for restore entry %q", header.Name)
 			}
 			switch header.Typeflag {
 			case tar.TypeDir:
+				files++
+				if files > limits.MaxFiles {
+					_ = reader.Close()
+					return fmt.Errorf("ERR_RESTORE_LIMIT: max_files exceeded: %d > %d", files, limits.MaxFiles)
+				}
 				continue
 			case tar.TypeReg:
 				files++
 				if files > limits.MaxFiles {
 					_ = reader.Close()
-					return fmt.Errorf("restore max_files exceeded: %d > %d", files, limits.MaxFiles)
+					return fmt.Errorf("ERR_RESTORE_LIMIT: max_files exceeded: %d > %d", files, limits.MaxFiles)
 				}
 				expanded += header.Size
 				if expanded > limits.MaxExpandedSize {
 					_ = reader.Close()
-					return fmt.Errorf("restore max_expanded_size exceeded: %d > %d", expanded, limits.MaxExpandedSize)
+					return fmt.Errorf("ERR_RESTORE_LIMIT: max_expanded_size exceeded: %d > %d", expanded, limits.MaxExpandedSize)
 				}
 				if _, err := io.CopyN(io.Discard, tarReader, header.Size); err != nil {
 					_ = reader.Close()
@@ -2435,9 +3155,6 @@ func (m *Manager) validateRestoreLimits(archives [][]byte, compressedTotal int64
 			return err
 		}
 	}
-	if compressedTotal == 0 && expanded > 0 || compressedTotal > 0 && float64(expanded)/float64(compressedTotal) > float64(limits.MaxRatio) {
-		return fmt.Errorf("restore max_ratio exceeded: expanded %d bytes from %d bytes", expanded, compressedTotal)
-	}
 	return nil
 }
 
@@ -2445,7 +3162,7 @@ func (m *Manager) validateRestoreLimits(archives [][]byte, compressedTotal int64
 // temp dir and validates any embedded server.db as a well-formed SQLite file.
 // Per AI.md PART 21: Content extraction and Database integrity are Fatal checks.
 // Absence of a database file in the archive is not fatal (first-run/empty DB).
-func (m *Manager) verifyContentAndDatabase(data []byte) (contentValid bool, databaseValid bool, errs []string) {
+func (m *Manager) verifyContentAndDatabase(data []byte, expectedFiles []BackupFileMetadata) (contentValid bool, databaseValid bool, errs []string) {
 	contentValid = true
 	databaseValid = true
 
@@ -2475,6 +3192,11 @@ func (m *Manager) verifyContentAndDatabase(data []byte) (contentValid bool, data
 	}()
 
 	tarReader := tar.NewReader(gzReader)
+	expected := make(map[string]BackupFileMetadata, len(expectedFiles))
+	for _, entry := range expectedFiles {
+		expected[filepath.ToSlash(filepath.Clean(filepath.FromSlash(entry.Path)))] = entry
+	}
+	seen := make(map[string]bool, len(expected))
 
 	for {
 		header, err := tarReader.Next()
@@ -2513,13 +3235,30 @@ func (m *Manager) verifyContentAndDatabase(data []byte) (contentValid bool, data
 				errs = append(errs, fmt.Sprintf("content extraction failed: %v", err))
 				continue
 			}
-			if _, err := io.Copy(out, tarReader); err != nil {
+			digest := sha256.New()
+			written, copyErr := io.Copy(io.MultiWriter(out, digest), tarReader)
+			if copyErr != nil {
 				contentValid = false
-				errs = append(errs, fmt.Sprintf("content extraction failed: %v", err))
+				errs = append(errs, fmt.Sprintf("content extraction failed: %v", copyErr))
 			}
 			if closeErr := out.Close(); closeErr != nil {
 				contentValid = false
 				errs = append(errs, fmt.Sprintf("content extraction failed: %v", closeErr))
+			}
+			manifestPath := filepath.ToSlash(filepath.Clean(filepath.FromSlash(header.Name)))
+			if manifestPath != "manifest.json" && manifestPath != "backup.json" && len(expected) > 0 {
+				entry, ok := expected[manifestPath]
+				if !ok {
+					contentValid = false
+					errs = append(errs, fmt.Sprintf("content verification failed: %q is missing from the manifest", header.Name))
+				} else {
+					seen[manifestPath] = true
+					actualDigest := hex.EncodeToString(digest.Sum(nil))
+					if written != entry.Size || header.Size != entry.Size || !strings.EqualFold(actualDigest, entry.SHA256) {
+						contentValid = false
+						errs = append(errs, fmt.Sprintf("content verification failed: checksum or size mismatch for %q", header.Name))
+					}
+				}
 			}
 
 			if filepath.Base(cleanName) == "server.db" {
@@ -2528,6 +3267,12 @@ func (m *Manager) verifyContentAndDatabase(data []byte) (contentValid bool, data
 					errs = append(errs, "database integrity check failed: server.db is not a valid SQLite file")
 				}
 			}
+		}
+	}
+	for path := range expected {
+		if !seen[path] {
+			contentValid = false
+			errs = append(errs, fmt.Sprintf("content verification failed: manifest file %q is missing from the archive", path))
 		}
 	}
 
@@ -2593,7 +3338,7 @@ func (m *Manager) verifyManifestFromData(data []byte) (*BackupMetadata, error) {
 // Per AI.md PART 21: Only delete old backups if new backup passes ALL verification checks
 func (m *Manager) CreateAndVerify(filename string) (string, *VerificationResult, error) {
 	// Create the backup
-	backupPath, err := m.Create(filename)
+	backupPath, err := m.CreateBackup(filename)
 	if err != nil {
 		return "", nil, fmt.Errorf("backup creation failed: %w", err)
 	}

@@ -3,6 +3,10 @@ name: Docker Build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
     tags:
       - 'v*'
       - '*.*.*'
@@ -94,7 +98,7 @@ jobs:
             PROD_TAGS="$PROD_TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           elif [[ "${{ forgejo.ref }}" == refs/tags/*-beta ]]; then
             PROD_TAGS="$PROD_TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
-          else
+          elif [[ "${{ forgejo.ref }}" == "refs/heads/main" ]]; then
             DEV_TAGS="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:devel"
           fi
           echo "prod_tags=$PROD_TAGS" >> "$FORGEJO_OUTPUT"
@@ -167,6 +171,7 @@ jobs:
   build-devel:
     name: Build and push devel image
     runs-on: ubuntu-latest
+    if: forgejo.event_name == 'schedule' || forgejo.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write

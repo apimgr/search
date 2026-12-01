@@ -1,0 +1,203 @@
+{{define "content"}}
+<div class="container container-lg">
+  <div class="component-gallery">
+    <header class="page-header">
+      <h1 class="page-title">{{t "component_gallery.title"}}</h1>
+      <p class="page-lead">{{t "component_gallery.intro"}}</p>
+    </header>
+    <div class="component-gallery__contexts">
+      {{range .GalleryContexts}}
+      <div class="component-gallery__context">
+        <section class="section-card" aria-labelledby="{{.IDPrefix}}context-heading">
+          <h2 class="section-card-title" id="{{.IDPrefix}}context-heading">{{if eq .Theme "dark"}}{{t "component_gallery.dark"}}{{else}}{{t "component_gallery.light"}}{{end}} {{t "component_gallery.theme"}} · {{if eq .Dir "rtl"}}{{t "component_gallery.right_to_left"}}{{else}}{{t "component_gallery.left_to_right"}}{{end}}</h2>
+        </section>
+        <div class="component-gallery__variant" data-gallery-theme="{{.Theme}}" dir="{{.Dir}}">
+          {{template "debug_components_samples" .}}
+        </div>
+      </div>
+      {{end}}
+    </div>
+  </div>
+</div>
+{{end}}
+
+{{define "debug_components_samples"}}
+<div class="component-gallery__sample">
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-buttons-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-buttons-heading">{{t "component_gallery.button"}}</h2>
+    <div class="cluster">
+      <button class="btn btn-primary" type="button">{{t "component_gallery.primary"}}</button>
+      <button class="btn btn-secondary" type="button">{{t "component_gallery.secondary"}}</button>
+      <button class="btn btn-danger" type="button">{{t "component_gallery.danger"}}</button>
+      <button class="btn btn-ghost" type="button">{{t "component_gallery.ghost"}}</button>
+      <button class="btn btn-icon" type="button" aria-label="{{t "common.close"}}">×</button>
+      <button class="btn btn-primary" type="button" aria-pressed="true">{{t "component_gallery.pressed"}}</button>
+      <button class="btn btn-primary" type="button" disabled>{{t "common.disabled"}}</button>
+      <button class="btn btn-primary" type="button" aria-busy="true" disabled><span class="spinner" aria-hidden="true"></span>{{t "component_gallery.saving"}}</button>
+      <button class="btn btn-primary btn--block" type="button">{{t "component_gallery.full_width_action"}}</button>
+    </div>
+    <div class="cluster">
+      <button class="btn btn-primary btn-sm" type="button">{{t "component_gallery.small"}}</button>
+      <button class="btn btn-primary" type="button">{{t "component_gallery.default"}}</button>
+      <button class="btn btn-primary btn-lg" type="button">{{t "component_gallery.large"}}</button>
+      <button class="btn btn-primary btn-xl" type="button">{{t "component_gallery.extra_large"}}</button>
+    </div>
+    <p><a href="#{{.IDPrefix}}gallery-links">{{t "component_gallery.focusable_samples"}}</a></p>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-links-heading" id="{{.IDPrefix}}gallery-links">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-links-heading">{{t "component_gallery.link"}}</h2>
+    <ul class="hub-list">
+      <li class="hub-item"><a class="hub-link" href="/debug/components">{{t "component_gallery.default_and_hover"}}</a></li>
+      <li class="hub-item"><a class="hub-link" href="/debug/components" aria-current="page">{{t "component_gallery.current_page"}}</a></li>
+    </ul>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-fields-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-fields-heading">{{t "component_gallery.fields_heading"}}</h2>
+    <div class="form-group">
+      <label class="form-group-label form-label" for="{{.IDPrefix}}gallery-input">{{t "component_gallery.default_input"}}</label>
+      <input class="input form-input" id="{{.IDPrefix}}gallery-input" value="{{t "component_gallery.editable_value"}}" autocomplete="off">
+      <p class="form-group-help">{{t "component_gallery.help_below_control"}}</p>
+    </div>
+    <div class="form-group">
+      <label class="form-group-label form-label" for="{{.IDPrefix}}gallery-invalid">{{t "component_gallery.invalid_input"}}</label>
+      <input class="input form-input" id="{{.IDPrefix}}gallery-invalid" aria-invalid="true" aria-describedby="{{.IDPrefix}}gallery-input-error" value="{{t "component_gallery.invalid_value"}}">
+      <p class="form-group-error" id="{{.IDPrefix}}gallery-input-error" role="alert"><span aria-hidden="true">⚠</span> {{t "component_gallery.validation_example"}}</p>
+    </div>
+    <div class="form-group form-group--success">
+      <label class="form-group-label form-label" for="{{.IDPrefix}}gallery-valid">{{t "component_gallery.valid_input"}}</label>
+      <input class="input form-input" id="{{.IDPrefix}}gallery-valid" aria-describedby="{{.IDPrefix}}gallery-valid-help" value="{{t "component_gallery.validated_value"}}">
+      <p class="form-group-help" id="{{.IDPrefix}}gallery-valid-help">{{t "component_gallery.validation_passed"}}</p>
+    </div>
+    <div class="responsive-grid responsive-grid-tablet">
+      <div class="form-group">
+        <label class="form-group-label form-label" for="{{.IDPrefix}}gallery-select">{{t "component_gallery.select"}}</label>
+        <select class="input form-input" id="{{.IDPrefix}}gallery-select"><option>{{t "component_gallery.default_option"}}</option><option>{{t "component_gallery.another_option"}}</option></select>
+      </div>
+      <div class="form-group">
+        <label class="form-group-label form-label" for="{{.IDPrefix}}gallery-textarea">{{t "component_gallery.textarea"}}</label>
+        <textarea class="input form-input" id="{{.IDPrefix}}gallery-textarea" rows="3">{{t "component_gallery.textarea_content"}}</textarea>
+      </div>
+    </div>
+    <div class="cluster">
+      <input class="input input-sm" aria-label="{{t "component_gallery.small_input"}}" value="{{t "component_gallery.small"}}">
+      <input class="input" aria-label="{{t "component_gallery.default_input_size"}}" value="{{t "component_gallery.default"}}">
+      <input class="input input-lg" aria-label="{{t "component_gallery.large_input"}}" value="{{t "component_gallery.large"}}">
+      <input class="input" aria-label="{{t "component_gallery.disabled_input"}}" value="{{t "common.disabled"}}" disabled>
+      <input class="input" aria-label="{{t "component_gallery.read_only_input"}}" value="{{t "component_gallery.read_only"}}" readonly>
+    </div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-toggle-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-toggle-heading">{{t "component_gallery.toggle_checkbox_radio"}}</h2>
+    <div class="stack">
+      <label class="toggle"><input type="checkbox" role="switch" aria-checked="false"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "component_gallery.toggle_off"}}</span></label>
+      <label class="toggle"><input type="checkbox" role="switch" aria-checked="true" checked><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "component_gallery.toggle_on"}}</span></label>
+      <label class="toggle toggle-sm"><input type="checkbox" role="switch" disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "component_gallery.toggle_off_disabled"}}</span></label>
+      <label class="toggle toggle-lg"><input type="checkbox" role="switch" checked disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t "component_gallery.toggle_on_disabled"}}</span></label>
+      <label class="check"><input type="checkbox" class="check-box"><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.checkbox_off"}}</span></label>
+      <label class="check"><input type="checkbox" class="check-box" checked><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.checkbox_on"}}</span></label>
+      <label class="check"><input type="checkbox" class="check-box" aria-checked="mixed"><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.checkbox_indeterminate"}}</span></label>
+      <label class="check"><input type="radio" class="check-box" name="{{.IDPrefix}}gallery-radio"><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.radio_off"}}</span></label>
+      <label class="check"><input type="radio" class="check-box" name="{{.IDPrefix}}gallery-radio" checked><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.radio_on"}}</span></label>
+      <label class="check"><input type="checkbox" class="check-box" disabled><span class="check-indicator" aria-hidden="true"></span><span class="check-label">{{t "component_gallery.checkbox_disabled"}}</span></label>
+    </div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-tiles-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-tiles-heading">{{t "component_gallery.tile_picker"}}</h2>
+    <div class="responsive-grid responsive-grid-tablet">
+      <button class="tile" type="button" role="checkbox" aria-checked="false"><span class="tile-icon" aria-hidden="true">A</span><span class="tile-label">{{t "component_gallery.default_tile"}}</span></button>
+      <button class="tile tile-sm" type="button" role="checkbox" aria-checked="true"><span class="tile-icon" aria-hidden="true">B</span><span class="tile-label">{{t "component_gallery.selected_small_tile"}}</span></button>
+      <button class="tile tile-lg" type="button" role="checkbox" aria-checked="false"><span class="tile-icon" aria-hidden="true">C</span><span class="tile-label">{{t "component_gallery.large_tile"}}</span></button>
+      <button class="tile tile-xl" type="button" role="checkbox" aria-checked="false"><span class="tile-icon" aria-hidden="true">D</span><span class="tile-label">{{t "component_gallery.extra_large_tile"}}</span></button>
+      <button class="tile" type="button" role="checkbox" aria-checked="false" disabled><span class="tile-icon" aria-hidden="true">E</span><span class="tile-label">{{t "component_gallery.disabled_tile"}}</span></button>
+    </div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-badges-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-badges-heading">{{t "component_gallery.badge_status"}}</h2>
+    <div class="cluster">
+      <span class="badge badge-ok">✓ {{t "common.ok"}}</span><span class="badge badge-warning">! {{t "component_gallery.warning"}}</span>
+      <span class="badge badge-error">× {{t "common.error"}}</span><span class="badge badge-info">i {{t "component_gallery.info"}}</span>
+      <span class="badge badge-neutral">{{t "component_gallery.neutral"}}</span>
+      <span class="badge badge-production">{{t "component_gallery.production"}}</span><span class="badge badge-development">{{t "component_gallery.development"}}</span><span class="badge badge-debug">{{t "health.mode_debug"}}</span>
+      <span class="badge badge-ok badge-sm">{{t "component_gallery.small"}}</span><span class="badge badge-info badge-lg">{{t "component_gallery.large"}}</span>
+    </div>
+    <div class="cluster">
+      <span class="status status-ok">✓ {{t "health.component_operational"}}</span><span class="status status-warning">! {{t "component_gallery.degraded"}}</span>
+      <span class="status status-error">× {{t "health.unavailable"}}</span><span class="status status-info">i {{t "component_gallery.information"}}</span><span class="status status-neutral">— {{t "health.unknown"}}</span>
+    </div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-alerts-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-alerts-heading">{{t "component_gallery.alert_toast"}}</h2>
+    <div class="stack">
+      <div class="alert alert-info" role="status"><strong class="alert-title">{{t "component_gallery.information"}}</strong><p>{{t "component_gallery.informational_alert_example"}}</p></div>
+      <div class="alert alert-success" role="status"><strong class="alert-title">{{t "common.success"}}</strong><p>{{t "component_gallery.success_alert_example"}}</p></div>
+      <div class="alert alert-warning" role="alert"><strong class="alert-title">{{t "component_gallery.warning"}}</strong><p>{{t "component_gallery.warning_alert_example"}}</p></div>
+      <div class="alert alert-error" role="alert"><strong class="alert-title">{{t "common.error"}}</strong><p>{{t "component_gallery.error_alert_example"}}</p></div>
+    </div>
+    <div class="stack">
+      <div class="toast toast-success" role="status">{{t "component_gallery.success_notification"}}<span class="toast-progress"></span></div>
+      <div class="toast toast-info" role="status">{{t "component_gallery.information_notification"}}<span class="toast-progress"></span></div>
+      <div class="toast toast-warning" role="alert">{{t "component_gallery.warning_notification"}}<span class="toast-progress"></span></div>
+      <div class="toast toast-error" role="alert">{{t "component_gallery.error_notification"}}<span class="toast-progress"></span></div>
+      <div class="toast toast-info toast-removing" role="status">{{t "component_gallery.removing_notification"}}<span class="toast-progress is-paused"></span></div>
+    </div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-modal-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-modal-heading">{{t "component_gallery.modal_popover"}}</h2>
+    <dialog class="modal" id="{{.IDPrefix}}gallery-dialog" open role="dialog" data-gallery-modal aria-labelledby="{{.IDPrefix}}gallery-dialog-title">
+      <h3 id="{{.IDPrefix}}gallery-dialog-title">{{t "component_gallery.open_dialog"}}</h3>
+      <div class="modal-body"><p>{{t "component_gallery.dialog_body_backdrop"}}</p><label for="{{.IDPrefix}}gallery-dialog-input">{{t "component_gallery.focusable_control"}}</label><input class="input" id="{{.IDPrefix}}gallery-dialog-input" value="{{t "component_gallery.dialog_input"}}"></div>
+      <div class="modal-actions"><form method="dialog"><button class="btn btn-secondary" type="submit">{{t "component_gallery.close_dialog"}}</button></form><button class="btn btn-primary" type="button">{{t "component_gallery.primary_action"}}</button></div>
+    </dialog>
+    <button class="btn btn-secondary" type="button" data-js-gallery-open-dialog aria-controls="{{.IDPrefix}}gallery-dialog">{{t "component_gallery.open_modal_backdrop"}}</button>
+    <button class="btn btn-secondary" type="button" popovertarget="{{.IDPrefix}}gallery-popover">{{t "component_gallery.open_popover"}}</button>
+    <div id="{{.IDPrefix}}gallery-popover" popover><p>{{t "component_gallery.native_popover_content"}}</p><button class="btn btn-secondary" type="button" popovertarget="{{.IDPrefix}}gallery-popover" popovertargetaction="hide">{{t "common.close"}}</button></div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-table-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-table-heading">{{t "component_gallery.table"}}</h2>
+    <div class="table-wrapper" tabindex="0"><table class="data-table data-table-sm"><caption>{{t "component_gallery.one_many_row_states"}}</caption><thead><tr><th scope="col" aria-sort="ascending">{{t "component_gallery.name"}}</th><th scope="col">{{t "component_gallery.state"}}</th></tr></thead><tbody><tr><td>{{t "component_gallery.first_row"}}</td><td>{{t "component_gallery.one_row"}}</td></tr><tr><td>{{t "component_gallery.second_row"}}</td><td>{{t "component_gallery.many_rows"}}</td></tr></tbody></table></div>
+    <div class="table-wrapper" tabindex="0"><table class="data-table"><caption>{{t "component_gallery.empty_state"}}</caption><thead><tr><th scope="col">{{t "component_gallery.name"}}</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-navigation-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-navigation-heading">{{t "component_gallery.navigation_header_footer"}}</h2>
+    <nav class="nav-links" aria-label="{{t "component_gallery.example_navigation"}}"><a class="nav-link" href="/">{{t "nav.home"}}</a><a class="nav-link" href="/server/about" aria-current="page">{{t "component_gallery.current_page"}}</a></nav>
+    <div class="site-header"><a class="site-brand" href="/">Search</a><nav class="nav-links" aria-label="{{t "component_gallery.site_links"}}"><a class="site-header-link" href="/server/help">{{t "nav.help"}}</a></nav><div class="site-header-actions"><a class="site-header-link" href="/server/preferences">{{t "preferences.title"}}</a></div></div>
+    <footer class="site-footer"><span class="footer-row">{{t "component_gallery.footer_content"}}</span><span class="footer-onion">{{t "component_gallery.onion_service"}}</span><span class="footer-i2p">{{t "component_gallery.i2p_service"}}</span></footer>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-hub-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-hub-heading">{{t "component_gallery.hub_info_list"}}</h2>
+    <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="/server/help"><span class="hub-title">{{t "component_gallery.hub_entry"}}</span><span class="hub-desc">{{t "component_gallery.default_hover_focus"}}</span></a></li></ul>
+    <dl class="info-list"><dt class="info-label">{{t "component_gallery.label"}}</dt><dd class="info-value">{{t "component_gallery.value"}}</dd></dl>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-empty-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-empty-heading">{{t "component_gallery.empty_icons_heading"}}</h2>
+    <div class="empty-state"><span class="empty-state-icon icon-hero" aria-hidden="true">○</span><h3 class="empty-state-title">{{t "component_gallery.no_items_yet"}}</h3><p class="empty-state-message">{{t "component_gallery.large_empty_state"}}</p></div>
+    <div class="cluster"><span class="icon icon-sm" aria-hidden="true">○</span><span class="icon" aria-hidden="true">○</span><span class="icon icon-lg" aria-hidden="true">○</span><span class="icon icon-xl" aria-hidden="true">○</span></div>
+  </section>
+
+  <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-banner-heading">
+    <h2 class="section-card-title" id="{{.IDPrefix}}gallery-banner-heading">{{t "component_gallery.banner_features_heading"}}</h2>
+    <div class="site-banner site-banner-info">{{t "component_gallery.information_banner"}}</div><div class="site-banner site-banner-warning">{{t "component_gallery.warning_banner"}}</div>
+    <div class="site-banner site-banner-error">{{t "component_gallery.error_banner"}}</div><div class="site-banner site-banner-success">{{t "component_gallery.success_banner"}}</div>
+    <div class="cookie-banner"><p class="cookie-message">{{t "component_gallery.cookie_consent_banner"}}</p><button class="btn btn-accept" type="button">{{t "common.accept"}}</button><button class="btn btn-decline" type="button">{{t "common.decline"}}</button></div>
+    <div class="code-block"><code class="copy-value long-string">{{t "component_gallery.long_wrapping_value"}}</code><button class="btn copy-btn" data-js-copy type="button" aria-label="{{t "common.copy"}}">{{t "common.copy"}}</button><span class="ip-address">192.0.2.1</span><span class="hash">0123456789abcdef</span><span class="api-token">own_••••XXXX</span></div>
+    <dl class="stats-grid"><dt>{{t "component_gallery.total_requests"}}</dt><dd>42</dd></dl>
+    <div class="feature-list"><span class="feature-enabled">{{t "common.enabled"}}</span><span class="node-list">{{t "component_gallery.node"}}</span></div>
+    <div class="topbar"><span>{{t "component_gallery.admin_topbar"}}</span><button class="btn" type="button">{{t "component_gallery.notifications"}}</button></div>
+    <nav class="sidebar" aria-label="{{t "component_gallery.admin_navigation"}}"><a class="dropdown-item" href="/server/about">{{t "component_gallery.admin_item"}}</a></nav>
+    <footer class="admin-footer">{{t "component_gallery.admin_footer"}}</footer>
+    <p class="field-error" role="alert">{{t "component_gallery.field_error"}}</p>
+    <a class="skip-link" href="#main-content">{{t "component_gallery.skip_link"}}</a>
+  </section>
+</div>
+{{end}}

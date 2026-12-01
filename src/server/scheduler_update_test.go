@@ -8,10 +8,10 @@ import (
 
 func TestUpdateManualCommandPrivilegeInstructions(t *testing.T) {
 	tests := []struct {
-		name           string
-		goos           string
+		name            string
+		goos            string
 		startedElevated bool
-		want           string
+		want            string
 	}{
 		{name: "root started unix process", goos: "linux", startedElevated: true, want: "search --update yes"},
 		{name: "non-elevated unix process", goos: "linux", want: "sudo search --update yes"},
@@ -38,6 +38,22 @@ func TestUpdateVersionHasFailedOnlyForMatchingFailedEvent(t *testing.T) {
 	for _, version := range []string{"1.2.4", "1.2.5", "1.2.6"} {
 		if updateVersionHasFailed(entries, version) {
 			t.Errorf("version %s unexpectedly treated as a failed update", version)
+		}
+	}
+}
+
+func TestUpdateNotifyTrackerSuppressesEverySeenVersion(t *testing.T) {
+	var tracker updateNotifyTracker
+	for _, tt := range []struct {
+		version string
+		want    bool
+	}{
+		{version: "1.2.3", want: true},
+		{version: "1.2.4", want: true},
+		{version: "1.2.3", want: false},
+	} {
+		if got := tracker.markSeen(tt.version); got != tt.want {
+			t.Errorf("markSeen(%q) = %v, want %v", tt.version, got, tt.want)
 		}
 	}
 }

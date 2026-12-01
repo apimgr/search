@@ -132,7 +132,7 @@ func TestSafeRedirectPathNeverReturnsCrossOrigin(t *testing.T) {
 // calling the handler directly, because the redirect target is what is under
 // test, not the token check that already covers its own route.
 func TestConsentRedirectsAreSameSite(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 
 	tests := []struct {
 		name    string
@@ -170,7 +170,7 @@ func TestConsentRedirectsAreSameSite(t *testing.T) {
 // protect. Without this a blanket "always redirect to /" would pass the test
 // above while silently stranding every visitor on the homepage.
 func TestConsentRedirectHonorsSameSiteReturnTo(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 
 	form := "choice=decline&return_to=%2Fsearch%3Fq%3Dgolang%26category%3Dnews"
 	r := httptest.NewRequest(http.MethodPost, "/server/privacy", nil)
@@ -189,7 +189,7 @@ func TestConsentRedirectHonorsSameSiteReturnTo(t *testing.T) {
 // consent cookies are set Secure when the request is secure, so a cookie the
 // visitor just set over HTTPS is not replayed in the clear on a downgraded hop.
 func TestConsentCookieCarriesSecure(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	s.config.Server.Security.CSRF.Secure = "true"
 
 	r := httptest.NewRequest(http.MethodPost, "/server/consent", nil)
@@ -213,8 +213,25 @@ func TestConsentCookieCarriesSecure(t *testing.T) {
 	}
 }
 
+func TestConsentRejectsInvalidBooleanValues(t *testing.T) {
+	s := &Server{config: &config.ServerConfig{}}
+	r := httptest.NewRequest(http.MethodPost, "/server/consent", nil)
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Body = newBody("choice=save&preferences=perhaps&analytics=false")
+	w := httptest.NewRecorder()
+	s.handleConsent(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid consent boolean status = %d, want %d", w.Code, http.StatusBadRequest)
+	}
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == "cookie_consent" {
+			t.Fatal("invalid consent values still set a consent cookie")
+		}
+	}
+}
+
 func TestConsentWithdrawalExpiresPreferenceCookies(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	r := httptest.NewRequest(http.MethodPost, "/server/consent", nil)
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Body = newBody("choice=decline")
@@ -254,7 +271,7 @@ func TestCookieSecureResolution(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := &Server{config: &config.Config{}}
+			s := &Server{config: &config.ServerConfig{}}
 			s.config.Server.Security.CSRF.Secure = tt.setting
 			s.config.Server.SSL.Enabled = tt.ssl
 

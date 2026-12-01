@@ -5,17 +5,22 @@ package display
 
 import (
 	"os"
+	"os/exec"
 	"runtime"
+	"strings"
 )
 
 // Package-level function variables for testing
 var (
-	getPpidFunc = os.Getppid
 	getGOOSFunc = func() string { return runtime.GOOS }
+	launchctlManagerNameFunc = func() (string, error) {
+		output, err := exec.Command("launchctl", "managername").Output()
+		return string(output), err
+	}
 )
 
 // detectPlatformDisplay detects display availability on Unix-like systems
-func (e *Env) detectPlatformDisplay() {
+func (e *DisplayEnv) detectPlatformDisplay() {
 	switch getGOOSFunc() {
 	case "darwin":
 		e.detectMacOSDisplay()
@@ -25,28 +30,31 @@ func (e *Env) detectPlatformDisplay() {
 }
 
 // detectMacOSDisplay detects display on macOS
-func (e *Env) detectMacOSDisplay() {
-	// macOS always has a display unless running headless/SSH
+func (e *DisplayEnv) detectMacOSDisplay() {
+	// Remote sessions never use the local macOS display.
 	if e.IsSSH || e.IsMosh {
 		e.HasDisplay = false
 		e.DisplayType = DisplayTypeNone
 		return
 	}
 
-	// Check if running as a LaunchDaemon (system service)
-	if os.Getenv("XPC_SERVICE_NAME") != "" && getPpidFunc() == 1 {
-		e.HasDisplay = false
-		e.DisplayType = DisplayTypeNone
+	if os.Getenv("__CFBundleIdentifier") != "" {
+		e.HasDisplay = true
+		e.DisplayType = DisplayTypeMacOS
 		return
 	}
-
-	// macOS has native Cocoa display
-	e.HasDisplay = true
-	e.DisplayType = DisplayTypeMacOS
+	managerName, err := launchctlManagerNameFunc()
+	if err == nil && strings.Contains(managerName, "Aqua") {
+		e.HasDisplay = true
+		e.DisplayType = DisplayTypeMacOS
+		return
+	}
+	e.HasDisplay = false
+	e.DisplayType = DisplayTypeNone
 }
 
 // detectUnixDisplay detects display on Linux/BSD systems
-func (e *Env) detectUnixDisplay() {
+func (e *DisplayEnv) detectUnixDisplay() {
 	// Check for Wayland first (preferred over X11)
 	if waylandDisplay := os.Getenv("WAYLAND_DISPLAY"); waylandDisplay != "" {
 		e.HasDisplay = true

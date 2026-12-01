@@ -26,6 +26,17 @@ func TestLoadFromEnvReadsI2POverride(t *testing.T) {
 	}
 }
 
+func TestLoadFromEnvInvalidSMTPPortUsesDefault(t *testing.T) {
+	for _, raw := range []string{"invalid", "0", "-1", "65536"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("SMTP_PORT", raw)
+			if got := LoadFromEnv().SMTPPort; got != 587 {
+				t.Fatalf("SMTP_PORT %q parsed as %d, want default 587", raw, got)
+			}
+		})
+	}
+}
+
 func TestTrimmedFormValue(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -79,62 +90,6 @@ func TestTrimmedPostFormValue(t *testing.T) {
 			got := TrimmedPostFormValue(req, "key")
 			if got != tt.want {
 				t.Errorf("TrimmedPostFormValue() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseFormBool(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  bool
-	}{
-		{"empty", "", false},
-		{"1", "1", true},
-		{"true", "true", true},
-		{"yes", "yes", true},
-		{"on", "on", true},
-		{"checked", "checked", true},
-		{"0", "0", false},
-		{"false", "false", false},
-		{"no", "no", false},
-		{"off", "off", false},
-		{"TRUE", "TRUE", true},
-		{"ON", "ON", true},
-		{"with spaces", "  on  ", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ParseFormBool(tt.input)
-			if got != tt.want {
-				t.Errorf("ParseFormBool(%q) = %v, want %v", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseBoolDefault(t *testing.T) {
-	tests := []struct {
-		name       string
-		input      string
-		defaultVal bool
-		want       bool
-	}{
-		{"true", "true", false, true},
-		{"false", "false", true, false},
-		{"empty default true", "", true, true},
-		{"empty default false", "", false, false},
-		// Note: Invalid values return false per ParseBool implementation
-		{"invalid returns false", "invalid", true, false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ParseBoolDefault(tt.input, tt.defaultVal)
-			if got != tt.want {
-				t.Errorf("ParseBoolDefault(%q, %v) = %v, want %v", tt.input, tt.defaultVal, got, tt.want)
 			}
 		})
 	}
@@ -200,7 +155,7 @@ func TestParseDuration(t *testing.T) {
 	}
 }
 
-func TestEnvConfigGetMode(t *testing.T) {
+func TestEnvConfigGetApplicationMode(t *testing.T) {
 	tests := []struct {
 		name string
 		mode string
@@ -217,9 +172,9 @@ func TestEnvConfigGetMode(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &EnvConfig{Mode: tt.mode}
-			got := cfg.GetMode()
+			got := cfg.GetApplicationMode()
 			if got != tt.want {
-				t.Errorf("GetMode() = %q, want %q", got, tt.want)
+				t.Errorf("GetApplicationMode() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -240,7 +195,7 @@ func TestEnvConfigIsDevelopment(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &EnvConfig{Mode: tt.mode}
-			got := cfg.IsDevelopment()
+			got := cfg.IsAppModeDevelopment()
 			if got != tt.want {
 				t.Errorf("IsDevelopment() = %v, want %v", got, tt.want)
 			}
@@ -264,7 +219,7 @@ func TestEnvConfigIsProduction(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := &EnvConfig{Mode: tt.mode}
-			got := cfg.IsProduction()
+			got := cfg.IsAppModeProduction()
 			if got != tt.want {
 				t.Errorf("IsProduction() = %v, want %v", got, tt.want)
 			}
@@ -448,10 +403,10 @@ func TestLoadFromEnvModeDefault(t *testing.T) {
 
 	cfg := LoadFromEnv()
 
-	// Mode is stored raw; GetMode() is the normalizing accessor that applies
+	// Mode is stored raw; GetApplicationMode() is the normalizing accessor that applies
 	// the "production unless explicitly dev/debug" default.
-	if got := cfg.GetMode(); got != "production" {
-		t.Errorf("GetMode() with MODE unset = %q, want %q", got, "production")
+	if got := cfg.GetApplicationMode(); got != "production" {
+		t.Errorf("GetApplicationMode() with MODE unset = %q, want %q", got, "production")
 	}
 }
 
@@ -551,34 +506,6 @@ func TestParseDurationEdgeCases(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("ParseDuration(%q) = %d, want %d", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseBoolFunction(t *testing.T) {
-	// Per AI.md PART 5: Test config.ParseBool directly
-	// DEBUG env var is not in AI.md PART 5, test parseBool() helper instead
-	tests := []struct {
-		name  string
-		value string
-		want  bool
-	}{
-		{"true", "true", true},
-		{"1", "1", true},
-		{"yes", "yes", true},
-		{"on", "on", true},
-		{"false", "false", false},
-		{"0", "0", false},
-		{"no", "no", false},
-		{"empty", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := parseBool(tt.value)
-			if got != tt.want {
-				t.Errorf("parseBool(%q) = %v, want %v", tt.value, got, tt.want)
 			}
 		})
 	}

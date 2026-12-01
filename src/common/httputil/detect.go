@@ -250,17 +250,19 @@ func GetPreferredFormat(r *http.Request) string {
 // additionalTrustedProxies holds extra IPs/CIDRs beyond always-trusted private ranges.
 // Set once at startup via SetAdditionalTrustedProxies.
 var (
-	additionalTrustedProxies   []*net.IPNet
+	additionalTrustedProxies    []*net.IPNet
 	additionalTrustedProxyNames []string
-	additionalTrustedProxiesMu sync.RWMutex
-	trustedProxyDNSMu sync.Mutex
-	trustedProxyDNSCache = map[string]trustedProxyDNSResult{}
-	trustedProxyLookupIP = func(ctx context.Context, host string) ([]net.IP, error) { return net.DefaultResolver.LookupIP(ctx, "ip", host) }
+	additionalTrustedProxiesMu  sync.RWMutex
+	trustedProxyDNSMu           sync.Mutex
+	trustedProxyDNSCache        = map[string]trustedProxyDNSResult{}
+	trustedProxyLookupIP        = func(ctx context.Context, host string) ([]net.IP, error) {
+		return net.DefaultResolver.LookupIP(ctx, "ip", host)
+	}
 	trustedProxyNow = time.Now
 )
 
 type trustedProxyDNSResult struct {
-	nets []*net.IPNet
+	nets    []*net.IPNet
 	updated time.Time
 }
 
@@ -309,7 +311,9 @@ func SetAdditionalTrustedProxies(additional []string) {
 		// Try as plain IP, expand to /32 (IPv4) or /128 (IPv6)
 		ip := net.ParseIP(s)
 		if ip == nil {
-			if strings.ContainsAny(s, "/:@[] \t\r\n") { continue }
+			if strings.ContainsAny(s, "/:@[] \t\r\n") {
+				continue
+			}
 			names = append(names, strings.TrimSuffix(strings.ToLower(s), "."))
 			continue
 		}
@@ -367,22 +371,46 @@ func isTrustedProxy(remoteAddr string) bool {
 // trusted network or a configured IP, CIDR, or DNS-name proxy entry.
 func IsTrustedProxyWithAdditional(ipAddress string, additional []string) bool {
 	ip := net.ParseIP(strings.TrimSpace(ipAddress))
-	if ip == nil { return false }
-	for _, cidr := range alwaysTrustedCIDRs { if cidr.Contains(ip) { return true } }
+	if ip == nil {
+		return false
+	}
+	for _, cidr := range alwaysTrustedCIDRs {
+		if cidr.Contains(ip) {
+			return true
+		}
+	}
 	var names []string
 	for _, entry := range additional {
 		entry = strings.TrimSpace(entry)
-		if entry == "" { continue }
-		if _, network, err := net.ParseCIDR(entry); err == nil { if network.Contains(ip) { return true }; continue }
-		if parsed := net.ParseIP(entry); parsed != nil { if parsed.Equal(ip) { return true }; continue }
-		if !strings.ContainsAny(entry, "/:@[] \t\r\n") { names = append(names, strings.TrimSuffix(strings.ToLower(entry), ".")) }
+		if entry == "" {
+			continue
+		}
+		if _, network, err := net.ParseCIDR(entry); err == nil {
+			if network.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		if parsed := net.ParseIP(entry); parsed != nil {
+			if parsed.Equal(ip) {
+				return true
+			}
+			continue
+		}
+		if !strings.ContainsAny(entry, "/:@[] \t\r\n") {
+			names = append(names, strings.TrimSuffix(strings.ToLower(entry), "."))
+		}
 	}
 	return trustedProxyNameMatches(ip, names)
 }
 
 func trustedProxyNameMatches(ip net.IP, names []string) bool {
 	for _, name := range names {
-		for _, network := range resolveTrustedProxyName(name) { if network.Contains(ip) { return true } }
+		for _, network := range resolveTrustedProxyName(name) {
+			if network.Contains(ip) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -402,7 +430,9 @@ func resolveTrustedProxyName(name string) []*net.IPNet {
 	if err == nil {
 		for _, ip := range addresses {
 			bits := 128
-			if ip.To4() != nil { bits = 32 }
+			if ip.To4() != nil {
+				bits = 32
+			}
 			mask := net.CIDRMask(bits, bits)
 			networks = append(networks, &net.IPNet{IP: ip, Mask: mask})
 		}
@@ -410,12 +440,16 @@ func resolveTrustedProxyName(name string) []*net.IPNet {
 	trustedProxyDNSMu.Lock()
 	trustedProxyDNSCache[name] = trustedProxyDNSResult{nets: networks, updated: trustedProxyNow()}
 	trustedProxyDNSMu.Unlock()
-	if err != nil { return nil }
+	if err != nil {
+		return nil
+	}
 	return networks
 }
 
 func refreshTrustedProxyNames(names []string) {
-	for _, name := range names { _ = resolveTrustedProxyName(name) }
+	for _, name := range names {
+		_ = resolveTrustedProxyName(name)
+	}
 }
 
 // GetClientIP extracts the real client IP from the request.
@@ -458,6 +492,9 @@ func GetClientIP(r *http.Request) string {
 // Per AI.md PART 12: X-Forwarded headers only honored from trusted proxies.
 // Priority: X-Forwarded-Prefix → X-Forwarded-Path → X-Script-Name → config → "/"
 func GetBaseURLFromRequest(r *http.Request) string {
+	if _, ok := OverlayURLFromRequest(r); ok {
+		return config.GetBaseURL()
+	}
 	if isTrustedProxy(r.RemoteAddr) {
 		if prefix := r.Header.Get("X-Forwarded-Prefix"); prefix != "" {
 			return normalizeBasePath(prefix)
@@ -476,6 +513,9 @@ func GetBaseURLFromRequest(r *http.Request) string {
 // Per AI.md PART 12: X-Forwarded headers only honored from trusted proxies.
 // Priority: X-Forwarded-Proto → X-Forwarded-Protocol → X-Forwarded-Ssl → X-Url-Scheme → X-Scheme → Forwarded → TLS → "http"
 func GetProtoFromRequest(r *http.Request) string {
+	if _, ok := OverlayURLFromRequest(r); ok {
+		return "http"
+	}
 	if isTrustedProxy(r.RemoteAddr) {
 		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 			return strings.ToLower(proto)
@@ -492,6 +532,12 @@ func GetProtoFromRequest(r *http.Request) string {
 		}
 		if scheme := r.Header.Get("X-Url-Scheme"); scheme != "" {
 			return strings.ToLower(scheme)
+		}
+		if https := r.Header.Get("Front-End-Https"); https != "" {
+			if strings.EqualFold(https, "on") {
+				return "https"
+			}
+			return "http"
 		}
 		// X-Scheme is used by some nginx configurations
 		if scheme := r.Header.Get("X-Scheme"); scheme != "" {
@@ -526,6 +572,9 @@ func parseForwardedProto(fwd string) string {
 // Per AI.md PART 12: X-Forwarded headers only honored from trusted proxies.
 // Priority: X-Forwarded-Host → X-Real-Host → X-Original-Host → Host header
 func GetHostFromRequest(r *http.Request) string {
+	if overlay, ok := OverlayURLFromRequest(r); ok {
+		return overlay.Host
+	}
 	if isTrustedProxy(r.RemoteAddr) {
 		if host := r.Header.Get("X-Forwarded-Host"); host != "" {
 			// May contain multiple hosts — use first one
@@ -548,8 +597,14 @@ func GetHostFromRequest(r *http.Request) string {
 // Per AI.md PART 12: X-Forwarded headers only honored from trusted proxies.
 // Priority: X-Forwarded-Port → Host header → Proto default
 func GetPortFromRequest(r *http.Request) string {
+	if _, ok := OverlayURLFromRequest(r); ok {
+		return ""
+	}
 	if isTrustedProxy(r.RemoteAddr) {
 		if port := r.Header.Get("X-Forwarded-Port"); port != "" {
+			return port
+		}
+		if port := r.Header.Get("X-Real-Port"); port != "" {
 			return port
 		}
 	}
@@ -559,6 +614,9 @@ func GetPortFromRequest(r *http.Request) string {
 		if !strings.Contains(host[idx:], "]") {
 			return host[idx+1:]
 		}
+	}
+	if port := serverPortFromRequest(r, GetProtoFromRequest(r)); port != "" {
+		return port
 	}
 	// Default based on protocol
 	if GetProtoFromRequest(r) == "https" {
@@ -571,14 +629,16 @@ func GetPortFromRequest(r *http.Request) string {
 // Port is the empty string when it is the default for the protocol (80/443).
 // Per AI.md PART 12: reverse-proxy headers honored only from trusted proxies.
 func GetURLVars(r *http.Request) (proto, fqdn, port string) {
+	if overlay, ok := OverlayURLFromRequest(r); ok {
+		return "http", overlay.Host, ""
+	}
 	proto = GetProtoFromRequest(r)
 	fqdn = GetHostFromRequest(r)
-	// Strip port from fqdn if present, capture it separately
-	if idx := strings.LastIndex(fqdn, ":"); idx != -1 && !strings.Contains(fqdn[idx:], "]") {
-		port = fqdn[idx+1:]
+	port = GetPortFromRequest(r)
+	if host, _, err := net.SplitHostPort(fqdn); err == nil {
+		fqdn = host
+	} else if idx := strings.LastIndex(fqdn, ":"); idx != -1 && !strings.Contains(fqdn[idx:], "]") {
 		fqdn = fqdn[:idx]
-	} else {
-		port = GetPortFromRequest(r)
 	}
 	// Suppress default ports (80 for http, 443 for https)
 	if (proto == "http" && port == "80") || (proto == "https" && port == "443") {

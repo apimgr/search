@@ -151,7 +151,7 @@ func ReencryptQRShortlinks(ctx context.Context, db *database.DB, currentKey, pre
 	for {
 		type item struct{ code, encrypted string }
 		var batch []item
-		err := db.Write(ctx, func(tx *sql.Tx) error {
+		err := db.Write(ctx, func(tx database.Tx) error {
 			rows, err := database.QueryContext(ctx, tx, database.TimeoutBulk, fmt.Sprintf("SELECT code,target_encrypted FROM %s WHERE code>? ORDER BY code LIMIT 500", table), cursor)
 			if err != nil {
 				return err
@@ -174,7 +174,7 @@ func ReencryptQRShortlinks(ctx context.Context, db *database.DB, currentKey, pre
 		if len(batch) == 0 {
 			return total, nil
 		}
-		err = db.Write(ctx, func(tx *sql.Tx) error {
+		err = db.Write(ctx, func(tx database.Tx) error {
 			for _, row := range batch {
 				cursor = row.code
 				_, decErr := DecryptAESGCM(currentKey, row.encrypted)

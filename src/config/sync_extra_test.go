@@ -1,109 +1,9 @@
 package config
 
 import (
-	"database/sql"
 	"os"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
-
-// openTestDB opens an in-memory SQLite database and creates the config table.
-func openTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("sql.Open() error = %v", err)
-	}
-
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS config (
-			key TEXT PRIMARY KEY,
-			value TEXT,
-			updated_at TEXT
-		)
-	`)
-	if err != nil {
-		db.Close()
-		t.Fatalf("CREATE TABLE error = %v", err)
-	}
-
-	return db
-}
-
-func newConfigSyncTestStore(db *sql.DB, cfg *Config, path string) *ConfigSync {
-	syncer := NewConfigSync(db, cfg, path)
-	syncer.legacyDB = db
-	return syncer
-}
-
-// TestWriteToDatabaseSuccess verifies writeToDatabase upserts to the DB correctly.
-func TestWriteToDatabaseSuccess(t *testing.T) {
-	db := openTestDB(t)
-	defer db.Close()
-
-	cfg := DefaultConfig()
-	cs := newConfigSyncTestStore(db, cfg, "/test/path")
-
-	err := cs.writeToDatabase("server.title", "TestTitle")
-	if err != nil {
-		t.Fatalf("writeToDatabase() error = %v", err)
-	}
-
-	var value string
-	row := db.QueryRow("SELECT value FROM config WHERE key = ?", "server.title")
-	if err := row.Scan(&value); err != nil {
-		t.Fatalf("QueryRow() error = %v", err)
-	}
-
-	// Value is stored as JSON
-	if value != `"TestTitle"` {
-		t.Errorf("stored value = %q, want %q", value, `"TestTitle"`)
-	}
-}
-
-// TestWriteToDatabaseUpsert verifies writeToDatabase updates an existing key.
-func TestWriteToDatabaseUpsert(t *testing.T) {
-	db := openTestDB(t)
-	defer db.Close()
-
-	cfg := DefaultConfig()
-	cs := newConfigSyncTestStore(db, cfg, "/test/path")
-
-	if err := cs.writeToDatabase("server.port", 8080); err != nil {
-		t.Fatalf("writeToDatabase() first write error = %v", err)
-	}
-	if err := cs.writeToDatabase("server.port", 9090); err != nil {
-		t.Fatalf("writeToDatabase() second write error = %v", err)
-	}
-
-	var value string
-	row := db.QueryRow("SELECT value FROM config WHERE key = ?", "server.port")
-	if err := row.Scan(&value); err != nil {
-		t.Fatalf("QueryRow() error = %v", err)
-	}
-
-	// Should have the updated value
-	if value != "9090" {
-		t.Errorf("upserted value = %q, want '9090'", value)
-	}
-}
-
-// TestWriteToDatabaseNonSerializableValue verifies writeToDatabase errors on unmarshalable value.
-func TestWriteToDatabaseNonSerializableValue(t *testing.T) {
-	db := openTestDB(t)
-	defer db.Close()
-
-	cfg := DefaultConfig()
-	cs := newConfigSyncTestStore(db, cfg, "/test/path")
-
-	// Channels cannot be JSON-marshaled
-	ch := make(chan int)
-	err := cs.writeToDatabase("key", ch)
-	if err == nil {
-		t.Error("writeToDatabase() with unmarshalable value should return error")
-	}
-}
 
 // TestEnsureSensitiveFileSuccess verifies EnsureSensitiveFile works on an existing file.
 func TestEnsureSensitiveFileSuccess(t *testing.T) {
@@ -141,25 +41,10 @@ func TestEnsureSensitiveFileNonExistent(t *testing.T) {
 	}
 }
 
-// TestWriteToDatabaseExecError verifies writeToDatabase returns error when the DB exec fails.
-func TestWriteToDatabaseExecError(t *testing.T) {
-	db := openTestDB(t)
-	// Close DB immediately so any exec will fail
-	db.Close()
-
-	cfg := DefaultConfig()
-	cs := newConfigSyncTestStore(db, cfg, "/test/path")
-
-	err := cs.writeToDatabase("some.key", "value")
-	if err == nil {
-		t.Error("writeToDatabase() with closed DB should return error")
-	}
-}
-
 // TestSyncToLocalConfigEmptyPath verifies syncToLocalConfig errors when configPath is empty.
 func TestSyncToLocalConfigEmptyPath(t *testing.T) {
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, "")
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, "")
 
 	err := cs.syncToLocalConfig()
 	if err == nil {
@@ -181,8 +66,8 @@ func TestSyncToLocalConfigUnwritablePath(t *testing.T) {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
 
-	cfg := DefaultConfig()
-	cs := NewConfigSync(nil, cfg, dirPath)
+	cfg := DefaultServerConfig()
+	cs := NewConfigSync(cfg, dirPath)
 
 	err = cs.syncToLocalConfig()
 	if err == nil {

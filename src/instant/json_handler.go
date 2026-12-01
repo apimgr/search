@@ -87,9 +87,9 @@ func (h *JSONHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Query: query,
 			Title: "JSON Validator",
 			Content: fmt.Sprintf(`<div class="json-result json-error">
-<strong>Status:</strong> <span style="color: red;">Invalid JSON</span><br><br>
-<strong>Error:</strong> %s<br><br>
-<strong>Input:</strong><br>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-error">Invalid JSON</span><br><br>
+<strong class="instant-answer-emphasis">Error:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Input:</strong><br>
 <pre><code>%s</code></pre>
 </div>`, escapeHTML(errorMsg), escapeHTML(addJSONLineNumbers(jsonStr))),
 			Data: map[string]interface{}{
@@ -146,17 +146,17 @@ func (h *JSONHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	}
 
 	content := fmt.Sprintf(`<div class="json-result">
-<strong>Status:</strong> <span style="color: green;">Valid JSON</span><br><br>
-<strong>Statistics:</strong><br>
+<strong class="instant-answer-emphasis">Status:</strong> <span class="status-ok">Valid JSON</span><br><br>
+<strong class="instant-answer-emphasis">Statistics:</strong><br>
 <ul>
 <li>Type: %s</li>
 <li>Size (formatted): %d bytes</li>
 <li>Size (minified): %d bytes</li>
 %s
 </ul>
-<strong>Output:</strong><br>
+<strong class="instant-answer-emphasis">Output:</strong><br>
 <pre><code>%s</code></pre>
-<button class="copy-btn" onclick="copyCode(this)">Copy</button>
+<button type="button" class="copy-btn" data-js-copy>Copy</button>
 </div>`,
 		stats.Type,
 		len(pretty),

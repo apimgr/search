@@ -1152,7 +1152,7 @@ func TestWikipediaSearchSuccess(t *testing.T) {
 	}
 
 	// Map iteration is non-deterministic; find each result by title
-	byTitle := make(map[string]model.Result)
+	byTitle := make(map[string]model.SearchResult)
 	for _, r := range results {
 		byTitle[r.Title] = r
 	}

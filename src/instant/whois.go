@@ -290,44 +290,44 @@ func (h *WHOISHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	// Build content
 	var content strings.Builder
 	content.WriteString("<div class=\"whois-result\">")
-	fmt.Fprintf(&content, "<strong>Domain:</strong> %s<br><br>", domain)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Domain:</strong> %s<br><br>", domain)
 
 	if parsed.registrar != "" {
-		fmt.Fprintf(&content, "<strong>Registrar:</strong> %s<br>", parsed.registrar)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Registrar:</strong> %s<br>", parsed.registrar)
 	}
 
 	if parsed.registrantOrg != "" {
-		fmt.Fprintf(&content, "<strong>Registrant Organization:</strong> %s<br>", parsed.registrantOrg)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Registrant Organization:</strong> %s<br>", parsed.registrantOrg)
 	}
 
 	if parsed.creationDate != "" {
-		fmt.Fprintf(&content, "<strong>Creation Date:</strong> %s<br>", parsed.creationDate)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Creation Date:</strong> %s<br>", parsed.creationDate)
 	}
 
 	if parsed.expirationDate != "" {
-		fmt.Fprintf(&content, "<strong>Expiration Date:</strong> %s<br>", parsed.expirationDate)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Expiration Date:</strong> %s<br>", parsed.expirationDate)
 	}
 
 	if parsed.updatedDate != "" {
-		fmt.Fprintf(&content, "<strong>Updated Date:</strong> %s<br>", parsed.updatedDate)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Updated Date:</strong> %s<br>", parsed.updatedDate)
 	}
 
 	if len(parsed.nameServers) > 0 {
-		content.WriteString("<br><strong>Name Servers:</strong><br>")
+		content.WriteString("<br><strong class=\"instant-answer-emphasis\">Name Servers:</strong><br>")
 		for _, ns := range parsed.nameServers {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;%s<br>", ns)
 		}
 	}
 
 	if len(parsed.status) > 0 {
-		content.WriteString("<br><strong>Status:</strong><br>")
+		content.WriteString("<br><strong class=\"instant-answer-emphasis\">Status:</strong><br>")
 		for _, s := range parsed.status {
 			fmt.Fprintf(&content, "&nbsp;&nbsp;%s<br>", s)
 		}
 	}
 
 	if parsed.dnssec != "" {
-		fmt.Fprintf(&content, "<br><strong>DNSSEC:</strong> %s<br>", parsed.dnssec)
+		fmt.Fprintf(&content, "<br><strong class=\"instant-answer-emphasis\">DNSSEC:</strong> %s<br>", parsed.dnssec)
 	}
 
 	content.WriteString("</div>")

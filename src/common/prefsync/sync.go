@@ -39,20 +39,20 @@ var preferenceEnums = map[string]map[string]bool{
 	"results_density":    {"compact": true, "comfortable": true, "spacious": true},
 }
 
-type State struct {
+type PreferenceSyncState struct {
 	Theme string            `json:"theme"`
 	Lang  string            `json:"lang"`
 	Prefs map[string]string `json:"prefs"`
 }
 
 type ImportResult struct {
-	State   State    `json:"-"`
+	PreferenceSyncState   PreferenceSyncState    `json:"-"`
 	Applied []string `json:"applied"`
 	Ignored []string `json:"ignored"`
 }
 
-func Current(r *http.Request, projectName, defaultLang string, supported []string) State {
-	state := State{Theme: "dark", Lang: canonicalLanguage(defaultLang, supported), Prefs: map[string]string{}}
+func Current(r *http.Request, projectName, defaultLang string, supported []string) PreferenceSyncState {
+	state := PreferenceSyncState{Theme: "dark", Lang: canonicalLanguage(defaultLang, supported), Prefs: map[string]string{}}
 	if cookie, err := r.Cookie("theme"); err == nil && validTheme(cookie.Value) {
 		state.Theme = cookie.Value
 	}
@@ -74,7 +74,7 @@ func Current(r *http.Request, projectName, defaultLang string, supported []strin
 	return state
 }
 
-func Export(r *http.Request, projectName, defaultLang string, supported []string) (State, string, string) {
+func Export(r *http.Request, projectName, defaultLang string, supported []string) (PreferenceSyncState, string, string) {
 	state := Current(r, projectName, defaultLang, supported)
 	values := url.Values{"theme": {state.Theme}, "lang": {state.Lang}}
 	for key, value := range state.Prefs {
@@ -139,7 +139,7 @@ func Import(r *http.Request, projectName, defaultLang string, supported []string
 		allKeys = append(allKeys, key)
 	}
 	sort.Strings(allKeys)
-	result := ImportResult{State: state, Applied: []string{}, Ignored: []string{}}
+	result := ImportResult{PreferenceSyncState: state, Applied: []string{}, Ignored: []string{}}
 	for i, name := range allKeys {
 		if i >= 32 {
 			result.Ignored = append(result.Ignored, name)
@@ -166,13 +166,13 @@ func Import(r *http.Request, projectName, defaultLang string, supported []string
 		case "theme":
 			valid = validTheme(value)
 			if valid {
-				result.State.Theme = value
+				result.PreferenceSyncState.Theme = value
 			}
 		case "lang":
 			canonical := canonicalLanguage(value, supported)
 			valid = canonical != ""
 			if valid {
-				result.State.Lang = canonical
+				result.PreferenceSyncState.Lang = canonical
 			}
 		default:
 			prefix := projectName + "_pref_"
@@ -180,7 +180,7 @@ func Import(r *http.Request, projectName, defaultLang string, supported []string
 				key := strings.TrimPrefix(name, prefix)
 				valid = keyPattern.MatchString(key) && validPref(key, value)
 				if valid {
-					result.State.Prefs[key] = value
+					result.PreferenceSyncState.Prefs[key] = value
 				}
 			}
 		}
@@ -203,13 +203,13 @@ func Apply(w http.ResponseWriter, r *http.Request, projectName string, result Im
 	for _, name := range result.Applied {
 		switch name {
 		case "theme":
-			set("theme", result.State.Theme)
+			set("theme", result.PreferenceSyncState.Theme)
 		case "lang":
-			set("lang", result.State.Lang)
+			set("lang", result.PreferenceSyncState.Lang)
 		default:
 			prefix := projectName + "_pref_"
 			if strings.HasPrefix(name, prefix) {
-				set(name, result.State.Prefs[strings.TrimPrefix(name, prefix)])
+				set(name, result.PreferenceSyncState.Prefs[strings.TrimPrefix(name, prefix)])
 			}
 		}
 	}

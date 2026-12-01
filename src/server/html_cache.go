@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -19,85 +20,94 @@ func HTMLCacheHeaders(next http.Handler) http.Handler {
 
 // HTMLCacheHeadersWithCSRF applies HTML validators and the service-worker
 // public-copy eligibility rules with the configured CSRF cookie name.
-func HTMLCacheHeadersWithCSRF(csrfCookieName string) func(http.Handler) http.Handler {
+func HTMLCacheHeadersWithCSRF(csrfCookieName string, i2pRequestMatchers ...func(*http.Request) bool) func(http.Handler) http.Handler {
 	if csrfCookieName == "" {
 		csrfCookieName = "csrf_token"
 	}
+	var isI2PRequest func(*http.Request) bool
+	if len(i2pRequestMatchers) > 0 {
+		isI2PRequest = i2pRequestMatchers[0]
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		capture := &htmlResponseCapture{header: make(http.Header), writer: w, request: r, csrfCookieName: csrfCookieName}
-		next.ServeHTTP(capture, r)
-		if capture.passthrough {
-			return
-		}
-
-		contentType := capture.header.Get("Content-Type")
-		if contentType == "" && capture.body.Len() > 0 {
-			probe := capture.body.Bytes()
-			if len(probe) > 512 {
-				probe = probe[:512]
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				next.ServeHTTP(w, r)
+				return
 			}
-			contentType = http.DetectContentType(probe)
-			capture.header.Set("Content-Type", contentType)
-		}
-		if !strings.HasPrefix(strings.ToLower(contentType), "text/html") {
+			capture := &htmlResponseCapture{header: make(http.Header), writer: w, request: r, csrfCookieName: csrfCookieName, isI2PRequest: isI2PRequest}
+			next.ServeHTTP(capture, r)
+			if capture.passthrough {
+				return
+			}
+
+			contentType := capture.header.Get("Content-Type")
+			if contentType == "" && capture.body.Len() > 0 {
+				probe := capture.body.Bytes()
+				if len(probe) > 512 {
+					probe = probe[:512]
+				}
+				contentType = http.DetectContentType(probe)
+				capture.header.Set("Content-Type", contentType)
+			}
+			if !strings.HasPrefix(strings.ToLower(contentType), "text/html") {
+				copyHeader(w.Header(), capture.header)
+				if capture.status != 0 {
+					w.WriteHeader(capture.status)
+				}
+				if r.Method != http.MethodHead {
+					if _, err := w.Write(capture.body.Bytes()); err != nil {
+						slog.Debug("failed to write non-HTML response through HTML cache middleware", "error", err)
+					}
+				}
+				return
+			}
+			cacheControl := capture.header.Get("Cache-Control")
+			if !hasCacheDirective(cacheControl, "no-store") {
+				if hasCacheDirective(cacheControl, "private") {
+					capture.header.Set("Cache-Control", cacheControl+", no-store")
+				} else {
+					capture.header.Set("Cache-Control", "no-store")
+				}
+			}
+			if capture.header.Get("ETag") == "" {
+				hash := sha256.Sum256(append([]byte(buildAssetStamp()+"\x00"), capture.body.Bytes()...))
+				capture.header.Set("ETag", fmt.Sprintf("\"html-%s-%x\"", buildAssetStamp(), hash[:12]))
+			}
+			status := capture.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			capture.header.Del("X-Offline-Cache")
+			if isOfflineCachePublicPage(r, status, csrfCookieName) {
+				capture.header.Set("X-Offline-Cache", "public")
+			}
+			if status == http.StatusOK && htmlETagMatches(r.Header.Values("If-None-Match"), capture.header.Get("ETag")) {
+				copyHeader(w.Header(), capture.header)
+				w.Header().Del("Content-Length")
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			applyBuildStampCookie(capture.header, r, status, capture.isI2PRequest)
 			copyHeader(w.Header(), capture.header)
-			if capture.status != 0 {
-				w.WriteHeader(capture.status)
-			}
+			w.WriteHeader(status)
 			if r.Method != http.MethodHead {
-				_, _ = w.Write(capture.body.Bytes())
+				if _, err := w.Write(capture.body.Bytes()); err != nil {
+					slog.Debug("failed to write HTML response through cache middleware", "error", err)
+				}
 			}
-			return
-		}
-
-		cacheControl := capture.header.Get("Cache-Control")
-		if !hasCacheDirective(cacheControl, "no-store") {
-			if hasCacheDirective(cacheControl, "private") {
-				capture.header.Set("Cache-Control", cacheControl+", no-store")
-			} else {
-				capture.header.Set("Cache-Control", "no-store")
-			}
-		}
-		if capture.header.Get("ETag") == "" {
-			hash := sha256.Sum256(append([]byte(buildAssetStamp()+"\x00"), capture.body.Bytes()...))
-			capture.header.Set("ETag", fmt.Sprintf("\"html-%s-%x\"", buildAssetStamp(), hash[:12]))
-		}
-		status := capture.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		capture.header.Del("X-Offline-Cache")
-		if isOfflineCachePublicPage(r, status, csrfCookieName) {
-			capture.header.Set("X-Offline-Cache", "public")
-		}
-		applyBuildStampCookie(capture.header, r, status)
-		copyHeader(w.Header(), capture.header)
-		if status == http.StatusOK && htmlETagMatches(r.Header.Values("If-None-Match"), capture.header.Get("ETag")) {
-			w.Header().Del("Content-Length")
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.WriteHeader(status)
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(capture.body.Bytes())
-		}
 		})
 	}
 }
 
 type htmlResponseCapture struct {
-	header      http.Header
-	body        bytes.Buffer
-	status      int
-	passthrough bool
-	writer      http.ResponseWriter
-	request     *http.Request
+	header         http.Header
+	body           bytes.Buffer
+	status         int
+	passthrough    bool
+	writer         http.ResponseWriter
+	request        *http.Request
 	csrfCookieName string
+	isI2PRequest   func(*http.Request) bool
 }
 
 func (c *htmlResponseCapture) Header() http.Header { return c.header }
@@ -152,11 +162,13 @@ func (c *htmlResponseCapture) flushToWriter() {
 		if isOfflineCachePublicPage(c.request, status, c.csrfCookieName) {
 			c.header.Set("X-Offline-Cache", "public")
 		}
-		applyBuildStampCookie(c.header, c.request, status)
+		applyBuildStampCookie(c.header, c.request, status, c.isI2PRequest)
 	}
 	copyHeader(c.writer.Header(), c.header)
 	c.writer.WriteHeader(status)
-	_, _ = c.writer.Write(c.body.Bytes())
+	if _, err := c.writer.Write(c.body.Bytes()); err != nil {
+		slog.Debug("failed to flush buffered HTML response", "error", err)
+	}
 	c.body.Reset()
 	c.passthrough = true
 }
@@ -168,11 +180,15 @@ func isOfflineCachePublicPage(r *http.Request, status int, csrfCookieName string
 	if r == nil || r.Method != http.MethodGet || status != http.StatusOK || r.Header.Get("Authorization") != "" {
 		return false
 	}
-	if r.Header.Get("Accept-Language") != "" {
-		return false
+	allowedCookies := map[string]struct{}{
+		csrfCookieName: {},
+		"search_build": {},
+		"theme": {},
+		"lang": {},
+		"cookie_consent": {},
 	}
 	for _, cookie := range r.Cookies() {
-		if cookie.Name != csrfCookieName && cookie.Name != "search_build" {
+		if _, allowed := allowedCookies[cookie.Name]; !allowed {
 			return false
 		}
 	}
@@ -207,20 +223,22 @@ func hasCacheDirective(value, directive string) bool {
 
 // applyBuildStampCookie refreshes the browser's build marker on HTML responses
 // and purges stale browser storage only for successful top-level navigations.
-func applyBuildStampCookie(header http.Header, r *http.Request, status int) {
+func applyBuildStampCookie(header http.Header, r *http.Request, status int, isI2PRequest func(*http.Request) bool) {
 	const cookieName = "search_build"
-	stamp := buildAssetStamp()
-	if r != nil {
-		if cookie, err := r.Cookie(cookieName); err == nil && cookie.Value != stamp && isTopLevelHTMLNavigation(r, status) {
-			header.Set("Clear-Site-Data", `"cache", "storage"`)
-		}
+	if !isTopLevelHTMLNavigation(r, status) {
+		return
 	}
+	stamp := buildAssetStamp()
+	if cookie, err := r.Cookie(cookieName); err == nil && cookie.Value != stamp {
+		header.Set("Clear-Site-Data", `"cache", "storage"`)
+	}
+	isI2P := isI2PRequest != nil && isI2PRequest(r)
 	cookie := (&http.Cookie{
 		Name:     cookieName,
 		Value:    stamp,
 		Path:     "/",
 		MaxAge:   31536000,
-		Secure:   true,
+		Secure:   !isI2P,
 		SameSite: http.SameSiteLaxMode,
 	}).String()
 	header.Add("Set-Cookie", cookie)

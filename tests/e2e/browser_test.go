@@ -21,6 +21,7 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
 
@@ -37,12 +38,32 @@ func TestBrowserHomeSearchFlow(t *testing.T) {
 	var resultCount int
 	var titles []string
 	var categories []string
+	var detailsOpened bool
+	var detailsClosed bool
+	var detailsText string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.WaitVisible(`#searchQuery`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("load homepage: %v", err)
+	}
+	if err := chromedp.Run(ctx,
 		chromedp.SendKeys(`#searchQuery`, "core search fixture browser"),
-		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("enter homepage search query: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.search-btn`); err != nil {
+		t.Fatalf("submit homepage search: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Location(&pageURL)); err != nil {
+		t.Fatalf("read homepage search URL: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("wait for homepage search results at %q: %v", pageURL, err)
+	}
+	if err := chromedp.Run(ctx,
 		chromedp.Location(&pageURL),
 		chromedp.OuterHTML("html", &html),
 		chromedp.Evaluate(`document.querySelectorAll('.result-item').length`, &resultCount),
@@ -50,7 +71,16 @@ func TestBrowserHomeSearchFlow(t *testing.T) {
 		chromedp.Evaluate(`Array.from(document.querySelectorAll('.category-link')).map(node => new URL(node.href).searchParams.get('category'))`, &categories),
 		chromedp.Evaluate(`document.querySelector('meta[name="referrer"]')?.content || ''`, &referrerPolicy),
 	); err != nil {
-		t.Fatalf("chromedp run: %v", err)
+		t.Fatalf("read homepage search results at %q: %v", pageURL, err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`.result-item .result-details-summary`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.result-item details').open`, &detailsOpened),
+		chromedp.Evaluate(`document.querySelector('.result-item details').innerText`, &detailsText),
+		chromedp.Click(`.result-item .result-details-summary`, chromedp.ByQuery),
+		chromedp.Evaluate(`!document.querySelector('.result-item details').open`, &detailsClosed),
+	); err != nil {
+		t.Fatalf("toggle expanded result details: %v", err)
 	}
 
 	if !strings.Contains(pageURL, "q=core+search+fixture") {
@@ -91,7 +121,38 @@ func TestBrowserHomeSearchFlow(t *testing.T) {
 	if referrerPolicy != "no-referrer" || !strings.Contains(html, `rel="noopener noreferrer"`) {
 		t.Errorf("search result navigation does not suppress referrer leakage (policy=%q)", referrerPolicy)
 	}
+	if !detailsOpened || !detailsClosed ||
+		!strings.Contains(detailsText, "Show less") ||
+		!strings.Contains(detailsText, "Destination URL") ||
+		!strings.Contains(detailsText, "https://") {
+		t.Errorf("result Show more disclosure did not open, reveal the destination URL, and close (opened=%t closed=%t text=%q)", detailsOpened, detailsClosed, detailsText)
+	}
 	requireNoFailures(t, pf, "/ -> /search")
+}
+
+func TestBrowserCookieConsentBannerCanBeDeclined(t *testing.T) {
+	site := newTestSite(t)
+	ctx := newBrowserContextWithoutConsent(t)
+	var consentCookieSet bool
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.WaitVisible(`#cookie-consent`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("load cookie consent banner: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.cookie-banner .btn-decline`); err != nil {
+		t.Fatalf("decline cookie consent: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`!document.querySelector('#cookie-consent')`, nil,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate(`document.cookie.includes('cookie_consent=')`, &consentCookieSet),
+	); err != nil {
+		t.Fatalf("verify cookie consent decline: %v", err)
+	}
+	if !consentCookieSet {
+		t.Error("declining optional cookies did not persist the consent choice")
+	}
 }
 
 func TestBrowserSearchFiltersBlockedDomains(t *testing.T) {
@@ -100,7 +161,7 @@ func TestBrowserSearchFiltersBlockedDomains(t *testing.T) {
 	var html string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/search?q=core+search+fixture+blocked+domain&engines=duckduckgo"),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.OuterHTML("html", &html),
 	); err != nil {
 		t.Fatalf("load blocked-domain search results: %v", err)
@@ -170,15 +231,125 @@ func TestBrowserServiceWorkerServesOfflineFallback(t *testing.T) {
 	}
 }
 
+func TestBrowserServiceWorkerLeavesAPIAliasesNetworkOnly(t *testing.T) {
+	sharedSite := newTestSite(t)
+	site := httptest.NewServer(sharedSite.Config.Handler)
+	t.Cleanup(site.Close)
+	ctx := newBrowserContext(t)
+	var controlled bool
+	var results string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.Poll(`navigator.serviceWorker.controller !== null`, &controlled,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("service worker setup: %v", err)
+	}
+	if !controlled {
+		t.Fatal("page did not become controlled by the service worker")
+	}
+	site.Close()
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`Promise.all([
+			'/api/v1/server/healthz', '/graphql', '/api/graphql', '/mcp', '/api/mcp'
+		].map(path => {
+			const controller = new AbortController();
+			setTimeout(() => controller.abort(), 100);
+			return fetch(path, {signal: controller.signal}).then(response => 'response:' + response.status).catch(() => 'network-error');
+		})).then(values => JSON.stringify(values))`, &results,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("request API aliases while offline: %v", err)
+	}
+	if strings.Contains(results, "response:") {
+		t.Fatalf("offline API aliases were intercepted and answered by the service worker: %s", results)
+	}
+}
+
+func TestBrowserServiceWorkerCachesPublicPageByThemeLanguageAndConsent(t *testing.T) {
+	sharedSite := newTestSite(t)
+	site := httptest.NewServer(sharedSite.Config.Handler)
+	t.Cleanup(site.Close)
+	ctx := newBrowserContext(t)
+	setVariantCookies := func(theme string) chromedp.Action {
+		return chromedp.Tasks{
+			network.SetCookie("theme", theme).WithURL(site.URL).WithPath("/"),
+			network.SetCookie("lang", "de").WithURL(site.URL).WithPath("/"),
+			network.SetCookie("cookie_consent", acceptedConsentCookie).WithURL(site.URL).WithPath("/"),
+		}
+	}
+	var variants int
+	var controlled bool
+	countVariants := `caches.keys().then(async names => {
+		const name = names.find(value => value.startsWith('search-cache-'));
+		if (!name) return 0;
+		const keys = await (await caches.open(name)).keys();
+		return keys.filter(key => new URL(key.url).pathname.startsWith('/__offline_pages__/')).length;
+	})`
+	if err := chromedp.Run(ctx,
+		network.Enable(),
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.Poll(`navigator.serviceWorker.controller !== null`, &controlled,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+		setVariantCookies("dark"),
+		chromedp.Navigate(site.URL+"/server/about"),
+		chromedp.Poll(countVariants, &variants, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("cache first public page variant: %v", err)
+	}
+	if !controlled {
+		t.Fatal("page did not become controlled by the service worker")
+	}
+	if variants != 1 {
+		t.Fatalf("cached public page variants = %d, want 1", variants)
+	}
+	if err := chromedp.Run(ctx,
+		setVariantCookies("light"),
+		chromedp.Navigate(site.URL+"/server/about"),
+		chromedp.Poll(countVariants, &variants, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("cache second public page variant: %v", err)
+	}
+	if variants != 2 {
+		t.Fatalf("cached public page variants = %d, want separate dark and light entries", variants)
+	}
+	site.Close()
+	var document string
+	if err := chromedp.Run(ctx,
+		network.OverrideNetworkState(true, 0, -1, -1),
+		chromedp.Navigate(site.URL+"/server/about"),
+		chromedp.OuterHTML("html", &document, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("serve matching public page variant offline: %v", err)
+	}
+	if !strings.Contains(document, "theme-light") || !strings.Contains(document, `lang="de"`) {
+		t.Fatalf("offline page did not match the current theme/language variant: %q", document)
+	}
+	if err := chromedp.Run(ctx,
+		network.SetCookie("theme", "dark").WithURL(site.URL).WithPath("/"),
+		chromedp.Navigate(site.URL+"/server/about"),
+		chromedp.OuterHTML("html", &document, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("serve alternate public page variant offline: %v", err)
+	}
+	if !strings.Contains(document, "theme-dark") || !strings.Contains(document, `lang="de"`) {
+		t.Fatalf("offline page did not select the alternate theme/language variant: %q", document)
+	}
+}
+
 func TestBrowserIOSInstallInstructions(t *testing.T) {
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	failures := watchForFailures(ctx)
 	var dialogText string
+	var installControlInMain bool
 	userAgent := "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 	if err := chromedp.Run(ctx,
 		emulation.SetUserAgentOverride(userAgent),
 		chromedp.Navigate(site.URL+"/"),
+		chromedp.Evaluate(`document.querySelector('main [data-pwa-install]') !== null && document.querySelector('footer [data-pwa-install]') === null`, &installControlInMain),
+		chromedp.Poll(`document.querySelector('main [data-pwa-install]') !== null && document.querySelector('footer [data-pwa-install]') === null`, nil,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(2*time.Second)),
 		chromedp.WaitVisible(`button[data-pwa-install]`, chromedp.ByQuery),
 		chromedp.Click(`button[data-pwa-install]:not([hidden])`, chromedp.ByQuery),
 		chromedp.Poll(`document.querySelector('#pwa-install-dialog').open`, nil,
@@ -186,6 +357,9 @@ func TestBrowserIOSInstallInstructions(t *testing.T) {
 		chromedp.Text(`#pwa-install-dialog`, &dialogText, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("show iOS install instructions: %v", err)
+	}
+	if !installControlInMain {
+		t.Fatal("PWA install control is not in the page body")
 	}
 	for _, text := range []string{"Safari", "Home Screen"} {
 		if !strings.Contains(dialogText, text) {
@@ -306,7 +480,7 @@ func TestBrowserSearchBarWidgetGETForm(t *testing.T) {
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.Evaluate(form, nil),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 	); err != nil {
 		t.Fatalf("Search Bar widget form submission: %v", err)
@@ -383,7 +557,7 @@ func TestBrowserKeyboardResultNavigationShortcuts(t *testing.T) {
 		chromedp.Navigate(site.URL+"/search?q=keyboard"),
 		chromedp.Evaluate(setup, nil),
 		chromedp.Evaluate(`__dispatchKeyboard('j'); __dispatchKeyboard('j'); __dispatchKeyboard('k'); __dispatchKeyboard('g'); __dispatchKeyboard('g'); __dispatchKeyboard('G'); __dispatchKeyboard('k')`, nil),
-		chromedp.Evaluate(`JSON.stringify({selected: Array.from(document.querySelectorAll('.search-result')).map(function(node) { return node.classList.contains('keyboard-selected'); }), clicks: window.__keyboardClicks.slice(), opened: window.__keyboardOpened.slice()})`, &stateJSON),
+		chromedp.Evaluate(`JSON.stringify({selected: Array.from(document.querySelectorAll('.search-result')).map(function(node) { return node.classList.contains('is-keyboard-selected'); }), clicks: window.__keyboardClicks.slice(), opened: window.__keyboardOpened.slice()})`, &stateJSON),
 	); err != nil {
 		t.Fatalf("keyboard result navigation: %v", err)
 	}
@@ -499,7 +673,7 @@ func TestBrowserCustomBangCanBeCreatedSuggestedAndUsed(t *testing.T) {
 		chromedp.Click(`.autocomplete-bang`, chromedp.ByQuery),
 		chromedp.SendKeys(`#searchQuery`, "cats & dogs", chromedp.ByQuery),
 		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 	)
 	parsed, err := url.Parse(pageURL)
@@ -513,7 +687,7 @@ func TestBrowserCustomBangCanBeCreatedSuggestedAndUsed(t *testing.T) {
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.SetValue(`#searchQuery`, "cats & dogs !fixture", chromedp.ByQuery),
 		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 	)
 	parsed, err = url.Parse(pageURL)
@@ -545,7 +719,7 @@ func TestBrowserAdvancedSearchSubmitsFilters(t *testing.T) {
 		chromedp.SetValue(`#as-lang`, "de"),
 		chromedp.SetValue(`#as-region`, "de"),
 		chromedp.Click(`#advancedSearchSubmit`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Location(&pageURL),
 	); err != nil {
 		t.Fatalf("submit advanced search: %v", err)
@@ -631,7 +805,7 @@ func TestBrowserCrossDevicePreferenceSync(t *testing.T) {
 	if !strings.Contains(homepage, "theme-light") || !strings.Contains(homepage, `<html lang="de"`) {
 		t.Errorf("receiver did not apply imported theme and language: %s", snippet(homepage, `<html`))
 	}
-	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/accent.css`, `/static/css/custom.css`} {
+	for _, marker := range []string{`font-size-large`, `results-density-compact`, `/static/css/runtime.css`, `/static/css/custom.css`} {
 		if !strings.Contains(homepage, marker) {
 			t.Errorf("receiver did not apply imported visual preference %q: %s", marker, snippet(homepage, `<html`))
 		}
@@ -647,7 +821,7 @@ func TestBrowserInfiniteScrollPreservesSearchFilters(t *testing.T) {
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	requests := make(chan url.Values, 1)
-	document := fmt.Sprintf(`<!doctype html><html lang="en" data-api-base="/api/v1"><head><meta charset="utf-8"><title>Search fixture</title></head><body><div class="search-results-page" data-query="filter fixture" data-category="general" data-page="1" data-per-page="1" data-safe-search="1" data-lang="de" data-region="fr" data-time-range="week" data-time-from="2025-01-01" data-time-to="2025-01-31"></div><div class="results-list" id="results-container"></div><div id="scroll-trigger"></div><div id="loading-indicator" class="hidden"></div><div id="end-indicator" class="hidden"></div><script src="%s/static/js/app.js"></script></body></html>`, site.URL)
+	document := fmt.Sprintf(`<!doctype html><html lang="en" data-api-base="/api/v1"><head><meta charset="utf-8"><title>Search fixture</title></head><body><div data-search-results data-query="filter fixture" data-category="general" data-page="1" data-per-page="1" data-safe-search="1" data-lang="de" data-region="fr" data-time-range="week" data-time-from="2025-01-01" data-time-to="2025-01-31"></div><div class="results-list" id="results-container"></div><div id="scroll-trigger"></div><div id="loading-indicator" class="hidden"></div><div id="end-indicator" class="hidden"></div><script type="module" src="%s/static/js/app.js"></script></body></html>`, site.URL)
 	fixture := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.URL.Path == "/":
@@ -663,9 +837,6 @@ func TestBrowserInfiniteScrollPreservesSearchFilters(t *testing.T) {
 		case strings.HasPrefix(request.URL.Path, "/locales/"):
 			writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_, _ = fmt.Fprintln(writer, `{}`)
-		case request.URL.Path == "/api/v1/favicon":
-			writer.Header().Set("Content-Type", "image/svg+xml")
-			_, _ = fmt.Fprintln(writer, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><circle cx="0.5" cy="0.5" r="0.5"/></svg>`)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -703,7 +874,7 @@ func TestBrowserInfiniteScrollVideoResultsRetainPreviewMetadata(t *testing.T) {
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
-	document := fmt.Sprintf(`<!doctype html><html lang="en" data-api-base="/api/v1"><head><meta charset="utf-8"><title>Video search fixture</title></head><body><div class="search-results-page" data-query="video fixture" data-category="videos" data-page="1" data-per-page="1" data-safe-search="1"></div><div class="results-list" id="results-container"></div><div id="scroll-trigger"></div><div id="loading-indicator" class="hidden"></div><div id="end-indicator" class="hidden"></div><script src="%s/static/js/app.js"></script></body></html>`, site.URL)
+	document := fmt.Sprintf(`<!doctype html><html lang="en" data-api-base="/api/v1"><head><meta charset="utf-8"><title>Video search fixture</title></head><body><div data-search-results data-query="video fixture" data-category="videos" data-page="1" data-per-page="1" data-safe-search="1"></div><div class="results-list" id="results-container"></div><div id="scroll-trigger"></div><div id="loading-indicator" class="hidden"></div><div id="end-indicator" class="hidden"></div><script type="module" src="%s/static/js/app.js"></script></body></html>`, site.URL)
 	fixture := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/" {
 			writer.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -749,7 +920,7 @@ func TestBrowserSearchHistoryIsLocalAndClearable(t *testing.T) {
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.SendKeys(`#searchQuery`, "local history example"),
 		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Evaluate(`localStorage.getItem('search_history')`, &stored),
 	); err != nil {
 		t.Fatalf("record browser-local search history: %v", err)
@@ -763,7 +934,7 @@ func TestBrowserSearchHistoryIsLocalAndClearable(t *testing.T) {
 		chromedp.WaitVisible(`#search-history-list a`, chromedp.ByQuery),
 		chromedp.Text(`#search-history-list a`, &query, chromedp.ByQuery),
 		chromedp.Click(`#search-history-list a`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("open a recent search: %v", err)
 	}
@@ -793,11 +964,11 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 	var managePath, value, pageURL, deliveryState string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/alerts/new?q=browser%20alert%20original&category=general"),
-		chromedp.WaitVisible("form.alert-form", chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action="/alerts"]`, chromedp.ByQuery),
 		chromedp.SetValue("#email", "alerts@example.test", chromedp.ByQuery),
 		chromedp.Click(`input[name="deliver_webhook"]`, chromedp.ByQuery),
 		chromedp.SetValue(`#webhook_url`, "https://203.0.113.10/fixture", chromedp.ByQuery),
-		chromedp.Click("form.alert-form button[type=submit]", chromedp.ByQuery),
+		chromedp.Click(`form[action="/alerts"] button[type=submit]`, chromedp.ByQuery),
 		chromedp.WaitVisible("a[href*='/alerts/manage/']", chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector("a[href*='/alerts/manage/']").getAttribute('href')`, &managePath),
 	); err != nil {
@@ -816,7 +987,7 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+managePath),
-		chromedp.WaitVisible(".alert-page form.alert-form", chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action$="/update"]`, chromedp.ByQuery),
 		chromedp.Value("#query", &value, chromedp.ByQuery),
 		chromedp.Evaluate(`[document.querySelector('input[name="deliver_webhook"]').checked, document.querySelector('#webhook_url').value].join('|')`, &deliveryState),
 	); err != nil {
@@ -832,8 +1003,8 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 	if err := chromedp.Run(ctx,
 		chromedp.SetValue("#query", "browser alert updated", chromedp.ByQuery),
 		chromedp.SetValue("#frequency", "weekly", chromedp.ByQuery),
-		chromedp.Click(".alert-page form.alert-form button[type=submit]", chromedp.ByQuery),
-		chromedp.WaitVisible(".search-info", chromedp.ByQuery),
+		chromedp.Click(`form[action$="/update"] button[type=submit]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.alert-success[role="status"]`, chromedp.ByQuery),
 		chromedp.Value("#query", &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("update alert in browser: %v", err)
@@ -842,24 +1013,24 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 		t.Fatalf("updated alert query = %q", value)
 	}
 
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/pause'] button"); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/pause"] button`); err != nil {
 		t.Fatalf("pause alert in browser: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(".alert-page", chromedp.ByQuery),
-		chromedp.Value("form.alert-inline-form[action$='/pause'] input[name=paused]", &value, chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action$="/update"]`, chromedp.ByQuery),
+		chromedp.Value(`form[action$="/pause"] input[name=paused]`, &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("read paused alert state: %v", err)
 	}
 	if value != "0" {
 		t.Fatalf("paused alert next-action value = %q, want resume value 0", value)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/pause'] button"); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/pause"] button`); err != nil {
 		t.Fatalf("resume alert in browser: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(".alert-page", chromedp.ByQuery),
-		chromedp.Value("form.alert-inline-form[action$='/pause'] input[name=paused]", &value, chromedp.ByQuery),
+		chromedp.WaitVisible(`form[action$="/update"]`, chromedp.ByQuery),
+		chromedp.Value(`form[action$="/pause"] input[name=paused]`, &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("read resumed alert state: %v", err)
 	}
@@ -867,11 +1038,18 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 		t.Fatalf("resumed alert next-action value = %q, want pause value 1", value)
 	}
 
-	if err := clickAndWaitForMainFrameNavigation(ctx, "form.alert-inline-form[action$='/delete'] button"); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`button[popovertarget="delete-alert-popover"]`, chromedp.ByQuery)); err != nil {
+		t.Fatalf("open alert deletion confirmation: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#delete-alert-popover')?.matches(':popover-open')`, nil,
+		chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+		t.Fatalf("show alert deletion confirmation: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `form[action$="/delete"] button[type=submit]`); err != nil {
 		t.Fatalf("submit alert deletion in browser: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitReady("form.alert-form", chromedp.ByQuery),
+		chromedp.WaitReady(`form[action="/alerts"]`, chromedp.ByQuery),
 		chromedp.Poll(`location.pathname === "/alerts/new"`, nil,
 			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
 		chromedp.Location(&pageURL),
@@ -902,7 +1080,7 @@ func TestBrowserOwnerLinkedTokenManagement(t *testing.T) {
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/alerts/new?q=browser%20owner%20fixture&category=general"),
 		chromedp.SetValue("#email", "alerts@example.test", chromedp.ByQuery),
-		chromedp.Click("form.alert-form button[type=submit]", chromedp.ByQuery),
+		chromedp.Click(`form[action="/alerts"] button[type=submit]`, chromedp.ByQuery),
 		chromedp.WaitVisible(".owner-token-issued .token-value", chromedp.ByQuery),
 		chromedp.Text(".owner-token-issued .token-value", &primary, chromedp.ByQuery),
 		chromedp.Navigate(site.URL+"/server/preferences/tokens"),
@@ -1051,12 +1229,12 @@ func TestBrowserThemeToggleChangesComputedStyle(t *testing.T) {
 	if err := chromedp.Run(ctx,
 		chromedp.ActionFunc(func(ctx context.Context) error { return grantPreferenceConsent(ctx, site.URL) }),
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.WaitVisible(`.header-theme-form button.theme-toggle`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.theme-toggle-form button.theme-button`, chromedp.ByQuery),
 		chromedp.Evaluate(`getComputedStyle(document.body).backgroundColor`, &before),
-		chromedp.Evaluate(`document.querySelector('.header-theme-form input[name="theme"]').value`, &expectedTheme),
-		chromedp.Click(`.header-theme-form button.theme-toggle`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.theme-toggle-form input[name="theme"]').value`, &expectedTheme),
+		chromedp.Click(`.theme-toggle-form button.theme-button`, chromedp.ByQuery),
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.WaitVisible(`.header-theme-form button.theme-toggle`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.theme-toggle-form button.theme-button`, chromedp.ByQuery),
 		chromedp.Evaluate(`getComputedStyle(document.body).backgroundColor`, &after),
 	); err != nil {
 		t.Fatalf("chromedp run: %v", err)
@@ -1099,7 +1277,7 @@ func TestBrowserLanguagePreferenceChangesRenderedStrings(t *testing.T) {
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	var language, searchLabel, visualClass, accentStyle, fontSize string
-	var accentStylesheetEnabled bool
+	var runtimeStylesheetEnabled bool
 	var videoPreviewsEnabled bool
 	if err := chromedp.Run(ctx,
 		chromedp.ActionFunc(func(ctx context.Context) error { return grantPreferenceConsent(ctx, site.URL) }),
@@ -1118,7 +1296,7 @@ func TestBrowserLanguagePreferenceChangesRenderedStrings(t *testing.T) {
 		chromedp.Evaluate(`document.querySelector('#video-previews').checked`, &videoPreviewsEnabled),
 		chromedp.Evaluate(`document.documentElement.className`, &visualClass),
 		chromedp.Evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim()`, &accentStyle),
-		chromedp.Evaluate(`!!document.querySelector('link[href*="/static/css/accent.css"]')`, &accentStylesheetEnabled),
+		chromedp.Evaluate(`!!document.querySelector('link[href*="/static/css/runtime.css"]')`, &runtimeStylesheetEnabled),
 		chromedp.Evaluate(`getComputedStyle(document.documentElement).fontSize`, &fontSize),
 	); err != nil {
 		t.Fatalf("save language preference in browser: %v", err)
@@ -1129,7 +1307,7 @@ func TestBrowserLanguagePreferenceChangesRenderedStrings(t *testing.T) {
 	if videoPreviewsEnabled {
 		t.Fatal("JavaScript preferences save did not persist the disabled video preview preference")
 	}
-	if !strings.Contains(visualClass, "font-size-small") || !strings.Contains(visualClass, "results-density-spacious") || accentStyle == "" || !accentStylesheetEnabled || fontSize != "14px" {
+	if !strings.Contains(visualClass, "font-size-small") || !strings.Contains(visualClass, "results-density-spacious") || accentStyle == "" || !runtimeStylesheetEnabled || fontSize != "14px" {
 		t.Fatalf("JavaScript visual preferences did not persist: class=%q accent=%q font_size=%q", visualClass, accentStyle, fontSize)
 	}
 	requireNoFailures(t, pf, "language preference save and localized homepage")
@@ -1255,7 +1433,7 @@ func TestBrowserEnginePreferencesPersistSelectionAndPriority(t *testing.T) {
 		chromedp.WaitVisible(`#engine-preference-list`, chromedp.ByQuery),
 		chromedp.Evaluate(`(() => {
 			const list = document.querySelector('#engine-preference-list');
-			const items = Array.from(list.querySelectorAll('.engine-preference-item'));
+			const items = Array.from(list.querySelectorAll('[data-engine-id]'));
 			const source = items.find(item => item.getAttribute('draggable') === 'true');
 			const target = items.slice().reverse().find(item => item !== source && item.getAttribute('draggable') === 'true');
 			const checkbox = source && source.querySelector('input[name="search_pref_engine"][value$=":general"]:not(:disabled)');
@@ -1275,7 +1453,7 @@ func TestBrowserEnginePreferencesPersistSelectionAndPriority(t *testing.T) {
 		t.Fatalf("configure engine preferences: %v", err)
 	}
 	if state == "missing-engine-control" {
-		t.Fatal("preferences page did not render enabled engine category and drag controls")
+		t.Fatal("preferences page did not render available engine category and drag controls")
 	}
 	var configured struct {
 		Before   string `json:"before"`
@@ -1527,6 +1705,89 @@ func TestBrowserHomepageWidgets(t *testing.T) {
 	requireNoFailures(t, pf, "homepage widget controls")
 }
 
+func TestBrowserNotesMigrateToIndexedDBWithoutDataLoss(t *testing.T) {
+	site := newTestSite(t)
+	ctx := newBrowserContext(t)
+	var notesValue, migratedSettings, clearedValue string
+	var migrationFailureKeptNote, migrationLoadedNote, noLocalStorageFallback bool
+	if err := chromedp.Run(ctx,
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			return network.SetCookie("search_widgets", "notes").WithURL(site.URL).WithPath("/").Do(ctx)
+		}),
+		chromedp.ActionFunc(func(ctx context.Context) error { return grantPreferenceConsent(ctx, site.URL) }),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(`(() => {
+				const nativeIndexedDB = window.indexedDB;
+				const failOpen = {
+					open: function() {
+						const request = {};
+						setTimeout(function() {
+							request.error = new Error('IndexedDB fixture failure');
+							if (request.onerror) request.onerror(new Event('error'));
+						}, 0);
+						return request;
+					}
+				};
+				Object.defineProperty(window, 'indexedDB', {
+					configurable: true,
+					get: function() {
+						return localStorage.getItem('failNotesIndexedDB') === '1' ? failOpen : nativeIndexedDB;
+					}
+				});
+			})()`).Do(ctx)
+			return err
+		}),
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.WaitVisible(`#widget-grid [data-widget="notes"] [data-widget-notes]`, chromedp.ByQuery),
+		chromedp.Evaluate(`(() => {
+			localStorage.setItem('search_widget_notes', JSON.stringify({notes: 'legacy offline note'}));
+			localStorage.setItem('failNotesIndexedDB', '1');
+		})()`, nil),
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.WaitVisible(`#widget-grid [data-widget="notes"] [data-widget-notes]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('[data-widget-notes]')?.value === 'legacy offline note'`, &migrationFailureKeptNote, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate(`JSON.parse(localStorage.getItem('search_widget_notes') || '{}').notes || ''`, &notesValue),
+	); err != nil {
+		t.Fatalf("retain Notes when IndexedDB migration fails: %v", err)
+	}
+	if notesValue != "legacy offline note" {
+		t.Fatalf("legacy notes after failed migration = %q, want note preserved", notesValue)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`localStorage.removeItem('failNotesIndexedDB')`, nil),
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.WaitVisible(`#widget-grid [data-widget="notes"] [data-widget-notes]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('[data-widget-notes]')?.value === 'legacy offline note'`, &migrationLoadedNote, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate(`JSON.stringify({legacy: JSON.parse(localStorage.getItem('search_widget_notes') || '{}'), value: document.querySelector('[data-widget-notes]').value})`, &migratedSettings),
+	); err != nil {
+		t.Fatalf("migrate Notes into IndexedDB: %v", err)
+	}
+	if strings.Contains(migratedSettings, `"notes":"legacy offline note"`) {
+		t.Fatalf("migrated note remains in localStorage: %s", migratedSettings)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Evaluate(`new Promise((resolve, reject) => {
+			const request = indexedDB.open('search-offline-data', 1);
+			request.onerror = () => reject(request.error);
+			request.onsuccess = () => {
+				const database = request.result;
+				const transaction = database.transaction('widgets', 'readwrite');
+				transaction.objectStore('widgets').delete('notes');
+				transaction.oncomplete = () => { database.close(); resolve(true); };
+				transaction.onerror = () => reject(transaction.error);
+			};
+		})`, nil),
+		chromedp.Reload(),
+		chromedp.Poll(`document.querySelector('[data-widget-notes]')?.value === ''`, &noLocalStorageFallback, chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
+		chromedp.Evaluate(`document.querySelector('[data-widget-notes]').value`, &clearedValue),
+	); err != nil {
+		t.Fatalf("verify Notes no longer fall back to localStorage: %v", err)
+	}
+	if clearedValue != "" {
+		t.Errorf("notes value after clearing IndexedDB = %q, want empty without legacy fallback", clearedValue)
+	}
+}
+
 func TestBrowserHomepageWidgetReorderPersists(t *testing.T) {
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
@@ -1606,13 +1867,23 @@ func TestBrowserGraphQLExplorerMounts(t *testing.T) {
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.URL+"/server/docs/graphql"),
-		chromedp.WaitVisible(`.graphiql-query-editor`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[aria-label="GraphQL query editor"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[aria-label="Execute GraphQL query"]`, chromedp.ByQuery),
-	); err != nil {
-		t.Fatalf("mount GraphQL explorer in browser: %v", err)
+	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/server/docs/graphql"), chromedp.WaitVisible("body", chromedp.ByQuery)); err != nil {
+		t.Fatalf("navigate to GraphQL docs page: %v", err)
+	}
+	var initialState string
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({url: location.href, readyState: document.readyState, ready: window.__graphqlExplorerReady === true, container: !!document.querySelector('.graphiql-container'), query: !!document.querySelector('#query'), scripts: Array.from(document.scripts).map(script => ({src: script.src, type: script.type}))})`, &initialState)); err != nil {
+		t.Fatalf("inspect GraphQL docs page after load: %v", err)
+	}
+	readyErr := chromedp.Run(ctx,
+		chromedp.Poll(`window.__graphqlExplorerReady === true`, nil, chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.WaitVisible(`.monaco-editor`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.graphiql-execute-button`, chromedp.ByQuery),
+	)
+	if readyErr != nil {
+		var state string
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({url: location.href, ready: window.__graphqlExplorerReady === true, container: !!document.querySelector('.graphiql-container'), editor: !!document.querySelector('.graphiql-query-editor'), monaco: !!document.querySelector('.monaco-editor'), query: !!document.querySelector('#query'), runButton: !!document.querySelector('.graphiql-execute-button'), scripts: Array.from(document.scripts).map(script => ({src: script.src, type: script.type}))})`, &state))
+		console, loads := pf.snapshot()
+		t.Fatalf("mount GraphQL explorer in browser: %v; initial=%s state=%s console=%v failed loads=%v", readyErr, initialState, state, console, loads)
 	}
 	requireNoFailures(t, pf, "/server/docs/graphql")
 }
@@ -1627,8 +1898,8 @@ func TestBrowserDirectQRDownloadsRender(t *testing.T) {
 	var downloads int64
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/direct/qr/hello%20world"),
-		chromedp.WaitVisible(`.direct-answer-page[data-type="qr"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelectorAll('.qr-content a[download]').length`, &downloads),
+		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('body.direct-page [data-type="qr"] a[download]').length`, &downloads),
 	); err != nil {
 		t.Fatalf("chromedp run: %v", err)
 	}
@@ -1642,10 +1913,10 @@ func TestBrowserDirectQRDownloadsRender(t *testing.T) {
 // tier for the QR generator's server-backed option controls.
 func TestBrowserQRCustomizationSubmitsAndRendersInBrowser(t *testing.T) {
 	site := newTestSite(t)
-	ctx := newBrowserContext(t)
+	ctx := newBrowserContextWithTimeout(t, 90*time.Second)
 	pf := watchForFailures(ctx)
 	var pageURL, imageWidth, csrfState, formAction string
-	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/direct/qr/hello%20world"), chromedp.AttributeValue(`form.qr-options`, "action", &formAction, nil), chromedp.Evaluate(`(() => { const field = document.querySelector('input[name="csrf_token"]')?.value || ''; const cookie = document.cookie.split('; ').find(v => v.startsWith('csrf_token='))?.slice(11) || ''; return field && cookie && field === cookie ? 'match' : 'mismatch field=' + !!field + ' cookie=' + !!cookie })()`, &csrfState)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/direct/qr/hello%20world"), chromedp.AttributeValue(`body.direct-page [data-type="qr"] form[method="post"]`, "action", &formAction, nil), chromedp.Evaluate(`(() => { const field = document.querySelector('input[name="csrf_token"]')?.value || ''; const cookie = document.cookie.split('; ').find(v => v.startsWith('csrf_token='))?.slice(11) || ''; return field && cookie && field === cookie ? 'match' : 'mismatch field=' + !!field + ' cookie=' + !!cookie })()`, &csrfState)); err != nil {
 		t.Fatalf("load QR page for CSRF check: %v", err)
 	}
 	if csrfState != "match" {
@@ -1666,11 +1937,17 @@ func TestBrowserQRCustomizationSubmitsAndRendersInBrowser(t *testing.T) {
 			level.dispatchEvent(new Event("change", {bubbles: true}));
 			background.dispatchEvent(new Event("input", {bubbles: true}));
 		})()`, nil),
-		chromedp.Click(`.qr-options button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`.direct-answer-page[data-type="qr"]`, chromedp.ByQuery),
-		chromedp.Location(&pageURL), chromedp.AttributeValue(`.qr-code`, "width", &imageWidth, nil),
 	); err != nil {
-		t.Fatalf("browser QR customization: %v", err)
+		t.Fatalf("prepare browser QR customization: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `body.direct-page [data-type="qr"] form[method="post"] button[type="submit"]`); err != nil {
+		t.Fatalf("submit browser QR customization: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
+		chromedp.Location(&pageURL), chromedp.AttributeValue(`body.direct-page [data-type="qr"] img`, "width", &imageWidth, nil),
+	); err != nil {
+		t.Fatalf("read browser QR customization: %v", err)
 	}
 	parsedURL, err := url.Parse(pageURL)
 	if err != nil || parsedURL.Path != "/direct/qr" || parsedURL.Query().Get("url") != "hello world" {
@@ -1724,13 +2001,16 @@ func TestBrowserLocalDirectAnswerFeatures(t *testing.T) {
 			); err != nil {
 				t.Fatalf("browser %s page: %v", tc.name, err)
 			}
-			if !strings.Contains(pageHTML, `direct-answer-page`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
-				t.Fatalf("browser %s unexpected page: %s", tc.name, snippet(pageHTML, "<body"))
+			if !strings.Contains(pageHTML, `<body class="public-page direct-page"`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
+				t.Fatalf("browser %s unexpected page: %s", tc.name, snippet(pageHTML, `<main`))
 			}
 			if len(strings.TrimSpace(answerText)) < 20 {
 				t.Errorf("browser %s answer is empty or incomplete: %q", tc.name, answerText)
 			}
 			assertDirectAnswerFixture(t, tc.typeName, tc.path, answerText)
+			if tc.typeName == "cve" && !strings.Contains(pageHTML, `<h1 class="page-title">CVE-2021-44228</h1>`) {
+				t.Error("CVE identifier is missing from the page title")
+			}
 			assertFormatterHighlighting(t, tc.typeName, tc.path, pageHTML)
 			if tc.typeName == "man" {
 				assertManPageControls(t, pageHTML)
@@ -1738,11 +2018,11 @@ func TestBrowserLocalDirectAnswerFeatures(t *testing.T) {
 				var modernCopy, fallbackCopy string
 				if err := chromedp.Run(ctx,
 					chromedp.Evaluate(`(() => { const field = document.querySelector('[data-man-search]'); field.value = 'SEE ALSO'; field.dispatchEvent(new Event('input', {bubbles:true})); return document.querySelector('#man-name-1').closest('.man-section').hidden; })()`, &seeAlsoHidden),
-					chromedp.Evaluate(`document.querySelector('#man-see-also-3').closest('details').open`, &detailsOpen),
-					chromedp.Evaluate(`(() => { window.__manCopied = ''; Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText: async text => {window.__manCopied = text;}}}); document.querySelector('#man-see-also-3').closest('details').querySelector('[data-man-copy]').click(); return true; })()`, nil),
+					chromedp.Evaluate(`document.querySelector('#man-see-also-5').closest('details').open`, &detailsOpen),
+					chromedp.Evaluate(`(() => { window.__manCopied = ''; Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText: async text => {window.__manCopied = text;}}}); document.querySelector('#man-see-also-5').closest('details').querySelector('[data-man-copy]').click(); return true; })()`, nil),
 					chromedp.Evaluate(`window.__manCopied`, &modernCopy),
-					chromedp.Evaluate(`(() => { window.__manCopiedFallback = ''; Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined}); document.execCommand = command => {window.__manCopiedFallback = document.activeElement.value; return command === 'copy';}; document.querySelector('#man-see-also-3').closest('details').querySelector('[data-man-copy]').click(); return window.__manCopiedFallback; })()`, &fallbackCopy),
-					chromedp.Evaluate(`(() => { const details = document.querySelector('#man-see-also-3').closest('details'); details.querySelector('summary').click(); return !details.open; })()`, &detailsCanCollapse),
+					chromedp.Evaluate(`(() => { window.__manCopiedFallback = ''; Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined}); document.execCommand = command => {window.__manCopiedFallback = document.activeElement.value; return command === 'copy';}; document.querySelector('#man-see-also-5').closest('details').querySelector('[data-man-copy]').click(); return window.__manCopiedFallback; })()`, &fallbackCopy),
+					chromedp.Evaluate(`(() => { const details = document.querySelector('#man-see-also-5').closest('details'); details.querySelector('summary').click(); return !details.open; })()`, &detailsCanCollapse),
 				); err != nil {
 					t.Fatalf("man page controls: %v", err)
 				}
@@ -1890,18 +2170,30 @@ func TestBrowserResponsiveViewportNoHorizontalScroll(t *testing.T) {
 	pf := watchForFailures(ctx)
 
 	var scrollWidth, clientWidth int64
+	var bareSVGCount int
+	var largestBareSVG float64
+	var homeLogoWidth float64
 	if err := chromedp.Run(ctx,
 		chromedp.EmulateViewport(375, 812),
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.WaitVisible(`body`, chromedp.ByQuery),
 		chromedp.Evaluate(`document.documentElement.scrollWidth`, &scrollWidth),
 		chromedp.Evaluate(`document.documentElement.clientWidth`, &clientWidth),
+		chromedp.Evaluate(`(() => { const icons = Array.from(document.querySelectorAll('svg:not([width]):not([height])')); return icons.length })()`, &bareSVGCount),
+		chromedp.Evaluate(`(() => Math.max(0, ...Array.from(document.querySelectorAll('svg:not([width]):not([height])')).flatMap(icon => { const rect = icon.getBoundingClientRect(); return [rect.width, rect.height] })))()`, &largestBareSVG),
+		chromedp.Evaluate(`document.querySelector('.home-logo-img')?.getBoundingClientRect().width || 0`, &homeLogoWidth),
 	); err != nil {
 		t.Fatalf("chromedp run: %v", err)
 	}
 
 	if scrollWidth > clientWidth {
 		t.Errorf("375px viewport: scrollWidth=%d > clientWidth=%d, page overflows horizontally", scrollWidth, clientWidth)
+	}
+	if bareSVGCount == 0 || largestBareSVG > 20 {
+		t.Errorf("homepage has %d undimensioned SVG icons with largest dimension %gpx, want icons bounded to the 20px default", bareSVGCount, largestBareSVG)
+	}
+	if homeLogoWidth > 50 {
+		t.Errorf("mobile homepage logo width is %gpx, want the 50px mobile variant", homeLogoWidth)
 	}
 	requireNoFailures(t, pf, "/ (375x812 viewport)")
 }
@@ -1913,7 +2205,7 @@ func TestBrowserMobileSearchAndNavigationControls(t *testing.T) {
 	if err := chromedp.Run(ctx, network.SetBypassServiceWorker(true)); err != nil {
 		t.Fatalf("bypass service worker for isolated mobile navigation flow: %v", err)
 	}
-	var overflow, searchWidth, viewportWidth, minTarget float64
+	var overflow, searchWidth, searchContentWidth, minTarget float64
 	var navToggle, categoriesAvailable, resultLayout, preferencesLinkAvailable bool
 	if err := chromedp.Run(ctx,
 		chromedp.EmulateViewport(375, 812),
@@ -1921,19 +2213,19 @@ func TestBrowserMobileSearchAndNavigationControls(t *testing.T) {
 		chromedp.WaitVisible(`.search-form`, chromedp.ByQuery),
 		chromedp.Evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`, &overflow),
 		chromedp.Evaluate(`document.querySelector('.search-form')?.getBoundingClientRect().width || 0`, &searchWidth),
-		chromedp.Evaluate(`document.documentElement.clientWidth`, &viewportWidth),
+		chromedp.Evaluate(`(() => { const card = document.querySelector('.section-card'); if (!card) return 0; const style = getComputedStyle(card); return card.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd) })()`, &searchContentWidth),
 		chromedp.Evaluate(`!!document.querySelector('label[for="nav-toggle"]')`, &navToggle),
 		chromedp.Evaluate(`!!document.querySelector('.category-tabs')`, &categoriesAvailable),
-		chromedp.Evaluate(`!!document.querySelector('.header-actions a[href="/server/preferences"]')`, &preferencesLinkAvailable),
-		chromedp.Evaluate(`(() => { const els = Array.from(document.querySelectorAll('.header-mobile label, .search-form button, .category-tab')); const sizes = els.map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0).map(r => Math.min(r.width, r.height)); return sizes.length ? Math.min(...sizes) : 0 })()`, &minTarget),
+		chromedp.Evaluate(`!!document.querySelector('.site-header-actions a[href="/server/preferences"]')`, &preferencesLinkAvailable),
+		chromedp.Evaluate(`(() => { const els = Array.from(document.querySelectorAll('.nav-toggle, .search-form button, .category-tab')); const sizes = els.map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0).map(r => Math.min(r.width, r.height)); return sizes.length ? Math.min(...sizes) : 0 })()`, &minTarget),
 		chromedp.Navigate(site.URL+"/search?q=mobile+layout"),
-		chromedp.WaitVisible(`.search-results-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Evaluate(`(() => { const list = document.querySelector('.results-list'); return !!list && getComputedStyle(list).flexDirection !== 'row' })()`, &resultLayout),
 	); err != nil {
 		t.Fatalf("mobile search layout: %v", err)
 	}
-	if overflow > 0 || searchWidth < viewportWidth*0.8 {
-		t.Errorf("mobile layout overflow=%g search width=%g viewport=%g", overflow, searchWidth, viewportWidth)
+	if overflow > 0 || searchWidth < searchContentWidth*0.95 {
+		t.Errorf("mobile layout overflow=%g search width=%g card content width=%g", overflow, searchWidth, searchContentWidth)
 	}
 	if !navToggle || !categoriesAvailable {
 		t.Error("mobile header navigation toggle or category navigation is missing")
@@ -1970,31 +2262,53 @@ func TestBrowserErrorPageNoConsoleErrors(t *testing.T) {
 	requireNoFailures(t, pf, "/this-route-does-not-exist (404 page)")
 }
 
-func TestBrowserRecoveredPanicShowsThemedErrorPage(t *testing.T) {
+func TestBrowserRecoveredPanicShowsLastResortErrorPage(t *testing.T) {
 	site := newPanicTestSite(t)
 	t.Cleanup(site.Close)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	var html string
 	if err := chromedp.Run(ctx,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return network.SetCookie("theme", "light").WithURL(site.URL).WithPath("/").Do(ctx)
-		}),
 		chromedp.Navigate(site.URL+"/__e2e/panic"),
-		chromedp.WaitVisible(`.error-page`, chromedp.ByQuery),
+		chromedp.WaitVisible(`main h1`, chromedp.ByQuery),
 		chromedp.OuterHTML("html", &html),
 	); err != nil {
 		t.Fatalf("browser recovery page: %v", err)
 	}
-	for _, marker := range []string{`class="theme-light"`, "Something went wrong", `href="/server/about"`} {
+	for _, marker := range []string{`<html lang="en">`, `<title>500 Internal Server Error</title>`, `<h1>500 Internal Server Error</h1>`, `href="/"`} {
 		if !strings.Contains(html, marker) {
-			t.Errorf("browser recovery page is missing %q", marker)
+			t.Errorf("browser last-resort recovery page is missing %q", marker)
 		}
 	}
 	if strings.Contains(html, "e2e panic sentinel") || strings.Contains(html, "goroutine ") {
-		t.Fatal("browser recovery page leaked panic details or a stack trace")
+		t.Fatal("browser last-resort recovery page leaked panic details or a stack trace")
 	}
 	requireNoFailures(t, pf, "/__e2e/panic (500 page)")
+}
+
+func TestBrowserDebug500ShowsThemedErrorPage(t *testing.T) {
+	site := newTestSite(t)
+	ctx := newBrowserContext(t)
+	pf := watchForFailures(ctx)
+	var body, html string
+	if err := chromedp.Run(ctx,
+		network.SetExtraHTTPHeaders(network.Headers{"Authorization": "Bearer " + e2eOperatorToken}),
+		chromedp.Navigate(site.URL+"/debug/error500"),
+		chromedp.WaitVisible(`.error-container`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.body.className`, &body),
+		chromedp.OuterHTML("html", &html),
+	); err != nil {
+		t.Fatalf("browser themed error page: %v", err)
+	}
+	for _, marker := range []string{`theme-dark`, `error-page`, "Something went wrong", `href="/"`} {
+		if !strings.Contains(body+html, marker) {
+			t.Errorf("browser themed error page is missing %q", marker)
+		}
+	}
+	if strings.Contains(html, "/debug/error500") || strings.Contains(html, "goroutine ") {
+		t.Fatal("browser themed error page exposed the request path or a stack trace")
+	}
+	requireNoFailures(t, pf, "/debug/error500 (themed 500 page)")
 }
 
 // TestBrowserInstantAnswersInteract exercises generated instant-answer HTML

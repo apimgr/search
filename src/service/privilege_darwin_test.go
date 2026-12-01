@@ -39,6 +39,46 @@ func TestParseMacOSAccountIDsIncludesUserAndGroupIDs(t *testing.T) {
 	}
 }
 
+func TestParseMacOSServiceAccountAttributes(t *testing.T) {
+	uid, gid, shell, err := parseMacOSServiceAccountAttributes("UniqueID: 300\nPrimaryGroupID: 300\nUserShell: /usr/bin/false\n")
+	if err != nil {
+		t.Fatalf("parseMacOSServiceAccountAttributes() error = %v", err)
+	}
+	if uid != 300 || gid != 300 || shell != "/usr/bin/false" {
+		t.Fatalf("parsed account = (%d, %d, %q), want (300, 300, /usr/bin/false)", uid, gid, shell)
+	}
+	if _, _, _, err := parseMacOSServiceAccountAttributes("UniqueID: 300\n"); err == nil {
+		t.Fatal("parseMacOSServiceAccountAttributes() accepted incomplete account data")
+	}
+}
+
+func TestValidateMacOSExistingServiceAccount(t *testing.T) {
+	tests := []struct {
+		name    string
+		uid     int
+		gid     int
+		shell   string
+		wantErr bool
+	}{
+		{name: "safe system account", uid: 300, gid: 300, shell: "/usr/bin/false"},
+		{name: "root uid", uid: 0, gid: 10, shell: "/usr/bin/false", wantErr: true},
+		{name: "root gid", uid: 10, gid: 0, shell: "/usr/bin/false", wantErr: true},
+		{name: "human uid", uid: 1000, gid: 1000, shell: "/usr/bin/false", wantErr: true},
+		{name: "login shell", uid: 300, gid: 300, shell: "/bin/sh", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			account, err := validateMacOSExistingServiceAccount("search", test.uid, test.gid, "/var/lib/search", test.shell)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("validateMacOSExistingServiceAccount() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if err == nil && account.Shell != test.shell {
+				t.Fatalf("existing shell = %q, want exact shell %q", account.Shell, test.shell)
+			}
+		})
+	}
+}
+
 func TestMacOSAccountDeleteCommandsUseCanonicalName(t *testing.T) {
 	got := macOSAccountDeleteCommands("search")
 	want := [][]string{
@@ -48,12 +88,4 @@ func TestMacOSAccountDeleteCommandsUseCanonicalName(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("macOSAccountDeleteCommands() = %#v, want %#v", got, want)
 	}
-}
-
-// Test createMacOSServiceAccount
-func TestCreateMacOSServiceAccount(t *testing.T) {
-	// This will likely fail without root, but exercises the code path
-	_, err := createMacOSServiceAccount("testsvc_macos")
-	// Error expected without root
-	_ = err
 }

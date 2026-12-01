@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/net/html"
 )
 
@@ -100,7 +100,7 @@ func (h *FeedHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	// Build content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>Discovered %d feed(s) on %s:</strong><br><br>", len(feeds), domain)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Discovered %d feed(s) on %s:</strong><br><br>", len(feeds), domain)
 
 	for i, feed := range feeds {
 		feedType := strings.ToUpper(feed.Type)
@@ -108,7 +108,7 @@ func (h *FeedHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 		if title == "" {
 			title = "Untitled Feed"
 		}
-		fmt.Fprintf(&content, "%d. <strong>%s</strong> [%s]<br>", i+1, title, feedType)
+		fmt.Fprintf(&content, "%d. <strong class=\"instant-answer-emphasis\">%s</strong> [%s]<br>", i+1, title, feedType)
 		fmt.Fprintf(&content, "   <a href=\"%s\">%s</a><br><br>", feed.URL, feed.URL)
 	}
 

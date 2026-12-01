@@ -144,8 +144,8 @@ func DNSProviders() []DNSProviderInfo {
 			Description: "Dynamic DNS Updates (BIND, PowerDNS, etc.)",
 			Fields: []Field{
 				{Name: "nameserver", Label: "Nameserver", Type: "text", Required: true, Placeholder: "ns1.example.com:53", Help: "DNS server address with port"},
-				{Name: "tsig_key", Label: "TSIG Key Name", Type: "text", Required: true, Help: "TSIG key name"},
-				{Name: "tsig_secret", Label: "TSIG Secret", Type: "password", Required: true, Help: "Base64-encoded TSIG secret"},
+				{Name: "tsig_key", Label: "TSIG Key Name", Type: "text", Required: false, Help: "Optional; required together with TSIG secret"},
+				{Name: "tsig_secret", Label: "TSIG Secret", Type: "password", Required: false, Help: "Optional; required together with TSIG key"},
 				{Name: "tsig_algorithm", Label: "TSIG Algorithm", Type: "text", Required: false, Placeholder: "hmac-sha256", Help: "TSIG algorithm (default: hmac-sha256)"},
 			},
 		},
@@ -274,8 +274,11 @@ func CreateDNSProvider(providerID string, credentials map[string]string) (challe
 		nameserver := credentials["nameserver"]
 		tsigKey := credentials["tsig_key"]
 		tsigSecret := credentials["tsig_secret"]
-		if nameserver == "" || tsigKey == "" || tsigSecret == "" {
-			return nil, fmt.Errorf("rfc2136: nameserver, tsig_key, and tsig_secret are required")
+		if nameserver == "" {
+			return nil, fmt.Errorf("rfc2136: nameserver is required")
+		}
+		if (tsigKey == "") != (tsigSecret == "") {
+			return nil, fmt.Errorf("rfc2136: tsig_key and tsig_secret must be set together")
 		}
 		algorithm := credentials["tsig_algorithm"]
 		if algorithm == "" {
@@ -451,6 +454,9 @@ func ValidateCredentials(providerID string, credentials map[string]string) error
 		_, err := CreateDNSProvider(providerID, credentials)
 		return err
 	}
+	if providerID == "rfc2136" && ((credentials["tsig_key"] == "") != (credentials["tsig_secret"] == "")) {
+		return fmt.Errorf("rfc2136: tsig_key and tsig_secret must be set together")
+	}
 	for _, field := range info.Fields {
 		if field.Required && strings.TrimSpace(credentials[field.Name]) == "" {
 			return fmt.Errorf("%s: %s is required", providerID, field.Name)
@@ -606,43 +612,19 @@ func GetHostFromRequest(r *http.Request, projectName string) string {
 	return GetFQDN(projectName)
 }
 
-// cachedPublicIP holds a public IPv4 address detected by an external
-// refresher (the server's public_ip_refresh scheduler task, AI.md PART 8
-// step 16). GetFQDN consults this before scanning local interfaces, since
-// modern servers usually sit behind NAT and have no globally-routable
-// address on a local NIC.
-var (
-	cachedPublicIPMu sync.RWMutex
-	cachedPublicIP   string
-)
-
-// SetCachedPublicIP updates the cached public IPv4 address used by
-// GetFQDN. Called by the public_ip_refresh scheduler task.
-func SetCachedPublicIP(ip string) {
-	cachedPublicIPMu.Lock()
-	cachedPublicIP = ip
-	cachedPublicIPMu.Unlock()
-}
-
-// CachedPublicIP returns the most recently cached public IPv4 address (or
-// empty string if no refresh has succeeded yet).
-func CachedPublicIP() string {
-	cachedPublicIPMu.RLock()
-	defer cachedPublicIPMu.RUnlock()
-	return cachedPublicIP
-}
-
 // GetFQDN resolves the Fully Qualified Domain Name
 // Per AI.md PART 21: use this when no request context available (startup, background tasks)
 // Returns first domain from DOMAIN env var (comma-separated list supported)
 func GetFQDN(projectName string) string {
 	// 1. DOMAIN env var (explicit user override, comma-separated)
-	if domain := os.Getenv("DOMAIN"); domain != "" {
+	if domain := strings.TrimSpace(os.Getenv("DOMAIN")); domain != "" {
 		// Return first domain as primary
 		if idx := strings.Index(domain, ","); idx > 0 {
-			return strings.TrimSpace(domain[:idx])
+			domain = strings.TrimSpace(domain[:idx])
 		}
-		return domain
+		if domain != "" && !isLoopback(domain) {
+			return domain
+		}
 	}
 
 	// 2. os.Hostname() - cross-platform (Linux, macOS, Windows, BSD)
@@ -669,14 +651,7 @@ func GetFQDN(projectName string) string {
 		return ipv4
 	}
 
-	// 6. Cached public IPv4 from the public_ip_refresh scheduler task
-	// (handles the common NAT case where no local NIC has a public address).
-	if ipv4 := CachedPublicIP(); ipv4 != "" {
-		return ipv4
-	}
-
-	// Last resort (not recommended)
-	return "localhost"
+	return ""
 }
 
 // isLoopback checks if a hostname is loopback
@@ -821,6 +796,9 @@ func extractBaseDomain(domain string) string {
 // Prefers valid FQDN, falls back to global IP if dev TLD
 func GetDisplayURL(projectName string, port int, isHTTPS bool) string {
 	fqdn := GetFQDN(projectName)
+	if fqdn == "" {
+		return ""
+	}
 
 	// If valid production FQDN, use it
 	if !IsDevTLD(fqdn, projectName) && fqdn != "localhost" {
@@ -835,7 +813,7 @@ func GetDisplayURL(projectName string, port int, isHTTPS bool) string {
 		return formatURL(ipv4, port, isHTTPS)
 	}
 
-	return formatURL(fqdn, port, isHTTPS)
+	return ""
 }
 
 // formatURL formats a URL with the appropriate protocol and port.

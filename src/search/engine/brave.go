@@ -40,7 +40,7 @@ func NewBrave() *Brave {
 }
 
 // Search performs a Brave search
-func (e *Brave) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Brave) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	searchURL := "https://search.brave.com/search"
 
 	params := url.Values{}
@@ -90,8 +90,8 @@ func (e *Brave) Search(ctx context.Context, query *model.Query) ([]model.Result,
 // `data-pos` attribute on each result's wrapper (e.g.
 // `class="snippet svelte-jmfu5f" data-pos="1" data-type="web"`), so results
 // are isolated by splitting on that marker rather than a result-block class.
-func (e *Brave) parseResults(html string, category model.Category) ([]model.Result, error) {
-	results := make([]model.Result, 0)
+func (e *Brave) parseResults(html string, category model.Category) ([]model.SearchResult, error) {
+	results := make([]model.SearchResult, 0)
 
 	blockPattern := regexp.MustCompile(`class="snippet[^"]*"\s+data-pos="\d+"\s+data-type="web"`)
 	titlePattern := regexp.MustCompile(`(?s)<a[^>]*href="([^"]*)"[^>]*>.*?class="[^"]*search-snippet-title[^"]*"[^>]*title="([^"]*)"`)
@@ -132,7 +132,7 @@ func (e *Brave) parseResults(html string, category model.Category) ([]model.Resu
 		title = unescapeHTML(title)
 		content = unescapeHTML(content)
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      resultURL,
 			Content:  content,

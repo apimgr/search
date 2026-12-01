@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
@@ -38,7 +39,7 @@ func newInMemoryDB(t *testing.T) *DB {
 func newManagerTempDir(t *testing.T) *DatabaseManager {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:   "sqlite",
 		DataDir:  dir,
 		MaxOpen:  5,
@@ -51,6 +52,165 @@ func newManagerTempDir(t *testing.T) *DatabaseManager {
 	}
 	t.Cleanup(func() { dm.Close() })
 	return dm
+}
+
+func TestQueryObserverUsesBoundedOperationAndTableLabels(t *testing.T) {
+	db := newInMemoryDB(t)
+	var observed []struct {
+		operation string
+		table     string
+		err       error
+	}
+	db.SetQueryObserver(func(operation, table string, _ time.Duration, err error) {
+		observed = append(observed, struct {
+			operation string
+			table     string
+			err       error
+		}{operation: operation, table: table, err: err})
+	})
+	if _, err := db.Exec(context.Background(), `CREATE TABLE metric_probe (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatalf("create metric probe: %v", err)
+	}
+	if _, err := db.Exec(context.Background(), `INSERT INTO metric_probe (id) VALUES (1)`); err != nil {
+		t.Fatalf("insert metric probe: %v", err)
+	}
+	var count int
+	if err := db.QueryRow(context.Background(), `SELECT COUNT(*) FROM metric_probe`).Scan(&count); err != nil {
+		t.Fatalf("query metric probe: %v", err)
+	}
+	if _, err := db.Query(context.Background(), `SELECT * FROM missing_probe`); err == nil {
+		t.Fatal("query missing table succeeded, want error")
+	}
+	if len(observed) != 3 {
+		t.Fatalf("observed query count = %d, want 3: %#v", len(observed), observed)
+	}
+	want := []struct {
+		operation string
+		table     string
+		failed    bool
+	}{{"insert", "metric_probe", false}, {"select", "metric_probe", false}, {"select", "missing_probe", true}}
+	for i, expected := range want {
+		got := observed[i]
+		if got.operation != expected.operation || got.table != expected.table || (got.err != nil) != expected.failed {
+			t.Errorf("observation %d = (%q, %q, %v), want (%q, %q, failed=%t)", i, got.operation, got.table, got.err, expected.operation, expected.table, expected.failed)
+		}
+	}
+}
+
+func TestQueryDiagnosticObserverRedactsLiteralsAndCountsRows(t *testing.T) {
+	db := newInMemoryDB(t)
+	var observations []struct {
+		query string
+		rows  int64
+		err   error
+	}
+	db.SetQueryDiagnosticObserver(func(query, _, _ string, _ time.Duration, rows int64, err error) {
+		observations = append(observations, struct {
+			query string
+			rows  int64
+			err   error
+		}{query: query, rows: rows, err: err})
+	})
+	if _, err := db.Exec(context.Background(), `CREATE TABLE diagnostic_probe (id INTEGER PRIMARY KEY, value TEXT)`); err != nil {
+		t.Fatalf("create diagnostic table: %v", err)
+	}
+	if _, err := db.Exec(context.Background(), `INSERT INTO diagnostic_probe (value) VALUES (?)`, "bound-secret"); err != nil {
+		t.Fatalf("insert diagnostic row: %v", err)
+	}
+	rows, err := db.Query(context.Background(), `SELECT 'inline-secret', 123 FROM diagnostic_probe`)
+	if err != nil {
+		t.Fatalf("query diagnostic row: %v", err)
+	}
+	for rows.Next() {
+		var textValue string
+		var number int
+		if err := rows.Scan(&textValue, &number); err != nil {
+			t.Fatalf("scan diagnostic row: %v", err)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close diagnostic rows: %v", err)
+	}
+	if len(observations) != 3 {
+		t.Fatalf("diagnostic observation count = %d, want 3", len(observations))
+	}
+	if strings.Contains(observations[2].query, "inline-secret") || strings.Contains(observations[2].query, "123") {
+		t.Fatalf("diagnostic query leaked SQL literal: %q", observations[2].query)
+	}
+	if strings.Contains(observations[1].query, "bound-secret") {
+		t.Fatalf("diagnostic query leaked bind value: %q", observations[1].query)
+	}
+	if observations[1].rows != 1 || observations[2].rows != 1 {
+		t.Fatalf("reported row counts insert=%d select=%d, want 1 each", observations[1].rows, observations[2].rows)
+	}
+}
+
+func TestQueryDiagnosticObserverWrapsTransactionAndReadRows(t *testing.T) {
+	db := newInMemoryDB(t)
+	if _, err := db.Exec(context.Background(), `CREATE TABLE diagnostic_rows (id INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(context.Background(), `INSERT INTO diagnostic_rows (id) VALUES (1), (2)`); err != nil {
+		t.Fatal(err)
+	}
+	var rowCounts []int64
+	db.SetQueryDiagnosticObserver(func(_ string, _ string, _ string, _ time.Duration, rows int64, _ error) {
+		rowCounts = append(rowCounts, rows)
+	})
+	if err := db.Write(context.Background(), func(tx Tx) error {
+		rows, err := tx.QueryContext(context.Background(), `SELECT id FROM diagnostic_rows ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var identifier int
+			if err := rows.Scan(&identifier); err != nil {
+				return err
+			}
+		}
+		return rows.Close()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := db.Read(context.Background())
+	rows, err := reader.QueryContext(context.Background(), `SELECT id FROM diagnostic_rows ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var identifier int
+		if err := rows.Scan(&identifier); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var identifier int
+	if err := reader.QueryRowContext(context.Background(), `SELECT id FROM diagnostic_rows ORDER BY id LIMIT 1`).Scan(&identifier); err != nil {
+		t.Fatal(err)
+	}
+	if len(rowCounts) != 3 || rowCounts[0] != 2 || rowCounts[1] != 2 || rowCounts[2] != 1 {
+		t.Fatalf("diagnostic row counts = %v; want [2 2 1]", rowCounts)
+	}
+}
+
+func TestRecoverableDatabaseManagerReconnectsAfterInitialFailure(t *testing.T) {
+	dm, err := NewRecoverableDatabaseManager(&DatabaseConfig{Driver: "unsupported", DataDir: t.TempDir(), MaxOpen: 1, MaxIdle: 1})
+	if err == nil {
+		t.Fatal("NewRecoverableDatabaseManager() error = nil, want initial driver failure")
+	}
+	if dm == nil {
+		t.Fatal("NewRecoverableDatabaseManager() returned a nil recovery handle")
+	}
+	dm.config.Driver = "sqlite"
+	if err := dm.Reconnect(); err != nil {
+		t.Fatalf("Reconnect() after initial failure: %v", err)
+	}
+	if !dm.IsReady() {
+		t.Fatal("database manager did not become ready after reconnect")
+	}
+	t.Cleanup(func() { _ = dm.Close() })
 }
 
 func TestQueryHelpersRunAndCloseBoundedResults(t *testing.T) {
@@ -120,12 +280,12 @@ func TestNormalizeDriver(t *testing.T) {
 	}
 }
 
-// --- DefaultConfig ---
+// --- DefaultDatabaseConfig ---
 
 func TestDefaultConfig(t *testing.T) {
-	cfg := DefaultConfig()
+	cfg := DefaultDatabaseConfig()
 	if cfg == nil {
-		t.Fatal("DefaultConfig() returned nil")
+		t.Fatal("DefaultDatabaseConfig() returned nil")
 	}
 	if cfg.Driver != "sqlite" {
 		t.Errorf("Driver = %q, want sqlite", cfg.Driver)
@@ -147,8 +307,8 @@ func TestDefaultConfig(t *testing.T) {
 // --- NewDatabaseManager ---
 
 func TestNewDatabaseManager_NilConfigUsesDefaults(t *testing.T) {
-	// Pass nil — the function must substitute DefaultConfig().
-	// DefaultConfig().DataDir is /data/db/sqlite which likely doesn't exist and
+	// Pass nil — the function must substitute DefaultDatabaseConfig().
+	// DefaultDatabaseConfig().DataDir is /data/db/sqlite which likely doesn't exist and
 	// os.MkdirAll may fail in a sandboxed environment. We only assert that
 	// the function does not panic and returns a consistent error or a valid
 	// manager (depending on whether /data/db/sqlite is writable).
@@ -183,7 +343,7 @@ func TestNewDatabaseManager_UnwritableDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:  "sqlite",
 		DataDir: filepath.Join(f.Name(), "subdir"),
 	}
@@ -194,7 +354,7 @@ func TestNewDatabaseManager_UnwritableDir(t *testing.T) {
 }
 
 func TestNewDatabaseManager_LibSQLMissingDSN(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:  "libsql",
 		DataDir: t.TempDir(),
 	}
@@ -205,7 +365,7 @@ func TestNewDatabaseManager_LibSQLMissingDSN(t *testing.T) {
 }
 
 func TestNewDatabaseManager_UnsupportedDriver(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:  "baddriver",
 		DataDir: t.TempDir(),
 	}
@@ -289,7 +449,7 @@ func TestDatabaseManager_Ping_CancelledContext(t *testing.T) {
 // --- DB (single-connection) ---
 
 func TestNewDB_SQLiteInMemory(t *testing.T) {
-	cfg := &Config{
+	cfg := &DatabaseConfig{
 		Driver:   "sqlite",
 		DSN:      ":memory:",
 		Lifetime: 60,
@@ -315,7 +475,7 @@ func TestNewDB_SQLiteInMemory(t *testing.T) {
 }
 
 func TestNewDB_NilConfigUsesDefault(t *testing.T) {
-	// nil config → DefaultConfig() which uses /data/db/sqlite — just confirm no panic.
+	// nil config → DefaultDatabaseConfig() which uses /data/db/sqlite — just confirm no panic.
 	db, err := NewDB(nil)
 	if err == nil {
 		defer db.Close()
@@ -323,7 +483,7 @@ func TestNewDB_NilConfigUsesDefault(t *testing.T) {
 }
 
 func TestNewDB_UnsupportedDriver(t *testing.T) {
-	cfg := &Config{Driver: "baddriver", DSN: "x", Lifetime: 60}
+	cfg := &DatabaseConfig{Driver: "baddriver", DSN: "x", Lifetime: 60}
 	_, err := NewDB(cfg)
 	if err == nil {
 		t.Error("expected error for unsupported driver")
@@ -391,7 +551,7 @@ func TestDB_Query_WhenNotReady(t *testing.T) {
 
 func TestDB_Write_WhenNotReady(t *testing.T) {
 	db := &DB{driver: "sqlite", ready: false}
-	err := db.Write(context.Background(), func(*sql.Tx) error { return nil })
+	err := db.Write(context.Background(), func(Tx) error { return nil })
 	if err == nil {
 		t.Error("Write() should fail when not ready")
 	}
@@ -440,7 +600,7 @@ func TestDB_Exec_Query_Begin_Ping_Ready(t *testing.T) {
 	}
 
 	// Transactions are managed by Write.
-	if err := db.Write(ctx, func(*sql.Tx) error { return nil }); err != nil {
+	if err := db.Write(ctx, func(Tx) error { return nil }); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
@@ -464,9 +624,8 @@ func TestInitSchema_CreatesAllTables(t *testing.T) {
 	expectedTables := []string{
 		"scheduler_tasks",
 		"scheduler_history",
+		"update_check_state",
 		"audit_log",
-		"config",
-		"config_meta",
 		"rate_limits",
 		"backups",
 		"api_tokens",
@@ -517,6 +676,53 @@ func TestInitSchema_CreatesAllTables(t *testing.T) {
 	}
 	if _, ok := historyColumns["success"]; ok {
 		t.Error("fresh scheduler_history schema contains legacy success column")
+	}
+	for _, legacyTable := range []string{"config", "config_meta"} {
+		t.Run("legacy_table_not_created_"+legacyTable, func(t *testing.T) {
+			var count int
+			if err := dm.ServerDB().QueryRow(ctx,
+				"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", legacyTable,
+			).Scan(&count); err != nil {
+				t.Fatalf("query legacy table %q: %v", legacyTable, err)
+			}
+			if count != 0 {
+				t.Errorf("legacy config table %q was created", legacyTable)
+			}
+		})
+	}
+}
+
+func TestInitSchemaPreservesLegacyConfigTablesWithoutCreatingThem(t *testing.T) {
+	dm := newManagerTempDir(t)
+	ctx := context.Background()
+
+	for _, statement := range []string{
+		"CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)",
+		"CREATE TABLE config_meta (key TEXT PRIMARY KEY, default_value TEXT)",
+		"INSERT INTO config (key, value) VALUES ('legacy', 'preserved')",
+		"INSERT INTO config_meta (key, default_value) VALUES ('legacy', 'preserved')",
+	} {
+		if _, err := dm.ServerDB().Exec(ctx, statement); err != nil {
+			t.Fatalf("prepare legacy config tables: %v", err)
+		}
+	}
+	if err := InitSchema(ctx, dm); err != nil {
+		t.Fatalf("InitSchema() error = %v", err)
+	}
+	for _, legacyTable := range []struct {
+		name   string
+		column string
+	}{
+		{name: "config", column: "value"},
+		{name: "config_meta", column: "default_value"},
+	} {
+		var value string
+		if err := dm.ServerDB().QueryRow(ctx, "SELECT "+legacyTable.column+" FROM "+legacyTable.name+" WHERE key='legacy'").Scan(&value); err != nil {
+			t.Fatalf("legacy table %q was not preserved: %v", legacyTable.name, err)
+		}
+		if value != "preserved" {
+			t.Errorf("legacy table %q value = %q, want preserved", legacyTable.name, value)
+		}
 	}
 }
 
@@ -624,6 +830,7 @@ func TestInitSchemaMigratesLegacyOwnerTokenIDsWithoutLosingReferences(t *testing
 		`CREATE TABLE token_references (id INTEGER PRIMARY KEY, token_id INTEGER NOT NULL REFERENCES api_tokens(id))`,
 		`INSERT INTO owners(id,created_at,last_seen_at) VALUES ('owner-1',1,1)`,
 		`INSERT INTO api_tokens(id,name,token_hash,token_prefix,active,expires_at,created_at,owner_id,kind,token_enc) VALUES (7,'legacy','hash-1','own_12345678',1,NULL,10,'owner-1','linked','ciphertext-1')`,
+		`INSERT INTO api_tokens(id,name,token_hash,token_prefix,active,expires_at,created_at,owner_id,kind,token_enc) VALUES (8,'primary','hash-2','own_87654321',1,NULL,10,'owner-1','primary','primary-ciphertext')`,
 		`INSERT INTO token_references(id,token_id) VALUES (1,7)`,
 	} {
 		if _, err := db.Exec(ctx, statement); err != nil {
@@ -634,16 +841,19 @@ func TestInitSchemaMigratesLegacyOwnerTokenIDsWithoutLosingReferences(t *testing
 		t.Fatalf("migrate legacy token schema: %v", err)
 	}
 	var legacyID int64
-	var publicID, tokenHash, tokenPrefix, tokenLast4, encrypted string
-	if err := db.QueryRow(ctx, `SELECT legacy_id,id,token_hash,token_prefix,token_last4,token_enc FROM api_tokens WHERE legacy_id=7`).Scan(&legacyID, &publicID, &tokenHash, &tokenPrefix, &tokenLast4, &encrypted); err != nil {
+	var publicID, tokenHash, tokenPrefix, tokenLast4, encrypted, scope string
+	if err := db.QueryRow(ctx, `SELECT legacy_id,id,token_hash,token_prefix,token_last4,token_enc,scope FROM api_tokens WHERE legacy_id=7`).Scan(&legacyID, &publicID, &tokenHash, &tokenPrefix, &tokenLast4, &encrypted, &scope); err != nil {
 		t.Fatalf("read migrated token: %v", err)
 	}
 	parsed, err := uuid.Parse(publicID)
 	if err != nil || parsed.Version() != 7 {
 		t.Fatalf("public token id = %q, want UUIDv7 (parse error %v)", publicID, err)
 	}
-	if legacyID != 7 || tokenHash != "hash-1" || tokenPrefix != "own_12345678" || tokenLast4 != "" || encrypted != "ciphertext-1" {
-		t.Fatalf("migrated token lost legacy data: legacy_id=%d hash=%q prefix=%q last4=%q ciphertext=%q", legacyID, tokenHash, tokenPrefix, tokenLast4, encrypted)
+	if legacyID != 7 || tokenHash != "hash-1" || tokenPrefix != "own_12345678" || tokenLast4 != "" || encrypted != "ciphertext-1" || scope != "read-write" {
+		t.Fatalf("migrated token lost legacy data: legacy_id=%d hash=%q prefix=%q last4=%q ciphertext=%q scope=%q", legacyID, tokenHash, tokenPrefix, tokenLast4, encrypted, scope)
+	}
+	if err := db.QueryRow(ctx, `SELECT scope FROM api_tokens WHERE legacy_id=8`).Scan(&scope); err != nil || scope != "global" {
+		t.Fatalf("migrated primary scope = %q, error=%v; want global", scope, err)
 	}
 	var referencedID int64
 	if err := db.QueryRow(ctx, `SELECT t.legacy_id FROM token_references r JOIN api_tokens t ON t.legacy_id=r.token_id WHERE r.id=1`).Scan(&referencedID); err != nil || referencedID != 7 {
@@ -673,7 +883,7 @@ func TestInitSchemaMigratesLegacyOwnerTokenIDsWithoutLosingReferences(t *testing
 func TestConnectDatabase_LibSQL_EmptyDSN(t *testing.T) {
 	dir := t.TempDir()
 	dm := &DatabaseManager{dataDir: dir}
-	cfg := &Config{Driver: "libsql", DSN: ""}
+	cfg := &DatabaseConfig{Driver: "libsql", DSN: ""}
 	_, err := dm.connectDatabase(cfg, "test.db")
 	if err == nil {
 		t.Error("expected error for libsql with empty DSN")

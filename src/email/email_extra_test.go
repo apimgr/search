@@ -17,7 +17,7 @@ package email
 //   - tryDetectSMTP: success with AUTH, success with STARTTLS, no server, TLS mode dial fails
 //   - SendToAdmins / SendAlert / SendSecurityAlert happy paths via fake server
 //   - getDefaultGateway: interfaces error, loopback-only
-//   - DetectAndConfigure: no-server path returns DefaultConfig
+//   - DetectAndConfigure: no-server path returns DefaultEmailConfig
 
 import (
 	"bufio"
@@ -170,8 +170,9 @@ func splitTestAddr(addr string) (string, int) {
 
 // newTestMailer is a helper that builds a Mailer pointing at the fake server.
 func newTestMailer(host string, port int, tlsMode, user, pass string) *Mailer {
-	return NewMailer(&Config{
+	return NewMailer(&EmailConfig{
 		Enabled: true,
+		FQDN:    "search.example.net",
 		SMTP: SMTPConfig{
 			Host:     host,
 			Port:     port,
@@ -320,7 +321,7 @@ func TestConnectionSuccessPlain(t *testing.T) {
 	host, port, stop := startFakeServer(&fakeServer{})
 	defer stop()
 
-	m := &Mailer{config: &Config{
+	m := &Mailer{config: &EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: host, Port: port, TLS: "none"},
 	}}
@@ -333,7 +334,7 @@ func TestConnectionSuccessWithAuth(t *testing.T) {
 	host, port, stop := startFakeServer(&fakeServer{supportsAUTH: true})
 	defer stop()
 
-	m := &Mailer{config: &Config{
+	m := &Mailer{config: &EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: host, Port: port, TLS: "none", Username: "u", Password: "p"},
 	}}
@@ -346,7 +347,7 @@ func TestConnectionAutoNoSTARTTLS(t *testing.T) {
 	host, port, stop := startFakeServer(&fakeServer{})
 	defer stop()
 
-	m := &Mailer{config: &Config{
+	m := &Mailer{config: &EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: host, Port: port, TLS: "auto"},
 	}}
@@ -363,7 +364,7 @@ func TestConnectionTLSDialError(t *testing.T) {
 		return nil, fmt.Errorf("tls: certificate expired")
 	}
 
-	m := &Mailer{config: &Config{
+	m := &Mailer{config: &EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: "localhost", Port: 465, TLS: "tls"},
 	}}
@@ -377,7 +378,7 @@ func TestConnectionTLSDialError(t *testing.T) {
 }
 
 func TestConnectionRefused(t *testing.T) {
-	m := &Mailer{config: &Config{
+	m := &Mailer{config: &EmailConfig{
 		Enabled: true,
 		SMTP:    SMTPConfig{Host: "127.0.0.1", Port: 19998, TLS: "none"},
 	}}
@@ -449,8 +450,9 @@ func TestSendToAdminsSuccess(t *testing.T) {
 	host, port, stop := startFakeServer(fs)
 	defer stop()
 
-	m := NewMailer(&Config{
+	m := NewMailer(&EmailConfig{
 		Enabled:     true,
+		FQDN:        "search.example.net",
 		SMTP:        SMTPConfig{Host: host, Port: port, TLS: "none"},
 		From:        FromConfig{Email: "sys@example.com"},
 		AdminEmails: []string{"admin@example.com"},
@@ -465,8 +467,9 @@ func TestSendAlertSuccess(t *testing.T) {
 	host, port, stop := startFakeServer(&fakeServer{})
 	defer stop()
 
-	m := NewMailer(&Config{
+	m := NewMailer(&EmailConfig{
 		Enabled:     true,
+		FQDN:        "search.example.net",
 		SMTP:        SMTPConfig{Host: host, Port: port, TLS: "none"},
 		From:        FromConfig{Email: "noreply@example.com"},
 		AdminEmails: []string{"ops@example.com"},
@@ -480,7 +483,7 @@ func TestSendSecurityAlertSuccess(t *testing.T) {
 	host, port, stop := startFakeServer(&fakeServer{})
 	defer stop()
 
-	m := NewMailer(&Config{
+	m := NewMailer(&EmailConfig{
 		Enabled:     true,
 		SMTP:        SMTPConfig{Host: host, Port: port, TLS: "none"},
 		From:        FromConfig{Email: "sec@example.com"},
@@ -533,7 +536,7 @@ func TestGetDefaultGatewayLoopbackOnly(t *testing.T) {
 // ---- DetectAndConfigure paths ----
 
 // TestDetectAndConfigureNoServer covers DetectAndConfigure returning
-// DefaultConfig when no SMTP server is reachable.
+// DefaultEmailConfig when no SMTP server is reachable.
 func TestDetectAndConfigureNoServer(t *testing.T) {
 	orig := netDialTimeout
 	defer func() { netDialTimeout = orig }()

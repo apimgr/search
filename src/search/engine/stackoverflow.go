@@ -38,7 +38,7 @@ func NewStackOverflow() *StackOverflow {
 }
 
 // Search performs a Stack Overflow search
-func (e *StackOverflow) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *StackOverflow) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	// Stack Exchange API
 	searchURL := "https://api.stackexchange.com/2.3/search/advanced"
 
@@ -92,7 +92,7 @@ func (e *StackOverflow) Search(ctx context.Context, query *model.Query) ([]model
 		return nil, err
 	}
 
-	results := make([]model.Result, 0)
+	results := make([]model.SearchResult, 0)
 
 	for i, item := range data.Items {
 		if i >= e.GetConfig().GetMaxResults() {
@@ -123,7 +123,7 @@ func (e *StackOverflow) Search(ctx context.Context, query *model.Query) ([]model
 			content += fmt.Sprintf(" | Score: %d", item.Score)
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    unescapeHTML(item.Title),
 			URL:      item.Link,
 			Content:  content,

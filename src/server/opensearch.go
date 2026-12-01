@@ -16,7 +16,7 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/prefsync"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // OpenSearchDescription represents the OpenSearch XML format
@@ -242,7 +242,7 @@ func (s *Server) handlePreferencesTools(w http.ResponseWriter, r *http.Request) 
 		"bangs":      s.bangManager.GetAll(),
 		"categories": s.bangManager.GetCategories(),
 	}
-	if err := s.renderer.Render(w, "preferences_tools", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "preferences_tools", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -278,7 +278,7 @@ func (s *Server) renderPreferences(w http.ResponseWriter, r *http.Request, extra
 		pageValues[key] = value
 	}
 
-	if err := s.renderer.Render(w, "preferences", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "preferences", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -289,7 +289,7 @@ func (s *Server) renderPreferencesSync(w http.ResponseWriter, r *http.Request, v
 	for key, value := range values {
 		data.Data.(map[string]interface{})[key] = value
 	}
-	if err := s.renderer.Render(w, "preferences_sync", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "preferences_sync", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -332,20 +332,9 @@ var validResultsPerPage = map[string]bool{
 // pre-select on the preferences page, falling back to sane defaults when a
 // cookie is missing or holds an invalid value.
 func resolveGeneralPrefs(r *http.Request) GeneralPrefs {
-	prefs := GeneralPrefs{
-		Theme:             "dark",
-		FontSize:          "medium",
-		ResultsDensity:    "comfortable",
-		DefaultCategory:   "general",
-		SafeSearch:        "1",
-		Units:             "imperial",
-		WeatherUnits:      "auto",
-		ResultsPerPage:    "100",
-		NewTab:            true,
-		InfiniteScroll:    true,
-		KeyboardShortcuts: true,
-		SaveHistory:       true,
-		VideoPreviews:     true,
+	prefs := defaultGeneralPrefs()
+	if isPrivacyOptOut(r) {
+		return prefs
 	}
 
 	if c, err := r.Cookie("theme"); err == nil {
@@ -412,6 +401,24 @@ func resolveGeneralPrefs(r *http.Request) GeneralPrefs {
 	return prefs
 }
 
+func defaultGeneralPrefs() GeneralPrefs {
+	return GeneralPrefs{
+		Theme:             "dark",
+		FontSize:          "medium",
+		ResultsDensity:    "comfortable",
+		DefaultCategory:   "general",
+		SafeSearch:        "1",
+		Units:             "imperial",
+		WeatherUnits:      "auto",
+		ResultsPerPage:    "100",
+		NewTab:            true,
+		InfiniteScroll:    true,
+		KeyboardShortcuts: true,
+		SaveHistory:       true,
+		VideoPreviews:     true,
+	}
+}
+
 // handleGeneralPreferencesSave handles preferences form POSTs for theme,
 // units, default category, safe search, results per page, UI toggles, bounded
 // custom CSS, and the homepage widget selection - the
@@ -445,6 +452,10 @@ func (s *Server) handleGeneralPreferencesSave(w http.ResponseWriter, r *http.Req
 	if consentForm {
 		prefEnabled := values.Get("consent_preferences") == "on" || values.Get("consent_preferences") == "true"
 		analyticsEnabled := values.Get("consent_analytics") == "on" || values.Get("consent_analytics") == "true"
+		if isPrivacyOptOut(r) {
+			prefEnabled = false
+			analyticsEnabled = false
+		}
 		cookieVal := url.PathEscape(fmt.Sprintf(`{"essential":true,"preferences":%t,"analytics":%t,"timestamp":%d}`, prefEnabled, analyticsEnabled, time.Now().Unix()))
 		http.SetCookie(w, &http.Cookie{Name: "cookie_consent", Value: cookieVal, Path: "/", MaxAge: 365 * 24 * 60 * 60, SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r)})
 		canSetPreferences = prefEnabled
@@ -586,7 +597,7 @@ func (s *Server) handleWidgetOrderSave(w http.ResponseWriter, r *http.Request) {
 // Honors reverse-proxy headers only from trusted proxies (per AI.md PART 12).
 func (s *Server) getBaseURL(r *http.Request) string {
 	// Use configured base URL if available
-	if s.config.Server.BaseURL != "" {
+	if s.config != nil && s.config.Server.BaseURL != "" {
 		return strings.TrimRight(s.config.Server.BaseURL, "/")
 	}
 	scheme := httputil.GetProtoFromRequest(r)

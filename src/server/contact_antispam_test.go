@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -21,14 +22,35 @@ import (
 	"github.com/apimgr/search/src/email"
 )
 
+func TestValidateContactOriginTreatsOpaqueOriginAsAbsent(t *testing.T) {
+	s := newTestServer(t)
+	request := httptest.NewRequest(http.MethodPost, "http://search.example.test/server/contact", nil)
+	request.Header.Set("Origin", "null")
+	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	if !s.ValidateContactOrigin(request) {
+		t.Fatal("opaque Origin with same-origin Fetch Metadata was rejected")
+	}
+
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	if s.ValidateContactOrigin(request) {
+		t.Fatal("opaque Origin with cross-site Fetch Metadata was accepted")
+	}
+
+	request.Header.Set("Sec-Fetch-Site", "same-origin")
+	request.Header.Set("Referer", "https://attacker.example/form")
+	if s.ValidateContactOrigin(request) {
+		t.Fatal("opaque Origin with a cross-origin Referer was accepted")
+	}
+}
+
 func TestContactFormTokenRejectsTooFastForgedAndExpiredTokens(t *testing.T) {
 	s := newTestServer(t)
-	original := s.config.Get()
-	defer s.config.Update(func(cfg *config.ServerConfig) {
+	original := s.config.GetServerSettingsSnapshot()
+	defer s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam
 		cfg.Security.InstallationSecret = original.Security.InstallationSecret
 	})
-	s.config.Update(func(cfg *config.ServerConfig) {
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Security.InstallationSecret = "contact-test-installation-secret"
 		cfg.Pages.Contact.Antispam.MinFillSeconds = 3
 		cfg.Pages.Contact.Antispam.MaxAgeSeconds = 3600
@@ -41,7 +63,7 @@ func TestContactFormTokenRejectsTooFastForgedAndExpiredTokens(t *testing.T) {
 	if s.ValidateContactFormToken(issued + "." + strings.Repeat("0", 64)) {
 		t.Fatal("a forged form token was accepted")
 	}
-	s.config.Update(func(cfg *config.ServerConfig) {
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Pages.Contact.Antispam.MinFillSeconds = 0
 		cfg.Pages.Contact.Antispam.MaxAgeSeconds = 1
 	})
@@ -107,9 +129,9 @@ func TestContactShapeRejectsHeaderInjectionAndInvisibleUnicode(t *testing.T) {
 
 func TestContactRateLimitReturnsFourthAttemptLimit(t *testing.T) {
 	s := newTestServer(t)
-	original := s.config.Get()
-	defer s.config.Update(func(cfg *config.ServerConfig) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
-	s.config.Update(func(cfg *config.ServerConfig) {
+	original := s.config.GetServerSettingsSnapshot()
+	defer s.config.UpdateServerSettings(func(cfg *config.ServerSettings) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Pages.Contact.Antispam.PerIP = 3
 		cfg.Pages.Contact.Antispam.PerEmail = 0
 		cfg.Pages.Contact.Antispam.Global = 0
@@ -129,9 +151,9 @@ func TestContactRateLimitReturnsFourthAttemptLimit(t *testing.T) {
 
 func TestContactDuplicateIsSilentAndKeepsOneLRUEntry(t *testing.T) {
 	s := newTestServer(t)
-	original := s.config.Get()
-	defer s.config.Update(func(cfg *config.ServerConfig) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
-	s.config.Update(func(cfg *config.ServerConfig) {
+	original := s.config.GetServerSettingsSnapshot()
+	defer s.config.UpdateServerSettings(func(cfg *config.ServerSettings) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Pages.Contact.Antispam.PerIP = 0
 		cfg.Pages.Contact.Antispam.PerEmail = 0
 		cfg.Pages.Contact.Antispam.Global = 0
@@ -154,16 +176,25 @@ func TestContactDuplicateIsSilentAndKeepsOneLRUEntry(t *testing.T) {
 	req.Header.Set("Accept", "application/json")
 	recorder := httptest.NewRecorder()
 	s.respondContactSpamSuccess(recorder, req)
-	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"received"`) {
+	var response struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode silent duplicate response: %v", err)
+	}
+	if recorder.Code != http.StatusOK || !response.OK || response.Data.Status != "received" {
 		t.Fatalf("silent duplicate response = %d %s", recorder.Code, recorder.Body.String())
 	}
 }
 
 func TestFailedContactDeliveryReleasesRateAndDuplicateReservation(t *testing.T) {
 	s := newTestServer(t)
-	original := s.config.Get()
-	defer s.config.Update(func(cfg *config.ServerConfig) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
-	s.config.Update(func(cfg *config.ServerConfig) {
+	original := s.config.GetServerSettingsSnapshot()
+	defer s.config.UpdateServerSettings(func(cfg *config.ServerSettings) { cfg.Pages.Contact.Antispam = original.Pages.Contact.Antispam })
+	s.config.UpdateServerSettings(func(cfg *config.ServerSettings) {
 		cfg.Pages.Contact.Antispam.PerIP = 5
 		cfg.Pages.Contact.Antispam.PerEmail = 5
 		cfg.Pages.Contact.Antispam.Global = 10
@@ -250,8 +281,10 @@ func TestContactDeliveryUsesConfiguredFromAndOneEmail(t *testing.T) {
 	s.notifyManager = nil
 	s.config.Server.Contact.General.Email = "contact@example.test"
 	s.config.Server.Branding.Title = "Search"
-	s.mailer = email.NewMailer(&email.Config{
+	s.config.Server.FQDN = "search.example.test"
+	s.mailer = email.NewMailer(&email.EmailConfig{
 		Enabled: true,
+		FQDN:    "search.example.test",
 		SMTP:    email.SMTPConfig{Host: "127.0.0.1", Port: port, TLS: "none"},
 		From:    email.FromConfig{Name: "Search Sender", Email: "sender@example.test"},
 	})

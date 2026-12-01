@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +10,20 @@ import (
 
 	"github.com/apimgr/search/src/config"
 )
+
+func TestFindAvailableUnixSystemIDFailsClosedOnUnreadableAccountDB(t *testing.T) {
+	original := readSystemAccountFile
+	readSystemAccountFile = func(path string) ([]byte, error) {
+		if path == "/etc/passwd" {
+			return nil, errors.New("injected account database read failure")
+		}
+		return []byte("root:x:0:\n"), nil
+	}
+	t.Cleanup(func() { readSystemAccountFile = original })
+	if _, err := findAvailableUnixSystemID(); err == nil {
+		t.Fatal("findAvailableUnixSystemID() succeeded with unreadable passwd data")
+	}
+}
 
 func TestSystemUserOwnershipMarker(t *testing.T) {
 	dir := t.TempDir()
@@ -64,25 +79,25 @@ func TestPrivilegeEscalatorMethod(t *testing.T) {
 	}
 }
 
-func TestPrivilegeEscalatorIsAvailable(t *testing.T) {
+func TestPrivilegeEscalatorPrivilegeEscalationAvailability(t *testing.T) {
 	// Test with "none" method
 	pe := &PrivilegeEscalator{method: "none"}
 
 	// If running as root, should still be available
 	if os.Geteuid() == 0 {
-		if !pe.IsAvailable() {
-			t.Error("IsAvailable() should return true when running as root")
+		if !pe.IsPrivilegeEscalationAvailable() {
+			t.Error("IsPrivilegeEscalationAvailable() should return true when running as root")
 		}
 	} else {
-		if pe.IsAvailable() {
-			t.Error("IsAvailable() should return false with method 'none' when not root")
+		if pe.IsPrivilegeEscalationAvailable() {
+			t.Error("IsPrivilegeEscalationAvailable() should return false with method 'none' when not root")
 		}
 	}
 
 	// Test with a real method
 	pe2 := &PrivilegeEscalator{method: "sudo"}
-	if !pe2.IsAvailable() {
-		t.Error("IsAvailable() should return true with method 'sudo'")
+	if !pe2.IsPrivilegeEscalationAvailable() {
+		t.Error("IsPrivilegeEscalationAvailable() should return true with method 'sudo'")
 	}
 }
 
@@ -183,9 +198,14 @@ func TestDetectPrivilegeEscalationMethod(t *testing.T) {
 		t.Errorf("detectPrivilegeEscalationMethod() = %q, not valid", method)
 	}
 
-	// On Windows, should be "runas"
-	if runtime.GOOS == "windows" && method != "runas" {
-		t.Errorf("On Windows, method should be 'runas', got %q", method)
+	if runtime.GOOS == "windows" {
+		want := "none"
+		if canEscalate() {
+			want = "runas"
+		}
+		if method != want {
+			t.Errorf("On Windows, detectPrivilegeEscalationMethod() = %q, want %q", method, want)
+		}
 	}
 }
 
@@ -414,39 +434,9 @@ func TestDropPrivilegesInvalidUser(t *testing.T) {
 	}
 }
 
-func TestCreateSystemUserExisting(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Test not for Windows")
-	}
-
-	// Test with an existing user (root or current user)
-	// This test may need root privileges to actually create users
-	// So we just test the structure for now
-
-	// Windows virtual service accounts
-	if runtime.GOOS == "windows" {
-		su, err := createWindowsVirtualServiceAccount("testsvc")
-		if err != nil {
-			t.Fatalf("createWindowsVirtualServiceAccount() error = %v", err)
-		}
-		if su.Name != "NT SERVICE\\testsvc" {
-			t.Errorf("Name = %q, want %q", su.Name, "NT SERVICE\\testsvc")
-		}
-	}
-}
-
 // =====================================================
 // Additional tests for 100% coverage
 // =====================================================
-
-// Test CreateSystemUser dispatching based on OS
-func TestCreateSystemUserDispatch(t *testing.T) {
-	// This tests the dispatch function for different OSes
-	// The actual user creation will likely fail without root
-	_, err := CreateSystemUser("testsvc_" + t.Name())
-	// We don't care about the error, just exercising the code path
-	_ = err
-}
 
 // Test findAvailableUnixSystemID directly
 func TestFindAvailableUnixSystemID(t *testing.T) {
@@ -549,8 +539,8 @@ func TestGetServiceUserTableDriven(t *testing.T) {
 
 	switch runtime.GOOS {
 	case "darwin":
-		if result != "_"+serviceName {
-			t.Errorf("GetServiceUser() = %q, want %q", result, "_"+serviceName)
+		if result != serviceName {
+			t.Errorf("GetServiceUser() = %q, want %q", result, serviceName)
 		}
 	case "windows":
 		expected := "NT SERVICE\\" + serviceName
@@ -571,8 +561,8 @@ func TestGetServiceGroupTableDriven(t *testing.T) {
 
 	switch runtime.GOOS {
 	case "darwin":
-		if result != "_"+serviceName {
-			t.Errorf("GetServiceGroup() = %q, want %q", result, "_"+serviceName)
+		if result != serviceName {
+			t.Errorf("GetServiceGroup() = %q, want %q", result, serviceName)
 		}
 	case "windows":
 		if result != "" {
@@ -636,8 +626,8 @@ func TestPrivilegeEscalatorIsAvailableScenarios(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.method, func(t *testing.T) {
 			pe := &PrivilegeEscalator{method: tt.method}
-			if pe.IsAvailable() != tt.want {
-				t.Errorf("IsAvailable() = %v, want %v", pe.IsAvailable(), tt.want)
+			if pe.IsPrivilegeEscalationAvailable() != tt.want {
+				t.Errorf("IsPrivilegeEscalationAvailable() = %v, want %v", pe.IsPrivilegeEscalationAvailable(), tt.want)
 			}
 		})
 	}

@@ -90,7 +90,7 @@ func (h *IPHandler) handleMyIP(ctx context.Context, query string) (*Answer, erro
 
 	var content strings.Builder
 	if safeIP == "" {
-		content.WriteString("<em>Unable to determine your IP address</em>")
+		content.WriteString("<em class=\"instant-answer-emphasis-muted\">Unable to determine your IP address</em>")
 		return &Answer{
 			Type:    AnswerTypeIP,
 			Query:   query,
@@ -100,9 +100,9 @@ func (h *IPHandler) handleMyIP(ctx context.Context, query string) (*Answer, erro
 		}, nil
 	}
 
-	fmt.Fprintf(&content, "<strong>Your IP:</strong> <code>%s</code><br>", safeIP)
-	fmt.Fprintf(&content, "<strong>Version:</strong> %s<br>", ipVersion(parsed))
-	fmt.Fprintf(&content, "<strong>Type:</strong> %s<br>", ipClassification(parsed))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Your IP:</strong> <code>%s</code><br>", safeIP)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Version:</strong> %s<br>", ipVersion(parsed))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Type:</strong> %s<br>", ipClassification(parsed))
 
 	// Enrich with GeoIP data when available — fail-open, never block on lookup error.
 	if lookup := GeoIPLookupFromContext(ctx); lookup != nil && parsed.IsGlobalUnicast() {
@@ -129,7 +129,7 @@ func (h *IPHandler) lookupSpecificIP(ctx context.Context, query, rawIP string) (
 			Query: query,
 			Title: "IP Address",
 			// rawIP comes from a regex that only matches digit-and-dot sequences — safe to display.
-			Content: fmt.Sprintf("<strong>%s</strong> is not a valid IP address", rawIP),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is not a valid IP address", rawIP),
 			Data:    map[string]interface{}{"ip": rawIP, "valid": false},
 		}, nil
 	}
@@ -143,9 +143,9 @@ func (h *IPHandler) lookupSpecificIP(ctx context.Context, query, rawIP string) (
 	}
 
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>IP:</strong> <code>%s</code><br>", safeIP)
-	fmt.Fprintf(&content, "<strong>Version:</strong> %s<br>", ipVersion(ip))
-	fmt.Fprintf(&content, "<strong>Type:</strong> %s<br>", class)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">IP:</strong> <code>%s</code><br>", safeIP)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Version:</strong> %s<br>", ipVersion(ip))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Type:</strong> %s<br>", class)
 
 	// Enrich with GeoIP data for public unicast addresses only.
 	if lookup := GeoIPLookupFromContext(ctx); lookup != nil && ip.IsGlobalUnicast() {
@@ -165,13 +165,13 @@ func (h *IPHandler) lookupSpecificIP(ctx context.Context, query, rawIP string) (
 
 // appendGeoFields writes non-empty GeoIP result fields into content and data.
 // Callers must check geo.Found before calling — this function trusts that invariant.
-func appendGeoFields(content *strings.Builder, data map[string]interface{}, geo *geoip.Result) {
+func appendGeoFields(content *strings.Builder, data map[string]interface{}, geo *geoip.GeoIPResult) {
 	if geo.CountryCode != "" {
 		line := geo.CountryCode
 		if geo.CountryName != "" {
 			line = fmt.Sprintf("%s (%s)", geo.CountryName, geo.CountryCode)
 		}
-		fmt.Fprintf(content, "<strong>Country:</strong> %s<br>", line)
+		fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">Country:</strong> %s<br>", line)
 		data["country_code"] = geo.CountryCode
 		data["country_name"] = geo.CountryName
 	}
@@ -182,14 +182,14 @@ func appendGeoFields(content *strings.Builder, data map[string]interface{}, geo 
 
 	if geo.City != "" {
 		if geo.Region != "" {
-			fmt.Fprintf(content, "<strong>City:</strong> %s, %s<br>", geo.City, geo.Region)
+			fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">City:</strong> %s, %s<br>", geo.City, geo.Region)
 		} else {
-			fmt.Fprintf(content, "<strong>City:</strong> %s<br>", geo.City)
+			fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">City:</strong> %s<br>", geo.City)
 		}
 		data["city"] = geo.City
 		data["region"] = geo.Region
 	} else if geo.Region != "" {
-		fmt.Fprintf(content, "<strong>Region:</strong> %s<br>", geo.Region)
+		fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">Region:</strong> %s<br>", geo.Region)
 		data["region"] = geo.Region
 	}
 
@@ -198,7 +198,7 @@ func appendGeoFields(content *strings.Builder, data map[string]interface{}, geo 
 	}
 
 	if geo.Timezone != "" {
-		fmt.Fprintf(content, "<strong>Timezone:</strong> %s<br>", geo.Timezone)
+		fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">Timezone:</strong> %s<br>", geo.Timezone)
 		data["timezone"] = geo.Timezone
 	}
 
@@ -209,9 +209,9 @@ func appendGeoFields(content *strings.Builder, data map[string]interface{}, geo 
 
 	if geo.ASN != 0 {
 		if geo.ASNOrg != "" {
-			fmt.Fprintf(content, "<strong>ASN:</strong> AS%d (%s)<br>", geo.ASN, geo.ASNOrg)
+			fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">ASN:</strong> AS%d (%s)<br>", geo.ASN, geo.ASNOrg)
 		} else {
-			fmt.Fprintf(content, "<strong>ASN:</strong> AS%d<br>", geo.ASN)
+			fmt.Fprintf(content, "<strong class=\"instant-answer-emphasis\">ASN:</strong> AS%d<br>", geo.ASN)
 		}
 		data["asn"] = geo.ASN
 		data["asn_org"] = geo.ASNOrg

@@ -22,7 +22,6 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/service"
 )
 
 // ReleasesURL is the URL to check for releases
@@ -31,9 +30,9 @@ const ReleasesURL = "https://api.github.com/repos/apimgr/search/releases"
 const stagedChecksumFetchTimeout = 10 * time.Second
 
 var allowedReleaseHosts = map[string]bool{
-	"api.github.com":                   true,
-	"github.com":                       true,
-	"objects.githubusercontent.com":    true,
+	"api.github.com":                       true,
+	"github.com":                           true,
+	"objects.githubusercontent.com":        true,
 	"release-assets.githubusercontent.com": true,
 }
 
@@ -112,6 +111,9 @@ type UpdateInfo struct {
 // NewManager creates a new update manager
 func NewManager() *Manager {
 	binaryPath, _ := os.Executable()
+	if resolvedPath, err := filepath.EvalSymlinks(binaryPath); err == nil {
+		binaryPath = resolvedPath
+	}
 	epoch, err := strconv.ParseInt(config.BuildEpoch, 10, 64)
 	if err != nil {
 		epoch = 0
@@ -508,23 +510,8 @@ func (m *Manager) VerifyChecksum(filePath, assetName, checksumURL string) error 
 // "verify SHA-256 -> back up current binary -> replace running binary".
 func (m *Manager) InstallUpdate(downloadPath, assetName, checksumURL string) error {
 	defer cleanupUpdateDownload(downloadPath)
-	// Per AI.md PART 22: check binary path is writable before proceeding;
-	// escalate privileges if not, then return so the elevated process continues.
-	// ErrNotExist is skipped — the backup step will fail with a clearer message.
-	f, err := os.OpenFile(m.binaryPath, os.O_WRONLY, 0)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		if errors.Is(err, os.ErrPermission) {
-			if escalateErr := service.ReExecWithPrivileges(); escalateErr != nil {
-				return fmt.Errorf("binary path %s is not writable and privilege escalation failed: %w", m.binaryPath, escalateErr)
-			}
-			return nil
-		}
-		return fmt.Errorf("failed to check binary path writability: %w", err)
-	}
-	if err == nil {
-		if closeErr := f.Close(); closeErr != nil {
-			return fmt.Errorf("failed to close binary writability check: %w", closeErr)
-		}
+	if err := checkBinaryWritable(m.binaryPath); err != nil {
+		return err
 	}
 
 	// Per AI.md PART 22: verify SHA-256 before installing
@@ -553,6 +540,30 @@ func (m *Manager) InstallUpdate(downloadPath, assetName, checksumURL string) err
 	// Clean up any leftover download
 	if err := os.Remove(downloadPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("update installed but failed to remove download: %w", err)
+	}
+	return nil
+}
+
+func checkBinaryWritable(binaryPath string) error {
+	info, err := os.Stat(binaryPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("binary path %s is not writable: %w", binaryPath, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("binary path %s is not writable: target is not a regular file", binaryPath)
+	}
+	probe, err := os.CreateTemp(filepath.Dir(binaryPath), ".update-write-probe-*")
+	if err != nil {
+		return fmt.Errorf("binary path %s is not writable: %w", binaryPath, err)
+	}
+	name := probe.Name()
+	closeErr := probe.Close()
+	removeErr := os.Remove(name)
+	if err := errors.Join(closeErr, removeErr); err != nil {
+		return fmt.Errorf("check binary path %s writability: %w", binaryPath, err)
 	}
 	return nil
 }
@@ -688,7 +699,7 @@ func (e *StagedUpdateFailure) Unwrap() error {
 
 // StageUpdate verifies a scheduled release and atomically places it under
 // {data_dir}/update for the next root-started process to install.
-func (m *Manager) StageUpdate(downloadPath, assetName, checksumURL, version string, publishedAt time.Time) error {
+func (m *Manager) StageUpdate(downloadPath, assetName, checksumURL, version string, publishedAt time.Time) (result error) {
 	defer cleanupUpdateDownload(downloadPath)
 	if filepath.Base(version) != version || strings.TrimSpace(version) == "" {
 		return fmt.Errorf("invalid staged update version %q", version)
@@ -707,6 +718,14 @@ func (m *Manager) StageUpdate(downloadPath, assetName, checksumURL, version stri
 	if err := os.MkdirAll(updateDir, 0700); err != nil {
 		return fmt.Errorf("create staged update directory: %w", err)
 	}
+	cleanupOnFailure := true
+	defer func() {
+		if cleanupOnFailure {
+			if err := os.RemoveAll(updateDir); err != nil {
+				result = errors.Join(result, fmt.Errorf("remove failed staged update: %w", err))
+			}
+		}
+	}()
 	if err := os.Chmod(updateDir, 0700); err != nil {
 		return fmt.Errorf("secure staged update directory: %w", err)
 	}
@@ -736,7 +755,21 @@ func (m *Manager) StageUpdate(downloadPath, assetName, checksumURL, version stri
 	if err := writeStagedFile(filepath.Join(updateDir, config.ProjectName+".json"), append(metadata, '\n')); err != nil {
 		return err
 	}
+	cleanupOnFailure = false
 	slog.Info("update staged", "version", version)
+	return nil
+}
+
+// DiscardStagedUpdate removes staged binaries and metadata after the scheduler
+// cannot request the restart that would apply them.
+func (m *Manager) DiscardStagedUpdate() error {
+	dataDir := m.dataDir
+	if dataDir == "" {
+		dataDir = config.GetDataDir()
+	}
+	if err := os.RemoveAll(filepath.Join(dataDir, "update")); err != nil {
+		return fmt.Errorf("remove staged update: %w", err)
+	}
 	return nil
 }
 

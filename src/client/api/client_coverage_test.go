@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // apiOKResp wraps data in the canonical {"ok":true,"data":...} envelope.
@@ -68,8 +68,8 @@ func TestSearchInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("Search() should return error when data cannot be decoded")
 	}
-	if !strings.Contains(err.Error(), "failed to decode search data") {
-		t.Errorf("error = %q, want to contain 'failed to decode search data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want to contain 'invalid response'", err.Error())
 	}
 }
 
@@ -88,92 +88,8 @@ func TestHealthInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("Health() should return error when data cannot be decoded")
 	}
-	if !strings.Contains(err.Error(), "failed to decode health response") {
-		t.Errorf("error = %q, want to contain 'failed to decode health response'", err.Error())
-	}
-}
-
-// Tests for GetInfo
-
-func TestGetInfo(t *testing.T) {
-	tests := []struct {
-		name       string
-		serverName string
-		version    string
-		wantErr    bool
-	}{
-		{"success with data", "search", "1.2.3", false},
-		{"empty fields", "", "", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != version.APIPrefix+"/info" {
-					t.Errorf("GetInfo path = %q, want %q", r.URL.Path, version.APIPrefix+"/info")
-				}
-				info := InfoResponse{Name: tt.serverName, Version: tt.version}
-				w.Write(apiOKResp(t, info))
-			}))
-			defer server.Close()
-
-			client := NewClient(server.URL, "", 30)
-			result, err := client.GetInfo()
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("GetInfo() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if !tt.wantErr {
-				if result.Name != tt.serverName {
-					t.Errorf("GetInfo().Name = %q, want %q", result.Name, tt.serverName)
-				}
-				if result.Version != tt.version {
-					t.Errorf("GetInfo().Version = %q, want %q", result.Version, tt.version)
-				}
-			}
-		})
-	}
-}
-
-func TestGetInfoServerError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte("server error"))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "", 30)
-	_, err := client.GetInfo()
-	if err == nil {
-		t.Error("GetInfo() should return error for 500 response")
-	}
-}
-
-func TestGetInfoInvalidJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("not json"))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "", 30)
-	_, err := client.GetInfo()
-	if err == nil {
-		t.Error("GetInfo() should return error for invalid JSON")
-	}
-}
-
-func TestGetInfoInvalidDataJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"ok":true,"data":"not-an-object"}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "", 30)
-	_, err := client.GetInfo()
-	if err == nil {
-		t.Error("GetInfo() should return error when data field cannot be decoded")
-	}
-	if !strings.Contains(err.Error(), "failed to decode info data") {
-		t.Errorf("error = %q, want 'failed to decode info data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want to contain 'invalid response'", err.Error())
 	}
 }
 
@@ -253,8 +169,8 @@ func TestGetRelatedSearchesInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetRelatedSearches() should return error when data field invalid")
 	}
-	if !strings.Contains(err.Error(), "failed to decode related searches data") {
-		t.Errorf("error = %q, want 'failed to decode related searches data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -333,8 +249,8 @@ func TestGetAutocompleteInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetAutocomplete() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode autocomplete data") {
-		t.Errorf("error = %q, want 'failed to decode autocomplete data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -406,8 +322,8 @@ func TestGetEnginesInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetEngines() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode engines data") {
-		t.Errorf("error = %q, want 'failed to decode engines data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -489,8 +405,8 @@ func TestGetEngineByIDInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetEngineByID() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode engine data") {
-		t.Errorf("error = %q, want 'failed to decode engine data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -559,8 +475,8 @@ func TestGetCategoriesInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetCategories() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode categories data") {
-		t.Errorf("error = %q, want 'failed to decode categories data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -629,8 +545,8 @@ func TestGetBangsInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetBangs() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode bangs data") {
-		t.Errorf("error = %q, want 'failed to decode bangs data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -699,8 +615,8 @@ func TestGetWidgetsInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetWidgets() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode widgets data") {
-		t.Errorf("error = %q, want 'failed to decode widgets data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -779,8 +695,8 @@ func TestGetWidgetDataInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetWidgetData() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode widget data") {
-		t.Errorf("error = %q, want 'failed to decode widget data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -863,8 +779,8 @@ func TestGetInstantAnswerInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetInstantAnswer() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode instant answer data") {
-		t.Errorf("error = %q, want 'failed to decode instant answer data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -943,8 +859,8 @@ func TestGetDirectAnswerInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetDirectAnswer() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode direct answer data") {
-		t.Errorf("error = %q, want 'failed to decode direct answer data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -1013,8 +929,8 @@ func TestGetPreferencesInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetPreferences() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode preferences data") {
-		t.Errorf("error = %q, want 'failed to decode preferences data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -1086,7 +1002,7 @@ func TestCreateAlert(t *testing.T) {
 		Category:   "general",
 		Language:   "en",
 		Email:      "user@example.com",
-		DeliverRSS: true,
+		DeliverRSS: "true",
 		Frequency:  "daily",
 	}
 
@@ -1138,8 +1054,8 @@ func TestCreateAlertInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("CreateAlert() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode alert data") {
-		t.Errorf("error = %q, want 'failed to decode alert data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -1208,8 +1124,8 @@ func TestGetAlertInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("GetAlert() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode alert data") {
-		t.Errorf("error = %q, want 'failed to decode alert data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -1282,8 +1198,8 @@ func TestUpdateAlertInvalidDataJSON(t *testing.T) {
 	if err == nil {
 		t.Error("UpdateAlert() should return error when data is wrong type")
 	}
-	if !strings.Contains(err.Error(), "failed to decode alert data") {
-		t.Errorf("error = %q, want 'failed to decode alert data'", err.Error())
+	if !strings.Contains(err.Error(), "invalid response") {
+		t.Errorf("error = %q, want 'invalid response'", err.Error())
 	}
 }
 
@@ -1321,158 +1237,6 @@ func TestDeleteAlertServerError(t *testing.T) {
 	err := client.DeleteAlert("nonexistent-token")
 	if err == nil {
 		t.Error("DeleteAlert() should return error for 404")
-	}
-}
-
-// Tests for GetStatus
-
-func TestGetStatus(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != version.APIPrefix+"/server/status" {
-			t.Errorf("path = %q, want %q", r.URL.Path, version.APIPrefix+"/server/status")
-		}
-		// Operator token should be present
-		auth := r.Header.Get("Authorization")
-		if auth != "Bearer operator-token" {
-			t.Errorf("Authorization = %q, want 'Bearer operator-token'", auth)
-		}
-		status := StatusResponse{
-			Status:  "ok",
-			Version: "1.0.0",
-			Mode:    "production",
-			Uptime:  "1d2h",
-			Checks:  map[string]string{"database": "ok"},
-		}
-		w.Write(apiOKResp(t, status))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "operator-token", 30)
-	result, err := client.GetStatus()
-	if err != nil {
-		t.Fatalf("GetStatus() error = %v", err)
-	}
-	if result.Status != "ok" {
-		t.Errorf("result.Status = %q, want 'ok'", result.Status)
-	}
-	if result.Version != "1.0.0" {
-		t.Errorf("result.Version = %q, want '1.0.0'", result.Version)
-	}
-}
-
-func TestGetStatusUnauthorized(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"ok":false,"error":"UNAUTHORIZED"}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "", 30)
-	_, err := client.GetStatus()
-	if err == nil {
-		t.Error("GetStatus() should return error for 401")
-	}
-}
-
-func TestGetStatusInvalidJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("not json"))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "token", 30)
-	_, err := client.GetStatus()
-	if err == nil {
-		t.Error("GetStatus() should return error for invalid JSON")
-	}
-}
-
-func TestGetStatusInvalidDataJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"ok":true,"data":"not-an-object"}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "token", 30)
-	_, err := client.GetStatus()
-	if err == nil {
-		t.Error("GetStatus() should return error when data is wrong type")
-	}
-	if !strings.Contains(err.Error(), "failed to decode status data") {
-		t.Errorf("error = %q, want 'failed to decode status data'", err.Error())
-	}
-}
-
-// Tests for GetServerConfig
-
-func TestGetServerConfig(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != version.APIPrefix+"/server/config" {
-			t.Errorf("path = %q, want %q", r.URL.Path, version.APIPrefix+"/server/config")
-		}
-		cfg := ServerConfigResponse{
-			Config: map[string]interface{}{
-				"server.port": 8080,
-				"server.mode": "production",
-			},
-		}
-		w.Write(apiOKResp(t, cfg))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "operator-token", 30)
-	result, err := client.GetServerConfig()
-	if err != nil {
-		t.Fatalf("GetServerConfig() error = %v", err)
-	}
-	if result.Config == nil {
-		t.Error("result.Config should not be nil")
-	}
-	if len(result.Config) != 2 {
-		t.Errorf("len(result.Config) = %d, want 2", len(result.Config))
-	}
-}
-
-func TestGetServerConfigUnauthorized(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"ok":false,"error":"UNAUTHORIZED"}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "", 30)
-	_, err := client.GetServerConfig()
-	if err == nil {
-		t.Error("GetServerConfig() should return error for 401")
-	}
-}
-
-func TestGetServerConfigInvalidJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("not json"))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "token", 30)
-	_, err := client.GetServerConfig()
-	if err == nil {
-		t.Error("GetServerConfig() should return error for invalid JSON")
-	}
-}
-
-func TestGetServerConfigInvalidDataJSON(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"ok":true,"data":"not-an-object"}`))
-	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "token", 30)
-	_, err := client.GetServerConfig()
-	if err == nil {
-		t.Error("GetServerConfig() should return error when data is wrong type")
-	}
-	if !strings.Contains(err.Error(), "failed to decode server config data") {
-		t.Errorf("error = %q, want 'failed to decode server config data'", err.Error())
 	}
 }
 

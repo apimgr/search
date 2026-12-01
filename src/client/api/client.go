@@ -15,19 +15,99 @@ import (
 
 	searchapi "github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/scheduler"
+	"github.com/apimgr/search/src/common/i18n"
 )
 
 // Sentinel errors used by callers (see cmd.ExitCodeForError) to select the
 // CLI process exit code. Per AI.md PART 32 Exit Codes table.
 var (
-	// ErrConnection indicates the client could not reach the server (exit 3).
-	ErrConnection = errors.New("cannot connect to server")
-	// ErrAuthentication indicates the server rejected the credentials (exit 4).
-	ErrAuthentication = errors.New("authentication failed")
-	// ErrNotFound indicates the requested resource does not exist (exit 5).
-	ErrNotFound = errors.New("resource not found")
+	// ErrConnection indicates the client could not reach the server (exit 69).
+	ErrConnection error = catalogError{key: "client.api.connection_failed", fallback: "Cannot connect to the server."}
+	// ErrAuthentication indicates the server rejected the credentials (exit 77).
+	ErrAuthentication error = catalogError{key: "client.api.authentication_failed", fallback: "Authentication failed."}
+	// ErrNotFound indicates the requested resource does not exist (exit 66).
+	ErrNotFound error = catalogError{key: "client.api.resource_not_found", fallback: "The requested resource was not found."}
+	// ErrInvalidInput indicates that the server rejected a value as invalid (exit 65).
+	ErrInvalidInput error = catalogError{key: "client.api.invalid_input", fallback: "The server rejected the input."}
 )
+
+type catalogError struct {
+	key      string
+	fallback string
+}
+
+func (err catalogError) Error() string {
+	message := i18n.T(apiLanguage(), err.key)
+	if message == err.key || message == "" {
+		return err.fallback
+	}
+	return message
+}
+
+type responseDiagnostic struct {
+	message string
+	cause   error
+}
+
+func (err responseDiagnostic) Error() string { return err.message }
+func (err responseDiagnostic) Unwrap() error { return err.cause }
+
+func apiDiagnostic(key string, cause error) error {
+	message := i18n.T(apiLanguage(), key)
+	if message == key || message == "" {
+		message = "The server returned an invalid response."
+	}
+	return responseDiagnostic{message: message, cause: cause}
+}
+
+type httpResponseError struct {
+	formatted string
+	message   string
+}
+
+func (err httpResponseError) Error() string { return err.formatted }
+
+func (err httpResponseError) ServerMessage() string { return err.message }
+
+// ErrorMessage returns the server-provided API message when one is available.
+// Other errors retain their existing localized error text.
+func ErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	var response interface{ ServerMessage() string }
+	if errors.As(err, &response) {
+		if message := strings.TrimSpace(response.ServerMessage()); message != "" {
+			return message
+		}
+	}
+	return err.Error()
+}
+
+func apiHTTPError(status int, body []byte) error {
+	var response struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		response.Message = ""
+	}
+	response.Message = strings.TrimSpace(response.Message)
+	var formatted string
+	if response.Message == "" {
+		formatted = i18n.Tf(apiLanguage(), "client.api.http_status", "status", status)
+	} else {
+		formatted = i18n.Tf(apiLanguage(), "client.api.http_error", "status", status, "message", response.Message)
+	}
+	return httpResponseError{formatted: formatted, message: response.Message}
+}
+
+func apiLanguage() string {
+	manager, err := i18n.CachedDefaultManager()
+	if err != nil || manager == nil {
+		return "en"
+	}
+	return manager.ResolveSupportedLanguage(acceptLanguage())
+}
 
 // ProjectName is set at build time - used for User-Agent
 var ProjectName = "search"
@@ -99,6 +179,7 @@ type apiResponse struct {
 
 // HealthResponse represents health check response
 type HealthResponse struct {
+	Project        HealthProject         `json:"project,omitempty"`
 	Status         string                 `json:"status"`
 	Version        string                 `json:"version,omitempty"`
 	GoVersion      string                 `json:"go_version,omitempty"`
@@ -113,6 +194,12 @@ type HealthResponse struct {
 	RestartReason  []string               `json:"restart_reason,omitempty"`
 }
 
+type HealthProject struct {
+	Name        string `json:"name"`
+	Tagline     string `json:"tagline"`
+	Description string `json:"description"`
+}
+
 // BuildInfo represents build information
 type BuildInfo struct {
 	Commit string `json:"commit"`
@@ -124,23 +211,6 @@ type HealthStats struct {
 	RequestsTotal     int64 `json:"requests_total"`
 	Requests24h       int64 `json:"requests_24h"`
 	ActiveConnections int   `json:"active_connections"`
-}
-
-// InfoResponse represents server information from GET /api/v1/info
-type InfoResponse struct {
-	Name        string          `json:"name"`
-	Version     string          `json:"version"`
-	Description string          `json:"description"`
-	Uptime      string          `json:"uptime"`
-	Mode        string          `json:"mode"`
-	Engines     EnginesSummary  `json:"engines"`
-	Features    map[string]bool `json:"features"`
-}
-
-// EnginesSummary provides aggregate engine statistics
-type EnginesSummary struct {
-	Total   int `json:"total"`
-	Enabled int `json:"enabled"`
 }
 
 // EngineStatus represents engine status information from /api/v1/engines
@@ -241,9 +311,9 @@ type CreateAlertRequest struct {
 	SafeSearch     int      `json:"safe_search"`
 	Frequency      string   `json:"frequency"`
 	Email          string   `json:"email"`
-	DeliverEmail   bool     `json:"deliver_email"`
-	DeliverRSS     bool     `json:"deliver_rss"`
-	DeliverWebhook bool     `json:"deliver_webhook"`
+	DeliverEmail   string   `json:"deliver_email"`
+	DeliverRSS     string   `json:"deliver_rss"`
+	DeliverWebhook string   `json:"deliver_webhook"`
 	WebhookURL     string   `json:"webhook_url,omitempty"`
 }
 
@@ -256,25 +326,10 @@ type UpdateAlertRequest struct {
 	Engines        []string `json:"engines"`
 	Frequency      string   `json:"frequency"`
 	SafeSearch     int      `json:"safe_search"`
-	DeliverEmail   bool     `json:"deliver_email"`
-	DeliverRSS     bool     `json:"deliver_rss"`
-	DeliverWebhook bool     `json:"deliver_webhook"`
+	DeliverEmail   string   `json:"deliver_email"`
+	DeliverRSS     string   `json:"deliver_rss"`
+	DeliverWebhook string   `json:"deliver_webhook"`
 	WebhookURL     string   `json:"webhook_url,omitempty"`
-}
-
-// StatusResponse represents detailed server status from GET /server/status
-type StatusResponse struct {
-	Status  string                 `json:"status"`
-	Version string                 `json:"version"`
-	Mode    string                 `json:"mode"`
-	Uptime  string                 `json:"uptime"`
-	Checks  map[string]string      `json:"checks"`
-	Stats   map[string]interface{} `json:"stats,omitempty"`
-}
-
-// ServerConfigResponse represents server configuration from GET /server/config
-type ServerConfigResponse struct {
-	Config map[string]interface{} `json:"config"`
 }
 
 // Search performs a search query
@@ -293,16 +348,16 @@ func (c *Client) Search(query string, page, perPage int) (*SearchResponse, error
 	// API returns {"ok": true, "data": {...}} - unwrap the data field
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	if !apiResp.OK {
-		return nil, fmt.Errorf("API returned error")
+		return nil, apiDiagnostic("client.api.server_error", nil)
 	}
 
 	var result SearchResponse
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode search data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -317,24 +372,24 @@ func (c *Client) Health() (*HealthResponse, error) {
 
 	var raw json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("failed to decode health response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var envelope apiResponse
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, fmt.Errorf("failed to decode health response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	if len(envelope.Data) > 0 {
 		var result HealthResponse
 		if err := json.Unmarshal(envelope.Data, &result); err != nil {
-			return nil, fmt.Errorf("failed to decode health data: %w", err)
+			return nil, apiDiagnostic("client.api.invalid_response", err)
 		}
 		return &result, nil
 	}
 
 	var result HealthResponse
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode health response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -358,7 +413,7 @@ func (c *Client) CheckAuth() (string, error) {
 		return "", ErrAuthentication
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("authentication check returned HTTP %d", resp.StatusCode)
+		return "", apiDiagnostic("client.api.invalid_response", nil)
 	}
 	var result struct {
 		Data struct {
@@ -366,32 +421,12 @@ func (c *Client) CheckAuth() (string, error) {
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("decode authentication check: %w", err)
+		return "", apiDiagnostic("client.api.invalid_response", err)
 	}
 	if result.Data.Kind == "" {
-		return "", errors.New("authentication check returned no token kind")
+		return "", apiDiagnostic("client.api.invalid_response", nil)
 	}
 	return result.Data.Kind, nil
-}
-
-// GetInfo returns server information from GET /api/v1/info
-func (c *Client) GetInfo() (*InfoResponse, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/info")
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-
-	var apiResp apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	var result InfoResponse
-	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode info data: %w", err)
-	}
-	return &result, nil
 }
 
 // GetRelatedSearches returns related search suggestions from GET /api/v1/search/related
@@ -407,14 +442,14 @@ func (c *Client) GetRelatedSearches(query string) ([]string, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var relatedData struct {
 		Suggestions []string `json:"suggestions"`
 	}
 	if err := json.Unmarshal(apiResp.Data, &relatedData); err != nil {
-		return nil, fmt.Errorf("failed to decode related searches data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return relatedData.Suggestions, nil
 }
@@ -432,12 +467,12 @@ func (c *Client) GetAutocomplete(query string) ([]string, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var suggestions []string
 	if err := json.Unmarshal(apiResp.Data, &suggestions); err != nil {
-		return nil, fmt.Errorf("failed to decode autocomplete data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return suggestions, nil
 }
@@ -452,12 +487,12 @@ func (c *Client) GetEngines() ([]EngineStatus, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var engines []EngineStatus
 	if err := json.Unmarshal(apiResp.Data, &engines); err != nil {
-		return nil, fmt.Errorf("failed to decode engines data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return engines, nil
 }
@@ -472,12 +507,12 @@ func (c *Client) GetEngineByID(id string) (*EngineStatus, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var engine EngineStatus
 	if err := json.Unmarshal(apiResp.Data, &engine); err != nil {
-		return nil, fmt.Errorf("failed to decode engine data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &engine, nil
 }
@@ -492,12 +527,12 @@ func (c *Client) GetCategories() ([]Category, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var categories []Category
 	if err := json.Unmarshal(apiResp.Data, &categories); err != nil {
-		return nil, fmt.Errorf("failed to decode categories data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return categories, nil
 }
@@ -512,14 +547,14 @@ func (c *Client) GetBangs() ([]Bang, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var bangsData struct {
 		Bangs []Bang `json:"bangs"`
 	}
 	if err := json.Unmarshal(apiResp.Data, &bangsData); err != nil {
-		return nil, fmt.Errorf("failed to decode bangs data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return bangsData.Bangs, nil
 }
@@ -534,14 +569,14 @@ func (c *Client) GetWidgets() ([]Widget, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var widgetsData struct {
 		Widgets []Widget `json:"widgets"`
 	}
 	if err := json.Unmarshal(apiResp.Data, &widgetsData); err != nil {
-		return nil, fmt.Errorf("failed to decode widgets data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return widgetsData.Widgets, nil
 }
@@ -561,12 +596,12 @@ func (c *Client) GetWidgetData(name string, params url.Values) (*WidgetData, err
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result WidgetData
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode widget data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -584,12 +619,12 @@ func (c *Client) GetInstantAnswer(query string) (*InstantAnswer, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result InstantAnswer
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode instant answer data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -604,12 +639,12 @@ func (c *Client) GetDirectAnswer(slug string) (*DirectAnswer, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result DirectAnswer
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode direct answer data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -624,12 +659,12 @@ func (c *Client) GetPreferences() (*Preferences, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result Preferences
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode preferences data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -654,12 +689,12 @@ func (c *Client) CreateAlert(req *CreateAlertRequest) (*Alert, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result Alert
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode alert data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -674,12 +709,12 @@ func (c *Client) GetAlert(manageToken string) (*Alert, error) {
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result Alert
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode alert data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -694,12 +729,12 @@ func (c *Client) UpdateAlert(manageToken string, req *UpdateAlertRequest) (*Aler
 
 	var apiResp apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	var result Alert
 	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode alert data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	return &result, nil
 }
@@ -714,118 +749,6 @@ func (c *Client) DeleteAlert(manageToken string) error {
 	return nil
 }
 
-// GetSchedulerTasks returns all scheduler tasks. Requires the operator token.
-func (c *Client) GetSchedulerTasks() ([]*scheduler.TaskInfo, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/server/scheduler/tasks")
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-	var envelope apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler response: %w", err)
-	}
-	var data struct {
-		Tasks []*scheduler.TaskInfo `json:"tasks"`
-	}
-	if err := json.Unmarshal(envelope.Data, &data); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler tasks: %w", err)
-	}
-	return data.Tasks, nil
-}
-
-// GetSchedulerTask returns the details for one task.
-func (c *Client) GetSchedulerTask(taskID string) (*scheduler.TaskInfo, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/server/scheduler/tasks/" + url.PathEscape(taskID))
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-	var envelope apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler task: %w", err)
-	}
-	var task scheduler.TaskInfo
-	if err := json.Unmarshal(envelope.Data, &task); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler task data: %w", err)
-	}
-	return &task, nil
-}
-
-// GetSchedulerHistory returns recent task execution history.
-func (c *Client) GetSchedulerHistory(taskID string) ([]*scheduler.TaskHistoryEntry, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/server/scheduler/tasks/" + url.PathEscape(taskID) + "/history")
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-	var envelope apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler history: %w", err)
-	}
-	var data struct {
-		History []*scheduler.TaskHistoryEntry `json:"history"`
-	}
-	if err := json.Unmarshal(envelope.Data, &data); err != nil {
-		return nil, fmt.Errorf("failed to decode scheduler history data: %w", err)
-	}
-	return data.History, nil
-}
-
-// RunSchedulerTask triggers one task immediately.
-func (c *Client) RunSchedulerTask(taskID string) error {
-	return c.schedulerAction(taskID, "run")
-}
-
-func (c *Client) schedulerAction(taskID, action string) error {
-	resp, err := c.doRequest(http.MethodPost, searchapi.APIPrefix+"/server/scheduler/tasks/"+url.PathEscape(taskID)+"/"+action, nil)
-	if err != nil {
-		return err
-	}
-	defer closeutil.Close(resp.Body)
-	return nil
-}
-
-// GetStatus returns detailed server status from the versioned API (requires operator token).
-func (c *Client) GetStatus() (*StatusResponse, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/server/status")
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-
-	var apiResp apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	var result StatusResponse
-	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode status data: %w", err)
-	}
-	return &result, nil
-}
-
-// GetServerConfig returns server configuration from the versioned API (requires operator token).
-func (c *Client) GetServerConfig() (*ServerConfigResponse, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/server/config")
-	if err != nil {
-		return nil, err
-	}
-	defer closeutil.Close(resp.Body)
-
-	var apiResp apiResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	var result ServerConfigResponse
-	if err := json.Unmarshal(apiResp.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode server config data: %w", err)
-	}
-	return &result, nil
-}
-
 // GetMetrics returns Prometheus-format metrics text from the versioned API (requires operator token).
 func (c *Client) GetMetrics() (string, error) {
 	resp, err := c.get(searchapi.APIPrefix + "/server/metrics")
@@ -836,7 +759,7 @@ func (c *Client) GetMetrics() (string, error) {
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("failed to read metrics response: %w", err)
+		return "", apiDiagnostic("client.api.invalid_response", err)
 	}
 	return string(body), nil
 }
@@ -892,14 +815,14 @@ func (c *Client) Autodiscover() (*AutodiscoverResponse, error) {
 
 	var envelope apiResponse
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("failed to decode autodiscover response: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 	if !envelope.OK {
-		return nil, fmt.Errorf("autodiscover failed: %s: %s", envelope.Error, envelope.Message)
+		return nil, fmt.Errorf("%s: %s: %s", i18n.T(apiLanguage(), "client.api.server_error"), envelope.Error, envelope.Message)
 	}
 	var result AutodiscoverResponse
 	if err := json.Unmarshal(envelope.Data, &result); err != nil {
-		return nil, fmt.Errorf("failed to decode autodiscover data: %w", err)
+		return nil, apiDiagnostic("client.api.invalid_response", err)
 	}
 
 	return &result, nil
@@ -947,14 +870,14 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 	if body != nil {
 		bodyBytes, err := json.Marshal(body)
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal body: %w", err)
+			return nil, apiDiagnostic("client.api.request_failed", err)
 		}
 		bodyReader = strings.NewReader(string(bodyBytes))
 	}
 
 	req, err := http.NewRequest(method, c.BaseURL+path, bodyReader)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, apiDiagnostic("client.api.request_failed", err)
 	}
 
 	// Fixed User-Agent per AI.md PART 32
@@ -983,7 +906,7 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 		if c.Debug {
 			log.Printf("debug: request %s %s failed after %s: %v", method, req.URL.String(), time.Since(start), err)
 		}
-		return nil, fmt.Errorf("%w: %v", ErrConnection, err)
+		return nil, fmt.Errorf("%w", ErrConnection)
 	}
 
 	if c.Debug {
@@ -996,13 +919,17 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 
 		// Map specific HTTP statuses to sentinel errors so callers can
 		// derive the correct process exit code per AI.md PART 32.
+		var apiErr apiResponse
+		if decodeErr := json.Unmarshal(bodyData, &apiErr); decodeErr == nil && apiErr.Error == "VALIDATION_FAILED" {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, apiHTTPError(resp.StatusCode, bodyData))
+		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return nil, fmt.Errorf("%w: server returned %d: %s", ErrAuthentication, resp.StatusCode, string(bodyData))
+			return nil, fmt.Errorf("%w: %w", ErrAuthentication, apiHTTPError(resp.StatusCode, bodyData))
 		case http.StatusNotFound:
-			return nil, fmt.Errorf("%w: server returned %d: %s", ErrNotFound, resp.StatusCode, string(bodyData))
+			return nil, fmt.Errorf("%w: %w", ErrNotFound, apiHTTPError(resp.StatusCode, bodyData))
 		default:
-			return nil, fmt.Errorf("server error %d: %s", resp.StatusCode, string(bodyData))
+			return nil, apiHTTPError(resp.StatusCode, bodyData)
 		}
 	}
 

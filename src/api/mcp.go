@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +17,18 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/mode"
+	"github.com/apimgr/search/src/owner"
 	"github.com/apimgr/search/src/swagger"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 const mcpProtocolVersion = "2026-07-28"
@@ -34,6 +40,18 @@ type mcpRequest struct {
 	ID      json.RawMessage            `json:"id,omitempty"`
 	Method  string                     `json:"method"`
 	Params  map[string]json.RawMessage `json:"params,omitempty"`
+}
+
+type mcpResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  interface{}     `json:"result,omitempty"`
+	Error   *mcpResponseError `json:"error,omitempty"`
+}
+
+type mcpResponseError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
 }
 
 type mcpTool struct {
@@ -75,6 +93,11 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPError(w, http.StatusUnauthorized, request.ID, -32001, "Unauthorized", i18n.RequestString(r, "errors.unauthorized"))
 		return
 	}
+	if err := h.mcpRequestScopeError(r, request); err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		writeMCPError(w, http.StatusForbidden, request.ID, -32003, "InsufficientScope", i18n.RequestString(r, "errors.forbidden"))
+		return
+	}
 	if request.Method == "initialize" && r.Header.Get("MCP-Protocol-Version") == "" && mcpRequestProtocolVersion(request) == "" {
 		writeMCPUnsupportedVersion(w, r, request.ID)
 		return
@@ -92,16 +115,16 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	result, rpcErr := h.dispatchMCP(r, request)
-	response := map[string]interface{}{"jsonrpc": "2.0", "id": json.RawMessage(request.ID)}
+	response := mcpResponse{JSONRPC: "2.0", ID: json.RawMessage(request.ID)}
 	if rpcErr != nil {
 		code := -32601
 		var protocolErr *mcpRPCError
 		if errors.As(rpcErr, &protocolErr) {
 			code = protocolErr.code
 		}
-		response["error"] = map[string]interface{}{"code": code, "message": rpcErr.Error()}
+		response.Error = &mcpResponseError{Code: code, Message: rpcErr.Error()}
 	} else {
-		response["result"] = result
+		response.Result = result
 	}
 	status := http.StatusOK
 	var protocolErr *mcpRPCError
@@ -109,7 +132,9 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusNotFound
 	}
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(response); err != nil {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(output.SanitizeJSON(response, mode.IsAppModeProd())); err != nil {
 		slog.Debug("failed to write MCP response", "error", err)
 	}
 }
@@ -189,19 +214,40 @@ func (h *Handler) dispatchMCP(r *http.Request, request mcpRequest) (interface{},
 }
 
 func (h *Handler) validMCPBearer(r *http.Request) bool {
+	started := time.Now()
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	const prefix = "Bearer "
 	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		h.recordAuthAttempt("operator_token", "failure", r)
+		if delay := 100*time.Millisecond - time.Since(started); delay > 0 {
+			time.Sleep(delay)
+		}
 		return false
 	}
-	if h.operatorAuthError(r) == nil {
-		return true
+	presented := strings.TrimSpace(header[len(prefix):])
+	if h.config != nil {
+		if expected := h.config.GetServerSettingsSnapshot().Token; expected != "" {
+			expectedSum := sha256.Sum256([]byte(expected))
+			presentedSum := sha256.Sum256([]byte(presented))
+			if subtle.ConstantTimeCompare(expectedSum[:], presentedSum[:]) == 1 {
+				h.recordAuthAttempt("operator_token", "success")
+				return true
+			}
+		}
 	}
-	if h.ownerManager == nil {
-		return false
+	if manager := h.currentOwnerManager(); manager != nil {
+		if _, err := manager.Resolve(r.Context(), presented); err == nil {
+			h.recordAuthAttempt("owner_token", "success")
+			return true
+		}
+		h.recordAuthAttempt("owner_token", "failure", r)
+	} else {
+		h.recordAuthAttempt("operator_token", "failure", r)
 	}
-	_, err := h.ownerManager.Resolve(r.Context(), strings.TrimSpace(header[len(prefix):]))
-	return err == nil
+	if delay := 100*time.Millisecond - time.Since(started); delay > 0 {
+		time.Sleep(delay)
+	}
+	return false
 }
 
 func mcpRequestProtocolVersion(request mcpRequest) string {
@@ -225,29 +271,77 @@ func writeMCPUnsupportedVersion(w http.ResponseWriter, r *http.Request, id json.
 }
 
 func (h *Handler) mcpTools(r *http.Request) []mcpTool {
-	spec := swagger.GenerateSpec(h.config, "")
+	tools := h.baseMCPTools(r)
+	if h.operatorAuthError(r) == nil {
+		return tools
+	}
+	identity, err := h.resolveMCPOwner(r)
+	if err != nil {
+		return tools
+	}
+	filtered := tools[:0]
+	for _, tool := range tools {
+		if owner.ScopeAllows(identity.Scope, mcpRequiredScope(tool.Method)) {
+			filtered = append(filtered, tool)
+		}
+	}
+	return filtered
+}
+
+func (h *Handler) baseMCPTools(r *http.Request) []mcpTool {
 	tools := make([]mcpTool, 0)
-	for path, item := range spec.Paths {
-		if !strings.HasPrefix(path, version.APIPrefix+"/") || strings.Contains(path, "/server/preferences") || strings.Contains(path, "/server/mcp") {
+	for _, route := range h.RegisteredRoutes() {
+		path, method, operation := route.Path, route.Method, swagger.OpenAPIOperation(route)
+		if route.OperationID == "" || route.Internal || route.Auth == "service" ||
+			!strings.HasPrefix(path, version.APIPrefix+"/") ||
+			strings.Contains(path, "/server/preferences/tokens") || strings.Contains(path, "/server/mcp") {
 			continue
 		}
-		for method, operation := range map[string]*swagger.Operation{"GET": item.Get, "POST": item.Post, "PUT": item.Put, "PATCH": item.Patch, "DELETE": item.Delete} {
-			if operation == nil {
+		if route.Auth == "operator" && h.operatorAuthError(r) != nil {
 				continue
-			}
-			if strings.Contains(path, "/server/scheduler/") || hasTag(operation.Tags, "Operator") {
-				if h.operatorAuthError(r) != nil {
-					continue
-				}
-			}
-			if len(operation.Security) > 0 && h.operatorAuthError(r) != nil {
-				continue
-			}
-			tools = append(tools, mcpTool{Name: operation.OperationID, Description: firstNonEmpty(operation.Description, operation.Summary), InputSchema: mcpInputSchema(operation), Annotations: mcpToolAnnotations(method), Path: path, Method: method, Operation: operation})
 		}
+		tools = append(tools, mcpTool{Name: route.OperationID, Description: route.Summary, InputSchema: mcpInputSchema(operation), Annotations: mcpToolAnnotations(method), Path: path, Method: method, Operation: operation})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools
+}
+
+func (h *Handler) resolveMCPOwner(r *http.Request) (owner.Identity, error) {
+	if h.currentOwnerManager() == nil {
+		return owner.Identity{}, owner.ErrInvalidToken
+	}
+	return h.currentOwnerManager().Resolve(r.Context(), bearerToken(r))
+}
+
+func mcpRequiredScope(method string) string {
+	switch strings.ToUpper(method) {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return owner.ScopeRead
+	default:
+		return owner.ScopeReadWrite
+	}
+}
+
+func (h *Handler) mcpRequestScopeError(r *http.Request, request mcpRequest) error {
+	if h.operatorAuthError(r) == nil || request.Method != "tools/call" {
+		return nil
+	}
+	var params struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(rawParams(request.Params), &params); err != nil || params.Name == "" {
+		return nil
+	}
+	identity, err := h.resolveMCPOwner(r)
+	if err != nil {
+		return nil
+	}
+	for _, tool := range h.baseMCPTools(r) {
+		if tool.Name == params.Name && !owner.ScopeAllows(identity.Scope, mcpRequiredScope(tool.Method)) {
+			return owner.ErrInsufficientScope
+		}
+	}
+	return nil
 }
 
 func mcpToolAnnotations(method string) map[string]bool {
@@ -264,23 +358,6 @@ func mcpToolAnnotations(method string) map[string]bool {
 		annotations["readOnlyHint"] = false
 	}
 	return annotations
-}
-
-func hasTag(tags []string, expected string) bool {
-	for _, tag := range tags {
-		if tag == expected {
-			return true
-		}
-	}
-	return false
-}
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func mcpInputSchema(operation *swagger.Operation) map[string]interface{} {
@@ -424,7 +501,10 @@ func writeMCPError(w http.ResponseWriter, status int, id json.RawMessage, code i
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(map[string]interface{}{"jsonrpc": "2.0", "id": id, "error": map[string]interface{}{"code": code, "message": message, "data": map[string]string{"name": name}}}); err != nil {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	response := map[string]interface{}{"jsonrpc": "2.0", "id": id, "error": map[string]interface{}{"code": code, "message": message, "data": map[string]string{"name": name}}}
+	if err := encoder.Encode(output.SanitizeJSON(response, mode.IsAppModeProd())); err != nil {
 		slog.Debug("failed to write MCP error response", "error", err)
 	}
 }
@@ -469,7 +549,7 @@ func (h *Handler) validMCPOrigin(r *http.Request) bool {
 			return true
 		}
 	}
-	for _, configured := range strings.Split(h.config.Server.Web.CORS, ",") {
+	for _, configured := range strings.Split(h.config.Web.CORS, ",") {
 		configured = strings.TrimSpace(configured)
 		allowed, err := url.Parse(configured)
 		if err == nil && allowed.Scheme != "" && allowed.Host != "" && sameOrigin(parsed, allowed) {

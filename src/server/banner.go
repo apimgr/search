@@ -3,14 +3,17 @@ package server
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/apimgr/search/src/common/display"
+	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/ssl"
 	"golang.org/x/term"
 )
 
@@ -35,7 +38,7 @@ func bannerPrint(args ...any) {
 // color wraps text in ANSI color code if colors are enabled
 // Per AI.md PART 8: NO_COLOR disables colors
 func color(code, text string) string {
-	if display.ColorEnabled() {
+	if display.IsColorOutputEnabled() {
 		return code + text + "\033[0m"
 	}
 	return text
@@ -43,18 +46,49 @@ func color(code, text string) string {
 
 // BannerInfo holds information for the startup banner
 type BannerInfo struct {
-	AppName    string
-	Version    string
-	Mode       string
-	Debug      bool
-	HTTPPort   int
-	HTTPSPort  int
-	HTTPAddr   string
-	HTTPSAddr  string
-	TorAddr    string
-	I2PAddr    string
-	ListenAddr string
-	IsHTTPS    bool
+	AppName         string
+	Language        string
+	Version         string
+	Mode            string
+	Debug           bool
+	HTTPPort        int
+	HTTPSPort       int
+	HTTPAddr        string
+	HTTPSAddr       string
+	TorAddr         string
+	I2PAddr         string
+	ListenAddr      string
+	SetupToken      string
+	StartupDatetime string
+	SMTPAddress     string
+	IsHTTPS         bool
+}
+
+func bannerText(info *BannerInfo, key string, args ...interface{}) string {
+	language := "en"
+	if info != nil && info.Language != "" {
+		language = info.Language
+	}
+	return i18n.T(language, "server_cli.banner."+key, args...)
+}
+
+func bannerTextf(info *BannerInfo, key string, args ...interface{}) string {
+	language := "en"
+	if info != nil && info.Language != "" {
+		language = info.Language
+	}
+	return i18n.Tf(language, "server_cli.banner."+key, args...)
+}
+
+func bannerModeText(info *BannerInfo) string {
+	switch strings.ToLower(info.Mode) {
+	case "debug":
+		return bannerText(info, "debug")
+	case "development":
+		return bannerText(info, "development")
+	default:
+		return bannerText(info, "production")
+	}
 }
 
 // PrintBanner prints a responsive startup banner per AI.md PART 15 spec.
@@ -67,20 +101,22 @@ func PrintBanner(info *BannerInfo) {
 	width := getTerminalWidth()
 
 	// Plain mode: no emojis (NO_COLOR, TERM=dumb)
-	if !display.ColorEnabled() || os.Getenv("TERM") == "dumb" {
+	if !display.IsColorOutputEnabled() || os.Getenv("TERM") == "dumb" {
 		printBannerPlain(info)
-		return
+	} else {
+		switch {
+		case width >= 80:
+			printBannerFull(info, width)
+		case width >= 60:
+			printBannerCompact(info)
+		case width >= 40:
+			printBannerMinimal(info)
+		default:
+			printBannerMicro(info)
+		}
 	}
-
-	switch {
-	case width >= 80:
-		printBannerFull(info, width)
-	case width >= 60:
-		printBannerCompact(info)
-	case width >= 40:
-		printBannerMinimal(info)
-	default:
-		printBannerMicro(info)
+	if info != nil && info.SetupToken != "" {
+		bannerPrintf("%s\n", bannerTextf(info, "admin_token_once", "token", info.SetupToken))
 	}
 }
 
@@ -112,7 +148,8 @@ func printBannerFull(info *BannerInfo, width int) {
 	printURLLines(info, innerWidth)
 	printSeparator(width)
 	printListenLine(info, innerWidth)
-	printTimestampLine(innerWidth)
+	printTimestampLine(info, innerWidth)
+	printBannerSMTP(info)
 	printBottomBorder(width)
 	bannerPrintln()
 }
@@ -136,7 +173,7 @@ func printBannerCompact(info *BannerInfo) {
 	modeIcon, modeColor := bannerModeIcon(info.Mode)
 	bannerPrintf("%s %s\n",
 		modeIcon,
-		color(modeColor, "Mode: "+strings.ToLower(info.Mode)))
+		color(modeColor, bannerTextf(info, "mode", "mode", bannerModeText(info))))
 
 	if info.HTTPSAddr != "" {
 		lock := display.Emoji("🔐", "[SSL]")
@@ -150,6 +187,10 @@ func printBannerCompact(info *BannerInfo) {
 		onion := display.Emoji("🧅", "[TOR]")
 		bannerPrintf("%s %s\n", onion, color("\033[35m", info.TorAddr))
 	}
+	if info.I2PAddr != "" {
+		link := display.Emoji("🔗", "[I2P]")
+		bannerPrintf("%s %s\n", link, color("\033[36m", bannerTextf(info, "i2p_address", "address", info.I2PAddr)))
+	}
 
 	proto := "http"
 	if info.IsHTTPS {
@@ -158,11 +199,12 @@ func printBannerCompact(info *BannerInfo) {
 	listen := display.Emoji("📡", "[LISTEN]")
 	bannerPrintf("%s %s\n",
 		listen,
-		color("\033[36m", fmt.Sprintf("Listening: %s://%s", proto, info.ListenAddr)))
+		color("\033[36m", bannerTextf(info, "listening", "url", fmt.Sprintf("%s://%s", proto, info.ListenAddr))))
 
 	ok := display.Emoji("✅", "[OK]")
-	ts := time.Now().Format("Mon Jan 02, 2006 at 15:04:05 MST")
-	bannerPrintf("%s %s\n", ok, color("\033[32m", "Started: "+ts))
+	ts := bannerStartupDatetime(info)
+	bannerPrintf("%s %s\n", ok, color("\033[32m", bannerTextf(info, "started", "timestamp", ts)))
+	printBannerSMTP(info)
 	bannerPrintln()
 }
 
@@ -175,9 +217,9 @@ func printBannerMinimal(info *BannerInfo) {
 	}
 
 	bannerPrintf("%s %s\n", appName, info.Version)
-	bannerPrintf("%s\n", strings.ToLower(info.Mode))
+	bannerPrintf("%s\n", bannerModeText(info))
 
-	addr := primaryURLHost(info)
+	addr := info.ListenAddr
 	if addr != "" {
 		bannerPrintf("%s\n", addr)
 	}
@@ -192,7 +234,7 @@ func printBannerMicro(info *BannerInfo) {
 		appName = "Search"
 	}
 
-	addr := primaryURLHost(info)
+	addr := info.ListenAddr
 	if addr != "" {
 		bannerPrintf("%s %s\n", appName, addr)
 	} else {
@@ -208,34 +250,42 @@ func printBannerPlain(info *BannerInfo) {
 		appName = "Search"
 	}
 
-	bannerPrintf("%s v%s\n", appName, info.Version)
-	bannerPrintf("Mode: %s\n", strings.ToLower(info.Mode))
+	bannerPrintf("%s v%s\n", color("\033[1;35m", appName), color("\033[33m", info.Version))
+	bannerPrintf("%s\n", color("\033[36m", bannerTextf(info, "mode", "mode", bannerModeText(info))))
 
 	if info.HTTPSAddr != "" {
-		bannerPrintf("URL: %s\n", info.HTTPSAddr)
+		bannerPrintf("%s\n", color("\033[32m", bannerTextf(info, "url", "url", info.HTTPSAddr)))
 	}
 	if info.HTTPAddr != "" && (info.HTTPSAddr == "" || info.HTTPSPort > 0) {
-		bannerPrintf("URL: %s\n", info.HTTPAddr)
+		bannerPrintf("%s\n", color("\033[34m", bannerTextf(info, "url", "url", info.HTTPAddr)))
 	}
-	if info.TorAddr != "" {
-		bannerPrintf("Tor: %s\n", info.TorAddr)
-	}
-
 	proto := "http"
 	if info.IsHTTPS {
 		proto = "https"
 	}
-	bannerPrintf("Listening: %s://%s\n", proto, info.ListenAddr)
-	bannerPrintf("Started: %s\n", time.Now().Format("Mon Jan 02, 2006 at 15:04:05 MST"))
+	if info.ListenAddr != "" {
+		bannerPrintf("%s\n", color("\033[36m", bannerTextf(info, "listening", "url", fmt.Sprintf("%s://%s", proto, info.ListenAddr))))
+	}
+	bannerPrintf("%s\n", color("\033[32m", bannerTextf(info, "started", "timestamp", bannerStartupDatetime(info))))
 	bannerPrintln()
+}
+
+func printBannerSMTP(info *BannerInfo) {
+	if info != nil && info.SMTPAddress != "" {
+		bannerPrintf("%s\n", bannerTextf(info, "smtp", "address", info.SMTPAddress))
+	}
 }
 
 // bannerModeIcon returns the emoji/icon and ANSI color for the current mode.
 func bannerModeIcon(mode string) (string, string) {
-	if strings.ToLower(mode) == "production" {
+	switch strings.ToLower(mode) {
+	case "production":
 		return display.Emoji("🔒", "[PROD]"), "\033[32m"
+	case "debug":
+		return display.Emoji("🐛", "[DEBUG]"), "\033[31m"
+	default:
+		return display.Emoji("🔧", "[DEV]"), "\033[33m"
 	}
-	return display.Emoji("🔧", "[DEV]"), "\033[33m"
 }
 
 // primaryURLHost returns the primary display URL (HTTPS preferred over HTTP).
@@ -331,12 +381,10 @@ func printHeaderLine(info *BannerInfo, innerWidth int) {
 // Per AI.md PART 8: Uses display.Emoji() for NO_COLOR fallback
 func printModeLine(info *BannerInfo, innerWidth int) {
 	modeIcon, modeColor := bannerModeIcon(info.Mode)
-	mode := strings.ToLower(info.Mode)
-
-	modeLine := fmt.Sprintf("%s %s", modeIcon, color(modeColor, "Running in mode: "+mode))
+	modeLine := fmt.Sprintf("%s %s", modeIcon, color(modeColor, bannerTextf(info, "running_mode", "mode", bannerModeText(info))))
 
 	if info.Debug {
-		modeLine += " " + color("\033[35m", "[debugging]")
+		modeLine += " [" + color("\033[35m", bannerText(info, "debugging")) + "]"
 	}
 
 	printLine(modeLine, innerWidth)
@@ -348,28 +396,28 @@ func printURLLines(info *BannerInfo, innerWidth int) {
 	// Tor URL (if available)
 	if info.TorAddr != "" {
 		torIcon := display.Emoji("🧅", "[TOR]")
-		torLine := fmt.Sprintf("%s %s  %s", torIcon, color("\033[35m", "Tor"), info.TorAddr)
+		torLine := fmt.Sprintf("%s %s  %s", torIcon, color("\033[35m", bannerText(info, "tor_label")), info.TorAddr)
 		printLine(torLine, innerWidth)
 	}
 
 	// I2P URL (if available)
 	if info.I2PAddr != "" {
 		i2pIcon := display.Emoji("🔗", "[I2P]")
-		i2pLine := fmt.Sprintf("%s %s  %s", i2pIcon, color("\033[36m", "I2P"), info.I2PAddr)
+		i2pLine := fmt.Sprintf("%s %s  %s", i2pIcon, color("\033[36m", bannerText(info, "i2p_label")), info.I2PAddr)
 		printLine(i2pLine, innerWidth)
 	}
 
 	// HTTPS URL
 	if info.HTTPSAddr != "" {
 		httpsIcon := display.Emoji("🔐", "[SSL]")
-		httpsLine := fmt.Sprintf("%s %s  %s", httpsIcon, color("\033[32m", "HTTPS"), info.HTTPSAddr)
+		httpsLine := fmt.Sprintf("%s %s  %s", httpsIcon, color("\033[32m", bannerText(info, "https")), info.HTTPSAddr)
 		printLine(httpsLine, innerWidth)
 	}
 
 	// HTTP URL (only show if no HTTPS or in dual port mode)
 	if info.HTTPAddr != "" && (info.HTTPSAddr == "" || info.HTTPSPort > 0) {
 		httpIcon := display.Emoji("🌐", "[WEB]")
-		httpLine := fmt.Sprintf("%s %s   %s", httpIcon, color("\033[34m", "HTTP"), info.HTTPAddr)
+		httpLine := fmt.Sprintf("%s %s   %s", httpIcon, color("\033[34m", bannerText(info, "http")), info.HTTPAddr)
 		printLine(httpLine, innerWidth)
 	}
 }
@@ -377,101 +425,128 @@ func printURLLines(info *BannerInfo, innerWidth int) {
 // printListenLine prints the listening address
 // Per AI.md PART 8: Uses display.Emoji() for NO_COLOR fallback
 func printListenLine(info *BannerInfo, innerWidth int) {
+	if info.ListenAddr == "" {
+		return
+	}
 	proto := "http"
 	if info.IsHTTPS {
 		proto = "https"
 	}
 	listenIcon := display.Emoji("📡", "[LISTEN]")
-	listenLine := fmt.Sprintf("%s %s", listenIcon, color("\033[36m", fmt.Sprintf("Listening on %s://%s", proto, info.ListenAddr)))
+		listenLine := fmt.Sprintf("%s %s", listenIcon, color("\033[36m", bannerTextf(info, "listening_on", "url", fmt.Sprintf("%s://%s", proto, info.ListenAddr))))
 	printLine(listenLine, innerWidth)
 }
 
 // printTimestampLine prints the startup timestamp
 // Per AI.md PART 8: Uses display.Emoji() for NO_COLOR fallback
-func printTimestampLine(innerWidth int) {
-	// Format: Wed Jan 15, 2025 at 09:00:00 EST
-	timestamp := time.Now().Format("Mon Jan 02, 2006 at 15:04:05 MST")
+func printTimestampLine(info *BannerInfo, innerWidth int) {
+	// Format: January 15, 2025 at 09:00:00 EST
+	timestamp := bannerStartupDatetime(info)
 	okIcon := display.Emoji("✅", "[OK]")
-	timeLine := fmt.Sprintf("%s %s", okIcon, color("\033[32m", "Server started on "+timestamp))
+	timeLine := fmt.Sprintf("%s %s", okIcon, color("\033[32m", bannerTextf(info, "server_started_on", "timestamp", timestamp)))
 	printLine(timeLine, innerWidth)
 }
 
+func formatBannerTimestamp(value time.Time) string {
+	return value.Format("January 02, 2006 at 15:04:05 MST")
+}
+
+func bannerStartupDatetime(info *BannerInfo) string {
+	if info != nil && info.StartupDatetime != "" {
+		return info.StartupDatetime
+	}
+	zone := strings.TrimSpace(os.Getenv("TZ"))
+	if zone == "" {
+		zone = "America/New_York"
+	}
+	location := time.Local
+	if location == nil {
+		location = time.UTC
+	}
+	if loaded, err := time.LoadLocation(zone); err == nil {
+		location = loaded
+	} else if loaded, fallbackErr := time.LoadLocation("America/New_York"); fallbackErr == nil {
+		location = loaded
+	}
+	return formatBannerTimestamp(time.Now().In(location))
+}
+
 // BuildBannerInfo creates banner info from server configuration
-func BuildBannerInfo(cfg *config.Config, torAddr string) *BannerInfo {
+func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 	info := &BannerInfo{
-		AppName: "Search",
-		Version: config.Version,
-		Mode:    cfg.Server.Mode,
-		Debug:   cfg.IsDebug(),
+		AppName:         "Search",
+		Language:        cfg.Server.I18n.DefaultLanguage,
+		Version:         config.Version,
+		Mode:            cfg.Server.Mode,
+		Debug:           cfg.IsDebugEnabled(),
+		StartupDatetime: bannerStartupDatetime(nil),
+	}
+	if smtp := cfg.Server.Notifications.Email.SMTP; strings.TrimSpace(smtp.Host) != "" {
+		info.SMTPAddress = net.JoinHostPort(smtp.Host, strconv.Itoa(smtp.Port))
 	}
 
 	// Determine ports and addresses
-	port := cfg.Server.Port
+	port := cfg.Server.GetHTTPPort()
 	httpsPort := cfg.Server.HTTPSPort
 
-	// Get display hostname
-	host := cfg.Server.Address
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = getDisplayHost(cfg)
-	}
+	// Resolve a public host independently of the bind address and server.fqdn.
+	host := getDisplayHost(cfg)
 
 	// Single port mode
 	if httpsPort == 0 {
 		if cfg.Server.SSL.Enabled || port == 443 {
-			info.HTTPSAddr = formatBannerURL(host, port, true)
+			info.HTTPSAddr = ssl.GetDisplayURL(config.ProjectName, port, true)
 			info.HTTPSPort = port
 			info.IsHTTPS = true
 		} else {
-			info.HTTPAddr = formatBannerURL(host, port, false)
+			info.HTTPAddr = ssl.GetDisplayURL(config.ProjectName, port, false)
 			info.HTTPPort = port
 		}
-		info.ListenAddr = netutil.JoinHostPort(cfg.Server.Address, strconv.Itoa(port))
+		info.ListenAddr = resolvedListenAddress(host, port)
 	} else {
 		// Dual port mode
-		info.HTTPAddr = formatBannerURL(host, port, false)
-		info.HTTPSAddr = formatBannerURL(host, httpsPort, true)
+		info.HTTPAddr = ssl.GetDisplayURL(config.ProjectName, port, false)
+		info.HTTPSAddr = ssl.GetDisplayURL(config.ProjectName, httpsPort, true)
 		info.HTTPPort = port
 		info.HTTPSPort = httpsPort
 		info.IsHTTPS = true
-		info.ListenAddr = fmt.Sprintf("%s:%d,%d", cfg.Server.Address, port, httpsPort)
+		info.ListenAddr = resolvedListenAddress(host, port)
 	}
 
-	// Tor address
+	// Overlay addresses always use HTTP; clearnet HTTPS-only mode never
+	// propagates to Tor because the onion address is the network identity.
 	if torAddr != "" {
-		// Tor uses HTTP by default unless HTTPS-only mode
-		if port == 443 && httpsPort == 0 {
-			info.TorAddr = "https://" + torAddr
-		} else {
-			info.TorAddr = "http://" + torAddr
-		}
+		info.TorAddr = "http://" + strings.TrimPrefix(strings.TrimPrefix(torAddr, "http://"), "https://")
 	}
 
 	return info
 }
 
 // getDisplayHost returns the best hostname for display
-func getDisplayHost(cfg *config.Config) string {
-	// Try to get FQDN from hostname
-	hostname, err := os.Hostname()
-	if err == nil && hostname != "" && hostname != "localhost" {
-		return hostname
+func getDisplayHost(cfg *config.ServerConfig) string {
+	if cfg == nil {
+		return ""
 	}
-
-	// Default to localhost
-	return "localhost"
+	hostname := ssl.GetFQDN(config.ProjectName)
+	if strings.EqualFold(hostname, "localhost") || net.ParseIP(hostname) != nil && net.ParseIP(hostname).IsLoopback() {
+		return ""
+	}
+	return hostname
 }
 
-// formatBannerURL formats a URL for the banner
-func formatBannerURL(host string, port int, isHTTPS bool) string {
-	proto := "http"
-	if isHTTPS || port == 443 {
-		proto = "https"
+func resolvedListenAddress(host string, port int) string {
+	if strings.TrimSpace(host) == "" {
+		return ""
 	}
-
-	// Strip default ports
 	if port == 80 || port == 443 {
-		return fmt.Sprintf("%s://%s", proto, host)
+		return bracketIPv6(host)
 	}
+	return netutil.JoinHostPort(host, strconv.Itoa(port))
+}
 
-	return fmt.Sprintf("%s://%s:%d", proto, host, port)
+func bracketIPv6(host string) string {
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		return "[" + host + "]"
+	}
+	return host
 }

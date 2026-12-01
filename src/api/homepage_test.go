@@ -1,0 +1,112 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/apimgr/search/src/common/i18n"
+	"github.com/go-chi/chi/v5"
+)
+
+func TestHomepageRouteReturnsCanonicalDefaults(t *testing.T) {
+	handler := newTestHandler()
+	router := chi.NewRouter()
+	handler.RegisterRoutes(router)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/homepage", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	var payload struct {
+		OK   bool            `json:"ok"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !payload.OK {
+		t.Fatal("response is not successful")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload.Data, &fields); err != nil {
+		t.Fatalf("decode homepage data: %v", err)
+	}
+	if len(fields) != 3 {
+		t.Fatalf("homepage data fields = %v, want exactly title, description, sections", fields)
+	}
+	var homepage HomepageResponse
+	if err := json.Unmarshal(payload.Data, &homepage); err != nil {
+		t.Fatalf("decode homepage: %v", err)
+	}
+	if homepage.Title != "search" || homepage.Description != "Search the web privately with search." || homepage.Sections == nil || len(homepage.Sections) != 0 {
+		t.Fatalf("homepage defaults = %#v, want localized title, description, and empty array", homepage)
+	}
+}
+
+func TestHomepageRouteUsesRequestLocale(t *testing.T) {
+	handler := newTestHandler()
+	router := chi.NewRouter()
+	handler.RegisterRoutes(router)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/homepage", nil)
+	request.Header.Set("Accept-Language", "fr")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	var payload struct {
+		Data HomepageResponse `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode localized homepage: %v", err)
+	}
+	if payload.Data.Title != "search" || payload.Data.Description != "Recherchez le Web en privé avec search." {
+		t.Fatalf("localized homepage = %#v", payload.Data)
+	}
+}
+
+func TestLocalizedHomepageHasCompleteTranslations(t *testing.T) {
+	manager, err := i18n.DefaultManager()
+	if err != nil {
+		t.Fatalf("load locale catalog: %v", err)
+	}
+	for _, language := range manager.SupportedLanguageCodes() {
+		homepage := LocalizedHomepage(manager, language, "search")
+		if homepage.Title != "search" {
+			t.Errorf("%s homepage title = %q, want interpolated project name", language, homepage.Title)
+		}
+		if strings.Contains(homepage.Description, "{") || strings.Contains(homepage.Description, "}") {
+			t.Errorf("%s homepage description has an unresolved placeholder: %q", language, homepage.Description)
+		}
+		if homepage.Description == "homepage.description" || homepage.Sections == nil {
+			t.Errorf("%s homepage data is incomplete: %#v", language, homepage)
+		}
+	}
+}
+
+func TestValidateHomepageSectionIDsAndURLs(t *testing.T) {
+	tests := []struct {
+		name     string
+		sections []HomepageSection
+		wantErr  bool
+	}{
+		{name: "valid local and HTTPS URLs", sections: []HomepageSection{{ID: "getting-started", Title: "Start", Items: []HomepageItem{{ID: "local", Label: "Local", URL: "/docs"}, {ID: "remote", Label: "Remote", URL: "https://example.org/docs"}}}}},
+		{name: "duplicate IDs", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{}}, {ID: "links", Items: []HomepageItem{}}}, wantErr: true},
+		{name: "invalid ID", sections: []HomepageSection{{ID: "Bad ID", Items: []HomepageItem{}}}, wantErr: true},
+		{name: "invalid item ID", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "Bad ID", Label: "Bad", URL: "/docs"}}}}, wantErr: true},
+		{name: "duplicate item IDs", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "same", Label: "One", URL: "/one"}, {ID: "same", Label: "Two", URL: "/two"}}}}, wantErr: true},
+		{name: "protocol relative URL", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "//example.org"}}}}, wantErr: true},
+		{name: "non HTTPS URL", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "http://example.org"}}}}, wantErr: true},
+		{name: "HTTPS URL with credentials", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "https://user@example.org"}}}}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			homepage := HomepageResponse{Title: "search", Sections: test.sections}
+			err := ValidateHomepage(homepage)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("ValidateHomepage() error = %v, wantErr %v", err, test.wantErr)
+			}
+		})
+	}
+}

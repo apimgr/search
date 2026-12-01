@@ -150,7 +150,7 @@ func (q *Query) ValidateSearchQuery() error {
 		return ErrEmptyQuery
 	}
 
-	if !q.Category.IsValid() {
+	if !q.Category.IsCategoryValid() {
 		return ErrInvalidCategory
 	}
 
@@ -162,8 +162,8 @@ func (q *Query) ValidateSearchQuery() error {
 		q.PerPage = 20
 	}
 
-	if q.PerPage > 100 {
-		q.PerPage = 100
+	if q.PerPage > 250 {
+		q.PerPage = 250
 	}
 
 	if q.SafeSearch < 0 || q.SafeSearch > 2 {

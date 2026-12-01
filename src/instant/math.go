@@ -136,7 +136,7 @@ func (h *MathHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 		Type:    AnswerTypeMath,
 		Query:   query,
 		Title:   i18n.T(lang, "instant.calculator_title"),
-		Content: fmt.Sprintf("<div class=\"math-result\"><span class=\"expression\">%s</span> = <span class=\"result\">%s</span></div><button class=\"copy-btn\" data-copy=\"%s\">Copy</button>", escapeHTML(expr), resultStr, escapeHTML(resultStr)),
+		Content: fmt.Sprintf("<div class=\"math-result\"><span class=\"expression\">%s</span> = <span class=\"result\">%s</span></div><button class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy</button>", escapeHTML(expr), resultStr, escapeHTML(resultStr)),
 		Data: map[string]interface{}{
 			"expression": expr,
 			"result":     result,

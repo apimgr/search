@@ -15,7 +15,7 @@ import (
 )
 
 func TestDecodeTorJSONRejectsUnknownFields(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":true,"secret":"must-not-be-accepted"}`))
+	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":"true","secret":"must-not-be-accepted"}`))
 	response := httptest.NewRecorder()
 	var body torConfirmRequest
 
@@ -35,8 +35,8 @@ func TestTorInternalMethodMismatchIsNotFound(t *testing.T) {
 	response := httptest.NewRecorder()
 
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", response.Code, http.StatusNotFound)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
 	}
 }
 
@@ -44,7 +44,7 @@ func TestTorInternalVanityStopReturnsStateAndCandidates(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("DATA_DIR", dataDir)
 	t.Setenv("CONFIG_DIR", t.TempDir())
-	s := &Server{torService: service.NewTorService(config.DefaultConfig())}
+	s := &Server{torService: service.NewTorService(config.DefaultServerConfig())}
 	request := httptest.NewRequest(http.MethodPost, "/server/tor/vanity/stop", nil)
 	request.RemoteAddr = "127.0.0.1:12345"
 	response := httptest.NewRecorder()
@@ -76,7 +76,7 @@ func TestTorInternalValidateReturnsStructuredErrors(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("DATA_DIR", dataDir)
 	t.Setenv("CONFIG_DIR", t.TempDir())
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Server.Tor.Enabled = false
 	s := &Server{torService: service.NewTorService(cfg)}
 	request := httptest.NewRequest(http.MethodPost, "/server/tor/validate", nil)
@@ -113,8 +113,8 @@ func TestTorInternalVanityApplyMapsMissingCandidateToNotFound(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("DATA_DIR", dataDir)
 	t.Setenv("CONFIG_DIR", t.TempDir())
-	s := &Server{torService: service.NewTorService(config.DefaultConfig())}
-	request := httptest.NewRequest(http.MethodPost, "/server/tor/vanity/apply", strings.NewReader(`{"address":"missing","confirm":true}`))
+	s := &Server{torService: service.NewTorService(config.DefaultServerConfig())}
+	request := httptest.NewRequest(http.MethodPost, "/server/tor/vanity/apply", strings.NewReader(`{"address":"missing","confirm":"true"}`))
 	request.RemoteAddr = "127.0.0.1:12345"
 	response := httptest.NewRecorder()
 	router := chi.NewRouter()
@@ -136,7 +136,7 @@ func TestTorInternalVanityApplyMapsMissingCandidateToNotFound(t *testing.T) {
 }
 
 func TestDecodeTorJSONRejectsTrailingDocuments(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":true} {"confirm":false}`))
+	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":"true"} {"confirm":"false"}`))
 	response := httptest.NewRecorder()
 	var body torConfirmRequest
 
@@ -149,15 +149,26 @@ func TestDecodeTorJSONRejectsTrailingDocuments(t *testing.T) {
 }
 
 func TestDecodeTorJSONReadsConfirmation(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":true}`))
+	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":"yes"}`))
 	response := httptest.NewRecorder()
 	var body torConfirmRequest
 
 	if !decodeTorJSON(response, request, &body) {
 		t.Fatalf("decodeTorJSON rejected valid confirmation: %s", response.Body.String())
 	}
-	if !body.Confirm {
-		t.Fatal("confirmation was not decoded")
+	if body.Confirm != "yes" {
+		t.Fatalf("confirmation = %q, want original boolean text", body.Confirm)
+	}
+}
+
+func TestTorRegenerateRejectsInvalidConfirmationBoolean(t *testing.T) {
+	s := &Server{torService: service.NewTorService(config.DefaultServerConfig())}
+	request := httptest.NewRequest(http.MethodPost, "/server/tor/regenerate", strings.NewReader(`{"confirm":"perhaps"}`))
+	request.RemoteAddr = "127.0.0.1:12345"
+	response := httptest.NewRecorder()
+	s.handleTorInternalRegenerate(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusBadRequest)
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SitemapHandler parses and displays sitemap.xml contents
@@ -119,11 +119,11 @@ func (h *SitemapHandler) HandleInstantQuery(ctx context.Context, query string) (
 
 	// Build content
 	var content strings.Builder
-	fmt.Fprintf(&content, "<strong>Sitemap:</strong> <a href=\"%s\">%s</a><br><br>", sitemapURL, sitemapURL)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Sitemap:</strong> <a href=\"%s\">%s</a><br><br>", sitemapURL, sitemapURL)
 
 	// If it's a sitemap index, show the sitemaps
 	if len(sitemapIndexURLs) > 0 {
-		fmt.Fprintf(&content, "<strong>Sitemap Index (%d sitemaps):</strong><br>", len(sitemapIndexURLs))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Sitemap Index (%d sitemaps):</strong><br>", len(sitemapIndexURLs))
 
 		// Show first 20 sitemaps
 		maxShow := 20
@@ -141,10 +141,10 @@ func (h *SitemapHandler) HandleInstantQuery(ctx context.Context, query string) (
 		}
 
 		if len(sitemapIndexURLs) > maxShow {
-			fmt.Fprintf(&content, "<br><em>... and %d more sitemaps</em>", len(sitemapIndexURLs)-maxShow)
+			fmt.Fprintf(&content, "<br><em class=\"instant-answer-emphasis-muted\">... and %d more sitemaps</em>", len(sitemapIndexURLs)-maxShow)
 		}
 	} else {
-		fmt.Fprintf(&content, "<strong>URLs (%d total):</strong><br>", len(urls))
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">URLs (%d total):</strong><br>", len(urls))
 
 		// Show first 25 URLs
 		maxShow := 25
@@ -174,7 +174,7 @@ func (h *SitemapHandler) HandleInstantQuery(ctx context.Context, query string) (
 		}
 
 		if len(urls) > maxShow {
-			fmt.Fprintf(&content, "<br><em>... and %d more URLs</em>", len(urls)-maxShow)
+			fmt.Fprintf(&content, "<br><em class=\"instant-answer-emphasis-muted\">... and %d more URLs</em>", len(urls)-maxShow)
 		}
 	}
 

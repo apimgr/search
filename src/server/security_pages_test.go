@@ -16,12 +16,12 @@ import (
 // resolves a mailto contact from the security email fallback chain.
 func TestHandleSecurityOverview_Renders(t *testing.T) {
 	s := newTestServer(t)
-	origContact := s.config.Server.Web.Security.Contact
+	origContact := s.config.Web.Security.Contact
 	origSecEmail := s.config.Server.Contact.Security.Email
-	s.config.Server.Web.Security.Contact = ""
+	s.config.Web.Security.Contact = ""
 	s.config.Server.Contact.Security.Email = "security@example.com"
 	t.Cleanup(func() {
-		s.config.Server.Web.Security.Contact = origContact
+		s.config.Web.Security.Contact = origContact
 		s.config.Server.Contact.Security.Email = origSecEmail
 	})
 
@@ -38,12 +38,12 @@ func TestHandleSecurityOverview_Renders(t *testing.T) {
 // wins over the Contact.Security.Email fallback when both are set.
 func TestHandleSecurityOverview_ContactPreferredOverEmail(t *testing.T) {
 	s := newTestServer(t)
-	origContact := s.config.Server.Web.Security.Contact
+	origContact := s.config.Web.Security.Contact
 	origSecEmail := s.config.Server.Contact.Security.Email
-	s.config.Server.Web.Security.Contact = "https://example.com/report"
+	s.config.Web.Security.Contact = "https://example.com/report"
 	s.config.Server.Contact.Security.Email = "unused@example.com"
 	t.Cleanup(func() {
-		s.config.Server.Web.Security.Contact = origContact
+		s.config.Web.Security.Contact = origContact
 		s.config.Server.Contact.Security.Email = origSecEmail
 	})
 
@@ -60,14 +60,14 @@ func TestHandleSecurityOverview_ContactPreferredOverEmail(t *testing.T) {
 // contact address is configured at any level of the fallback chain.
 func TestHandleSecurityOverview_NoContactConfigured(t *testing.T) {
 	s := newTestServer(t)
-	origContact := s.config.Server.Web.Security.Contact
+	origContact := s.config.Web.Security.Contact
 	origSecEmail := s.config.Server.Contact.Security.Email
 	origAdminEmail := s.config.Server.Contact.Admin.Email
-	s.config.Server.Web.Security.Contact = ""
+	s.config.Web.Security.Contact = ""
 	s.config.Server.Contact.Security.Email = ""
 	s.config.Server.Contact.Admin.Email = ""
 	t.Cleanup(func() {
-		s.config.Server.Web.Security.Contact = origContact
+		s.config.Web.Security.Contact = origContact
 		s.config.Server.Contact.Security.Email = origSecEmail
 		s.config.Server.Contact.Admin.Email = origAdminEmail
 	})
@@ -85,9 +85,9 @@ func TestHandleSecurityOverview_NoContactConfigured(t *testing.T) {
 // expiry timestamp is honored instead of the computed +1 year default.
 func TestHandleSecurityOverview_CustomExpires(t *testing.T) {
 	s := newTestServer(t)
-	origExpires := s.config.Server.Web.Security.Expires
-	s.config.Server.Web.Security.Expires = "2099-01-01T00:00:00Z"
-	t.Cleanup(func() { s.config.Server.Web.Security.Expires = origExpires })
+	origExpires := s.config.Web.Security.Expires
+	s.config.Web.Security.Expires = "2099-01-01T00:00:00Z"
+	t.Cleanup(func() { s.config.Web.Security.Expires = origExpires })
 
 	req := httptest.NewRequest(http.MethodGet, "/server/security", nil)
 	rec := httptest.NewRecorder()
@@ -103,9 +103,9 @@ func TestHandleSecurityOverview_CustomExpires(t *testing.T) {
 // resolve to false without the handler erroring out.
 func TestHandleSecurityOverview_PublishPGPKeyNoKeyFile(t *testing.T) {
 	s := newTestServer(t)
-	orig := s.config.Server.Web.Security.PublishPGPKey
-	s.config.Server.Web.Security.PublishPGPKey = true
-	t.Cleanup(func() { s.config.Server.Web.Security.PublishPGPKey = orig })
+	orig := s.config.Web.Security.PublishPGPKey
+	s.config.Web.Security.PublishPGPKey = true
+	t.Cleanup(func() { s.config.Web.Security.PublishPGPKey = orig })
 
 	req := httptest.NewRequest(http.MethodGet, "/server/security", nil)
 	rec := httptest.NewRecorder()

@@ -19,11 +19,26 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // ErrRestartStarted indicates that a replacement process was started on
 // platforms that cannot replace the currently running process image.
 var ErrRestartStarted = errors.New("updated client process started")
+
+// ErrIO indicates a local update file or device operation failed.
+var ErrIO = errors.New("client update I/O failure")
+
+// ErrPermission indicates the installed client cannot be replaced because the
+// current user lacks permission to write its installation path.
+var ErrPermission = errors.New("client update permission denied")
+
+// ErrConnection indicates the configured update server could not be reached.
+var ErrConnection = errors.New("client update server unavailable")
+
+// ErrInvalidArtifact indicates a downloaded client binary violates its size
+// contract or otherwise cannot be used as a release artifact.
+var ErrInvalidArtifact = errors.New("invalid client update artifact")
 
 const maxClientBinarySize = 512 << 20
 
@@ -48,7 +63,7 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 	if err != nil || parsedBase.Host == "" || parsedBase.User != nil || parsedBase.Scheme != "https" {
 		return "", fmt.Errorf("client updates require HTTPS")
 	}
-	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + "/cli/binaries/" + url.PathEscape(binaryName)
+	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + version.APIPrefix + "/cli/binaries/" + url.PathEscape(binaryName)
 	parsedBase.RawQuery = ""
 	parsedBase.Fragment = ""
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedBase.String(), nil)
@@ -77,65 +92,73 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 	}
 	resp, err := clientCopy.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("download client update: %w", err)
+		return "", fmt.Errorf("%w: download client update: %v", ErrConnection, err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("close client update response: %w", err))
+			resultErr = errors.Join(resultErr, fmt.Errorf("%w: close client update response: %v", ErrConnection, err))
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("client update download returned HTTP %d", resp.StatusCode)
 	}
 	if resp.ContentLength > maxClientBinarySize {
-		return "", fmt.Errorf("client update exceeds maximum size of %d bytes", maxClientBinarySize)
+		return "", fmt.Errorf("%w: client update exceeds maximum size of %d bytes", ErrInvalidArtifact, maxClientBinarySize)
 	}
 
 	orgDir := filepath.Join(os.TempDir(), config.ProjectOrg)
 	if err := os.MkdirAll(orgDir, 0700); err != nil {
-		return "", fmt.Errorf("create update temp directory: %w", err)
+		return "", classifiedFileError("create update temp directory", err)
 	}
 	tempDir, err := os.MkdirTemp(orgDir, config.ProjectName+"-")
 	if err != nil {
-		return "", fmt.Errorf("create update temp directory: %w", err)
+		return "", classifiedFileError("create update temp directory", err)
 	}
 	defer func() {
 		if err := os.RemoveAll(tempDir); err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("remove client update temp directory: %w", err))
+			resultErr = errors.Join(resultErr, classifiedFileError("remove client update temp directory", err))
 		}
 	}()
 	tempPath := filepath.Join(tempDir, "cli.update.tmp")
 	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return "", fmt.Errorf("create staged update: %w", err)
+		return "", classifiedFileError("create staged update", err)
 	}
 	h := sha256.New()
-	if _, err := writeBounded(f, resp.Body, h, maxClientBinarySize); err != nil {
-		return "", errors.Join(fmt.Errorf("write staged update: %w", err), closeFile(f))
+	if _, err := writeBounded(updateFileWriter{file: f}, resp.Body, h, maxClientBinarySize); err != nil {
+		failure := fmt.Errorf("%w: download staged update: %v", ErrConnection, err)
+		if errors.Is(err, ErrIO) {
+			failure = fmt.Errorf("%w: write staged update: %v", ErrIO, err)
+		} else if errors.Is(err, ErrPermission) {
+			failure = err
+		} else if errors.Is(err, ErrInvalidArtifact) {
+			failure = err
+		}
+		return "", errors.Join(failure, closeFile(f))
 	}
 	if err := f.Sync(); err != nil {
-		return "", errors.Join(fmt.Errorf("sync staged update: %w", err), closeFile(f))
+		return "", errors.Join(classifiedFileError("sync staged update", err), closeFile(f))
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("close staged update: %w", err)
+		return "", classifiedFileError("close staged update", err)
 	}
 	if subtle.ConstantTimeCompare(h.Sum(nil), expected) != 1 {
-		return "", fmt.Errorf("client update SHA-256 mismatch")
+		return "", fmt.Errorf("%w: client update SHA-256 mismatch", ErrInvalidArtifact)
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Chmod(tempPath, 0755); err != nil {
-			return "", fmt.Errorf("set staged update permissions: %w", err)
+			return "", classifiedFileError("set staged update permissions", err)
 		}
 	}
 	currentPath, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("locate installed client binary: %w", err)
+		return "", classifiedFileError("locate installed client binary", err)
 	}
 	if err := replaceBinary(currentPath, tempPath); err != nil {
 		if os.IsPermission(err) {
-			return "", fmt.Errorf("you do not have permission to update %s; ask your admin or move the binary to a writable path", currentPath)
+			return "", fmt.Errorf("%w: you do not have permission to update %s; ask your admin or move the binary to a writable path", ErrPermission, currentPath)
 		}
-		return "", fmt.Errorf("replace client binary %s: %w", currentPath, err)
+		return "", fmt.Errorf("%w: replace client binary %s: %v", ErrIO, currentPath, err)
 	}
 	return currentPath, nil
 }
@@ -146,53 +169,83 @@ func writeBounded(dst io.Writer, src io.Reader, digest hash.Hash, limit int64) (
 		return written, err
 	}
 	if written > limit {
-		return written, fmt.Errorf("client update exceeds maximum size of %d bytes", limit)
+		return written, fmt.Errorf("%w: client update exceeds maximum size of %d bytes", ErrInvalidArtifact, limit)
+	}
+	return written, nil
+}
+
+type updateFileWriter struct {
+	file *os.File
+}
+
+func (w updateFileWriter) Write(data []byte) (int, error) {
+	written, err := w.file.Write(data)
+	if err != nil {
+		return written, classifiedFileError("write staged update", err)
 	}
 	return written, nil
 }
 
 func closeFile(f *os.File) error {
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close staged update: %w", err)
+		return classifiedFileError("close staged update", err)
 	}
 	return nil
+}
+
+func classifiedFileError(operation string, err error) error {
+	kind := ErrIO
+	if os.IsPermission(err) {
+		kind = ErrPermission
+	}
+	return fmt.Errorf("%w: %s: %v", kind, operation, err)
 }
 
 func copyStagedBinary(stagedPath, destination string) (resultErr error) {
 	info, err := os.Stat(stagedPath)
 	if err != nil {
-		return fmt.Errorf("stat staged client binary: %w", err)
+		return classifiedFileError("stat staged client binary", err)
 	}
 	target, err := os.CreateTemp(filepath.Dir(destination), ".search-cli-update-*")
 	if err != nil {
-		return fmt.Errorf("create atomic replacement file: %w", err)
+		return classifiedFileError("create atomic replacement file", err)
 	}
 	targetPath := target.Name()
 	defer func() {
 		if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			resultErr = errors.Join(resultErr, fmt.Errorf("remove atomic replacement file: %w", err))
+			resultErr = errors.Join(resultErr, classifiedFileError("remove atomic replacement file", err))
 		}
 	}()
 	source, err := os.Open(stagedPath)
 	if err != nil {
-		return fmt.Errorf("open staged client binary: %w", err)
+		return classifiedFileError("open staged client binary", err)
 	}
 	_, copyErr := io.Copy(target, source)
 	closeSourceErr := source.Close()
 	if copyErr != nil || closeSourceErr != nil {
-		return errors.Join(copyErr, closeSourceErr, target.Close())
+		var failures []error
+		if copyErr != nil {
+			failures = append(failures, classifiedFileError("copy staged client binary", copyErr))
+		}
+		if closeSourceErr != nil {
+			failures = append(failures, classifiedFileError("close staged client binary", closeSourceErr))
+		}
+		if closeTargetErr := target.Close(); closeTargetErr != nil {
+			failures = append(failures, classifiedFileError("close replacement file", closeTargetErr))
+		}
+		return errors.Join(failures...)
 	}
 	if err := target.Sync(); err != nil {
-		return errors.Join(fmt.Errorf("sync atomic replacement file: %w", err), target.Close())
+		return errors.Join(classifiedFileError("sync atomic replacement file", err), target.Close())
 	}
 	if err := target.Close(); err != nil {
-		return fmt.Errorf("close atomic replacement file: %w", err)
+		return classifiedFileError("close atomic replacement file", err)
 	}
 	if err := os.Chmod(targetPath, info.Mode().Perm()); err != nil {
-		return fmt.Errorf("set atomic replacement permissions: %w", err)
+		return classifiedFileError("set atomic replacement permissions", err)
 	}
 	if err := os.Rename(targetPath, destination); err != nil {
-		return fmt.Errorf("install atomic replacement file: %w", err)
+		return classifiedFileError("install atomic replacement file", err)
 	}
 	return nil
 }

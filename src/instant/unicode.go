@@ -105,13 +105,13 @@ func (h *UnicodeHandler) HandleInstantQuery(ctx context.Context, query string) (
 	fmt.Fprintf(&content, `<div class="unicode-result">
 <div class="char-display" style="font-size: 48px; text-align: center; padding: 20px;">%s</div>
 <table class="unicode-table">
-<tr><td><strong>Character:</strong></td><td>%s</td></tr>
-<tr><td><strong>Code Point:</strong></td><td>%s (decimal: %d)</td></tr>
-<tr><td><strong>UTF-8 Bytes:</strong></td><td>%s (%d bytes)</td></tr>
-<tr><td><strong>UTF-16:</strong></td><td>%s</td></tr>
-<tr><td><strong>Name:</strong></td><td>%s</td></tr>
-<tr><td><strong>Block:</strong></td><td>%s</td></tr>
-<tr><td><strong>Category:</strong></td><td>%s</td></tr>
+<tr><td><strong class="instant-answer-emphasis">Character:</strong></td><td>%s</td></tr>
+<tr><td><strong class="instant-answer-emphasis">Code Point:</strong></td><td>%s (decimal: %d)</td></tr>
+<tr><td><strong class="instant-answer-emphasis">UTF-8 Bytes:</strong></td><td>%s (%d bytes)</td></tr>
+<tr><td><strong class="instant-answer-emphasis">UTF-16:</strong></td><td>%s</td></tr>
+<tr><td><strong class="instant-answer-emphasis">Name:</strong></td><td>%s</td></tr>
+<tr><td><strong class="instant-answer-emphasis">Block:</strong></td><td>%s</td></tr>
+<tr><td><strong class="instant-answer-emphasis">Category:</strong></td><td>%s</td></tr>
 </table>
 </div>`,
 		escapeHTML(charStr),

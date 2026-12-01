@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -13,15 +14,15 @@ import (
 type EnvConfig struct {
 	// Runtime Variables (Always Checked) - per AI.md PART 5
 	// NO_COLOR and TERM are checked directly where needed (not stored here)
-	Domain         string // FQDN override (highest priority for hostname resolution)
-	Mode           string // production (default) or development
-	SMTPHost       string // SMTP server hostname
-	SMTPPort       int    // SMTP server port (default: 587)
-	SMTPUsername   string // SMTP authentication username
-	SMTPPassword   string // SMTP authentication password
-	SMTPFromName   string // Sender name (default: app title)
-	SMTPFromEmail  string // Sender email (default: no-reply@{fqdn})
-	SMTPTLS        string // TLS mode: auto, starttls, tls, none
+	Domain        string // FQDN override (highest priority for hostname resolution)
+	Mode          string // production (default) or development
+	SMTPHost      string // SMTP server hostname
+	SMTPPort      int    // SMTP server port (default: 587)
+	SMTPUsername  string // SMTP authentication username
+	SMTPPassword  string // SMTP authentication password
+	SMTPFromName  string // Sender name (default: app title)
+	SMTPFromEmail string // Sender email (default: no-reply@{fqdn})
+	SMTPTLS       string // TLS mode: auto, starttls, tls, none
 	// I2P_ENABLED overrides the configured and container-derived value.
 	I2PEnabled string
 
@@ -31,7 +32,7 @@ type EnvConfig struct {
 	// First-run database connection URL.
 	DatabaseURL string
 	// First-run cache connection URL.
-	CacheURL string
+	CacheURL           string
 	ConfigDir          string // Configuration directory
 	DataDir            string // Data directory
 	LogDir             string // Log directory
@@ -52,10 +53,18 @@ func LoadFromEnv() *EnvConfig {
 	// NO_COLOR and TERM checked directly via os.Getenv where needed
 	cfg.Domain = os.Getenv("DOMAIN")
 	// Left empty when MODE is unset so server.yml's own mode still applies;
-	// GetMode() falls back to production for an empty or unknown value
+	// GetApplicationMode() falls back to production for an empty or unknown value
 	cfg.Mode = os.Getenv("MODE")
 	cfg.SMTPHost = os.Getenv("SMTP_HOST")
-	cfg.SMTPPort = ParseInt(os.Getenv("SMTP_PORT"), 0)
+	if rawPort := strings.TrimSpace(os.Getenv("SMTP_PORT")); rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port < 1 || port > 65535 {
+			slog.Warn("invalid SMTP port environment variable; using default", "config_key", "server.notifications.email.smtp.port", "env", "SMTP_PORT", "default", 587)
+			cfg.SMTPPort = 587
+		} else {
+			cfg.SMTPPort = port
+		}
+	}
 	cfg.SMTPUsername = os.Getenv("SMTP_USERNAME")
 	cfg.SMTPPassword = os.Getenv("SMTP_PASSWORD")
 	cfg.SMTPFromName = os.Getenv("SMTP_FROM_NAME")
@@ -80,10 +89,10 @@ func LoadFromEnv() *EnvConfig {
 	return cfg
 }
 
-// GetMode returns the normalized application mode
+// GetApplicationMode returns the normalized application mode.
 // Per AI.md PART 6: --mode dev or --mode development → development
 // Per AI.md PART 6: --mode prod or --mode production → production
-func (e *EnvConfig) GetMode() string {
+func (e *EnvConfig) GetApplicationMode() string {
 	// Per AI.md PART 6 mode shortcuts: dev/devel/development, prod/production,
 	// and debug (explicit opt-in, never implied)
 	mode := strings.ToLower(strings.TrimSpace(e.Mode))
@@ -99,21 +108,14 @@ func (e *EnvConfig) GetMode() string {
 	}
 }
 
-// IsDevelopment returns true if in development mode
-func (e *EnvConfig) IsDevelopment() bool {
-	return e.GetMode() == "development"
+// IsAppModeDevelopment reports whether the application mode is development.
+func (e *EnvConfig) IsAppModeDevelopment() bool {
+	return e.GetApplicationMode() == "development"
 }
 
-// IsProduction returns true if in production mode
-func (e *EnvConfig) IsProduction() bool {
-	return e.GetMode() == "production"
-}
-
-// parseBool is a helper that calls ParseBool from bool.go with default false
-// Per AI.md PART 5: Boolean Handling - always use config.ParseBool()
-func parseBool(val string) bool {
-	result, _ := ParseBool(val, false)
-	return result
+// IsAppModeProduction reports whether the application mode is production.
+func (e *EnvConfig) IsAppModeProduction() bool {
+	return e.GetApplicationMode() == "production"
 }
 
 // TrimmedFormValue returns a form value with leading and trailing whitespace stripped
@@ -124,20 +126,6 @@ func TrimmedFormValue(r *http.Request, key string) string {
 // TrimmedPostFormValue returns a POST form value with whitespace stripped
 func TrimmedPostFormValue(r *http.Request, key string) string {
 	return strings.TrimSpace(r.PostFormValue(key))
-}
-
-// ParseFormBool parses boolean from HTML form values using the canonical ParseBool parser
-// Delegates to ParseBool to cover the full extended truthy/falsy set from AI.md PART 5
-func ParseFormBool(val string) bool {
-	result, _ := ParseBool(val, false)
-	return result
-}
-
-// ParseBoolDefault parses boolean with a default value
-// Calls ParseBool from bool.go
-func ParseBoolDefault(val string, defaultVal bool) bool {
-	result, _ := ParseBool(val, defaultVal)
-	return result
 }
 
 // ParseInt parses an integer from string with default

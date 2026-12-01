@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // ASNHandler handles Autonomous System Number lookups
@@ -140,26 +140,26 @@ func (h *ASNHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	data := asnInfo.Data
 
 	content.WriteString("<div class=\"asn-result\">")
-	fmt.Fprintf(&content, "<strong>AS%d</strong>", data.ASN)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">AS%d</strong>", data.ASN)
 	if data.Name != "" {
 		fmt.Fprintf(&content, " - %s", data.Name)
 	}
 	content.WriteString("<br><br>")
 
 	if data.DescriptionShort != "" {
-		fmt.Fprintf(&content, "<strong>Description:</strong> %s<br>", data.DescriptionShort)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Description:</strong> %s<br>", data.DescriptionShort)
 	}
 
 	if data.CountryCode != "" {
-		fmt.Fprintf(&content, "<strong>Country:</strong> %s<br>", data.CountryCode)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Country:</strong> %s<br>", data.CountryCode)
 	}
 
 	if data.Website != "" {
-		fmt.Fprintf(&content, "<strong>Website:</strong> <a href=\"%s\" target=\"_blank\">%s</a><br>", data.Website, data.Website)
+		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Website:</strong> <a href=\"%s\" target=\"_blank\">%s</a><br>", data.Website, data.Website)
 	}
 
 	if len(data.OwnerAddress) > 0 {
-		content.WriteString("<strong>Organization:</strong><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Organization:</strong><br>")
 		for _, line := range data.OwnerAddress {
 			if line != "" {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;%s<br>", line)
@@ -168,7 +168,7 @@ func (h *ASNHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	}
 
 	if data.RIRAllocation.RIRName != "" {
-		fmt.Fprintf(&content, "<br><strong>RIR:</strong> %s", data.RIRAllocation.RIRName)
+		fmt.Fprintf(&content, "<br><strong class=\"instant-answer-emphasis\">RIR:</strong> %s", data.RIRAllocation.RIRName)
 		if data.RIRAllocation.DateAllocated != "" {
 			fmt.Fprintf(&content, " (allocated: %s)", data.RIRAllocation.DateAllocated)
 		}
@@ -181,13 +181,13 @@ func (h *ASNHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		ipv6Count := len(prefixes.Data.IPv6Prefixes)
 
 		if ipv4Count > 0 || ipv6Count > 0 {
-			content.WriteString("<br><strong>IP Prefixes:</strong><br>")
+			content.WriteString("<br><strong class=\"instant-answer-emphasis\">IP Prefixes:</strong><br>")
 			fmt.Fprintf(&content, "&nbsp;&nbsp;IPv4: %d prefixes<br>", ipv4Count)
 			fmt.Fprintf(&content, "&nbsp;&nbsp;IPv6: %d prefixes<br>", ipv6Count)
 
 			// Show first few prefixes
 			if ipv4Count > 0 {
-				content.WriteString("<br><strong>Sample IPv4 Prefixes:</strong><br>")
+				content.WriteString("<br><strong class=\"instant-answer-emphasis\">Sample IPv4 Prefixes:</strong><br>")
 				maxShow := 5
 				if ipv4Count < maxShow {
 					maxShow = ipv4Count
@@ -201,12 +201,12 @@ func (h *ASNHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 					content.WriteString("<br>")
 				}
 				if ipv4Count > maxShow {
-					fmt.Fprintf(&content, "&nbsp;&nbsp;<em>... and %d more</em><br>", ipv4Count-maxShow)
+					fmt.Fprintf(&content, "&nbsp;&nbsp;<em class=\"instant-answer-emphasis-muted\">... and %d more</em><br>", ipv4Count-maxShow)
 				}
 			}
 
 			if ipv6Count > 0 {
-				content.WriteString("<br><strong>Sample IPv6 Prefixes:</strong><br>")
+				content.WriteString("<br><strong class=\"instant-answer-emphasis\">Sample IPv6 Prefixes:</strong><br>")
 				maxShow := 3
 				if ipv6Count < maxShow {
 					maxShow = ipv6Count
@@ -220,7 +220,7 @@ func (h *ASNHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 					content.WriteString("<br>")
 				}
 				if ipv6Count > maxShow {
-					fmt.Fprintf(&content, "&nbsp;&nbsp;<em>... and %d more</em><br>", ipv6Count-maxShow)
+					fmt.Fprintf(&content, "&nbsp;&nbsp;<em class=\"instant-answer-emphasis-muted\">... and %d more</em><br>", ipv6Count-maxShow)
 				}
 			}
 		}

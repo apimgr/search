@@ -140,7 +140,7 @@ func TestCaseHelperFunctions(t *testing.T) {
 func TestRenderCalendarMonthMarksSelectedDate(t *testing.T) {
 	date := time.Date(2026, time.October, 12, 0, 0, 0, 0, time.UTC)
 	calendar := renderCalendarMonth(date)
-	for _, marker := range []string{`aria-label="October 2026"`, `<th scope="col">Sun</th>`, `<td aria-current="date"><strong>12</strong></td>`} {
+	for _, marker := range []string{`aria-label="October 2026"`, `<th class="calendar-preview-head-cell" scope="col">Sun</th>`, `<td class="calendar-preview-cell" aria-current="date"><strong class="instant-answer-emphasis">12</strong></td>`} {
 		if !strings.Contains(calendar, marker) {
 			t.Errorf("calendar preview missing %q", marker)
 		}
@@ -849,8 +849,8 @@ func TestUnicodeHandlerHandleInstantQuery(t *testing.T) {
 
 func TestRenderWorldClockIncludesSixCities(t *testing.T) {
 	content, cities := renderWorldClock(time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC), "en")
-	if len(cities) != 6 || strings.Count(content, `<li><strong>`) != 6 {
-		t.Fatalf("world clock rows = %d, rendered rows = %d, want six each", len(cities), strings.Count(content, `<li><strong>`))
+	if len(cities) != 6 || strings.Count(content, `<li><strong class="instant-answer-emphasis">`) != 6 {
+		t.Fatalf("world clock rows = %d, rendered rows = %d, want six each", len(cities), strings.Count(content, `<li><strong class="instant-answer-emphasis">`))
 	}
 	if !strings.Contains(content, `aria-label="World clock"`) || !strings.Contains(content, `datetime="2026-01-01T12:00:00Z"`) {
 		t.Fatal("world clock is missing its accessible label or machine-readable time")

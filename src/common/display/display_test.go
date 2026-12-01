@@ -7,7 +7,7 @@ import (
 )
 
 func TestDetect(t *testing.T) {
-	env := Detect()
+	env := DetectDisplayEnv()
 
 	// OS should always be set
 	if env.OS != runtime.GOOS {
@@ -47,7 +47,7 @@ func TestDisplayTypeConstants(t *testing.T) {
 }
 
 func TestEnvFields(t *testing.T) {
-	env := Detect()
+	env := DetectDisplayEnv()
 
 	// Verify struct fields are accessible and have sensible values
 	_ = env.HasDisplay
@@ -61,41 +61,41 @@ func TestEnvFields(t *testing.T) {
 	_ = env.HasColor
 }
 
-// Tests for Mode.String()
+// Tests for DisplayMode.String()
 
 func TestModeString(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want string
 	}{
-		{ModeHeadless, "headless"},
-		{ModeCLI, "cli"},
-		{ModeTUI, "tui"},
-		{ModeGUI, "gui"},
-		{Mode(99), "unknown"},
+		{DisplayModeHeadless, "headless"},
+		{DisplayModeCLI, "cli"},
+		{DisplayModeTUI, "tui"},
+		{DisplayModeGUI, "gui"},
+		{DisplayMode(99), "unknown"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
 			got := tt.mode.String()
 			if got != tt.want {
-				t.Errorf("Mode.String() = %q, want %q", got, tt.want)
+				t.Errorf("DisplayMode.String() = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Mode.SupportsInteraction()
+// Tests for DisplayMode.SupportsInteraction()
 
 func TestModeSupportsInteraction(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want bool
 	}{
-		{ModeHeadless, false},
-		{ModeCLI, false},
-		{ModeTUI, true},
-		{ModeGUI, true},
+		{DisplayModeHeadless, false},
+		{DisplayModeCLI, false},
+		{DisplayModeTUI, true},
+		{DisplayModeGUI, true},
 	}
 
 	for _, tt := range tests {
@@ -108,17 +108,17 @@ func TestModeSupportsInteraction(t *testing.T) {
 	}
 }
 
-// Tests for Mode.SupportsColors()
+// Tests for DisplayMode.SupportsColors()
 
 func TestModeSupportsColors(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want bool
 	}{
-		{ModeHeadless, false},
-		{ModeCLI, true},
-		{ModeTUI, true},
-		{ModeGUI, true},
+		{DisplayModeHeadless, false},
+		{DisplayModeCLI, true},
+		{DisplayModeTUI, true},
+		{DisplayModeGUI, true},
 	}
 
 	for _, tt := range tests {
@@ -131,17 +131,17 @@ func TestModeSupportsColors(t *testing.T) {
 	}
 }
 
-// Tests for Mode.SupportsRichOutput()
+// Tests for DisplayMode.SupportsRichOutput()
 
 func TestModeSupportsRichOutput(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want bool
 	}{
-		{ModeHeadless, false},
-		{ModeCLI, false},
-		{ModeTUI, true},
-		{ModeGUI, true},
+		{DisplayModeHeadless, false},
+		{DisplayModeCLI, false},
+		{DisplayModeTUI, true},
+		{DisplayModeGUI, true},
 	}
 
 	for _, tt := range tests {
@@ -154,212 +154,212 @@ func TestModeSupportsRichOutput(t *testing.T) {
 	}
 }
 
-// Tests for Mode.IsInteractive()
+// Tests for DisplayMode.IsDisplayModeInteractive()
 
 func TestModeIsInteractive(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want bool
 	}{
-		{ModeHeadless, false},
-		{ModeCLI, false},
-		{ModeTUI, true},
-		{ModeGUI, true},
+		{DisplayModeHeadless, false},
+		{DisplayModeCLI, false},
+		{DisplayModeTUI, true},
+		{DisplayModeGUI, true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.mode.String(), func(t *testing.T) {
-			got := tt.mode.IsInteractive()
+			got := tt.mode.IsDisplayModeInteractive()
 			if got != tt.want {
-				t.Errorf("IsInteractive() = %v, want %v", got, tt.want)
+				t.Errorf("IsDisplayModeInteractive() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Mode.IsDaemon()
+// Tests for DisplayMode.IsDisplayModeHeadless()
 
 func TestModeIsDaemon(t *testing.T) {
 	tests := []struct {
-		mode Mode
+		mode DisplayMode
 		want bool
 	}{
-		{ModeHeadless, true},
-		{ModeCLI, false},
-		{ModeTUI, false},
-		{ModeGUI, false},
+		{DisplayModeHeadless, true},
+		{DisplayModeCLI, false},
+		{DisplayModeTUI, false},
+		{DisplayModeGUI, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.mode.String(), func(t *testing.T) {
-			got := tt.mode.IsDaemon()
+			got := tt.mode.IsDisplayModeHeadless()
 			if got != tt.want {
-				t.Errorf("IsDaemon() = %v, want %v", got, tt.want)
+				t.Errorf("IsDisplayModeHeadless() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Env.GetMode()
+// Tests for DisplayEnv.DetectDisplayMode()
 
 func TestEnvGetMode(t *testing.T) {
 	tests := []struct {
 		name string
-		env  Env
-		want Mode
+		env  DisplayEnv
+		want DisplayMode
 	}{
 		{
 			name: "headless - no terminal no display",
-			env:  Env{IsTerminal: false, HasDisplay: false},
-			want: ModeHeadless,
+			env:  DisplayEnv{IsTerminal: false, HasDisplay: false},
+			want: DisplayModeHeadless,
 		},
 		{
 			name: "gui - has display not remote",
-			env:  Env{IsTerminal: true, HasDisplay: true, IsSSH: false, IsMosh: false},
-			want: ModeGUI,
+			env:  DisplayEnv{IsTerminal: true, HasDisplay: true, IsSSH: false, IsMosh: false},
+			want: DisplayModeGUI,
 		},
 		{
 			name: "tui - terminal over ssh",
-			env:  Env{IsTerminal: true, HasDisplay: true, IsSSH: true},
-			want: ModeTUI,
+			env:  DisplayEnv{IsTerminal: true, HasDisplay: true, IsSSH: true},
+			want: DisplayModeTUI,
 		},
 		{
 			name: "tui - terminal over mosh",
-			env:  Env{IsTerminal: true, HasDisplay: true, IsMosh: true},
-			want: ModeTUI,
+			env:  DisplayEnv{IsTerminal: true, HasDisplay: true, IsMosh: true},
+			want: DisplayModeTUI,
 		},
 		{
 			name: "tui - terminal no display",
-			env:  Env{IsTerminal: true, HasDisplay: false},
-			want: ModeTUI,
+			env:  DisplayEnv{IsTerminal: true, HasDisplay: false},
+			want: DisplayModeTUI,
 		},
 		{
 			name: "cli - no terminal but has display",
-			env:  Env{IsTerminal: false, HasDisplay: true, IsSSH: false},
-			want: ModeGUI,
+			env:  DisplayEnv{IsTerminal: false, HasDisplay: true, IsSSH: false},
+			want: DisplayModeGUI,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.env.GetMode()
+			got := tt.env.DetectDisplayMode()
 			if got != tt.want {
-				t.Errorf("GetMode() = %v, want %v", got, tt.want)
+				t.Errorf("DetectDisplayMode() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Env.IsRemote()
+// Tests for DisplayEnv.IsDisplayEnvironmentRemoteSession()
 
 func TestEnvIsRemote(t *testing.T) {
 	tests := []struct {
 		name string
-		env  Env
+		env  DisplayEnv
 		want bool
 	}{
 		{
 			name: "not remote",
-			env:  Env{IsSSH: false, IsMosh: false},
+			env:  DisplayEnv{IsSSH: false, IsMosh: false},
 			want: false,
 		},
 		{
 			name: "ssh",
-			env:  Env{IsSSH: true, IsMosh: false},
+			env:  DisplayEnv{IsSSH: true, IsMosh: false},
 			want: true,
 		},
 		{
 			name: "mosh",
-			env:  Env{IsSSH: false, IsMosh: true},
+			env:  DisplayEnv{IsSSH: false, IsMosh: true},
 			want: true,
 		},
 		{
 			name: "both",
-			env:  Env{IsSSH: true, IsMosh: true},
+			env:  DisplayEnv{IsSSH: true, IsMosh: true},
 			want: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.env.IsRemote()
+			got := tt.env.IsDisplayEnvironmentRemoteSession()
 			if got != tt.want {
-				t.Errorf("IsRemote() = %v, want %v", got, tt.want)
+				t.Errorf("IsDisplayEnvironmentRemoteSession() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Env.IsMultiplexed()
+// Tests for DisplayEnv.IsTerminalMultiplexerActive()
 
 func TestEnvIsMultiplexed(t *testing.T) {
 	tests := []struct {
 		name string
-		env  Env
+		env  DisplayEnv
 		want bool
 	}{
 		{
 			name: "not multiplexed",
-			env:  Env{IsScreen: false, IsTmux: false},
+			env:  DisplayEnv{IsScreen: false, IsTmux: false},
 			want: false,
 		},
 		{
 			name: "screen",
-			env:  Env{IsScreen: true, IsTmux: false},
+			env:  DisplayEnv{IsScreen: true, IsTmux: false},
 			want: true,
 		},
 		{
 			name: "tmux",
-			env:  Env{IsScreen: false, IsTmux: true},
+			env:  DisplayEnv{IsScreen: false, IsTmux: true},
 			want: true,
 		},
 		{
 			name: "both",
-			env:  Env{IsScreen: true, IsTmux: true},
+			env:  DisplayEnv{IsScreen: true, IsTmux: true},
 			want: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.env.IsMultiplexed()
+			got := tt.env.IsTerminalMultiplexerActive()
 			if got != tt.want {
-				t.Errorf("IsMultiplexed() = %v, want %v", got, tt.want)
+				t.Errorf("IsTerminalMultiplexerActive() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-// Tests for Env.TerminalSize()
+// Tests for DisplayEnv.TerminalSize()
 
 func TestEnvTerminalSize(t *testing.T) {
 	tests := []struct {
 		name     string
-		env      Env
+		env      DisplayEnv
 		wantCols int
 		wantRows int
 	}{
 		{
 			name:     "has size",
-			env:      Env{Cols: 120, Rows: 40},
+			env:      DisplayEnv{Cols: 120, Rows: 40},
 			wantCols: 120,
 			wantRows: 40,
 		},
 		{
 			name:     "no size - default",
-			env:      Env{Cols: 0, Rows: 0},
+			env:      DisplayEnv{Cols: 0, Rows: 0},
 			wantCols: 80,
 			wantRows: 24,
 		},
 		{
 			name:     "only cols - default",
-			env:      Env{Cols: 100, Rows: 0},
+			env:      DisplayEnv{Cols: 100, Rows: 0},
 			wantCols: 80,
 			wantRows: 24,
 		},
 		{
 			name:     "only rows - default",
-			env:      Env{Cols: 0, Rows: 30},
+			env:      DisplayEnv{Cols: 0, Rows: 30},
 			wantCols: 80,
 			wantRows: 24,
 		},
@@ -378,25 +378,25 @@ func TestEnvTerminalSize(t *testing.T) {
 	}
 }
 
-// Tests for Mode constants
+// Tests for DisplayMode constants
 
 func TestModeConstants(t *testing.T) {
 	// Verify the ordering of constants is correct
-	if ModeHeadless >= ModeCLI {
-		t.Error("ModeHeadless should be < ModeCLI")
+	if DisplayModeHeadless >= DisplayModeCLI {
+		t.Error("DisplayModeHeadless should be < DisplayModeCLI")
 	}
-	if ModeCLI >= ModeTUI {
-		t.Error("ModeCLI should be < ModeTUI")
+	if DisplayModeCLI >= DisplayModeTUI {
+		t.Error("DisplayModeCLI should be < DisplayModeTUI")
 	}
-	if ModeTUI >= ModeGUI {
-		t.Error("ModeTUI should be < ModeGUI")
+	if DisplayModeTUI >= DisplayModeGUI {
+		t.Error("DisplayModeTUI should be < DisplayModeGUI")
 	}
 }
 
-// Tests for Env struct
+// Tests for DisplayEnv struct
 
 func TestEnvStruct(t *testing.T) {
-	env := Env{
+	env := DisplayEnv{
 		HasDisplay:  true,
 		DisplayType: DisplayTypeX11,
 		IsTerminal:  true,
@@ -535,7 +535,7 @@ func restoreEnv(key, value string) {
 	}
 }
 
-// Tests for Env.detectUnixDisplay() - only runs on Unix systems
+// Tests for DisplayEnv.detectUnixDisplay() - only runs on Unix systems
 
 func TestDetectUnixDisplay(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -603,7 +603,7 @@ func TestDetectUnixDisplay(t *testing.T) {
 				os.Setenv("DISPLAY", tt.xDisplay)
 			}
 
-			env := &Env{}
+			env := &DisplayEnv{}
 			env.detectUnixDisplay()
 
 			if env.HasDisplay != tt.wantHasDisplay {
@@ -616,7 +616,7 @@ func TestDetectUnixDisplay(t *testing.T) {
 	}
 }
 
-// Tests for Env.detectMacOSDisplay() - runs on darwin
+// Tests for DisplayEnv.detectMacOSDisplay() - runs on darwin
 
 func TestDetectMacOSDisplay(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -630,6 +630,8 @@ func TestDetectMacOSDisplay(t *testing.T) {
 	origMosh := os.Getenv("MOSH")
 	origMoshConn := os.Getenv("MOSH_CONNECTION")
 	origXPC := os.Getenv("XPC_SERVICE_NAME")
+	origBundleIdentifier := os.Getenv("__CFBundleIdentifier")
+	originalLaunchctlManagerName := launchctlManagerNameFunc
 
 	// Cleanup after tests
 	defer func() {
@@ -639,6 +641,8 @@ func TestDetectMacOSDisplay(t *testing.T) {
 		restoreEnv("MOSH", origMosh)
 		restoreEnv("MOSH_CONNECTION", origMoshConn)
 		restoreEnv("XPC_SERVICE_NAME", origXPC)
+		restoreEnv("__CFBundleIdentifier", origBundleIdentifier)
+		launchctlManagerNameFunc = originalLaunchctlManagerName
 	}()
 
 	tests := []struct {
@@ -646,6 +650,7 @@ func TestDetectMacOSDisplay(t *testing.T) {
 		isSSH           bool
 		isMosh          bool
 		xpcService      string
+		managerName     string
 		wantHasDisplay  bool
 		wantDisplayType DisplayType
 	}{
@@ -667,6 +672,7 @@ func TestDetectMacOSDisplay(t *testing.T) {
 			name:            "Normal macOS has display",
 			isSSH:           false,
 			isMosh:          false,
+			managerName:     "Aqua",
 			wantHasDisplay:  true,
 			wantDisplayType: DisplayTypeMacOS,
 		},
@@ -675,14 +681,14 @@ func TestDetectMacOSDisplay(t *testing.T) {
 			isSSH:      false,
 			isMosh:     false,
 			xpcService: "com.apple.test",
-			// depends on actual ppid
-			wantHasDisplay: os.Getppid() != 1,
-			wantDisplayType: func() DisplayType {
-				if os.Getppid() == 1 {
-					return DisplayTypeNone
-				}
-				return DisplayTypeMacOS
-			}(),
+			managerName: "Aqua",
+			wantHasDisplay: true,
+			wantDisplayType: DisplayTypeMacOS,
+		},
+		{
+			name:            "No Aqua session is headless",
+			wantHasDisplay:  false,
+			wantDisplayType: DisplayTypeNone,
 		},
 	}
 
@@ -695,12 +701,14 @@ func TestDetectMacOSDisplay(t *testing.T) {
 			os.Unsetenv("MOSH")
 			os.Unsetenv("MOSH_CONNECTION")
 			os.Unsetenv("XPC_SERVICE_NAME")
+			os.Unsetenv("__CFBundleIdentifier")
 
 			if tt.xpcService != "" {
 				os.Setenv("XPC_SERVICE_NAME", tt.xpcService)
 			}
+			launchctlManagerNameFunc = func() (string, error) { return tt.managerName, nil }
 
-			env := &Env{
+			env := &DisplayEnv{
 				IsSSH:  tt.isSSH,
 				IsMosh: tt.isMosh,
 			}
@@ -723,47 +731,20 @@ func TestDetectMacOSDisplayXPCService(t *testing.T) {
 		t.Skip("Skipping macOS display test on Windows")
 	}
 
-	origXPC := os.Getenv("XPC_SERVICE_NAME")
-	defer restoreEnv("XPC_SERVICE_NAME", origXPC)
-
-	// If ppid is 1 (Docker container or init), we can test the XPC path
-	if os.Getppid() == 1 {
-		os.Setenv("XPC_SERVICE_NAME", "com.apple.launchdaemon.test")
-
-		env := &Env{
-			IsSSH:  false,
-			IsMosh: false,
-		}
-		env.detectMacOSDisplay()
-
-		// With XPC_SERVICE_NAME set and ppid == 1, should detect as service
-		if env.HasDisplay {
-			t.Error("HasDisplay should be false for XPC service with ppid=1")
-		}
-		if env.DisplayType != DisplayTypeNone {
-			t.Errorf("DisplayType = %v, want %v", env.DisplayType, DisplayTypeNone)
-		}
-	} else {
-		// If ppid != 1, just verify the branch logic works
-		os.Setenv("XPC_SERVICE_NAME", "com.apple.test")
-
-		env := &Env{
-			IsSSH:  false,
-			IsMosh: false,
-		}
-		env.detectMacOSDisplay()
-
-		// With XPC_SERVICE_NAME but ppid != 1, should still have display
-		if !env.HasDisplay {
-			t.Error("HasDisplay should be true when XPC_SERVICE_NAME set but ppid != 1")
-		}
-		if env.DisplayType != DisplayTypeMacOS {
-			t.Errorf("DisplayType = %v, want %v", env.DisplayType, DisplayTypeMacOS)
-		}
+	origBundleIdentifier := os.Getenv("__CFBundleIdentifier")
+	defer restoreEnv("__CFBundleIdentifier", origBundleIdentifier)
+	originalLaunchctlManagerName := launchctlManagerNameFunc
+	defer func() { launchctlManagerNameFunc = originalLaunchctlManagerName }()
+	os.Setenv("__CFBundleIdentifier", "com.example.app")
+	launchctlManagerNameFunc = func() (string, error) { return "", nil }
+	env := &DisplayEnv{}
+	env.detectMacOSDisplay()
+	if !env.HasDisplay || env.DisplayType != DisplayTypeMacOS {
+		t.Fatalf("bundle display detection = %t/%s, want true/macos", env.HasDisplay, env.DisplayType)
 	}
 }
 
-// Tests for Env.detectPlatformDisplay() - dispatches based on OS
+// Tests for DisplayEnv.detectPlatformDisplay() - dispatches based on OS
 
 func TestDetectPlatformDisplay(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -784,7 +765,7 @@ func TestDetectPlatformDisplay(t *testing.T) {
 	os.Unsetenv("WAYLAND_DISPLAY")
 	os.Unsetenv("DISPLAY")
 
-	env := &Env{
+	env := &DisplayEnv{
 		OS: runtime.GOOS,
 	}
 	env.detectPlatformDisplay()
@@ -809,35 +790,35 @@ func TestDetectPlatformDisplay(t *testing.T) {
 	}
 }
 
-// Tests for Env.GetMode() - additional edge cases
+// Tests for DisplayEnv.DetectDisplayMode() - additional edge cases
 
 func TestEnvGetModeCLI(t *testing.T) {
 	// Test case: no terminal, has display, but over SSH -> should fall through to CLI
-	env := Env{
+	env := DisplayEnv{
 		IsTerminal: false,
 		HasDisplay: true,
 		IsSSH:      true,
 	}
-	got := env.GetMode()
-	if got != ModeCLI {
-		t.Errorf("GetMode() = %v, want %v (CLI mode for non-terminal with SSH)", got, ModeCLI)
+	got := env.DetectDisplayMode()
+	if got != DisplayModeCLI {
+		t.Errorf("DetectDisplayMode() = %v, want %v (CLI mode for non-terminal with SSH)", got, DisplayModeCLI)
 	}
 }
 
 func TestEnvGetModeMoshCLI(t *testing.T) {
 	// Test case: no terminal, has display, but over mosh -> should fall through to CLI
-	env := Env{
+	env := DisplayEnv{
 		IsTerminal: false,
 		HasDisplay: true,
 		IsMosh:     true,
 	}
-	got := env.GetMode()
-	if got != ModeCLI {
-		t.Errorf("GetMode() = %v, want %v (CLI mode for non-terminal with Mosh)", got, ModeCLI)
+	got := env.DetectDisplayMode()
+	if got != DisplayModeCLI {
+		t.Errorf("DetectDisplayMode() = %v, want %v (CLI mode for non-terminal with Mosh)", got, DisplayModeCLI)
 	}
 }
 
-// Tests for Detect() with environment manipulation
+// Tests for DetectDisplayEnv() with environment manipulation
 
 func TestDetectWithEnvironment(t *testing.T) {
 	// Save original environment
@@ -866,7 +847,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("SSH_CONNECTION")
 		os.Setenv("SSH_CLIENT", "192.168.1.1 12345 22")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsSSH {
 			t.Error("IsSSH should be true when SSH_CLIENT is set")
 		}
@@ -878,7 +859,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("SSH_CONNECTION")
 		os.Setenv("SSH_TTY", "/dev/pts/0")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsSSH {
 			t.Error("IsSSH should be true when SSH_TTY is set")
 		}
@@ -890,7 +871,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("SSH_CONNECTION")
 		os.Setenv("SSH_CONNECTION", "192.168.1.1 12345 192.168.1.2 22")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsSSH {
 			t.Error("IsSSH should be true when SSH_CONNECTION is set")
 		}
@@ -901,7 +882,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("MOSH_CONNECTION")
 		os.Setenv("MOSH", "1")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsMosh {
 			t.Error("IsMosh should be true when MOSH is set")
 		}
@@ -912,7 +893,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("MOSH_CONNECTION")
 		os.Setenv("MOSH_CONNECTION", "192.168.1.1:60001")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsMosh {
 			t.Error("IsMosh should be true when MOSH_CONNECTION is set")
 		}
@@ -922,7 +903,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("STY")
 		os.Setenv("STY", "12345.pts-0.hostname")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsScreen {
 			t.Error("IsScreen should be true when STY is set")
 		}
@@ -932,7 +913,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("TMUX")
 		os.Setenv("TMUX", "/tmp/tmux-1000/default,12345,0")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if !env.IsTmux {
 			t.Error("IsTmux should be true when TMUX is set")
 		}
@@ -947,7 +928,7 @@ func TestDetectWithEnvironment(t *testing.T) {
 		os.Unsetenv("STY")
 		os.Unsetenv("TMUX")
 
-		env := Detect()
+		env := DetectDisplayEnv()
 		if env.IsSSH {
 			t.Error("IsSSH should be false when no SSH env vars are set")
 		}
@@ -963,48 +944,48 @@ func TestDetectWithEnvironment(t *testing.T) {
 	})
 }
 
-// Tests for Mode type edge cases
+// Tests for DisplayMode type edge cases
 
 func TestModeEdgeCases(t *testing.T) {
 	// Test negative mode value
-	negativeMode := Mode(-1)
+	negativeMode := DisplayMode(-1)
 	if negativeMode.String() != "unknown" {
-		t.Errorf("Mode(-1).String() = %q, want %q", negativeMode.String(), "unknown")
+		t.Errorf("DisplayMode(-1).String() = %q, want %q", negativeMode.String(), "unknown")
 	}
 
 	// Test very large mode value
-	largeMode := Mode(1000)
+	largeMode := DisplayMode(1000)
 	if largeMode.String() != "unknown" {
-		t.Errorf("Mode(1000).String() = %q, want %q", largeMode.String(), "unknown")
+		t.Errorf("DisplayMode(1000).String() = %q, want %q", largeMode.String(), "unknown")
 	}
 
 	// Test SupportsInteraction for edge cases
 	if negativeMode.SupportsInteraction() {
-		t.Error("Mode(-1).SupportsInteraction() should be false")
+		t.Error("DisplayMode(-1).SupportsInteraction() should be false")
 	}
 
 	// Test SupportsColors for edge cases
 	if negativeMode.SupportsColors() {
-		t.Error("Mode(-1).SupportsColors() should be false")
+		t.Error("DisplayMode(-1).SupportsColors() should be false")
 	}
 
 	// Test SupportsRichOutput for edge cases
 	if negativeMode.SupportsRichOutput() {
-		t.Error("Mode(-1).SupportsRichOutput() should be false")
+		t.Error("DisplayMode(-1).SupportsRichOutput() should be false")
 	}
 
-	// Test IsInteractive for edge cases
-	if negativeMode.IsInteractive() {
-		t.Error("Mode(-1).IsInteractive() should be false")
+	// Test IsDisplayModeInteractive for edge cases
+	if negativeMode.IsDisplayModeInteractive() {
+		t.Error("DisplayMode(-1).IsDisplayModeInteractive() should be false")
 	}
 
-	// Test IsDaemon for edge cases
-	if negativeMode.IsDaemon() {
-		t.Error("Mode(-1).IsDaemon() should be false")
+	// Test IsDisplayModeHeadless for edge cases
+	if negativeMode.IsDisplayModeHeadless() {
+		t.Error("DisplayMode(-1).IsDisplayModeHeadless() should be false")
 	}
 }
 
-// Tests for Env with various display types
+// Tests for DisplayEnv with various display types
 
 func TestEnvWithDisplayTypes(t *testing.T) {
 	tests := []struct {
@@ -1020,7 +1001,7 @@ func TestEnvWithDisplayTypes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := Env{
+			env := DisplayEnv{
 				DisplayType: tt.displayType,
 			}
 			if env.DisplayType != tt.displayType {
@@ -1030,17 +1011,17 @@ func TestEnvWithDisplayTypes(t *testing.T) {
 	}
 }
 
-// Test Detect function returns consistent OS
+// Test DetectDisplayEnv function returns consistent OS
 
 func TestDetectOS(t *testing.T) {
-	env := Detect()
+	env := DetectDisplayEnv()
 	expectedOS := runtime.GOOS
 	if env.OS != expectedOS {
 		t.Errorf("OS = %q, want %q", env.OS, expectedOS)
 	}
 }
 
-// Tests for GetMode with all possible combinations
+// Tests for DetectDisplayMode with all possible combinations
 
 func TestGetModeAllCombinations(t *testing.T) {
 	tests := []struct {
@@ -1049,41 +1030,41 @@ func TestGetModeAllCombinations(t *testing.T) {
 		hasDisplay bool
 		isSSH      bool
 		isMosh     bool
-		want       Mode
+		want       DisplayMode
 	}{
 		// Headless cases
-		{"headless: no terminal, no display", false, false, false, false, ModeHeadless},
-		{"headless: no terminal, no display, SSH", false, false, true, false, ModeHeadless},
-		{"headless: no terminal, no display, Mosh", false, false, false, true, ModeHeadless},
+		{"headless: no terminal, no display", false, false, false, false, DisplayModeHeadless},
+		{"headless: no terminal, no display, SSH", false, false, true, false, DisplayModeHeadless},
+		{"headless: no terminal, no display, Mosh", false, false, false, true, DisplayModeHeadless},
 
 		// GUI cases
-		{"gui: terminal, display, local", true, true, false, false, ModeGUI},
-		{"gui: no terminal, display, local", false, true, false, false, ModeGUI},
+		{"gui: terminal, display, local", true, true, false, false, DisplayModeGUI},
+		{"gui: no terminal, display, local", false, true, false, false, DisplayModeGUI},
 
 		// TUI cases
-		{"tui: terminal, display, SSH", true, true, true, false, ModeTUI},
-		{"tui: terminal, display, Mosh", true, true, false, true, ModeTUI},
-		{"tui: terminal, display, SSH+Mosh", true, true, true, true, ModeTUI},
-		{"tui: terminal, no display", true, false, false, false, ModeTUI},
-		{"tui: terminal, no display, SSH", true, false, true, false, ModeTUI},
+		{"tui: terminal, display, SSH", true, true, true, false, DisplayModeTUI},
+		{"tui: terminal, display, Mosh", true, true, false, true, DisplayModeTUI},
+		{"tui: terminal, display, SSH+Mosh", true, true, true, true, DisplayModeTUI},
+		{"tui: terminal, no display", true, false, false, false, DisplayModeTUI},
+		{"tui: terminal, no display, SSH", true, false, true, false, DisplayModeTUI},
 
 		// CLI cases
-		{"cli: no terminal, display, SSH", false, true, true, false, ModeCLI},
-		{"cli: no terminal, display, Mosh", false, true, false, true, ModeCLI},
-		{"cli: no terminal, display, SSH+Mosh", false, true, true, true, ModeCLI},
+		{"cli: no terminal, display, SSH", false, true, true, false, DisplayModeCLI},
+		{"cli: no terminal, display, Mosh", false, true, false, true, DisplayModeCLI},
+		{"cli: no terminal, display, SSH+Mosh", false, true, true, true, DisplayModeCLI},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := Env{
+			env := DisplayEnv{
 				IsTerminal: tt.isTerminal,
 				HasDisplay: tt.hasDisplay,
 				IsSSH:      tt.isSSH,
 				IsMosh:     tt.isMosh,
 			}
-			got := env.GetMode()
+			got := env.DetectDisplayMode()
 			if got != tt.want {
-				t.Errorf("GetMode() = %v (%s), want %v (%s)", got, got.String(), tt.want, tt.want.String())
+				t.Errorf("DetectDisplayMode() = %v (%s), want %v (%s)", got, got.String(), tt.want, tt.want.String())
 			}
 		})
 	}

@@ -35,7 +35,7 @@ func (p *PrivilegeEscalator) Method() string {
 }
 
 // IsAvailable returns true if privilege escalation is available
-func (p *PrivilegeEscalator) IsAvailable() bool {
+func (p *PrivilegeEscalator) IsPrivilegeEscalationAvailable() bool {
 	return p.method != "none" || os.Geteuid() == 0
 }
 
@@ -179,6 +179,8 @@ var reservedSystemIDs = map[int]bool{
 	179: true,
 }
 
+var readSystemAccountFile = os.ReadFile
+
 // findAvailableUnixSystemID finds available ID in range 200-899
 // Per AI.md PART 24: Safe system range 200-899 (avoids well-known service IDs)
 func findAvailableUnixSystemID() (int, error) {
@@ -189,26 +191,29 @@ func findAvailableUnixSystemID() (int, error) {
 		usedIDs[id] = true
 	}
 
-	// Read /etc/passwd to get used UIDs
-	if data, err := os.ReadFile("/etc/passwd"); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			parts := strings.Split(line, ":")
-			if len(parts) >= 3 {
-				if uid, err := strconv.Atoi(parts[2]); err == nil {
-					usedIDs[uid] = true
-				}
+	// Both account databases must be readable before an unused identity can be
+	// selected; treating a read failure as an empty database could duplicate IDs.
+	passwdData, err := readSystemAccountFile("/etc/passwd")
+	if err != nil {
+		return 0, fmt.Errorf("read /etc/passwd for available service IDs: %w", err)
+	}
+	groupData, err := readSystemAccountFile("/etc/group")
+	if err != nil {
+		return 0, fmt.Errorf("read /etc/group for available service IDs: %w", err)
+	}
+	for _, line := range strings.Split(string(passwdData), "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) >= 3 {
+			if uid, err := strconv.Atoi(parts[2]); err == nil {
+				usedIDs[uid] = true
 			}
 		}
 	}
-
-	// Read /etc/group to get used GIDs
-	if data, err := os.ReadFile("/etc/group"); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			parts := strings.Split(line, ":")
-			if len(parts) >= 3 {
-				if gid, err := strconv.Atoi(parts[2]); err == nil {
-					usedIDs[gid] = true
-				}
+	for _, line := range strings.Split(string(groupData), "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) >= 3 {
+			if gid, err := strconv.Atoi(parts[2]); err == nil {
+				usedIDs[gid] = true
 			}
 		}
 	}
@@ -261,21 +266,11 @@ func ReExecWithPrivileges() error {
 		return nil
 	}
 
-	escalator := NewPrivilegeEscalator()
-	if !escalator.IsAvailable() {
-		return fmt.Errorf("no privilege escalation method available (not in sudo/wheel group)")
+	if !CanEscalate() {
+		return fmt.Errorf("no detected privilege escalation method is available")
 	}
 
-	self, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("failed to determine executable path: %w", err)
-	}
-
-	cmd := escalator.EscalateCommand(self, os.Args[1:]...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return reExecCurrentProcessWithPrivileges()
 }
 
 // handleEscalation manages privilege escalation for service installation operations.

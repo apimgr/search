@@ -10,6 +10,14 @@ import (
 	"github.com/apimgr/search/src/client/surface"
 )
 
+type localizedInitFailure struct {
+	message string
+	cause   error
+}
+
+func (failure localizedInitFailure) Error() string { return failure.message }
+func (failure localizedInitFailure) Unwrap() error { return failure.cause }
+
 // InitCLI initializes the CLI environment.
 // Per AI.md PART 32: CLI Startup Sequence (NON-NEGOTIABLE)
 // 1. Ensure directories exist
@@ -19,21 +27,26 @@ import (
 func InitCLI() error {
 	// Step 1: Create directories with correct permissions
 	if err := path.EnsureDirs(); err != nil {
-		return fmt.Errorf("%s: %w", surface.Text("client.init.directories_failed"), err)
+		return localizedInitFailure{message: surface.Text("client.init.directories_failed"), cause: err}
 	}
+	return InitCLIRuntime()
+}
 
-	// Step 2: Initialize logging with configuration
+// InitCLIRuntime initializes logging and cache after command flags and cli.yml
+// have been parsed by the command package.
+func InitCLIRuntime() error {
+	// Step 1: Initialize logging with configuration
 	// Per AI.md PART 32 lines 42749-42755: Comprehensive logging
 	if err := InitLogging(); err != nil {
 		// Non-fatal - log to stderr if file fails
-		fmt.Fprintln(os.Stderr, surface.Text("client.init.log_warning", err))
+		fmt.Fprintln(os.Stderr, surface.Text("client.init.log_unavailable"))
 	}
 
-	// Step 3: Initialize cache
+	// Step 2: Initialize cache
 	// Per AI.md PART 32 lines 42756-42760: Cache configuration
 	if err := InitCache(); err != nil {
 		// Non-fatal - cache is optional
-		LogWarn("could not initialize cache", "error", err)
+		LogWarn(surface.Text("client.init.cache_unavailable"))
 	}
 
 	return nil

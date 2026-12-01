@@ -2,8 +2,8 @@
 //
 // Per AI.md PART 8 step 16: a hardcoded `public_ip_refresh` scheduler task
 // runs on startup and every 12 hours, queries a small set of well-known
-// "what is my IP" endpoints, caches the result in memory, and exposes it to
-// the rest of the server (FQDN detection) via Server.GetPublicIP().
+// "what is my IP" endpoints, and caches the result in memory for server
+// components that need the host's own public address.
 //
 // Privacy note: this only reads the *server's* own public IP, not any user's
 // IP. The cached value is never persisted to disk and never logged.
@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/ssl"
 )
 
 // publicIPProviders is the fallback chain used to discover the server's
@@ -78,8 +77,6 @@ func (s *Server) refreshPublicIP(ctx context.Context) error {
 		publicIP.ip = ip
 		publicIP.updatedAt = time.Now()
 		publicIP.mu.Unlock()
-		// Hand the value to ssl so GetFQDN can use it for FQDN detection.
-		ssl.SetCachedPublicIP(ip)
 		if previous != ip {
 			slog.Info("Refreshed public IP", "provider", url)
 		}

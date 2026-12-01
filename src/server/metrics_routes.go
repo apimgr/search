@@ -8,7 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/api"
+	"github.com/apimgr/search/src/config"
 )
 
 // metricsServiceNames are the three metrics services defined by AI.md PART 20.
@@ -16,7 +17,6 @@ import (
 const (
 	metricsServicePrometheus = "prometheus"
 	metricsServiceGrafana    = "grafana"
-	metricsServiceLoki       = "loki"
 )
 
 // metricsAuth wraps a metrics service handler with mandatory per-service
@@ -47,6 +47,9 @@ func (s *Server) metricsAuth(service string, next http.Handler) http.HandlerFunc
 		header := r.Header.Get("Authorization")
 		const prefix = "Bearer "
 		if !strings.HasPrefix(header, prefix) {
+			if s.rateLimiter != nil {
+				s.rateLimiter.RecordAuthFailure("ip:" + s.middleware.clientIdentity(r))
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="metrics"`)
 			localizedHTTPError(w, r, http.StatusUnauthorized, "errors.unauthorized")
 			return
@@ -57,6 +60,9 @@ func (s *Server) metricsAuth(service string, next http.Handler) http.HandlerFunc
 		presented := sha256.Sum256([]byte(strings.TrimPrefix(header, prefix)))
 		expected := sha256.Sum256([]byte(token))
 		if subtle.ConstantTimeCompare(presented[:], expected[:]) != 1 {
+			if s.rateLimiter != nil {
+				s.rateLimiter.RecordAuthFailure("ip:" + s.middleware.clientIdentity(r))
+			}
 			localizedHTTPError(w, r, http.StatusUnauthorized, "errors.invalid_token")
 			return
 		}
@@ -74,8 +80,6 @@ func metricsServiceToken(s *Server, service string) string {
 		return tokens.Prometheus
 	case metricsServiceGrafana:
 		return tokens.Grafana
-	case metricsServiceLoki:
-		return tokens.Loki
 	}
 	return ""
 }
@@ -84,51 +88,62 @@ func metricsServiceToken(s *Server, service string) string {
 // PART 20 "Endpoints". Every alias invokes the SAME handler and is never a
 // redirect, because redirects break Prometheus scrapers.
 func (s *Server) registerMetricsRoutes(r chi.Router) {
-	s.logDisabledMetricsServices()
-
-	prom := s.metricsAuth(metricsServicePrometheus, s.metrics.Handler())
-	grafana := s.metricsAuth(metricsServiceGrafana, s.metricsGrafanaHandler())
-	loki := s.metricsAuth(metricsServiceLoki, s.metricsLokiHandler())
-
-	mount := func(prefix string) {
-		// The bare path serves the SAME handler as /prometheus
-		r.Method(http.MethodGet, prefix, prom)
-		r.Method(http.MethodGet, prefix+"/prometheus", prom)
-		r.Method(http.MethodGet, prefix+"/grafana", grafana)
-		r.Method(http.MethodGet, prefix+"/loki", loki)
+	if s.config == nil {
+		s.config = config.DefaultServerConfig()
 	}
-
-	// Frontend namespace, mirroring the healthz layout
-	mount("/server/metrics")
-	// Versioned API path
-	mount(version.APIPrefix + "/server/metrics")
-	// Unversioned machine-friendly alias for the current api version
-	mount("/api/metrics")
-	// Root alias, gated on server.metrics.root.enabled (default true)
-	if s.config.Server.Metrics.Root.Enabled {
-		mount("/metrics")
+	if s.apiHandler == nil {
+		s.apiHandler = &api.Handler{}
+	}
+	for _, route := range s.routeDefinitions() {
+		if route.Internal && strings.Contains(route.Path, "/metrics") {
+			r.Method(route.Method, route.Path, route.Handler)
+		}
 	}
 }
 
-// logDisabledMetricsServices records once at startup, to the log files only,
-// which metrics services are disabled because their token is empty. Per AI.md
-// PART 20 the reason is logged; the token value never is.
-func (s *Server) logDisabledMetricsServices() {
-	if s.logManager == nil {
-		return
-	}
-
-	if s.config.Server.Metrics.Auth.AllowUnauthenticated {
-		s.logManager.Server().Warn("Metrics authentication disabled by server.metrics.auth.allow_unauthenticated - use only on a firewalled internal network")
-		return
-	}
-
-	for _, service := range []string{metricsServicePrometheus, metricsServiceGrafana, metricsServiceLoki} {
-		if metricsServiceToken(s, service) == "" {
-			s.logManager.Server().Warn("Metrics service disabled: no bearer token configured", map[string]interface{}{
-				"service":    service,
-				"config_key": "server.metrics.auth.tokens." + service,
-			})
+func (s *Server) metricsHandler(service string) http.HandlerFunc {
+	var next http.Handler
+	switch service {
+	case metricsServicePrometheus:
+		next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.refreshTorMetrics()
+			s.metrics.Handler().ServeHTTP(w, r)
+		})
+	case metricsServiceGrafana:
+		next = s.metricsGrafanaHandler()
+	default:
+		return func(w http.ResponseWriter, r *http.Request) {
+			localizedHTTPError(w, r, http.StatusNotFound, "errors.not_found")
 		}
 	}
+	return s.metricsAuth(service, next)
+}
+
+func (s *Server) metricsServicePathHandler(w http.ResponseWriter, r *http.Request) {
+	service := chi.URLParam(r, "service")
+	if service == "" {
+		service = "prometheus"
+	}
+	s.metricsHandler(service).ServeHTTP(w, r)
+}
+
+func (s *Server) refreshTorMetrics() {
+	if s.metrics == nil || s.config == nil {
+		return
+	}
+	status := map[string]any{"running": false, "circuit_established": false}
+	if s.torService != nil {
+		status = s.torService.ControlStatus()
+	}
+	s.setTorMetrics(status)
+}
+
+func (s *Server) setTorMetrics(status map[string]any) {
+	if s.metrics == nil || s.config == nil {
+		return
+	}
+	running, _ := status["running"].(bool)
+	circuitEstablished, _ := status["circuit_established"].(bool)
+	enabled := s.torService != nil && s.torService.IsTorServiceAvailable()
+	s.metrics.SetTorState(enabled, running, circuitEstablished)
 }

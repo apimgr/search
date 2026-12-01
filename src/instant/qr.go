@@ -85,16 +85,16 @@ func (h *QRHandler) HandleInstantQuery(ctx context.Context, query string) (*Answ
 	ascii := generateQRASCII(text)
 	label := i18n.T(lang, "instant.qr_generator_title")
 	var content strings.Builder
-	fmt.Fprintf(&content, `<div class="qr-result"><strong>Text:</strong> %s<br><br>`, escapeHTML(text))
+	fmt.Fprintf(&content, `<div class="qr-result"><strong class="instant-answer-emphasis">Text:</strong> %s<br><br>`, escapeHTML(text))
 	if parsed, err := url.ParseRequestURI(text); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.User == nil {
 		fmt.Fprintf(&content, `<p><a href="%s" rel="nofollow noopener noreferrer">%s</a></p>`, escapeHTML(parsed.String()), escapeHTML(parsed.String()))
 	}
 	fmt.Fprintf(&content, `<img src="data:image/png;base64,%s" alt="%s" class="qr-code-preview" width="256" height="256"><br>`, mainPNG, escapeHTML(label))
-	fmt.Fprintf(&content, `<div class="qr-download-options"><strong>%s</strong> `, escapeHTML(i18n.T(lang, "direct.qr_download_png")))
+	fmt.Fprintf(&content, `<div class="qr-download-options"><strong class="instant-answer-emphasis">%s</strong> `, escapeHTML(i18n.T(lang, "direct.qr_download_png")))
 	for _, size := range imageSizes {
-		fmt.Fprintf(&content, `<a href="data:image/png;base64,%s" download="qr-%d.png">%s</a> `, pngImages[size], size, escapeHTML(i18n.Tf(lang, "direct.qr_size_pixels", "size", strconv.Itoa(size))))
+		fmt.Fprintf(&content, `<a class="btn btn-secondary" href="data:image/png;base64,%s" download="qr-%d.png">%s</a> `, pngImages[size], size, escapeHTML(i18n.Tf(lang, "direct.qr_size_pixels", "size", strconv.Itoa(size))))
 	}
-	fmt.Fprintf(&content, `<br><a href="data:image/svg+xml;base64,%s" download="qr.svg">%s</a></div>`, base64.StdEncoding.EncodeToString(vector), escapeHTML(i18n.T(lang, "direct.qr_download_svg")))
+	fmt.Fprintf(&content, `<br><a class="btn btn-secondary" href="data:image/svg+xml;base64,%s" download="qr.svg">%s</a></div>`, base64.StdEncoding.EncodeToString(vector), escapeHTML(i18n.T(lang, "direct.qr_download_svg")))
 	fmt.Fprintf(&content, `<details><summary>%s</summary><pre class="qr-ascii">%s</pre></details></div>`, i18n.T(lang, "instant.qr_ascii_version"), escapeHTML(ascii))
 	contentHTML := content.String()
 

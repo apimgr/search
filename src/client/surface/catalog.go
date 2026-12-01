@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/client/api"
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/config"
 )
 
 // Argument defines one structured value accepted by a command screen.
@@ -68,7 +68,6 @@ var commands = []Command{
 	{Path: []string{"alerts", "delete"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "manage_token", Label: "client.surface.arguments.manage_token.label", Placeholder: "client.surface.enter_value", Required: true}}},
 	{Path: []string{"answer"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "slug", Label: "client.surface.arguments.slug.label", Placeholder: "client.surface.enter_value", Required: true}}},
 	{Path: []string{"autocomplete"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "prefix", Label: "client.surface.arguments.prefix.label", Placeholder: "client.surface.enter_value", Required: true}}},
-	{Path: []string{"autodiscover"}, Description: "client.surface.command_description"},
 	{Path: []string{"bangs"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "filter", Label: "client.surface.arguments.filter.label", Placeholder: "client.surface.enter_value"}}},
 	{Path: []string{"categories"}, Description: "client.surface.command_description"},
 	{Path: []string{"engines"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "id", Label: "client.surface.arguments.id.label", Placeholder: "client.surface.enter_value"}}},
@@ -82,12 +81,7 @@ var commands = []Command{
 		{Name: "fields", Label: "client.surface.arguments.fields.label", Placeholder: "client.surface.enter_value", Key: "fields"},
 	}},
 	{Path: []string{"related"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "query", Label: "client.surface.arguments.query.label", Placeholder: "client.surface.enter_value", Required: true}}},
-	{Path: []string{"scheduler", "list"}, Description: "client.surface.command_description"},
-	{Path: []string{"scheduler", "show"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "task", Label: "client.surface.arguments.task.label", Placeholder: "client.surface.enter_value", Required: true}}},
-	{Path: []string{"scheduler", "run"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "task", Label: "client.surface.arguments.task.label", Placeholder: "client.surface.enter_value", Required: true}}},
-	{Path: []string{"scheduler", "history"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "task", Label: "client.surface.arguments.task.label", Placeholder: "client.surface.enter_value", Required: true}}},
 	{Path: []string{"search"}, Description: "client.surface.command_description", Arguments: []Argument{{Name: "query", Label: "client.surface.arguments.query.label", Placeholder: "client.surface.enter_value", Required: true}}},
-	{Path: []string{"server-config"}, Description: "client.surface.command_description"},
 	{Path: []string{"status"}, Description: "client.surface.command_description"},
 	{Path: []string{"widget"}, Description: "client.surface.command_description", Arguments: []Argument{
 		{Name: "name", Label: "client.surface.arguments.widget.label", Placeholder: "client.surface.enter_value", Required: true},
@@ -174,7 +168,7 @@ func BuildArgs(command Command, values map[string]string) ([]string, error) {
 // Run executes the corresponding existing CLI leaf command and returns its
 // rendered output. Structured values become individual argv fields without
 // shell parsing or splitting values that contain spaces.
-func Run(ctx context.Context, client *api.Client, command Command, values map[string]string) (output string, runErr error) {
+func ExecuteClientSurfaceCommand(ctx context.Context, client *api.Client, command Command, values map[string]string) (output string, runErr error) {
 	if client == nil {
 		return "", errors.New(Text("client.surface.api_client_missing"))
 	}
@@ -194,11 +188,15 @@ func Run(ctx context.Context, client *api.Client, command Command, values map[st
 
 	args := []string{"--server", client.BaseURL, "--output", "plain"}
 	if client.Token != "" {
-		baseDir := filepath.Join(os.TempDir(), config.ProjectOrg)
-		if err := os.MkdirAll(baseDir, 0755); err != nil {
+		projectTempDir, err := projectTempRoot()
+		if err != nil {
 			return "", fmt.Errorf("%s: %w", Text("client.surface.create_token_directory"), err)
 		}
-		tempDir, err := os.MkdirTemp(baseDir, config.InternalName+"-client-ui-")
+		runsDir := filepath.Join(projectTempDir, "runs")
+		if err := os.MkdirAll(runsDir, 0700); err != nil {
+			return "", fmt.Errorf("%s: %w", Text("client.surface.create_token_directory"), err)
+		}
+		tempDir, err := os.MkdirTemp(runsDir, config.InternalName+"-client-ui-")
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", Text("client.surface.create_token_file_directory"), err)
 		}
@@ -234,6 +232,28 @@ func Run(ctx context.Context, client *api.Client, command Command, values map[st
 		return stdout.String(), fmt.Errorf("%s", message)
 	}
 	return stdout.String(), nil
+}
+
+func projectTempRoot() (string, error) {
+	if root := os.Getenv("PROJECT_TMP_DIR"); root != "" {
+		if err := os.MkdirAll(root, 0700); err != nil {
+			return "", fmt.Errorf("create project temp root: %w", err)
+		}
+		return root, nil
+	}
+	base := os.Getenv("TMPDIR")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home directory for temp root: %w", err)
+		}
+		base = filepath.Join(home, ".local", "tmp")
+	}
+	root := filepath.Join(base, config.InternalOrg, config.InternalName)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", fmt.Errorf("create project temp root: %w", err)
+	}
+	return root, nil
 }
 
 func withoutTokenEnvironment(environment []string) []string {

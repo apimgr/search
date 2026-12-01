@@ -1,12 +1,36 @@
 package server
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/go-chi/chi/v5"
 )
+
+var contentRequestSequence atomic.Uint32
+
+func contentNegotiationRequest(method, target string, body io.Reader) *http.Request {
+	request := httptest.NewRequest(method, target, body)
+	sequence := contentRequestSequence.Add(1) % 0x00fffffe
+	request.RemoteAddr = fmt.Sprintf("127.%d.%d.%d:1234", sequence>>16, (sequence>>8)&0xff, sequence&0xff)
+	return request
+}
+
+func withoutRequestID(t *testing.T, body string) map[string]any {
+	t.Helper()
+	response := decodeJSONTestObject(t, body)
+	if meta, ok := response["meta"].(map[string]any); ok {
+		delete(meta, "request_id")
+	}
+	return response
+}
 
 func TestFrontendAPIPath(t *testing.T) {
 	tests := []struct {
@@ -14,8 +38,9 @@ func TestFrontendAPIPath(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{path: "/", want: "/api/v1/info", ok: true},
+		{path: "/", ok: false},
 		{path: "/search", want: "/api/v1/search", ok: true},
+		{path: "/server/preferences/tools", want: "/api/v1/server/preferences/tools", ok: true},
 		{path: "/server/security/policy", want: "/api/v1/server/security/policy", ok: true},
 		{path: "/direct/math:2+2", want: "/api/v1/direct/math:2+2", ok: true},
 		{path: "/server/security/report/sec_123", ok: false},
@@ -63,6 +88,132 @@ func TestFrontendContentNegotiation(t *testing.T) {
 	}
 }
 
+func TestHomeExplicitHTMLAcceptOverridesHTTPToolUserAgent(t *testing.T) {
+	server := newTestServer(t)
+	request := contentNegotiationRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("User-Agent", "curl/8.14.1")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("home response status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/html") {
+		t.Fatalf("home Content-Type = %q, want HTML for explicit Accept", contentType)
+	}
+}
+
+func TestURLNormalizationPrecedesFrontendContentNegotiation(t *testing.T) {
+	server := newTestServer(t)
+	request := contentNegotiationRequest(http.MethodGet, "/server/about//", nil)
+	request.Header.Set("Accept", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusMovedPermanently {
+		t.Fatalf("noncanonical JSON page request status = %d, want redirect before negotiation", response.Code)
+	}
+	if got, want := response.Header().Get("Location"), "/server/about"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+}
+
+func TestTextBrowserContentNegotiationStripsScriptsAndIndentsHTML(t *testing.T) {
+	server := &Server{}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"UTF-8\">\n</head>\n<body>\n<p>Content</p>\n<script>run()</script>\n</body>\n</html>\n"))
+	})
+	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("User-Agent", "lynx/2.9")
+	response := httptest.NewRecorder()
+	server.contentNegotiationMiddleware(next).ServeHTTP(response, request)
+	body := response.Body.String()
+	if strings.Contains(body, "<script") {
+		t.Fatalf("text-browser response contains scripts: %s", body)
+	}
+	if !strings.Contains(body, "    <meta charset=\"UTF-8\">") {
+		t.Fatalf("text-browser response is not indented by HTML depth: %s", body)
+	}
+}
+
+func TestPreferencesToolsPageJSONMatchesItsAPIEndpoint(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	request := func(path string) *httptest.ResponseRecorder {
+		req := contentNegotiationRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	page := request("/server/preferences/tools")
+	api := request("/api/v1/server/preferences/tools")
+	if page.Code != api.Code || page.Body.String() != api.Body.String() {
+		pageBody, apiBody := page.Body.String(), api.Body.String()
+		if len(pageBody) > 160 {
+			pageBody = pageBody[:160]
+		}
+		if len(apiBody) > 160 {
+			apiBody = apiBody[:160]
+		}
+		t.Fatalf("tools page JSON differs from API endpoint: page=(%d, %q, %q), API=(%d, %q, %q)", page.Code, page.Header().Get("Content-Type"), pageBody, api.Code, api.Header().Get("Content-Type"), apiBody)
+	}
+	for _, header := range []string{"Content-Type", "Cache-Control", "Vary"} {
+		if got, want := page.Header().Get(header), api.Header().Get(header); got != want {
+			t.Errorf("tools page %s = %q, API %s = %q", header, got, header, want)
+		}
+	}
+}
+
+func TestTextBrowsersReceiveNoScriptHTMLAcrossFrontendRoutes(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	for _, test := range []struct {
+		path   string
+		marker string
+	}{
+		{path: "/server/about", marker: "page-title"},
+		{path: "/server/preferences/tools", marker: "custom-bangs-heading"},
+		{path: "/server/docs/swagger", marker: "swagger-ui"},
+		{path: "/server/docs/graphql", marker: "graphql-schema"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			request := contentNegotiationRequest(http.MethodGet, test.path, nil)
+			request.Header.Set("Accept", "text/html")
+			request.Header.Set("User-Agent", "lynx/2.9")
+			if !httputil.IsTextBrowser(request) || httputil.GetPreferredFormat(request) != "text/html" {
+				t.Fatalf("test request is not detected as an HTML text browser: text_browser=%t format=%q", httputil.IsTextBrowser(request), httputil.GetPreferredFormat(request))
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("text-browser page status = %d, want 200", response.Code)
+			}
+			if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/html") {
+				t.Fatalf("Content-Type = %q, want HTML", contentType)
+			}
+			body := response.Body.String()
+			assertHTMLTagIndentation(t, body)
+			if strings.Contains(strings.ToLower(body), "<script") {
+				t.Errorf("text-browser variant contains a script element")
+			}
+			if !strings.Contains(body, test.marker) {
+				t.Errorf("text-browser variant lost page content marker %q", test.marker)
+			}
+		})
+	}
+
+	request := contentNegotiationRequest(http.MethodGet, "/server/about", nil)
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("User-Agent", "Mozilla/5.0 Chrome/123.0")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if !strings.Contains(strings.ToLower(response.Body.String()), "<script") {
+		t.Error("regular browser response unexpectedly lost its standard page scripts")
+	}
+}
+
 func TestMCPRootAliasSkipsFrontendContentNegotiation(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -77,5 +228,108 @@ func TestMCPRootAliasSkipsFrontendContentNegotiation(t *testing.T) {
 	}
 	if got, want := response.Body.String(), `{"jsonrpc":"2.0","result":{}}`; got != want {
 		t.Fatalf("body = %q, want unchanged JSON %q", got, want)
+	}
+}
+
+func TestOperationalAPIAliasesMatchCanonicalResponses(t *testing.T) {
+	server := newTestServer(t)
+	handler := server.Handler()
+	csrfResponse := httptest.NewRecorder()
+	csrfRequest := contentNegotiationRequest(http.MethodGet, "/", nil)
+	csrfToken := server.getCSRFToken(csrfResponse, csrfRequest)
+	csrfCookies := csrfResponse.Result().Cookies()
+	request := func(method, path, body, contentType string) *httptest.ResponseRecorder {
+		req := contentNegotiationRequest(method, path, strings.NewReader(body))
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if contentType == "application/x-www-form-urlencoded" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+			for _, cookie := range csrfCookies {
+				req.AddCookie(cookie)
+			}
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, pair := range []struct {
+		name        string
+		canonical   string
+		alias       string
+		method      string
+		body        string
+		contentType string
+	}{
+		{name: "swagger", canonical: "/api/v1/server/swagger", alias: "/api/swagger", method: http.MethodGet},
+		{name: "healthz", canonical: "/api/v1/server/healthz", alias: "/api/healthz", method: http.MethodGet},
+		{name: "metrics", canonical: "/api/v1/server/metrics", alias: "/api/metrics", method: http.MethodGet},
+		{name: "metrics-prometheus", canonical: "/api/v1/server/metrics/prometheus", alias: "/api/metrics/prometheus", method: http.MethodGet},
+		{name: "metrics-grafana", canonical: "/api/v1/server/metrics/grafana", alias: "/api/metrics/grafana", method: http.MethodGet},
+		{name: "graphql-post", canonical: "/api/v1/server/graphql", alias: "/api/graphql", method: http.MethodPost, body: `{"query":"{ __typename }"}`},
+		{name: "graphql-form-post", canonical: "/api/v1/server/graphql", alias: "/api/graphql", method: http.MethodPost, body: "query=%7B+__typename+%7D", contentType: "application/x-www-form-urlencoded"},
+		{name: "graphql-get", canonical: "/api/v1/server/graphql?query=%7B__typename%7D", alias: "/api/graphql?query=%7B__typename%7D", method: http.MethodGet},
+		{name: "graphql-get-usage", canonical: "/api/v1/server/graphql", alias: "/api/graphql", method: http.MethodGet},
+	} {
+		t.Run(pair.name, func(t *testing.T) {
+			canonical := request(pair.method, pair.canonical, pair.body, pair.contentType)
+			alias := request(pair.method, pair.alias, pair.body, pair.contentType)
+			if alias.Code != canonical.Code {
+				t.Fatalf("alias status = %d, canonical status = %d", alias.Code, canonical.Code)
+			}
+			if pair.name != "graphql-form-post" && alias.Body.String() != canonical.Body.String() {
+				t.Fatalf("alias body differs: canonical status/content type (%d, %q); alias (%d, %q)", canonical.Code, canonical.Header().Get("Content-Type"), alias.Code, alias.Header().Get("Content-Type"))
+			}
+			for _, header := range []string{"Content-Type", "Cache-Control", "Vary", "WWW-Authenticate", "Allow"} {
+				if got, want := alias.Header().Get(header), canonical.Header().Get(header); got != want {
+					t.Errorf("alias header %s = %q, canonical = %q", header, got, want)
+				}
+			}
+		})
+	}
+
+	for _, aliasPath := range []string{"/api/mcp", "/mcp"} {
+		canonical := request(http.MethodPost, "/api/v1/server/mcp", `{}`, "application/json")
+		alias := request(http.MethodPost, aliasPath, `{}`, "application/json")
+		if alias.Code != canonical.Code || !reflect.DeepEqual(withoutRequestID(t, alias.Body.String()), withoutRequestID(t, canonical.Body.String())) {
+			t.Errorf("MCP alias %s response differs from canonical response after removing per-request IDs", aliasPath)
+		}
+		for _, header := range []string{"Content-Type", "Cache-Control", "Vary", "WWW-Authenticate", "Allow"} {
+			if got, want := alias.Header().Get(header), canonical.Header().Get(header); got != want {
+				t.Errorf("MCP alias %s header %s = %q, canonical = %q", aliasPath, header, got, want)
+			}
+		}
+	}
+}
+
+func TestRootOperationalAliasesMatchCanonicalHandlers(t *testing.T) {
+	server := newTestServer(t)
+	server.config.Server.Healthz.Root.Enabled = true
+	server.config.Server.Metrics.Root.Enabled = true
+	handler := server.Handler()
+	request := func(path string) *httptest.ResponseRecorder {
+		req := contentNegotiationRequest(http.MethodGet, path, nil)
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, pair := range []struct{ canonical, alias string }{
+		{canonical: "/server/healthz", alias: "/healthz"},
+		{canonical: "/server/metrics", alias: "/metrics"},
+		{canonical: "/server/metrics/prometheus", alias: "/metrics/prometheus"},
+		{canonical: "/server/metrics/grafana", alias: "/metrics/grafana"},
+	} {
+		canonical := request(pair.canonical)
+		alias := request(pair.alias)
+		if alias.Code != canonical.Code || alias.Body.String() != canonical.Body.String() {
+			t.Errorf("root alias %s differs from %s: alias (%d, %q), canonical (%d, %q)", pair.alias, pair.canonical, alias.Code, alias.Body.String(), canonical.Code, canonical.Body.String())
+		}
+		for _, header := range []string{"Content-Type", "Cache-Control", "Vary", "WWW-Authenticate", "Allow"} {
+			if got, want := alias.Header().Get(header), canonical.Header().Get(header); got != want {
+				t.Errorf("root alias %s header %s = %q, canonical = %q", pair.alias, header, got, want)
+			}
+		}
 	}
 }

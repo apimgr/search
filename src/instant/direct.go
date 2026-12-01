@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // DirectAnswerManager handles "type:query" pattern instant answers
@@ -49,7 +49,7 @@ func (m *DirectAnswerManager) Register(h Handler) {
 }
 
 // Process checks if query matches any direct answer and returns the result
-func (m *DirectAnswerManager) Process(ctx context.Context, query string) (*Answer, error) {
+func (m *DirectAnswerManager) GenerateDirectAnswer(ctx context.Context, query string) (*Answer, error) {
 	query = strings.TrimSpace(query)
 
 	for _, handler := range m.handlers {
@@ -171,7 +171,7 @@ func parseTLDRMarkdown(md, command string) string {
 	lines := strings.Split(md, "\n")
 	var result strings.Builder
 
-	fmt.Fprintf(&result, "<strong>%s</strong><br><br>", command)
+	fmt.Fprintf(&result, "<strong class=\"instant-answer-emphasis\">%s</strong><br><br>", command)
 
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -185,7 +185,7 @@ func parseTLDRMarkdown(md, command string) string {
 		if strings.HasPrefix(line, "> ") {
 			// Description
 			desc := strings.TrimPrefix(line, "> ")
-			fmt.Fprintf(&result, "<em>%s</em><br><br>", desc)
+			fmt.Fprintf(&result, "<em class=\"instant-answer-emphasis-muted\">%s</em><br><br>", desc)
 		} else if strings.HasPrefix(line, "- ") {
 			// Example description
 			desc := strings.TrimPrefix(line, "- ")
@@ -353,8 +353,8 @@ func (h *HTTPCodeHandler) HandleInstantQuery(ctx context.Context, query string) 
 
 	content := fmt.Sprintf(`<div class="http-code-result">
 <span style="color: %s; font-size: 1.5em; font-weight: bold;">%d %s</span><br><br>
-<strong>Category:</strong> %s<br><br>
-<strong>Description:</strong><br>%s
+<strong class="instant-answer-emphasis">Category:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Description:</strong><br>%s
 </div>`, categoryColor, code, info.Name, info.Category, info.Description)
 
 	return &Answer{
@@ -504,19 +504,19 @@ func (h *PortHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Query: query,
 			Title: fmt.Sprintf("Port %d", port),
 			Content: fmt.Sprintf(`<div class="port-result">
-<strong>Port:</strong> %d<br>
-<strong>Category:</strong> %s<br>
-<strong>Service:</strong> Unknown/Custom<br><br>
-<em>This port is not associated with a well-known service. It may be used by custom applications.</em>
+<strong class="instant-answer-emphasis">Port:</strong> %d<br>
+<strong class="instant-answer-emphasis">Category:</strong> %s<br>
+<strong class="instant-answer-emphasis">Service:</strong> Unknown/Custom<br><br>
+<em class="instant-answer-emphasis-muted">This port is not associated with a well-known service. It may be used by custom applications.</em>
 </div>`, port, category),
 		}, nil
 	}
 
 	content := fmt.Sprintf(`<div class="port-result">
-<strong>Port:</strong> %d<br>
-<strong>Service:</strong> %s<br>
-<strong>Protocol:</strong> %s<br>
-<strong>Description:</strong> %s
+<strong class="instant-answer-emphasis">Port:</strong> %d<br>
+<strong class="instant-answer-emphasis">Service:</strong> %s<br>
+<strong class="instant-answer-emphasis">Protocol:</strong> %s<br>
+<strong class="instant-answer-emphasis">Description:</strong> %s
 </div>`, port, info.Service, info.Protocol, info.Description)
 
 	return &Answer{
@@ -617,8 +617,8 @@ func explainCron(expr string) (string, error) {
 	if replacement, ok := specialCrons[strings.ToLower(expr)]; ok {
 		if expr == "@reboot" {
 			return `<div class="cron-result">
-<strong>Expression:</strong> <code>@reboot</code><br><br>
-<strong>Meaning:</strong> Run once at startup
+<strong class="instant-answer-emphasis">Expression:</strong> <code>@reboot</code><br><br>
+<strong class="instant-answer-emphasis">Meaning:</strong> Run once at startup
 </div>`, nil
 		}
 		expr = replacement
@@ -638,16 +638,16 @@ func explainCron(expr string) (string, error) {
 	fieldRanges := []string{"0-59", "0-23", "1-31", "1-12", "0-6 (Sun-Sat)"}
 
 	var result strings.Builder
-	fmt.Fprintf(&result, "<strong>Expression:</strong> <code>%s</code><br><br>", expr)
-	result.WriteString("<strong>Field Breakdown:</strong><br>")
+	fmt.Fprintf(&result, "<strong class=\"instant-answer-emphasis\">Expression:</strong> <code>%s</code><br><br>", expr)
+	result.WriteString("<strong class=\"instant-answer-emphasis\">Field Breakdown:</strong><br>")
 
 	for i, part := range parts {
 		explanation := explainCronField(part, i)
-		fmt.Fprintf(&result, "&#8226; <strong>%s</strong> (%s): %s = %s<br>",
+		fmt.Fprintf(&result, "&#8226; <strong class=\"instant-answer-emphasis\">%s</strong> (%s): %s = %s<br>",
 			fieldNames[i], fieldRanges[i], part, explanation)
 	}
 
-	result.WriteString("<br><strong>Human Readable:</strong><br>")
+	result.WriteString("<br><strong class=\"instant-answer-emphasis\">Human Readable:</strong><br>")
 	result.WriteString(humanReadableCron(parts))
 
 	return result.String(), nil
@@ -812,8 +812,8 @@ func (h *ChmodHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 	explanation := explainChmod(octal)
 
 	content := fmt.Sprintf(`<div class="chmod-result">
-<strong>Octal:</strong> <code>%s</code><br>
-<strong>Symbolic:</strong> <code>%s</code><br><br>
+<strong class="instant-answer-emphasis">Octal:</strong> <code>%s</code><br>
+<strong class="instant-answer-emphasis">Symbolic:</strong> <code>%s</code><br><br>
 %s
 </div>`, octal, symbolic, explanation)
 
@@ -955,19 +955,19 @@ func explainChmod(octal string) string {
 			perms = append(perms, "execute")
 		}
 		if len(perms) == 0 {
-			return fmt.Sprintf("<strong>%s:</strong> no permissions", entity)
+			return fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> no permissions", entity)
 		}
-		return fmt.Sprintf("<strong>%s:</strong> %s", entity, strings.Join(perms, ", "))
+		return fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s", entity, strings.Join(perms, ", "))
 	}
 
-	result.WriteString("<strong>Permissions Breakdown:</strong><br>")
+	result.WriteString("<strong class=\"instant-answer-emphasis\">Permissions Breakdown:</strong><br>")
 	result.WriteString("&#8226; " + permDesc(octal[1], "Owner") + "<br>")
 	result.WriteString("&#8226; " + permDesc(octal[2], "Group") + "<br>")
 	result.WriteString("&#8226; " + permDesc(octal[3], "Others") + "<br>")
 
 	special := int(octal[0] - '0')
 	if special > 0 {
-		result.WriteString("<br><strong>Special Bits:</strong><br>")
+		result.WriteString("<br><strong class=\"instant-answer-emphasis\">Special Bits:</strong><br>")
 		if special&4 != 0 {
 			result.WriteString("&#8226; setuid - run as owner<br>")
 		}
@@ -1041,12 +1041,12 @@ func (h *TimestampHandler) HandleInstantQuery(ctx context.Context, query string)
 	local := t.Local()
 
 	content := fmt.Sprintf(`<div class="timestamp-result">
-<strong>Unix Timestamp:</strong> %d%s<br><br>
-<strong>UTC:</strong> %s<br>
-<strong>Local:</strong> %s<br>
-<strong>ISO 8601:</strong> %s<br>
-<strong>RFC 2822:</strong> %s<br><br>
-<strong>Relative:</strong> %s
+<strong class="instant-answer-emphasis">Unix Timestamp:</strong> %d%s<br><br>
+<strong class="instant-answer-emphasis">UTC:</strong> %s<br>
+<strong class="instant-answer-emphasis">Local:</strong> %s<br>
+<strong class="instant-answer-emphasis">ISO 8601:</strong> %s<br>
+<strong class="instant-answer-emphasis">RFC 2822:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Relative:</strong> %s
 </div>`,
 		timestamp,
 		func() string {
@@ -1176,16 +1176,16 @@ func (h *SubnetHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	wildcard := calculateWildcard(ipnet.Mask)
 
 	content := fmt.Sprintf(`<div class="subnet-result">
-<strong>CIDR:</strong> %s<br>
-<strong>Netmask:</strong> %s<br>
-<strong>Wildcard:</strong> %s<br><br>
-<strong>Network Address:</strong> %s<br>
-<strong>Broadcast Address:</strong> %s<br>
-<strong>First Host:</strong> %s<br>
-<strong>Last Host:</strong> %s<br><br>
-<strong>Total Hosts:</strong> %d<br>
-<strong>Usable Hosts:</strong> %d<br>
-<strong>Prefix Length:</strong> /%d
+<strong class="instant-answer-emphasis">CIDR:</strong> %s<br>
+<strong class="instant-answer-emphasis">Netmask:</strong> %s<br>
+<strong class="instant-answer-emphasis">Wildcard:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Network Address:</strong> %s<br>
+<strong class="instant-answer-emphasis">Broadcast Address:</strong> %s<br>
+<strong class="instant-answer-emphasis">First Host:</strong> %s<br>
+<strong class="instant-answer-emphasis">Last Host:</strong> %s<br><br>
+<strong class="instant-answer-emphasis">Total Hosts:</strong> %d<br>
+<strong class="instant-answer-emphasis">Usable Hosts:</strong> %d<br>
+<strong class="instant-answer-emphasis">Prefix Length:</strong> /%d
 </div>`,
 		ipnet.String(),
 		mask,
@@ -1347,26 +1347,26 @@ func (h *JWTHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		if time.Now().After(expTime) {
 			claimsInfo.WriteString("<span style=\"color: red;\">&#9888; Token is EXPIRED</span><br>")
 		}
-		fmt.Fprintf(&claimsInfo, "<strong>Expires:</strong> %s<br>", expTime.Format(time.RFC3339))
+		fmt.Fprintf(&claimsInfo, "<strong class=\"instant-answer-emphasis\">Expires:</strong> %s<br>", expTime.Format(time.RFC3339))
 	}
 	if iat, ok := payload["iat"].(float64); ok {
 		iatTime := time.Unix(int64(iat), 0)
-		fmt.Fprintf(&claimsInfo, "<strong>Issued At:</strong> %s<br>", iatTime.Format(time.RFC3339))
+		fmt.Fprintf(&claimsInfo, "<strong class=\"instant-answer-emphasis\">Issued At:</strong> %s<br>", iatTime.Format(time.RFC3339))
 	}
 	if sub, ok := payload["sub"].(string); ok {
-		fmt.Fprintf(&claimsInfo, "<strong>Subject:</strong> %s<br>", sub)
+		fmt.Fprintf(&claimsInfo, "<strong class=\"instant-answer-emphasis\">Subject:</strong> %s<br>", sub)
 	}
 	if iss, ok := payload["iss"].(string); ok {
-		fmt.Fprintf(&claimsInfo, "<strong>Issuer:</strong> %s<br>", iss)
+		fmt.Fprintf(&claimsInfo, "<strong class=\"instant-answer-emphasis\">Issuer:</strong> %s<br>", iss)
 	}
 
 	content := fmt.Sprintf(`<div class="jwt-result">
-<strong>Header:</strong><br>
+<strong class="instant-answer-emphasis">Header:</strong><br>
 <pre><code>%s</code></pre><br>
-<strong>Payload:</strong><br>
+<strong class="instant-answer-emphasis">Payload:</strong><br>
 <pre><code>%s</code></pre><br>
 %s
-<em>Note: Signature is not verified (would require the secret key)</em>
+<em class="instant-answer-emphasis-muted">Note: Signature is not verified (would require the secret key)</em>
 </div>`, string(headerJSON), string(payloadJSON), claimsInfo.String())
 
 	return &Answer{

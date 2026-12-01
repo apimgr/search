@@ -42,7 +42,7 @@ func NewBing() *BingEngine {
 	}
 }
 
-func (e *BingEngine) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *BingEngine) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	if !e.IsEnabled() {
 		return nil, model.ErrEngineDisabled
 	}
@@ -86,8 +86,8 @@ func (e *BingEngine) buildURL(query *model.Query) string {
 	return fmt.Sprintf("https://www.bing.com/search?%s", params.Encode())
 }
 
-func (e *BingEngine) parseResults(html string, query *model.Query) ([]model.Result, error) {
-	results := make([]model.Result, 0)
+func (e *BingEngine) parseResults(html string, query *model.Query) ([]model.SearchResult, error) {
+	results := make([]model.SearchResult, 0)
 
 	// Regex patterns for Bing results
 	// Bing uses <li class="b_algo"> for organic results, followed by extra
@@ -147,7 +147,7 @@ func (e *BingEngine) parseResults(html string, query *model.Query) ([]model.Resu
 		// Calculate score based on position
 		score := float64(1000 - i*10)
 
-		result := model.Result{
+		result := model.SearchResult{
 			Title:    title,
 			URL:      resultURL,
 			Content:  content,

@@ -2,15 +2,14 @@ package server
 
 import (
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/security"
-	"github.com/apimgr/search/src/swagger"
 )
 
 // handleWellKnownChangePassword handles /.well-known/change-password per RFC 8615.
@@ -56,7 +55,7 @@ func (s *Server) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 	// Cache for 1 day per AI.md spec
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
-	web := s.config.Server.Web
+	web := s.config.Web
 
 	// Header comment per AI.md spec
 	writeResponseText(w, "# robots.txt - Search Engine Crawling Rules\n")
@@ -96,7 +95,7 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	// Cache for 1 day per AI.md spec
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
-	webSecurity := s.config.Server.Web.Security
+	webSecurity := s.config.Web.Security
 	baseURL := s.getBaseURL(r)
 
 	// Contact 1 (REQUIRED per RFC 9116): primary vulnerability-reporting channel
@@ -164,7 +163,7 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 // Public Pages table: "/.well-known/pgp-key.asc" — 404 if no keypair has been
 // generated yet, or if publishing is disabled via web.security.publish_pgp_key.
 func (s *Server) handlePGPKeyAsc(w http.ResponseWriter, r *http.Request) {
-	if !s.config.Server.Web.Security.PublishPGPKey {
+	if !s.config.Web.Security.PublishPGPKey {
 		http.NotFound(w, r)
 		return
 	}
@@ -219,10 +218,7 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
 	baseURL := s.getBaseURL(r)
-	apiVersion := s.config.Server.APIVersion
-	if apiVersion == "" {
-		apiVersion = "v1"
-	}
+	apiVersion := version.APIVersion
 
 	// Header
 	writeResponseFormatted(w, "# %s\n", s.config.Server.Title)
@@ -241,31 +237,18 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 	writeResponseFormatted(w, "MCP: %s/mcp (Streamable HTTP; same Bearer token as the API)\n", baseURL)
 	writeResponseText(w, "\n")
 
-	// Endpoints section - public API endpoints
+	// Endpoints section comes from the shared API route registry.
 	writeResponseFormatted(w, "%s\n", "## Endpoints")
-	spec := swagger.GenerateSpec(s.config, baseURL)
-	paths := make([]string, 0, len(spec.Paths))
-	for path := range spec.Paths {
-		if strings.HasPrefix(path, "/api/"+apiVersion+"/") {
-			paths = append(paths, path)
+	for _, route := range s.apiHandler.RegisteredRoutes() {
+		if !route.Listed || route.Path == "/api/mcp" || route.Path == "/mcp" ||
+			(!strings.HasPrefix(route.Path, "/api/"+apiVersion+"/") && route.Path != "/api/autodiscover") {
+			continue
 		}
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		item := spec.Paths[path]
-		for _, operation := range []struct {
-			method string
-			value  *swagger.Operation
-		}{{"GET", item.Get}, {"POST", item.Post}, {"PUT", item.Put}, {"PATCH", item.Patch}, {"DELETE", item.Delete}} {
-			if operation.value == nil {
-				continue
-			}
-			summary := operation.value.Summary
-			if len(operation.value.Security) > 0 {
-				summary += " (Bearer token required)"
-			}
-			writeResponseFormatted(w, "- %s %s - %s\n", operation.method, strings.TrimPrefix(path, "/api/"+apiVersion), summary)
+		summary := route.Summary
+		if route.Auth != "none" {
+			summary += " (Bearer token required)"
 		}
+		writeResponseFormatted(w, "- %s %s - %s\n", route.Method, strings.TrimPrefix(route.Path, "/api/"+apiVersion), summary)
 	}
 	writeResponseText(w, "\n")
 
@@ -279,7 +262,7 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 
 	// Contact
 	writeResponseFormatted(w, "%s\n", "## Contact")
-	security := s.config.Server.Web.Security
+	security := s.config.Web.Security
 	contact := security.Contact
 	if contact == "" && s.config.Server.Contact.Security.Email != "" {
 		contact = s.config.Server.Contact.Security.Email

@@ -26,7 +26,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/widget"
 	xhtml "golang.org/x/net/html"
 )
@@ -293,9 +293,9 @@ func writeWikiArticleDetails(output *strings.Builder, details *wikiArticleDetail
 	if len(details.Infobox) > 0 {
 		output.WriteString(`<table class="wiki-infobox"><tbody>`)
 		for _, field := range details.Infobox {
-			output.WriteString(`<tr><th scope="row">`)
+			output.WriteString(`<tr><th class="wiki-field-name" scope="row">`)
 			output.WriteString(escapeHTML(field.Label))
-			output.WriteString(`</th><td>`)
+			output.WriteString(`</th><td class="wiki-field-value">`)
 			output.WriteString(escapeHTML(field.Value))
 			output.WriteString(`</td></tr>`)
 		}
@@ -304,23 +304,23 @@ func writeWikiArticleDetails(output *strings.Builder, details *wikiArticleDetail
 	if len(details.Sections) > 0 {
 		output.WriteString(`<nav class="wiki-toc" aria-label="`)
 		output.WriteString(escapeHTML(i18n.T(details.Language, "help.toc.heading")))
-		output.WriteString(`"><strong>`)
+		output.WriteString(`"><strong class="wiki-toc-title">`)
 		output.WriteString(escapeHTML(i18n.T(details.Language, "help.toc.heading")))
-		output.WriteString(`</strong><ol>`)
+		output.WriteString(`</strong><ol class="wiki-toc-list">`)
 		for index, section := range details.Sections {
 			fmt.Fprintf(output, `<li><a href="#wiki-section-%d">%s</a></li>`, index, escapeHTML(section.Title))
 		}
 		output.WriteString(`</ol></nav><div class="wiki-sections">`)
 		for index, section := range details.Sections {
-			fmt.Fprintf(output, `<details class="wiki-section" id="wiki-section-%d"><summary>%s</summary><p>%s</p></details>`, index, escapeHTML(section.Title), escapeHTML(section.Text))
+			fmt.Fprintf(output, `<details class="wiki-section" id="wiki-section-%d"><summary class="wiki-section-summary">%s</summary><p class="wiki-section-content">%s</p></details>`, index, escapeHTML(section.Title), escapeHTML(section.Text))
 		}
 		output.WriteString(`</div>`)
 	}
 	output.WriteString(`<form class="wiki-language" method="get" action="/search"><input type="hidden" name="q" value="`)
 	output.WriteString(escapeHTML(details.Query))
-	output.WriteString(`"><label for="wiki-language">`)
+	output.WriteString(`"><label class="wiki-language-label" for="wiki-language">`)
 	output.WriteString(escapeHTML(i18n.T(details.Language, "search.language")))
-	output.WriteString(`</label><select id="wiki-language" name="lang">`)
+	output.WriteString(`</label><select class="wiki-language-select" id="wiki-language" name="lang">`)
 	for _, language := range []struct{ code, name string }{
 		{"en", "English"}, {"ar", "العربية"}, {"de", "Deutsch"}, {"es", "Español"},
 		{"fr", "Français"}, {"it", "Italiano"}, {"ja", "日本語"}, {"nl", "Nederlands"},

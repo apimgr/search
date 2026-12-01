@@ -87,7 +87,7 @@ func TestHandleWidgetsWithManager(t *testing.T) {
 func TestHandleWidgetsWithManagerCategoryFilter(t *testing.T) {
 	handler := newHandlerWithWidgets()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/widgets?category=tool", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/widgets?category=+tool+", nil)
 	w := httptest.NewRecorder()
 
 	handler.handleWidgets(w, req)
@@ -102,6 +102,14 @@ func TestHandleWidgetsWithManagerCategoryFilter(t *testing.T) {
 	}
 	if !resp.OK {
 		t.Error("handleWidgets(category=tool) OK = false, want true")
+	}
+	data, ok := resp.Data.(map[string]interface{})
+	if !ok {
+		t.Fatal("handleWidgets(category=tool) data should be a map")
+	}
+	widgets, ok := data["widgets"].([]interface{})
+	if !ok || len(widgets) == 0 {
+		t.Fatalf("handleWidgets(category=tool) widgets = %#v, want matching widgets", data["widgets"])
 	}
 }
 

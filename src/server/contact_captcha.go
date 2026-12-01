@@ -55,7 +55,7 @@ func (s *Server) NewContactChallenge(r *http.Request) (string, string) {
 
 func (s *Server) VerifyContactChallenge(r *http.Request, id, answer string) bool {
 	mode, _, _ := s.configuredContactCaptcha()
-	if mode != "simple" && !isOnionRequest(s.config, r) && !isI2PRequest(r) {
+	if mode != "simple" && !isOnionRequest(s.config, r) && !s.isI2PRequest(r) {
 		_, siteKey, secretKey := s.configuredContactCaptcha()
 		if (mode != "recaptcha" && mode != "hcaptcha") || siteKey == "" || secretKey == "" || strings.TrimSpace(answer) == "" {
 			return false
@@ -69,7 +69,7 @@ func (s *Server) VerifyContactChallenge(r *http.Request, id, answer string) bool
 func (s *Server) VerifyContactProof(r *http.Request, providerToken, id, answer string) bool {
 	mode, siteKey, secretKey := s.configuredContactCaptcha()
 	if providerToken != "" {
-		if isOnionRequest(s.config, r) || isI2PRequest(r) ||
+		if isOnionRequest(s.config, r) || s.isI2PRequest(r) ||
 			(mode != "recaptcha" && mode != "hcaptcha") || siteKey == "" || secretKey == "" {
 			return false
 		}
@@ -170,7 +170,7 @@ func (s *Server) configuredContactCaptcha() (string, string, string) {
 	return contactCaptchaConfig(s.config)
 }
 
-func contactCaptchaConfig(cfg *config.Config) (string, string, string) {
+func contactCaptchaConfig(cfg *config.ServerConfig) (string, string, string) {
 	if cfg == nil {
 		return "simple", "", ""
 	}
@@ -187,7 +187,7 @@ func (s *Server) verifyConfiguredContactCaptcha(r *http.Request) bool {
 	if mode == "hcaptcha" {
 		tokenField = "h-captcha-response"
 	}
-	if mode != "simple" && !isOnionRequest(s.config, r) && !isI2PRequest(r) &&
+	if mode != "simple" && !isOnionRequest(s.config, r) && !s.isI2PRequest(r) &&
 		((mode != "recaptcha" && mode != "hcaptcha") || siteKey == "" || secretKey == "") {
 		return false
 	}
@@ -218,7 +218,7 @@ func contactCaptchaCSP(csp, mode string) string {
 			}
 			found = true
 			for _, source := range additions {
-				if !containsString(fields[1:], source) {
+				if !containsCaptchaString(fields[1:], source) {
 					fields = append(fields, source)
 				}
 			}
@@ -232,7 +232,7 @@ func contactCaptchaCSP(csp, mode string) string {
 	return strings.Join(directives, ";")
 }
 
-func containsString(values []string, expected string) bool {
+func containsCaptchaString(values []string, expected string) bool {
 	for _, value := range values {
 		if value == expected {
 			return true

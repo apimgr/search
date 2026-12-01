@@ -8,9 +8,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,26 +23,35 @@ import (
 )
 
 var (
-	ErrInvalidToken = errors.New("invalid owner token")
-	ErrNotFound     = errors.New("owner token not found")
-	ErrForbidden    = errors.New("primary owner token required")
-	ErrTokenLimit   = errors.New("linked token limit reached")
-	ErrDuplicate    = errors.New("linked token name already exists")
-	ErrConfirmation = errors.New("owner token confirmation did not match")
+	ErrInvalidToken      = errors.New("invalid owner token")
+	ErrNotFound          = errors.New("owner token not found")
+	ErrForbidden         = errors.New("primary owner token required")
+	ErrInsufficientScope = errors.New("owner token scope is insufficient")
+	ErrTokenLimit        = errors.New("linked token limit reached")
+	ErrDuplicate         = errors.New("linked token name already exists")
+	ErrConfirmation      = errors.New("owner token confirmation did not match")
 )
 
 const tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+const (
+	ScopeRead      = "read"
+	ScopeReadWrite = "read-write"
+	ScopeGlobal    = "global"
+)
 
 type Identity struct {
 	OwnerID string
 	TokenID string
 	Kind    string
+	Scope   string
 	Prefix  string
 }
 
 type Token struct {
 	ID         string
 	Kind       string
+	Scope      string
 	Name       string
 	Prefix     string
 	Last4      string
@@ -95,7 +104,7 @@ func NewManagerWithDB(db *database.DB, tablePrefix, encryptionKey string, maxLin
 	return manager, err
 }
 
-func (m *Manager) withWrite(ctx context.Context, fn func(*sql.Tx) error) error {
+func (m *Manager) withWrite(ctx context.Context, fn func(database.Tx) error) error {
 	if m.writer != nil {
 		return m.writer.Write(ctx, fn)
 	}
@@ -104,7 +113,7 @@ func (m *Manager) withWrite(ctx context.Context, fn func(*sql.Tx) error) error {
 
 func (m *Manager) execWrite(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 	var result sql.Result
-	err := m.withWrite(ctx, func(tx *sql.Tx) error {
+		err := m.withWrite(ctx, func(tx database.Tx) error {
 		var err error
 		result, err = database.ExecContext(ctx, tx, query, args...)
 		return err
@@ -134,11 +143,11 @@ func (m *Manager) IssueWithSource(ctx context.Context, source string) (identity 
 	if err != nil {
 		return Identity{}, "", err
 	}
-	err = m.withWrite(ctx, func(tx *sql.Tx) error {
+		err = m.withWrite(ctx, func(tx database.Tx) error {
 		if _, err := database.ExecContext(ctx, tx, `INSERT INTO `+m.owners+` (id, created_at, last_seen_at) VALUES (?, ?, ?)`, ownerID, now, now); err != nil {
 			return err
 		}
-		if _, err := database.ExecContext(ctx, tx, `INSERT INTO `+m.table+` (id, name, token_hash, token_prefix, token_last4, owner_id, kind, token_enc, created_at) VALUES (?, 'primary', ?, ?, ?, ?, 'primary', ?, ?)`, id.String(), hash, token[:12], token[len(token)-4:], ownerID, enc, now); err != nil {
+		if _, err := database.ExecContext(ctx, tx, `INSERT INTO `+m.table+` (id, name, token_hash, token_prefix, token_last4, owner_id, kind, scope, token_enc, created_at) VALUES (?, 'primary', ?, ?, ?, ?, 'primary', 'global', ?, ?)`, id.String(), hash, token[:12], token[len(token)-4:], ownerID, enc, now); err != nil {
 			return err
 		}
 		details, err := json.Marshal(map[string]string{"token_prefix": token[:12], "source": source})
@@ -151,7 +160,7 @@ func (m *Manager) IssueWithSource(ctx context.Context, source string) (identity 
 	if err != nil {
 		return Identity{}, "", err
 	}
-	identity = Identity{OwnerID: ownerID, TokenID: id.String(), Kind: "primary", Prefix: token[:12]}
+	identity = Identity{OwnerID: ownerID, TokenID: id.String(), Kind: "primary", Scope: ScopeGlobal, Prefix: token[:12]}
 	return identity, token, nil
 }
 
@@ -160,7 +169,7 @@ func (m *Manager) Resolve(ctx context.Context, token string) (Identity, error) {
 		return Identity{}, ErrInvalidToken
 	}
 	hash := tokenHash(token)
-	rows, err := database.QueryContext(ctx, m.db, database.TimeoutComplexQuery, `SELECT t.id, t.owner_id, t.kind, t.token_prefix, t.token_hash, t.expires_at, t.last_used_at, o.last_seen_at FROM `+m.table+` t JOIN `+m.owners+` o ON o.id = t.owner_id WHERE t.token_prefix = ? AND t.revoked_at IS NULL AND t.owner_id IS NOT NULL`, token[:12])
+	rows, err := database.QueryContext(ctx, m.db, database.TimeoutComplexQuery, `SELECT t.id, t.owner_id, t.kind, t.scope, t.token_prefix, t.token_hash, t.expires_at, t.last_used_at, o.last_seen_at FROM `+m.table+` t JOIN `+m.owners+` o ON o.id = t.owner_id WHERE t.token_prefix = ? AND t.revoked_at IS NULL AND t.owner_id IS NOT NULL`, token[:12])
 	if err != nil {
 		return Identity{}, err
 	}
@@ -173,7 +182,7 @@ func (m *Manager) Resolve(ctx context.Context, token string) (Identity, error) {
 		var storedHash string
 		var expires sql.NullInt64
 		var tokenLastUsed, lastSeen sql.NullInt64
-			if err := rows.Scan(&id.TokenID, &id.OwnerID, &id.Kind, &id.Prefix, &storedHash, &expires, &tokenLastUsed, &lastSeen); err != nil {
+		if err := rows.Scan(&id.TokenID, &id.OwnerID, &id.Kind, &id.Scope, &id.Prefix, &storedHash, &expires, &tokenLastUsed, &lastSeen); err != nil {
 			if closeErr := rows.Close(); closeErr != nil {
 				return Identity{}, errors.Join(err, fmt.Errorf("close owner-token rows: %w", closeErr))
 			}
@@ -196,9 +205,21 @@ func (m *Manager) Resolve(ctx context.Context, token string) (Identity, error) {
 	if !matched || (expiry.Valid && expiry.Int64 <= m.clock().Unix()) {
 		return Identity{}, ErrInvalidToken
 	}
+	switch identity.Kind {
+	case "primary":
+		if identity.Scope != ScopeGlobal {
+			return Identity{}, ErrInvalidToken
+		}
+	case "linked":
+		if identity.Scope != ScopeRead && identity.Scope != ScopeReadWrite {
+			return Identity{}, ErrInvalidToken
+		}
+	default:
+		return Identity{}, ErrInvalidToken
+	}
 	now := m.clock().Unix()
 	if !lastUsed.Valid || lastUsed.Int64 <= now-300 || !ownerLastSeen.Valid || ownerLastSeen.Int64 <= now-300 {
-		if err := m.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := m.withWrite(ctx, func(tx database.Tx) error {
 			if !lastUsed.Valid || lastUsed.Int64 <= now-300 {
 				if _, err := database.ExecContext(ctx, tx, `UPDATE `+m.table+` SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at <= ?)`, now, identity.TokenID, now-300); err != nil {
 					return err
@@ -228,11 +249,28 @@ func (m *Manager) IssueOrResolve(ctx context.Context, token string) (Identity, s
 	return m.IssueWithSource(ctx, "resource")
 }
 
-func (m *Manager) List(ctx context.Context, identity Identity) (items []Token, err error) {
-	if identity.Kind != "primary" {
-		return nil, ErrForbidden
+// ScopeAllows reports whether an owner-token scope grants the requested access.
+func ScopeAllows(actual, required string) bool {
+	if actual == ScopeGlobal {
+		return required == ScopeRead || required == ScopeReadWrite || required == ScopeGlobal
 	}
-	rows, err := database.QueryContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT id, kind, COALESCE(name, ''), token_prefix, token_last4, created_at, rotated_at, last_used_at, expires_at, revoked_at FROM `+m.table+` WHERE owner_id = ? ORDER BY kind, id`, identity.OwnerID)
+	switch required {
+	case ScopeRead:
+		return actual == ScopeRead || actual == ScopeReadWrite
+	case ScopeReadWrite:
+		return actual == ScopeReadWrite
+	case ScopeGlobal:
+		return false
+	default:
+		return false
+	}
+}
+
+func (m *Manager) List(ctx context.Context, identity Identity) (items []Token, err error) {
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return nil, ErrInsufficientScope
+	}
+	rows, err := database.QueryContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT id, kind, scope, COALESCE(name, ''), token_prefix, token_last4, created_at, rotated_at, last_used_at, expires_at, revoked_at FROM `+m.table+` WHERE owner_id = ? ORDER BY kind, id`, identity.OwnerID)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +284,7 @@ func (m *Manager) List(ctx context.Context, identity Identity) (items []Token, e
 		var item Token
 		var created int64
 		var rotated, lastUsed, expires, revoked sql.NullInt64
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Prefix, &item.Last4, &created, &rotated, &lastUsed, &expires, &revoked); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Scope, &item.Name, &item.Prefix, &item.Last4, &created, &rotated, &lastUsed, &expires, &revoked); err != nil {
 			return nil, err
 		}
 		item.CreatedAt = time.Unix(created, 0).UTC()
@@ -285,8 +323,8 @@ func (m *Manager) ActiveCounts(ctx context.Context) (map[string]int, error) {
 }
 
 func (m *Manager) Reveal(ctx context.Context, identity Identity, tokenID string) (string, error) {
-	if identity.Kind != "primary" {
-		return "", ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return "", ErrInsufficientScope
 	}
 	var encrypted string
 	err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT token_enc FROM `+m.table+` WHERE id = ? AND owner_id = ? AND revoked_at IS NULL`, tokenID, identity.OwnerID).Scan(&encrypted)
@@ -308,8 +346,8 @@ func (m *Manager) Reveal(ctx context.Context, identity Identity, tokenID string)
 
 // Mask returns a presentation-only token string; list responses never include encrypted or raw token values.
 func (m *Manager) Mask(ctx context.Context, identity Identity, tokenID string) (string, error) {
-	if identity.Kind != "primary" {
-		return "", ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return "", ErrInsufficientScope
 	}
 	var prefix, last4 string
 	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT token_prefix, token_last4 FROM `+m.table+` WHERE id = ? AND owner_id = ?`, tokenID, identity.OwnerID).Scan(&prefix, &last4); errors.Is(err, sql.ErrNoRows) {
@@ -371,8 +409,8 @@ func (m *Manager) BackfillTokenLast4(ctx context.Context) (int, error) {
 }
 
 func (m *Manager) Rotate(ctx context.Context, identity Identity, tokenID string) (string, error) {
-	if identity.Kind != "primary" {
-		return "", ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return "", ErrInsufficientScope
 	}
 	token, err := newToken()
 	if err != nil {
@@ -396,8 +434,16 @@ func (m *Manager) Rotate(ctx context.Context, identity Identity, tokenID string)
 }
 
 func (m *Manager) CreateLinked(ctx context.Context, identity Identity, name string, expiry *time.Time) (string, string, error) {
-	if identity.Kind != "primary" {
-		return "", "", ErrForbidden
+	return m.CreateLinkedWithScope(ctx, identity, name, ScopeReadWrite, expiry)
+}
+
+// CreateLinkedWithScope creates a linked token with the requested permission scope.
+func (m *Manager) CreateLinkedWithScope(ctx context.Context, identity Identity, name, scope string, expiry *time.Time) (string, string, error) {
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return "", "", ErrInsufficientScope
+	}
+	if scope != ScopeRead && scope != ScopeReadWrite {
+		return "", "", errors.New("token scope must be read or read-write")
 	}
 	name = strings.TrimSpace(name)
 	if len(name) < 1 || len(name) > 64 {
@@ -426,22 +472,22 @@ func (m *Manager) CreateLinked(ctx context.Context, identity Identity, name stri
 	if err != nil {
 		return "", "", err
 	}
-	_, err = m.execWrite(ctx, `INSERT INTO `+m.table+` (id, name, token_hash, token_prefix, token_last4, owner_id, kind, token_enc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'linked', ?, ?, ?)`, id.String(), name, tokenHash(token), token[:12], token[len(token)-4:], identity.OwnerID, encrypted, m.clock().Unix(), expiryValue)
+	_, err = m.execWrite(ctx, `INSERT INTO `+m.table+` (id, name, token_hash, token_prefix, token_last4, owner_id, kind, scope, token_enc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, 'linked', ?, ?, ?, ?)`, id.String(), name, tokenHash(token), token[:12], token[len(token)-4:], identity.OwnerID, scope, encrypted, m.clock().Unix(), expiryValue)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return "", "", ErrDuplicate
 		}
 		return "", "", err
 	}
-	if err := m.Audit(ctx, Identity{OwnerID: identity.OwnerID, TokenID: id.String(), Kind: "linked", Prefix: token[:12]}, "token.created"); err != nil {
+	if err := m.Audit(ctx, Identity{OwnerID: identity.OwnerID, TokenID: id.String(), Kind: "linked", Scope: scope, Prefix: token[:12]}, "token.created"); err != nil {
 		return "", "", err
 	}
 	return id.String(), token, nil
 }
 
 func (m *Manager) UpdateLinked(ctx context.Context, identity Identity, tokenID string, name string, expiry *time.Time) error {
-	if identity.Kind != "primary" {
-		return ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return ErrInsufficientScope
 	}
 	name = strings.TrimSpace(name)
 	if len(name) < 1 || len(name) > 64 {
@@ -471,8 +517,8 @@ func (m *Manager) Audit(ctx context.Context, identity Identity, action string) e
 }
 
 func (m *Manager) RevokeLinked(ctx context.Context, identity Identity, tokenID string) error {
-	if identity.Kind != "primary" {
-		return ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return ErrInsufficientScope
 	}
 	var prefix string
 	if err := database.QueryRowContext(ctx, m.db, database.TimeoutSimpleQuery, `SELECT token_prefix FROM `+m.table+` WHERE id = ? AND owner_id = ? AND kind = 'linked' AND revoked_at IS NULL`, tokenID, identity.OwnerID).Scan(&prefix); errors.Is(err, sql.ErrNoRows) {
@@ -494,10 +540,10 @@ func (m *Manager) RevokeLinked(ctx context.Context, identity Identity, tokenID s
 // verifying the primary token's last four characters.
 func (m *Manager) RevokeOwner(ctx context.Context, identity Identity, confirmation, source string) (OwnerRevocationCounts, error) {
 	var counts OwnerRevocationCounts
-	if identity.Kind != "primary" {
-		return counts, ErrForbidden
+	if !ScopeAllows(identity.Scope, ScopeGlobal) {
+		return counts, ErrInsufficientScope
 	}
-	err := m.withWrite(ctx, func(tx *sql.Tx) error {
+		err := m.withWrite(ctx, func(tx database.Tx) error {
 		var last4 string
 		if err := database.QueryRowContext(ctx, tx, database.TimeoutSimpleQuery, `SELECT token_last4 FROM `+m.table+` WHERE id = ? AND owner_id = ? AND kind = 'primary' AND revoked_at IS NULL`, identity.TokenID, identity.OwnerID).Scan(&last4); errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -511,7 +557,7 @@ func (m *Manager) RevokeOwner(ctx context.Context, identity Identity, confirmati
 		results := strings.TrimSuffix(m.table, "api_tokens") + "search_alert_results"
 		for query, target := range map[string]*int64{
 			`SELECT COUNT(*) FROM ` + m.table + ` WHERE owner_id = ?`: &counts.Tokens,
-			`SELECT COUNT(*) FROM ` + alerts + ` WHERE owner_id = ?`:   &counts.Resources,
+			`SELECT COUNT(*) FROM ` + alerts + ` WHERE owner_id = ?`:  &counts.Resources,
 		} {
 			if err := database.QueryRowContext(ctx, tx, database.TimeoutSimpleQuery, query, identity.OwnerID).Scan(target); err != nil {
 				return err

@@ -73,7 +73,7 @@ func NewYandex() *Yandex {
 }
 
 // Search performs a Yandex search
-func (e *Yandex) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Yandex) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	searchURL := "https://yandex.com/search/"
 	params := url.Values{}
 	params.Set("text", query.Text)
@@ -133,7 +133,7 @@ func (e *Yandex) Search(ctx context.Context, query *model.Query) ([]model.Result
 }
 
 // parseResults parses HTML results from Yandex.
-func (e *Yandex) parseResults(html string, category model.Category) ([]model.Result, error) {
+func (e *Yandex) parseResults(html string, category model.Category) ([]model.SearchResult, error) {
 	// Collect (url, title, matchEnd) for all title anchors.
 	type hit struct {
 		rawURL   string
@@ -181,7 +181,7 @@ func (e *Yandex) parseResults(html string, category model.Category) ([]model.Res
 	}
 
 	maxResults := e.GetConfig().GetMaxResults()
-	results := make([]model.Result, 0, len(hits))
+	results := make([]model.SearchResult, 0, len(hits))
 
 	for i, h := range hits {
 		// Search for snippet in HTML between this result and the next.
@@ -199,7 +199,7 @@ func (e *Yandex) parseResults(html string, category model.Category) ([]model.Res
 			content = yandexCleanText(sm[1])
 		}
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    h.title,
 			URL:      h.rawURL,
 			Content:  content,

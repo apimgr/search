@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/i2p"
 )
 
 // ConsentCookie is the parsed form of the cookie_consent cookie, per AI.md
@@ -38,6 +39,9 @@ func consentFromRequest(r *http.Request) *ConsentCookie {
 
 // CanSetPreferenceCookie reports whether the visitor explicitly permits UI preference cookies.
 func CanSetPreferenceCookie(r *http.Request) bool {
+	if isPrivacyOptOut(r) {
+		return false
+	}
 	consent := consentFromRequest(r)
 	return consent != nil && consent.Preferences
 }
@@ -225,23 +229,38 @@ func TrackingNoscript(cfg config.TrackingConfig) template.HTML {
 
 func (s *Server) trackingAllowed(r *http.Request) bool {
 	consent := consentFromRequest(r)
-	if consent == nil || !consent.Analytics || s == nil || s.config == nil || isOnionRequest(s.config, r) || isI2PRequest(r) {
+	if isPrivacyOptOut(r) || consent == nil || !consent.Analytics || s == nil || s.config == nil || isOnionRequest(s.config, r) || s.isI2PRequest(r) {
 		return false
 	}
 	_, ok := trackerFor(s.config.Server.Tracking)
 	return ok
 }
 
-func isI2PRequest(r *http.Request) bool {
-	if r == nil {
+func matchesI2PAddress(enabled bool, address string, r *http.Request) bool {
+	if !enabled || r == nil || strings.TrimSpace(address) == "" {
 		return false
 	}
 	host := r.Host
 	if parsed, _, err := net.SplitHostPort(host); err == nil {
 		host = parsed
 	}
-	host = strings.Trim(strings.ToLower(host), "[]")
-	return strings.HasSuffix(host, ".i2p")
+	host = strings.TrimSuffix(strings.Trim(strings.ToLower(host), "[]"), ".")
+	address = strings.TrimSuffix(strings.Trim(strings.ToLower(strings.TrimSpace(address)), "[]"), ".")
+	return host == address
+}
+
+func (s *Server) isI2PRequest(r *http.Request) bool {
+	if s == nil || s.config == nil || s.i2pManager == nil || !s.config.I2PEnabled() {
+		return false
+	}
+	return matchesI2PAddress(true, s.i2pManager.EepsiteAddressFromDisk(), r)
+}
+
+func isConfiguredI2PRequest(cfg *config.ServerConfig, r *http.Request) bool {
+	if cfg == nil || !cfg.I2PEnabled() {
+		return false
+	}
+	return matchesI2PAddress(true, i2p.PersistedEepsiteAddress(), r)
 }
 
 // CheckTrackingAllowed reports whether this request may load the configured tracker.

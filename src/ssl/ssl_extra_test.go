@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -73,54 +72,6 @@ func newFakeACMEServer(t *testing.T) (client *lego.Client, stop func()) {
 	return c, srv.Close
 }
 
-// TestCachedPublicIP covers SetCachedPublicIP and CachedPublicIP (both 0% coverage).
-func TestCachedPublicIP(t *testing.T) {
-	defer SetCachedPublicIP("")
-
-	SetCachedPublicIP("")
-	got := CachedPublicIP()
-	if got != "" {
-		t.Errorf("CachedPublicIP() after reset = %q, want empty", got)
-	}
-
-	SetCachedPublicIP("1.2.3.4")
-	got = CachedPublicIP()
-	if got != "1.2.3.4" {
-		t.Errorf("CachedPublicIP() = %q, want 1.2.3.4", got)
-	}
-}
-
-// TestCachedPublicIPOverwrite verifies that setting twice overwrites the previous value.
-func TestCachedPublicIPOverwrite(t *testing.T) {
-	defer SetCachedPublicIP("")
-
-	SetCachedPublicIP("10.0.0.1")
-	SetCachedPublicIP("10.0.0.2")
-	got := CachedPublicIP()
-	if got != "10.0.0.2" {
-		t.Errorf("CachedPublicIP() = %q, want 10.0.0.2", got)
-	}
-}
-
-// TestCachedPublicIPConcurrent verifies the RW mutex protects concurrent access.
-func TestCachedPublicIPConcurrent(t *testing.T) {
-	defer SetCachedPublicIP("")
-
-	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(2)
-		go func(n int) {
-			defer wg.Done()
-			SetCachedPublicIP(fmt.Sprintf("10.0.0.%d", n))
-		}(i)
-		go func() {
-			defer wg.Done()
-			_ = CachedPublicIP()
-		}()
-	}
-	wg.Wait()
-}
-
 // TestGetFQDNWithDomainEnvVar tests that the DOMAIN env var is respected.
 func TestGetFQDNWithDomainEnvVar(t *testing.T) {
 	original := os.Getenv("DOMAIN")
@@ -167,51 +118,27 @@ func TestGetFQDNNonLoopbackHostname(t *testing.T) {
 	}
 }
 
-// TestGetFQDNCachedPublicIPFallback exercises the CachedPublicIP branch inside GetFQDN.
-// Clearing DOMAIN and forcing HOSTNAME to "localhost" causes the dev-TLD check to
-// skip that value, then the function falls through to the cached public IP.
-func TestGetFQDNCachedPublicIPFallback(t *testing.T) {
+// TestGetFQDNUnresolvedReturnsEmpty verifies no loopback placeholder is emitted.
+func TestGetFQDNUnresolvedReturnsEmpty(t *testing.T) {
 	originalDomain := os.Getenv("DOMAIN")
 	originalHostname := os.Getenv("HOSTNAME")
 	defer func() {
 		os.Setenv("DOMAIN", originalDomain)
 		os.Setenv("HOSTNAME", originalHostname)
-		SetCachedPublicIP("")
 	}()
 
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "localhost")
-	SetCachedPublicIP("203.0.113.42")
 
 	fqdn := GetFQDN("testproject")
-	if fqdn == "" {
-		t.Error("GetFQDN() returned empty string when cached public IP is set")
-	}
-}
-
-// TestGetFQDNAlwaysNonEmpty verifies GetFQDN always returns a non-empty string.
-func TestGetFQDNAlwaysNonEmpty(t *testing.T) {
-	originalDomain := os.Getenv("DOMAIN")
-	originalHostname := os.Getenv("HOSTNAME")
-	defer func() {
-		os.Setenv("DOMAIN", originalDomain)
-		os.Setenv("HOSTNAME", originalHostname)
-		SetCachedPublicIP("")
-	}()
-
-	os.Unsetenv("DOMAIN")
-	os.Setenv("HOSTNAME", "localhost")
-	SetCachedPublicIP("")
-
-	fqdn := GetFQDN("testproject")
-	if fqdn == "" {
-		t.Error("GetFQDN() must always return a non-empty string")
+	if fqdn == "localhost" {
+		t.Error("GetFQDN() returned localhost instead of empty or a resolved public host")
 	}
 }
 
 // TestObtainCertificateDNS01LoadsExistingValidCert exercises the "load existing
 // certificate" early-return inside obtainCertificateDNS01.  The cert is valid
-// well beyond the 7-day renewal threshold so the function returns nil before
+// well beyond the 30-day renewal threshold so the function returns nil before
 // calling Certificate.Obtain on the client.
 func TestObtainCertificateDNS01LoadsExistingValidCert(t *testing.T) {
 	tempDir, err := os.MkdirTemp("", "tls-obtain-existing-")
@@ -230,7 +157,7 @@ func TestObtainCertificateDNS01LoadsExistingValidCert(t *testing.T) {
 	}
 
 	// generateTestCertWithExpiry is defined in ssl_test.go (same package).
-	// 90 days → cert is valid beyond the 7-day renewal threshold → early-return triggers.
+	// 90 days → cert is valid beyond the 30-day renewal threshold → early-return triggers.
 	certFile, keyFile, err := generateTestCertWithExpiry(certsDir, 90*24*time.Hour)
 	if err != nil {
 		t.Fatalf("generateTestCertWithExpiry: %v", err)
@@ -617,24 +544,6 @@ func TestEncryptDecryptDifferentCiphertexts(t *testing.T) {
 	}
 	if dec1["apiKey"] != "secret-value" || dec2["apiKey"] != "secret-value" {
 		t.Errorf("decrypted values wrong: dec1=%v dec2=%v", dec1, dec2)
-	}
-}
-
-// TestGetDisplayURLWithCachedPublicIP ensures GetDisplayURL returns a non-empty value
-// when the FQDN is set via DOMAIN env var.
-func TestGetDisplayURLWithCachedPublicIP(t *testing.T) {
-	originalDomain := os.Getenv("DOMAIN")
-	defer func() {
-		os.Setenv("DOMAIN", originalDomain)
-		SetCachedPublicIP("")
-	}()
-
-	os.Setenv("DOMAIN", "localhost")
-	SetCachedPublicIP("198.51.100.5")
-
-	url := GetDisplayURL("testproject", 8080, false)
-	if url == "" {
-		t.Error("GetDisplayURL() returned empty string")
 	}
 }
 
@@ -1067,26 +976,21 @@ func TestNewManagerWithSecretDNS01DoesNotFallback(t *testing.T) {
 	}
 }
 
-// TestGetFQDNFallsToLocalhost tests that when no DOMAIN env var and hostname
-// is loopback and no public IP is set, GetFQDN returns "localhost".
-func TestGetFQDNFallsToLocalhost(t *testing.T) {
+// TestGetFQDNUnresolvedDoesNotGuess tests that an unresolved host is not guessed.
+func TestGetFQDNUnresolvedDoesNotGuess(t *testing.T) {
 	originalDomain := os.Getenv("DOMAIN")
 	originalHostname := os.Getenv("HOSTNAME")
 	defer func() {
 		os.Setenv("DOMAIN", originalDomain)
 		os.Setenv("HOSTNAME", originalHostname)
-		SetCachedPublicIP("")
 	}()
 
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "127.0.0.1")
-	SetCachedPublicIP("")
 
 	fqdn := GetFQDN("testproject")
-	// With no global IPs and cached IP empty, should fall back to "localhost"
-	// or whatever os.Hostname() returns. Just verify it's non-empty.
-	if fqdn == "" {
-		t.Error("GetFQDN() must always return a non-empty string")
+	if fqdn == "localhost" {
+		t.Error("GetFQDN() returned localhost")
 	}
 }
 
@@ -1161,6 +1065,20 @@ func TestGetCertInfoExpiringFlag(t *testing.T) {
 	}
 	if !info.IsExpiring {
 		t.Error("GetCertInfo() IsExpiring should be true for cert expiring in 5 days")
+	}
+}
+
+func TestCertificateWithinRenewalWindowIncludesThirtyDayBoundary(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	boundary := now.Add(renewalThreshold)
+	if !certificateWithinRenewalWindow(now, boundary) {
+		t.Fatal("certificate expiring in exactly 30 days must be inside renewal window")
+	}
+	if certificateWithinRenewalWindow(now, boundary.Add(time.Nanosecond)) {
+		t.Fatal("certificate expiring after 30 days must be outside renewal window")
+	}
+	if !certificateWithinRenewalWindow(now, boundary.Add(-time.Nanosecond)) {
+		t.Fatal("certificate expiring before 30 days must be inside renewal window")
 	}
 }
 

@@ -55,7 +55,7 @@ func NewYouTubeEngine() *YouTube {
 }
 
 // Search performs a YouTube search
-func (e *YouTube) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *YouTube) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	searchURL := "https://www.youtube.com/results"
 
 	params := url.Values{}
@@ -94,7 +94,7 @@ func (e *YouTube) Search(ctx context.Context, query *model.Query) ([]model.Resul
 	return e.parseResults(string(body), query)
 }
 
-func (e *YouTube) parseResults(html string, query *model.Query) ([]model.Result, error) {
+func (e *YouTube) parseResults(html string, query *model.Query) ([]model.SearchResult, error) {
 	maxResults := e.GetConfig().GetMaxResults()
 
 	// YouTube embeds search results in a JSON object within the page
@@ -135,8 +135,8 @@ func (e *YouTube) parseResults(html string, query *model.Query) ([]model.Result,
 	return e.parseHTML(html, query, maxResults)
 }
 
-func (e *YouTube) parseJSON(jsonStr string, query *model.Query, maxResults int) ([]model.Result, error) {
-	var results []model.Result
+func (e *YouTube) parseJSON(jsonStr string, query *model.Query, maxResults int) ([]model.SearchResult, error) {
+	var results []model.SearchResult
 
 	var data map[string]interface{}
 	if err := json.Unmarshal([]byte(jsonStr), &data); err != nil {
@@ -213,7 +213,7 @@ func (e *YouTube) parseJSON(jsonStr string, query *model.Query, maxResults int) 
 	return results, nil
 }
 
-func (e *YouTube) parseVideoRenderer(video map[string]interface{}, query *model.Query, position int) *model.Result {
+func (e *YouTube) parseVideoRenderer(video map[string]interface{}, query *model.Query, position int) *model.SearchResult {
 	// Extract video ID
 	videoID, ok := video["videoId"].(string)
 	if !ok || !youtubeVideoIDPattern.MatchString(videoID) {
@@ -312,7 +312,7 @@ func (e *YouTube) parseVideoRenderer(video map[string]interface{}, query *model.
 		}
 	}
 
-	return &model.Result{
+	return &model.SearchResult{
 		Title:     title,
 		URL:       videoURL,
 		Content:   description,
@@ -374,8 +374,8 @@ func parseYouTubeViewCount(value string) int64 {
 	return int64(numeric * multiplier)
 }
 
-func (e *YouTube) parseHTML(html string, query *model.Query, maxResults int) ([]model.Result, error) {
-	var results []model.Result
+func (e *YouTube) parseHTML(html string, query *model.Query, maxResults int) ([]model.SearchResult, error) {
+	var results []model.SearchResult
 
 	// Fallback HTML parsing for when JSON extraction fails
 	videoPattern := regexp.MustCompile(`/watch\?v=([a-zA-Z0-9_-]{11})`)
@@ -401,7 +401,7 @@ func (e *YouTube) parseHTML(html string, query *model.Query, maxResults int) ([]
 		videoURL := fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID)
 		thumbnail := fmt.Sprintf("https://img.youtube.com/vi/%s/mqdefault.jpg", videoID)
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:     fmt.Sprintf("YouTube Video %s", videoID),
 			URL:       videoURL,
 			Thumbnail: thumbnail,

@@ -3,11 +3,9 @@ package api
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
-	"mime"
 	"net/http"
 
 	"net/http/httptest"
@@ -15,8 +13,6 @@ import (
 	"strings"
 
 	"github.com/apimgr/search/src/common/closeutil"
-
-	"github.com/go-chi/chi/v5"
 )
 
 var errGraphQLRouteUnavailable = errors.New("API route is unavailable")
@@ -68,91 +64,6 @@ func (h *Handler) APIRequestForGraphQL(ctx context.Context, request *http.Reques
 	return map[string]interface{}{"status": response.StatusCode, "body": payload}, nil
 }
 
-// ContactWebhookForGraphQL exposes the operator contact webhook config route through GraphQL.
-func (h *Handler) ContactWebhookForGraphQL(ctx context.Context, request *http.Request, input map[string]interface{}) (interface{}, error) {
-	if request == nil {
-		return nil, errGraphQLRouteUnavailable
-	}
-	body, err := json.Marshal(input)
-	if err != nil {
-		return nil, errGraphQLRouteUnavailable
-	}
-	secured := h.requireOperator(h.handleContactWebhookConfigSave)
-	response, err := h.runGraphQLRoute(ctx, request, APIPrefix+"/server/config/contact/webhooks", http.MethodPost, body, secured)
-	if err != nil {
-		return nil, err
-	}
-	var envelope APIResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || !envelope.OK {
-		return nil, errGraphQLRouteUnavailable
-	}
-	return envelope.Data, nil
-}
-
-// OwnerTokenForGraphQL delegates primary-token operations to the exact REST
-// handlers so authorization, expiry parsing, and one-time token responses stay aligned.
-func (h *Handler) OwnerTokenForGraphQL(ctx context.Context, request *http.Request, operation, id string, input map[string]interface{}) (interface{}, error) {
-	if request == nil {
-		return nil, errGraphQLRouteUnavailable
-	}
-	var method, path string
-	var handler http.HandlerFunc
-	switch operation {
-	case "list":
-		method, path, handler = http.MethodGet, APIPrefix+"/server/preferences/tokens", h.ownerTokensList
-	case "revealPrimary":
-		method, path, handler = http.MethodPost, APIPrefix+"/server/preferences/tokens/primary/reveal", h.ownerPrimaryReveal
-	case "rotatePrimary":
-		method, path, handler = http.MethodPost, APIPrefix+"/server/preferences/tokens/primary/rotate", h.ownerPrimaryRotate
-	case "create":
-		method, path, handler = http.MethodPost, APIPrefix+"/server/preferences/tokens", h.ownerLinkedCreate
-	case "reveal", "rotate":
-		if id == "" {
-			return nil, errGraphQLRouteUnavailable
-		}
-		method, handler = http.MethodPost, h.ownerLinkedReveal
-		if operation == "rotate" {
-			handler = h.ownerLinkedRotate
-		}
-		path = APIPrefix + "/server/preferences/tokens/" + id + "/" + operation
-	case "update":
-		if id == "" {
-			return nil, errGraphQLRouteUnavailable
-		}
-		method, path, handler = http.MethodPatch, APIPrefix+"/server/preferences/tokens/"+id, h.ownerLinkedUpdate
-	case "revoke":
-		if id == "" {
-			return nil, errGraphQLRouteUnavailable
-		}
-		method, path, handler = http.MethodDelete, APIPrefix+"/server/preferences/tokens/"+id, h.ownerLinkedRevoke
-	default:
-		return nil, errGraphQLRouteUnavailable
-	}
-	var body []byte
-	if method == http.MethodPost && operation == "create" || method == http.MethodPatch {
-		encoded, err := json.Marshal(input)
-		if err != nil {
-			return nil, errGraphQLRouteUnavailable
-		}
-		body = encoded
-	}
-	clone := request.Clone(ctx)
-	routeContext := chi.NewRouteContext()
-	if id != "" {
-		routeContext.URLParams.Add("id", id)
-	}
-	ctx = context.WithValue(ctx, chi.RouteCtxKey, routeContext)
-	response, err := h.runGraphQLRoute(ctx, clone, path, method, body, handler)
-	if err != nil {
-		return nil, err
-	}
-	var envelope APIResponse
-	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || !envelope.OK {
-		return nil, errGraphQLRouteUnavailable
-	}
-	return envelope.Data, nil
-}
-
 func (h *Handler) runGraphQLRoute(ctx context.Context, request *http.Request, path, method string, body []byte, handler http.HandlerFunc) (*httptest.ResponseRecorder, error) {
 	if request == nil || handler == nil {
 		return nil, errGraphQLRouteUnavailable
@@ -187,6 +98,14 @@ func (h *Handler) ServerPageForGraphQL(ctx context.Context, request *http.Reques
 		handler = h.handleServerHelp
 	case "terms":
 		handler = h.handleServerTerms
+	case "dpo":
+		handler = h.handleServerDPO
+	case "security":
+		handler = h.handleServerSecurity
+	case "security/policy":
+		handler = h.handleServerSecurityPolicy
+	case "security/thanks":
+		handler = h.handleServerSecurityThanks
 	default:
 		return nil, errGraphQLRouteUnavailable
 	}
@@ -196,6 +115,19 @@ func (h *Handler) ServerPageForGraphQL(ctx context.Context, request *http.Reques
 	}
 	var envelope APIResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		return nil, errGraphQLRouteUnavailable
+	}
+	return envelope.Data, nil
+}
+
+// PreferencesToolsForGraphQL returns the same read-only descriptor as the REST tools endpoint.
+func (h *Handler) PreferencesToolsForGraphQL(ctx context.Context, request *http.Request) (interface{}, error) {
+	response, err := h.runGraphQLRoute(ctx, request, APIPrefix+"/server/preferences/tools", http.MethodGet, nil, h.handlePreferencesTools)
+	if err != nil {
+		return nil, err
+	}
+	var envelope APIResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || !envelope.OK {
 		return nil, errGraphQLRouteUnavailable
 	}
 	return envelope.Data, nil
@@ -222,34 +154,6 @@ func (h *Handler) ContactForGraphQL(ctx context.Context, request *http.Request, 
 		return nil, errGraphQLRouteUnavailable
 	}
 	return envelope.Data, nil
-}
-
-// FaviconForGraphQL returns the same proxied image bytes as REST in base64 form.
-func (h *Handler) FaviconForGraphQL(ctx context.Context, request *http.Request, target string) (map[string]string, error) {
-	if request == nil {
-		return nil, errGraphQLRouteUnavailable
-	}
-	clone := request.Clone(ctx)
-	clone.Method = http.MethodGet
-	clone.URL = new(url.URL)
-	*clone.URL = *request.URL
-	clone.URL.Path = APIPrefix + "/favicon"
-	query := clone.URL.Query()
-	if target != "" {
-		query.Set("url", target)
-	}
-	clone.URL.RawQuery = query.Encode()
-	response := httptest.NewRecorder()
-	h.handleFavicon(response, clone)
-	contentType := response.Header().Get("Content-Type")
-	if response.Code != http.StatusOK || !strings.HasPrefix(contentType, "image/") {
-		return nil, errGraphQLRouteUnavailable
-	}
-	mediaType, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		return nil, errGraphQLRouteUnavailable
-	}
-	return map[string]string{"contentType": mediaType, "base64": base64.StdEncoding.EncodeToString(response.Body.Bytes())}, nil
 }
 
 // PreferencesExportForGraphQL uses the REST export handler so cookie fallback and URL encoding stay identical.

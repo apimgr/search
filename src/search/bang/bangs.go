@@ -308,6 +308,9 @@ func (m *Manager) GetAll() []*Bang {
 			result = append(result, b)
 		}
 	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Shortcut < result[j].Shortcut
+	})
 
 	return result
 }
@@ -353,6 +356,7 @@ func (m *Manager) GetCategories() []string {
 			result = append(result, b.Category)
 		}
 	}
+	sort.Strings(result)
 	return result
 }
 

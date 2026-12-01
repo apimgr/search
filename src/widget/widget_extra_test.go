@@ -19,7 +19,7 @@ import (
 
 func TestCacheClose(t *testing.T) {
 	c := NewCache()
-	c.Set("k", &WidgetData{Type: WidgetClock}, time.Minute)
+	c.StoreWidgetData("k", &WidgetData{Type: WidgetClock}, time.Minute)
 
 	// Close should not panic
 	c.Close()
@@ -1041,11 +1041,11 @@ func TestWeatherReverseGeocode(t *testing.T) {
 			wantResult: "Boston, Massachusetts, United States",
 		},
 		{
-			name: "non-200 returns coordinate string",
+			name: "non-200 returns generic location label",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			},
-			wantResult: "42.36, -71.06",
+			wantResult: "Current location",
 		},
 		{
 			name: "response with town instead of city",
@@ -1064,7 +1064,7 @@ func TestWeatherReverseGeocode(t *testing.T) {
 			wantResult: "Lexington, Massachusetts, United States",
 		},
 		{
-			name: "empty address returns coordinate string",
+			name: "empty address returns generic location label",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -1072,7 +1072,7 @@ func TestWeatherReverseGeocode(t *testing.T) {
 					"address":      map[string]string{},
 				})
 			},
-			wantResult: "42.36, -71.06",
+			wantResult: "Current location",
 		},
 	}
 

@@ -32,7 +32,7 @@ func TestRcdTemplate(t *testing.T) {
 }
 
 func TestServiceManagerStatusRCd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.statusRCd()
@@ -40,8 +40,20 @@ func TestServiceManagerStatusRCd(t *testing.T) {
 	_ = err
 }
 
+func TestParseBSDServiceEnabled(t *testing.T) {
+	if enabled, found := parseBSDServiceEnabled(`search_enable="YES"`, "search_enable"); !found || !enabled {
+		t.Fatalf("parseBSDServiceEnabled(YES) = %v, %v, want true, true", enabled, found)
+	}
+	if enabled, found := parseBSDServiceEnabled(`search_enable="NO"`, "search_enable"); !found || enabled {
+		t.Fatalf("parseBSDServiceEnabled(NO) = %v, %v, want false, true", enabled, found)
+	}
+	if _, found := parseBSDServiceEnabled(`other_enable="YES"`, "search_enable"); found {
+		t.Fatal("parseBSDServiceEnabled must not match a different service key")
+	}
+}
+
 func TestServiceManagerInstallRCdError(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.installRCd()
@@ -49,7 +61,7 @@ func TestServiceManagerInstallRCdError(t *testing.T) {
 }
 
 func TestServiceManagerUninstallRCd(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	err := sm.uninstallRCd()

@@ -40,7 +40,7 @@ func NewYahoo() *Yahoo {
 }
 
 // Search performs a Yahoo search
-func (e *Yahoo) Search(ctx context.Context, query *model.Query) ([]model.Result, error) {
+func (e *Yahoo) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
 	searchURL := "https://search.yahoo.com/search"
 
 	params := url.Values{}
@@ -87,8 +87,8 @@ func (e *Yahoo) Search(ctx context.Context, query *model.Query) ([]model.Result,
 var yahooTagRe = regexp.MustCompile(`<[^>]+>`)
 
 // parseResults parses HTML results from Yahoo
-func (e *Yahoo) parseResults(html string, category model.Category) ([]model.Result, error) {
-	results := make([]model.Result, 0)
+func (e *Yahoo) parseResults(html string, category model.Category) ([]model.SearchResult, error) {
+	results := make([]model.SearchResult, 0)
 
 	// Pattern for Yahoo search results
 	// Yahoo results are in <li> elements with specific classes
@@ -139,7 +139,7 @@ func (e *Yahoo) parseResults(html string, category model.Category) ([]model.Resu
 
 		title = unescapeHTML(title)
 
-		results = append(results, model.Result{
+		results = append(results, model.SearchResult{
 			Title:    title,
 			URL:      resultURL,
 			Content:  "",
@@ -192,7 +192,7 @@ func (e *Yahoo) parseResults(html string, category model.Category) ([]model.Resu
 			title = unescapeHTML(title)
 			content = unescapeHTML(content)
 
-			results = append(results, model.Result{
+			results = append(results, model.SearchResult{
 				Title:    title,
 				URL:      resultURL,
 				Content:  content,

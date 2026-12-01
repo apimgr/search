@@ -336,6 +336,20 @@ func TestHandleLlmsTxt_WithTagline(t *testing.T) {
 	}
 }
 
+func TestLlmsTxtUsesListedRouteRegistryEntries(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
+	rec := httptest.NewRecorder()
+	s.handleLlmsTxt(rec, req)
+	body := rec.Body.String()
+	if !strings.Contains(body, "- GET /search - ") {
+		t.Fatal("llms.txt is missing the public search route from the registry")
+	}
+	if strings.Contains(body, "- GET /server/config - ") {
+		t.Fatal("llms.txt exposes an operator-only route")
+	}
+}
+
 // ---------- response.go – mapHTTPStatusToCode ----------
 
 // TestMapHTTPStatusToCode verifies every explicit switch case and the default.
@@ -512,7 +526,7 @@ func TestResolveUnitsCookieOverride(t *testing.T) {
 // TestResolveUnitsInvalidCookieFallsBackToConfig confirms a bogus cookie
 // value is ignored in favor of the configured default.
 func TestResolveUnitsInvalidCookieFallsBackToConfig(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Search.Widgets.Weather.Units = "metric"
 	s := &Server{config: cfg}
 
@@ -530,6 +544,15 @@ func TestResolveGeneralPrefsSaveHistoryCookie(t *testing.T) {
 	prefs := resolveGeneralPrefs(req)
 	if prefs.SaveHistory {
 		t.Fatal("SaveHistory = true, want false from the preference cookie")
+	}
+}
+
+func TestResolveGeneralPrefsIgnoresCookiesWithGPC(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/server/preferences", nil)
+	req.AddCookie(&http.Cookie{Name: "search_pref_save_history", Value: "0"})
+	req.Header.Set("Sec-GPC", "1")
+	if prefs := resolveGeneralPrefs(req); !prefs.SaveHistory {
+		t.Fatal("GPC request used a stored personalization cookie")
 	}
 }
 
@@ -602,7 +625,7 @@ func TestResolveGeneralPrefsWeatherUnits(t *testing.T) {
 // TestResolveUnitsNoCookieUsesConfigDefault confirms the operator-configured
 // server.yml default is used when no cookie is present.
 func TestResolveUnitsNoCookieUsesConfigDefault(t *testing.T) {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	cfg.Search.Widgets.Weather.Units = "metric"
 	s := &Server{config: cfg}
 

@@ -244,10 +244,15 @@ func (m *Manager) FetchWidgetData(ctx context.Context, widgetType WidgetType, pa
 		}, nil
 	}
 
-	// Check cache first
-	cacheKey := m.buildCacheKey(widgetType, params)
-	if m.cache != nil {
-		if cached, ok := m.cache.Get(cacheKey); ok {
+	// Geolocation coordinates identify a precise location and must not remain
+	// in cache keys or cached widget data after this one request.
+	usesPreciseLocation := params["lat"] != "" || params["lon"] != ""
+	cacheKey := ""
+	if !usesPreciseLocation {
+		cacheKey = m.buildCacheKey(widgetType, params)
+	}
+	if !usesPreciseLocation && m.cache != nil {
+		if cached, ok := m.cache.GetCachedWidgetData(cacheKey); ok {
 			return cached, nil
 		}
 	}
@@ -267,8 +272,8 @@ func (m *Manager) FetchWidgetData(ctx context.Context, widgetType WidgetType, pa
 	data.Type = widgetType
 
 	// Cache the result
-	if m.cache != nil {
-		m.cache.Set(cacheKey, data, fetcher.CacheDuration())
+	if !usesPreciseLocation && m.cache != nil {
+		m.cache.StoreWidgetData(cacheKey, data, fetcher.CacheDuration())
 	}
 
 	return data, nil

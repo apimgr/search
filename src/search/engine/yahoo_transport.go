@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -32,6 +33,14 @@ type yahooRoundTripper struct {
 	h2Transport *http2.Transport
 }
 
+// CloseIdleConnections drops pooled HTTP/2 connections before outbound routing
+// changes between clearnet and Tor.
+func (rt *yahooRoundTripper) CloseIdleConnections() {
+	//lint:ignore SA1019 The HTTP/2 transport must release its uTLS-authenticated connections.
+	//nolint:staticcheck // The HTTP/2 transport must release its uTLS-authenticated connections.
+	rt.h2Transport.CloseIdleConnections()
+}
+
 // newYahooRoundTripper builds a yahooRoundTripper ready for use as the
 // Transport of an http.Client.
 func newYahooRoundTripper() *yahooRoundTripper {
@@ -56,8 +65,9 @@ func (rt *yahooRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}
 	addr := net.JoinHostPort(host, port)
 
-	dialer := &net.Dialer{Timeout: rt.dialTimeout}
-	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
+	dialCtx, cancel := context.WithTimeout(ctx, rt.dialTimeout)
+	defer cancel()
+	rawConn, err := dialSearchEngineContext(dialCtx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}

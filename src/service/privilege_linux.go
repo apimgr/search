@@ -4,10 +4,12 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/apimgr/search/src/config"
 )
@@ -47,15 +49,15 @@ func CreateSystemUser(name string) (*SystemUser, error) {
 // provided by the host, including BusyBox tools on Alpine.
 func createLinuxSystemUser(name string) (*SystemUser, error) {
 	if u, err := user.Lookup(name); err == nil {
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		return &SystemUser{
-			Name:  name,
-			UID:   uid,
-			GID:   gid,
-			Home:  u.HomeDir,
-			Shell: "/sbin/nologin",
-		}, nil
+		uid, uidErr := strconv.Atoi(u.Uid)
+		gid, gidErr := strconv.Atoi(u.Gid)
+		shell, shellErr := linuxAccountShell(name)
+		if uidErr != nil || gidErr != nil || shellErr != nil {
+			return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify its UID, primary GID, or shell", name)
+		}
+		return validateLinuxExistingServiceAccount(name, uid, gid, u.HomeDir, shell)
+	} else if _, unknown := err.(user.UnknownUserError); !unknown {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: could not verify account identity: %w", name, err)
 	}
 
 	id, err := FindAvailableSystemID()
@@ -104,6 +106,32 @@ func createLinuxSystemUser(name string) (*SystemUser, error) {
 		Shell:   "/sbin/nologin",
 		Created: true,
 	}, nil
+}
+
+func linuxAccountShell(name string) (string, error) {
+	data, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Split(line, ":")
+		if len(fields) == 7 && fields[0] == name {
+			return fields[6], nil
+		}
+	}
+	return "", fmt.Errorf("account %q is not present in /etc/passwd", name)
+}
+
+func validateLinuxExistingServiceAccount(name string, uid, gid int, home, shell string) (*SystemUser, error) {
+	switch filepath.Clean(shell) {
+	case "/sbin/nologin", "/usr/sbin/nologin", "/bin/false", "/usr/bin/false":
+	default:
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	if uid < 1 || uid > 999 || gid < 1 || gid > 999 {
+		return nil, fmt.Errorf("existing account %q conflicts with the required service account: UID, primary GID, or login shell is not safe", name)
+	}
+	return &SystemUser{Name: name, UID: uid, GID: gid, Home: home, Shell: shell}, nil
 }
 
 // DeleteSystemUser removes the Linux system user and group created by the

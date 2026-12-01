@@ -127,8 +127,9 @@
   "preferences.open_links.new": "Neues Fenster",
   "preferences.default_category": "Standardkategorie",
   "preferences.engines": "Suchmaschinen",
-  "preferences.engines.enable_all": "Alle aktivieren",
-  "preferences.engines.disable_all": "Alle deaktivieren",
+  "preferences.engines.select_all": "Alle auswählen",
+  "preferences.engines.clear_selection": "Auswahl aufheben",
+  "preferences.engine_unavailable": "Auf diesem Server nicht verfügbar",
   "preferences.saved": "Einstellungen gespeichert",
   "preferences.reset": "Auf Standard zurücksetzen",
 

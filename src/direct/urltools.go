@@ -27,7 +27,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/i18n"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
@@ -2606,7 +2606,7 @@ func formatCacheContent(targetURL string, archives []struct {
 			}
 			fmt.Fprintf(&html, "<option value=\"%s\"%s>%s · %s</option>", archiveSnapshotID(snapshot), selectedAttribute, escapeHTML(date), escapeHTML(snapshot.Source))
 		}
-		fmt.Fprintf(&html, "</select><label for=\"archive-snapshot-range\">Timeline position</label><input id=\"archive-snapshot-range\" type=\"range\" min=\"0\" max=\"%d\" value=\"%d\" aria-valuetext=\"%s\"><output for=\"archive-snapshot-range\">%s</output><button type=\"submit\">View archived snapshot</button></form>", len(snapshots)-1, selectedIndex, escapeHTML(selectedLabel), escapeHTML(selectedLabel))
+		fmt.Fprintf(&html, "</select><label for=\"archive-snapshot-range\">Timeline position</label><input class=\"archive-timeline-range\" id=\"archive-snapshot-range\" type=\"range\" min=\"0\" max=\"%d\" value=\"%d\" aria-valuetext=\"%s\"><output class=\"archive-timeline-output\" for=\"archive-snapshot-range\">%s</output><button type=\"submit\">View archived snapshot</button></form>", len(snapshots)-1, selectedIndex, escapeHTML(selectedLabel), escapeHTML(selectedLabel))
 		for _, snapshot := range snapshots {
 			date := snapshot.Timestamp
 			if parsed, err := time.Parse("20060102150405", snapshot.Timestamp); err == nil {
@@ -2638,9 +2638,9 @@ func formatCacheContent(targetURL string, archives []struct {
 		html.WriteString("</div></details>")
 	}
 	if liveContent != "" && archivedContent != "" {
-		html.WriteString("<h2>Live and archived comparison</h2><div class=\"archive-comparison\"><section><h3>Live page</h3>")
+		html.WriteString("<h2>Live and archived comparison</h2><div class=\"archive-comparison\"><section class=\"archive-comparison-panel\"><h3>Live page</h3>")
 		html.WriteString(liveContent)
-		html.WriteString("</section><section><h3>Archived page</h3>")
+		html.WriteString("</section><section class=\"archive-comparison-panel\"><h3>Archived page</h3>")
 		html.WriteString(archivedContent)
 		html.WriteString("</section></div>")
 	} else if liveContent == "" {

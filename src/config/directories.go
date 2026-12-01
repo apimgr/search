@@ -484,7 +484,7 @@ func GetBackupDir() string {
 		return dir
 	}
 	if IsRunningInContainer() {
-		return "/data/backups/" + InternalName
+		return "/data/backups/" + ProjectName
 	}
 
 	systemDir := systemBackupDir()
@@ -575,7 +575,7 @@ func GetDatabaseDir() string {
 		return "/var/lib/" + InternalOrg + "/" + InternalName + "/db"
 	}
 	if runtime.GOOS == "windows" && startedElevated {
-		return filepath.Join(os.Getenv("ProgramData"), InternalOrg, InternalName, "db")
+		return filepath.Join(GetDataDir(), "db")
 	}
 	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" || runtime.GOOS == "netbsd" {
 		if startedElevated {
@@ -740,10 +740,10 @@ func ensureDir(path string, perm os.FileMode) error {
 	return nil
 }
 
-// EnsureSystemDirectories creates system directories and sets ownership
-// Per AI.md PART 8: Step 8b-d - Create directories while running as root
-// This is called BEFORE privilege dropping when running as root
-func EnsureSystemDirectories(userName string) error {
+// EnsureSystemDirectories creates system directories before the service
+// account is created; ChownRuntimeDirectories applies ownership afterward.
+// Per AI.md PART 8 and PART 23, directory creation precedes account creation.
+func EnsureSystemDirectories(_ string) error {
 	// System directories with 0755 permissions
 	systemDirs := []string{
 		"/etc/" + InternalOrg + "/" + InternalName,
@@ -763,13 +763,10 @@ func EnsureSystemDirectories(userName string) error {
 		"/etc/" + InternalOrg + "/" + InternalName + "/tor",
 	}
 
-	// Create standard system directories
+	// Create system directories before creating the service account. Ownership
+	// is applied after account creation by ChownRuntimeDirectories.
 	for _, dir := range systemDirs {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		// Set ownership to service user
-		if err := chownRecursive(dir, userName); err != nil {
 			return err
 		}
 	}
@@ -777,9 +774,6 @@ func EnsureSystemDirectories(userName string) error {
 	// Create sensitive directories with restricted permissions
 	for _, dir := range sensitiveDirs {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-		if err := chownRecursive(dir, userName); err != nil {
 			return err
 		}
 	}

@@ -3,7 +3,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -12,7 +11,7 @@ import (
 // ErrUnhealthy is returned by runStatus when the server reports an unhealthy
 // state or the health endpoint cannot be reached. main() converts this sentinel
 // into os.Exit(1) so that os.Exit never appears outside of main().
-var ErrUnhealthy = errors.New("server is unhealthy")
+var ErrUnhealthy error = localizedSentinel("server is unhealthy")
 
 // statusCmd is the "status" subcommand, registered on the root command.
 var statusCmd = newStatusCommand()
@@ -105,15 +104,10 @@ func runStatus() error {
 	elapsed := time.Since(start)
 
 	if err != nil {
-		renderErr := render(getOutputFormat(), statusView(map[string]interface{}{
-			"status":        "error",
-			"error":         err.Error(),
-			"response_time": elapsed.Milliseconds(),
-		}))
-		if renderErr != nil {
-			return renderErr
-		}
-		return ErrUnhealthy
+		// Transport and API errors flow to main, which prints them on stderr and
+		// preserves their specific exit code. They are never rendered as data on
+		// stdout.
+		return err
 	}
 
 	data := map[string]interface{}{

@@ -26,7 +26,7 @@ func (s *Server) createQRShortlink(ctx context.Context, target string) (string, 
 	if s.dbManager == nil || s.dbManager.ServerDB() == nil || !s.dbManager.ServerDB().IsReady() {
 		return "", fmt.Errorf("short-link storage is unavailable")
 	}
-	key := s.config.Get().Security.EncryptionKey
+	key := s.config.GetServerSettingsSnapshot().Security.EncryptionKey
 	if key == "" {
 		return "", fmt.Errorf("short-link encryption is unavailable")
 	}
@@ -62,7 +62,7 @@ func (s *Server) handleQRShortlinkRedirect(w http.ResponseWriter, r *http.Reques
 		localizedTextHTTPError(w, r, http.StatusMethodNotAllowed, "errors.method_not_allowed")
 		return
 	}
-	code := chi.URLParam(r, "code")
+	code := strings.TrimSpace(chi.URLParam(r, "code"))
 	decoded, err := base64.RawURLEncoding.DecodeString(code)
 	if err != nil || len(decoded) != 16 {
 		http.NotFound(w, r)
@@ -83,7 +83,7 @@ func (s *Server) handleQRShortlinkRedirect(w http.ResponseWriter, r *http.Reques
 		localizedTextHTTPError(w, r, http.StatusInternalServerError, "errors.server_error")
 		return
 	}
-	key := s.config.Get().Security.EncryptionKey
+	key := s.config.GetServerSettingsSnapshot().Security.EncryptionKey
 	plaintext, err := security.DecryptAESGCM(key, encryptedTarget)
 	if err != nil {
 		localizedTextHTTPError(w, r, http.StatusInternalServerError, "errors.server_error")

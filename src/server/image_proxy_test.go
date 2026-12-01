@@ -2,16 +2,21 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	colorpkg "image/color"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/search/engine"
 )
 
 const imageProxyTestKey = "test-only-image-proxy-signing-key"
@@ -38,6 +43,26 @@ func imageProxyTestPNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return out.Bytes()
+}
+
+type imageProxyTorDialer struct{ calls atomic.Int64 }
+
+func (d *imageProxyTorDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.calls.Add(1)
+	return nil, errors.New("image proxy must not use Tor")
+}
+
+func TestUserSuppliedImageDestinationDoesNotUseTorDialer(t *testing.T) {
+	dialer := &imageProxyTorDialer{}
+	engine.SetTorOutboundDialer(dialer, true)
+	defer engine.SetTorOutboundDialer(nil, false)
+
+	handler := newImageProxyHandler(config.ImageProxyConfig{Enabled: true, Timeout: 1}, imageProxyTestKey)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, signedImageProxyRequest(t))
+	if dialer.calls.Load() != 0 {
+		t.Fatalf("user-supplied image destination invoked Tor dialer %d times", dialer.calls.Load())
+	}
 }
 
 func TestValidateImageProxyURL(t *testing.T) {
@@ -96,7 +121,7 @@ func TestImageProxyHandlerRejectsOversizeAndNonImage(t *testing.T) {
 }
 
 func TestImageProxyRewritesOnlyWikipediaImages(t *testing.T) {
-	s := &Server{config: &config.Config{Server: config.ServerConfig{SecretKey: imageProxyTestKey, ImageProxy: config.ImageProxyConfig{Enabled: true}}}}
+	s := &Server{config: &config.ServerConfig{Server: config.ServerSettings{SecretKey: imageProxyTestKey, ImageProxy: config.ImageProxyConfig{Enabled: true}}}}
 	content := `<img src="https://upload.wikimedia.org/wikipedia/commons/a.png"><img src="https://example.org/a.png">`
 	got := s.proxyWikipediaImageSources(content)
 	if !bytes.Contains([]byte(got), []byte(`/image-proxy?url=https%3A%2F%2Fupload.wikimedia.org`)) || !bytes.Contains([]byte(got), []byte("&amp;sig=")) {

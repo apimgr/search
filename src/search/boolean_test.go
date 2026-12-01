@@ -48,7 +48,7 @@ func TestNormalizeBooleanQueryRejectsMalformedExpressions(t *testing.T) {
 
 func TestAggregatorNormalizesBooleanQueryForEngines(t *testing.T) {
 	engine := newMockEngine("mock", model.CategoryGeneral, true)
-	engine.SetResults([]model.Result{{URL: "https://example.com", Title: "Example"}})
+	engine.SetResults([]model.SearchResult{{URL: "https://example.com", Title: "Example"}})
 	aggregator := NewAggregatorSimple([]Engine{engine}, time.Second)
 	query := model.NewQuery("golang AND NOT rust")
 	if _, err := aggregator.Search(context.Background(), query); err != nil {

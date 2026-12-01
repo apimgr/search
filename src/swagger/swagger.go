@@ -15,25 +15,25 @@ import (
 
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/version"
+	"github.com/apimgr/search/src/mode"
 )
 
 //go:embed openapi.json
 var generatedOpenAPISpec []byte
 
-const debugMountedCondition = "--debug || DEBUG=true || MODE=debug"
-
 // OpenAPISpec represents the OpenAPI 3.0 specification
 type OpenAPISpec struct {
 	OpenAPI    string              `json:"openapi"`
-	Info       Info                `json:"info"`
+	Info       OpenAPIInfo         `json:"info"`
 	Servers    []Server            `json:"servers"`
 	Paths      map[string]PathItem `json:"paths"`
 	Components Components          `json:"components,omitempty"`
 }
 
-type Info struct {
+type OpenAPIInfo struct {
 	Title        string   `json:"title"`
 	Description  string   `json:"description"`
 	XDescription string   `json:"x-description,omitempty"`
@@ -63,15 +63,15 @@ type PathItem struct {
 }
 
 type Operation struct {
-	OperationID  string                `json:"operationId,omitempty"`
-	Summary      string                `json:"summary,omitempty"`
-	Description  string                `json:"description,omitempty"`
-	XDescription string                `json:"x-description,omitempty"`
-	Tags         []string              `json:"tags,omitempty"`
-	Parameters   []Parameter           `json:"parameters,omitempty"`
-	RequestBody  *RequestBody          `json:"requestBody,omitempty"`
-	Responses    map[string]Response   `json:"responses"`
-	Security     []map[string][]string `json:"security,omitempty"`
+	OperationID  string                     `json:"operationId,omitempty"`
+	Summary      string                     `json:"summary,omitempty"`
+	Description  string                     `json:"description,omitempty"`
+	XDescription string                     `json:"x-description,omitempty"`
+	Tags         []string                   `json:"tags,omitempty"`
+	Parameters   []Parameter                `json:"parameters,omitempty"`
+	RequestBody  *RequestBody               `json:"requestBody,omitempty"`
+	Responses    map[string]OpenAPIResponse `json:"responses"`
+	Security     []map[string][]string      `json:"security,omitempty"`
 }
 
 type Parameter struct {
@@ -90,7 +90,7 @@ type RequestBody struct {
 	Content      map[string]MediaType `json:"content"`
 }
 
-type Response struct {
+type OpenAPIResponse struct {
 	Description  string               `json:"description"`
 	XDescription string               `json:"x-description,omitempty"`
 	Content      map[string]MediaType `json:"content,omitempty"`
@@ -101,17 +101,19 @@ type MediaType struct {
 }
 
 type Schema struct {
-	Type         string            `json:"type,omitempty"`
-	Format       string            `json:"format,omitempty"`
-	Nullable     bool              `json:"nullable,omitempty"`
-	MinLength    int               `json:"minLength,omitempty"`
-	MaxLength    int               `json:"maxLength,omitempty"`
-	Description  string            `json:"description,omitempty"`
-	XDescription string            `json:"x-description,omitempty"`
-	Properties   map[string]Schema `json:"properties,omitempty"`
-	Items        *Schema           `json:"items,omitempty"`
-	Example      interface{}       `json:"example,omitempty"`
-	Enum         []interface{}     `json:"enum,omitempty"`
+	Type                 string            `json:"type,omitempty"`
+	Format               string            `json:"format,omitempty"`
+	Nullable             bool              `json:"nullable,omitempty"`
+	MinLength            int               `json:"minLength,omitempty"`
+	MaxLength            int               `json:"maxLength,omitempty"`
+	Description          string            `json:"description,omitempty"`
+	XDescription         string            `json:"x-description,omitempty"`
+	Properties           map[string]Schema `json:"properties,omitempty"`
+	Required             []string          `json:"required,omitempty"`
+	AdditionalProperties *Schema           `json:"additionalProperties,omitempty"`
+	Items                *Schema           `json:"items,omitempty"`
+	Example              interface{}       `json:"example,omitempty"`
+	Enum                 []interface{}     `json:"enum,omitempty"`
 }
 
 type Components struct {
@@ -129,10 +131,16 @@ type SecurityScheme struct {
 }
 
 // GenerateSpec generates the OpenAPI specification for the search API
-func GenerateSpec(cfg *config.Config, baseURL string) *OpenAPISpec {
+func GenerateSpec(cfg *config.ServerConfig, baseURL string, routes []Route) *OpenAPISpec {
+	listedRoutes := make([]Route, 0)
+	for _, route := range routes {
+		if route.Listed && !route.Internal && route.Auth != "operator" && route.Auth != "service" {
+			listedRoutes = append(listedRoutes, route)
+		}
+	}
 	spec := &OpenAPISpec{
 		OpenAPI: "3.0.0",
-		Info: Info{
+		Info: OpenAPIInfo{
 			Title:       "Search API",
 			Description: "Privacy-respecting metasearch engine API",
 			Version:     config.Version,
@@ -148,10 +156,9 @@ func GenerateSpec(cfg *config.Config, baseURL string) *OpenAPISpec {
 				Description: "Search API Server",
 			},
 		},
-		Paths:      generatePaths(),
+		Paths:      routePaths(listedRoutes),
 		Components: generateComponents(),
 	}
-	assignOperationIDs(spec.Paths)
 
 	return spec
 }
@@ -187,6 +194,10 @@ func openAPILocalizationKey(value string) string {
 func translateOpenAPISpec(spec *OpenAPISpec, lang string) {
 	translate := func(value *string) {
 		if *value == "" {
+			return
+		}
+		if *value == "Invalid request format or validation failed" {
+			*value = i18n.T(lang, "errors.bad_request")
 			return
 		}
 		key := openAPILocalizationKey(*value)
@@ -303,9 +314,8 @@ func assignOperationIDs(paths map[string]PathItem) {
 	}
 	for _, path := range pathNames {
 		item := paths[path]
-		versionedAPIPath := strings.HasPrefix(path, version.APIPrefix+"/")
-		healthAlias := path == "/api/healthz"
-		if (!versionedAPIPath && !healthAlias) || strings.Contains(path, "/server/mcp") || strings.Contains(path, "/server/preferences/tokens") {
+		apiPath := strings.HasPrefix(path, "/api/") || path == "/mcp"
+		if !apiPath {
 			continue
 		}
 		for _, method := range methods {
@@ -331,43 +341,14 @@ func assignOperationIDs(paths map[string]PathItem) {
 				}
 				name.WriteRune(r)
 			}
-			operation.OperationID = name.String()
+			operationID := name.String()
+			if operationID != "" {
+				operationID = strings.ToLower(operationID[:1]) + operationID[1:]
+			}
+			operation.OperationID = operationID
 			method.set(&item, operation)
 		}
 		paths[path] = item
-	}
-}
-
-// mergeConditionalAnnotations adds conditional routes from the annotation
-// source when an older embedded OpenAPI artifact does not yet contain them.
-// The generated artifact remains the source for all unconditional operations.
-func mergeConditionalAnnotations(spec *OpenAPISpec) {
-	for path, item := range generatePaths() {
-		if item.XMountedWhen != "" {
-			spec.Paths[path] = item
-		}
-	}
-}
-
-// filterUnmountedPaths removes conditional paths that are unavailable for this
-// process configuration before the OpenAPI document is served.
-func filterUnmountedPaths(spec *OpenAPISpec, cfg *config.Config) {
-	for path, item := range spec.Paths {
-		if item.XMountedWhen == "" {
-			continue
-		}
-		if !isMountedForRun(item.XMountedWhen, cfg) {
-			delete(spec.Paths, path)
-		}
-	}
-}
-
-func isMountedForRun(condition string, cfg *config.Config) bool {
-	switch condition {
-	case debugMountedCondition:
-		return cfg != nil && cfg.IsDebug()
-	default:
-		return false
 	}
 }
 
@@ -375,13 +356,9 @@ func isMountedForRun(condition string, cfg *config.Config) bool {
 // Per AI.md PART 14 "Root-Level Endpoints": mounted at
 // /api/{api_version}/server/swagger and at the /api/swagger alias (same
 // handler, never a redirect). JSON only — no YAML, no .json path suffix.
-func SpecHandler(cfg *config.Config) http.HandlerFunc {
+func SpecHandler(_ *config.ServerConfig) http.HandlerFunc {
 	var spec OpenAPISpec
 	prepareErr := json.Unmarshal(generatedOpenAPISpec, &spec)
-	if prepareErr == nil {
-		mergeConditionalAnnotations(&spec)
-		filterUnmountedPaths(&spec, cfg)
-	}
 	preparedSpec, marshalErr := json.Marshal(spec)
 	if prepareErr == nil {
 		prepareErr = marshalErr
@@ -389,11 +366,13 @@ func SpecHandler(cfg *config.Config) http.HandlerFunc {
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if prepareErr != nil {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusInternalServerError)
 			return
 		}
 		var spec OpenAPISpec
 		if err := json.Unmarshal(preparedSpec, &spec); err != nil {
+			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusInternalServerError)
 			return
 		}
@@ -408,8 +387,8 @@ func SpecHandler(cfg *config.Config) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Add("Vary", "Cookie, Accept-Language")
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		if err := json.NewEncoder(w).Encode(spec); err != nil {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		if err := json.NewEncoder(w).Encode(output.SanitizeJSON(spec, mode.IsAppModeProd())); err != nil {
 			http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusInternalServerError)
 		}
 	}
@@ -418,7 +397,7 @@ func SpecHandler(cfg *config.Config) http.HandlerFunc {
 // UIHandler serves the themed Swagger UI.
 // Per AI.md PART 14: mounted at /server/docs/swagger and fetches the spec
 // from /api/swagger.
-func UIHandler(_ *config.Config) http.HandlerFunc {
+func UIHandler(_ *config.ServerConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		lang, dir := i18n.DetectRequestLocale(r)
 		theme := getTheme(r)
@@ -426,27 +405,30 @@ func UIHandler(_ *config.Config) http.HandlerFunc {
 		title := html.EscapeString(i18n.RequestString(r, "swagger.ui.title"))
 		specLink := html.EscapeString(i18n.RequestString(r, "swagger.ui.spec_link"))
 		javascriptRequired := html.EscapeString(i18n.RequestString(r, "swagger.ui.javascript_required"))
+		serverSelectLabel := html.EscapeString(i18n.RequestString(r, "client.setup.server_label"))
 		page := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="%s" dir="%s" data-theme="%s">
+<html lang="%s" dir="%s" class="theme-%s" data-theme="%s">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>%s</title>
+	<link rel="stylesheet" href="/static/css/common.css">
+	<link rel="stylesheet" href="/static/css/components.css">
 	<link rel="stylesheet" href="/static/vendor/swagger-ui/swagger-ui.css">
-	<link rel="stylesheet" href="/static/css/swagger.css">
-	<link rel="stylesheet" href="/static/css/swagger-theme.css">
+	<link rel="stylesheet" href="/static/css/swagger-theme.css?v=%s">
 </head>
 <body>
 	<main>
 		<h1>%s</h1>
 		<p><a href="%s">%s</a></p>
-		<div id="swagger-ui" data-spec-url="%s" aria-live="polite"><p>%s</p></div>
+		<div id="swagger-ui" data-spec-url="%s" data-server-select-label="%s" aria-live="polite"><p>%s</p></div>
 		<script src="/static/vendor/swagger-ui/swagger-ui-bundle.js"></script>
 		<script src="/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"></script>
-		<script src="/static/js/swagger.js"></script>
+		<script type="module" src="/static/js/app.js"></script>
 	</main>
 </body>
-</html>`, html.EscapeString(lang), html.EscapeString(dir), theme, title, title, specURL, specLink, specURL, javascriptRequired)
+	</html>`, html.EscapeString(lang), html.EscapeString(dir), theme, theme, title, ThemeCSSVersion(theme), title, specURL, specLink, specURL, serverSelectLabel, javascriptRequired)
+		page += "\n"
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if _, err := w.Write([]byte(page)); err != nil {

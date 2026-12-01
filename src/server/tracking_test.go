@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -115,6 +116,7 @@ func TestCanSetPreferenceCookie(t *testing.T) {
 		{name: "declined", r: consentRequest(t, false, false)},
 		{name: "analytics only", r: consentRequest(t, true, false)},
 		{name: "preferences allowed", r: consentRequest(t, false, true), want: true},
+		{name: "GPC overrides existing preferences consent", r: requestWithSignal(consentRequest(t, false, true), "Sec-GPC", "1")},
 		{name: "nil request", want: false},
 	}
 	for _, tt := range tests {
@@ -126,12 +128,17 @@ func TestCanSetPreferenceCookie(t *testing.T) {
 	}
 }
 
+func requestWithSignal(r *http.Request, header, value string) *http.Request {
+	r.Header.Set(header, value)
+	return r
+}
+
 func TestCheckTrackingAllowed(t *testing.T) {
 	// Built directly rather than via NewServer: NewServer registers
 	// Prometheus collectors on the default registry, so constructing more
 	// than one in a test binary panics on duplicate registration. The
 	// consent gate reads only s.config.
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	s.config.Server.Tracking = config.TrackingConfig{Type: "plausible", ID: "example.com"}
 
 	tests := []struct {
@@ -142,6 +149,7 @@ func TestCheckTrackingAllowed(t *testing.T) {
 		{name: "no consent cookie", r: httptest.NewRequest(http.MethodGet, "/", nil), want: false},
 		{name: "declined", r: consentRequest(t, false, false), want: false},
 		{name: "accepted", r: consentRequest(t, true, true), want: true},
+		{name: "GPC overrides existing analytics consent", r: requestWithSignal(consentRequest(t, true, true), "Sec-GPC", "1"), want: false},
 		{name: "analytics only", r: consentRequest(t, true, false), want: true},
 	}
 
@@ -167,7 +175,7 @@ func TestCheckTrackingAllowedNilConfig(t *testing.T) {
 // condition: consent alone is not enough, a provider must be configured.
 func TestCheckTrackingAllowedProviderUnset(t *testing.T) {
 	for _, typ := range []string{"", "none"} {
-		s := &Server{config: &config.Config{}}
+		s := &Server{config: &config.ServerConfig{}}
 		s.config.Server.Tracking = config.TrackingConfig{Type: typ, ID: "example.com"}
 		r := consentRequest(t, true, true)
 		if s.CheckTrackingAllowed(r) {
@@ -317,7 +325,7 @@ func TestTrackingScriptEscapesConfig(t *testing.T) {
 }
 
 func TestTrackingScriptBodyHandlerRequiresConsentAndSkipsHiddenServices(t *testing.T) {
-	s := &Server{config: &config.Config{}}
+	s := &Server{config: &config.ServerConfig{}}
 	s.config.Server.Tracking = config.TrackingConfig{Type: "google", ID: "G-ABC123"}
 	for _, tc := range []struct {
 		name    string
@@ -328,10 +336,13 @@ func TestTrackingScriptBodyHandlerRequiresConsentAndSkipsHiddenServices(t *testi
 		{name: "no consent", host: "example.test", want: http.StatusNotFound},
 		{name: "consented clearnet", host: "example.test", consent: true, want: http.StatusOK},
 		{name: "onion", host: "site.onion", consent: true, want: http.StatusNotFound},
-		{name: "i2p", host: "site.i2p", consent: true, want: http.StatusNotFound},
+		{name: "unconfigured I2P-style host is ordinary", host: "site.i2p", consent: true, want: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/server/tracking.js", nil)
+			if tc.name == "onion" {
+				r = httputil.WithOverlayURLContext(r, tc.host, "", false)
+			}
 			if tc.consent {
 				r.AddCookie(consentRequest(t, true, true).Cookies()[0])
 			}

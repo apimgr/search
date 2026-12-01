@@ -1,12 +1,53 @@
 package search
 
 import (
+	"context"
+	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/model"
 )
+
+func TestResultCacheProbeWritesReadsAndRemovesProbeKey(t *testing.T) {
+	backend := cache.NewMemoryCache(10, time.Minute)
+	defer func() {
+		if err := backend.Close(); err != nil {
+			t.Errorf("close cache backend: %v", err)
+		}
+	}()
+	resultCache := NewResultCache(backend, time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := resultCache.Probe(ctx); err != nil {
+		t.Fatalf("Probe(): %v", err)
+	}
+	if exists, err := backend.Exists(context.Background(), "healthz:probe"); err != nil {
+		t.Fatalf("Exists(healthz:probe): %v", err)
+	} else if exists {
+		t.Fatal("health probe key remains after successful probe")
+	}
+}
+
+type cacheMetricsRecorder struct {
+	mu     sync.Mutex
+	hits   []string
+	misses []string
+}
+
+func (r *cacheMetricsRecorder) RecordCacheHit(name string) {
+	r.mu.Lock()
+	r.hits = append(r.hits, name)
+	r.mu.Unlock()
+}
+
+func (r *cacheMetricsRecorder) RecordCacheMiss(name string) {
+	r.mu.Lock()
+	r.misses = append(r.misses, name)
+	r.mu.Unlock()
+}
 
 // newTestCache creates a ResultCache backed by a fast in-memory cache for tests.
 func newTestCache(ttl time.Duration) *ResultCache {
@@ -42,8 +83,8 @@ func TestNewResultCacheNilBackend(t *testing.T) {
 		t.Fatal("NewResultCache() with nil backend returned nil")
 	}
 	// Should behave as disabled (Get returns nil, Set is no-op)
-	rc.Set("key1", &model.SearchResults{Query: "test"})
-	if rc.Get("key1") != nil {
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "test"})
+	if rc.GetCachedSearchResults("key1") != nil {
 		t.Error("nil backend should not cache anything")
 	}
 }
@@ -53,12 +94,12 @@ func TestResultCacheSetGet(t *testing.T) {
 
 	results := &model.SearchResults{
 		Query:   "test",
-		Results: []model.Result{{URL: "https://example.com", Title: "Test"}},
+		Results: []model.SearchResult{{URL: "https://example.com", Title: "Test"}},
 	}
 
-	rc.Set("key1", results)
+	rc.StoreSearchResults("key1", results)
 
-	got := rc.Get("key1")
+	got := rc.GetCachedSearchResults("key1")
 	if got == nil {
 		t.Fatal("Get() returned nil for existing key")
 	}
@@ -70,10 +111,68 @@ func TestResultCacheSetGet(t *testing.T) {
 	}
 }
 
+func TestResultCacheRevalidatesLegacyDestinationURLs(t *testing.T) {
+	rc := newTestCache(time.Minute)
+	results := &model.SearchResults{
+		Query:        "fixture",
+		TotalResults: 2,
+		Results: []model.SearchResult{
+			{Title: "Broken local route", URL: "/go/v1/encrypted-token"},
+			{Title: "Valid destination", URL: "https://example.com/path"},
+		},
+	}
+	for _, entry := range []struct {
+		name  string
+		value any
+	}{
+		{name: "enveloped", value: cachedSearchResults{SavedAt: time.Now().UTC(), Results: results}},
+		{name: "legacy-raw", value: results},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			encoded, err := json.Marshal(entry.value)
+			if err != nil {
+				t.Fatalf("marshal cache entry: %v", err)
+			}
+			if err := rc.backend.SetCacheValue(context.Background(), cacheKey(entry.name), encoded, time.Minute); err != nil {
+				t.Fatalf("store cache entry: %v", err)
+			}
+
+			got := rc.GetCachedSearchResults(entry.name)
+			if got == nil {
+				t.Fatal("cached results are missing")
+			}
+			if len(got.Results) != 1 || got.Results[0].URL != "https://example.com/path" {
+				t.Fatalf("cached results = %#v, want only the valid destination", got.Results)
+			}
+			if got.TotalResults != 1 {
+				t.Fatalf("cached total results = %d, want 1", got.TotalResults)
+			}
+		})
+	}
+}
+
+func TestResultCacheReportsBoundedMetricsLabels(t *testing.T) {
+	rc := newTestCache(time.Minute)
+	metrics := &cacheMetricsRecorder{}
+	rc.SetMetrics(metrics)
+	rc.GetCachedSearchResults("query-hash-is-not-a-label")
+	rc.StoreSearchResults("another-query-hash", &model.SearchResults{Query: "private query"})
+	rc.GetCachedSearchResults("another-query-hash")
+
+	metrics.mu.Lock()
+	defer metrics.mu.Unlock()
+	if len(metrics.misses) != 1 || metrics.misses[0] != "search" {
+		t.Fatalf("miss labels = %#v, want [search]", metrics.misses)
+	}
+	if len(metrics.hits) != 1 || metrics.hits[0] != "search" {
+		t.Fatalf("hit labels = %#v, want [search]", metrics.hits)
+	}
+}
+
 func TestResultCacheGetNotFound(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	got := rc.Get("nonexistent")
+	got := rc.GetCachedSearchResults("nonexistent")
 	if got != nil {
 		t.Error("Get() should return nil for nonexistent key")
 	}
@@ -83,11 +182,11 @@ func TestResultCacheGetExpired(t *testing.T) {
 	rc := newTestCache(10 * time.Millisecond)
 
 	results := &model.SearchResults{Query: "test"}
-	rc.Set("key1", results)
+	rc.StoreSearchResults("key1", results)
 
 	time.Sleep(50 * time.Millisecond)
 
-	got := rc.Get("key1")
+	got := rc.GetCachedSearchResults("key1")
 	if got != nil {
 		t.Error("Get() should return nil for expired item")
 	}
@@ -97,11 +196,11 @@ func TestResultCacheGetStaleAfterFreshExpiry(t *testing.T) {
 	rc := newTestCache(10 * time.Millisecond)
 
 	results := &model.SearchResults{Query: "test"}
-	rc.Set("key1", results)
+	rc.StoreSearchResults("key1", results)
 
 	time.Sleep(25 * time.Millisecond)
 
-	fresh := rc.Get("key1")
+	fresh := rc.GetCachedSearchResults("key1")
 	if fresh != nil {
 		t.Fatal("fresh cache entry should have expired")
 	}
@@ -122,11 +221,11 @@ func TestResultCacheDelete(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
 	results := &model.SearchResults{Query: "test"}
-	rc.Set("key1", results)
+	rc.StoreSearchResults("key1", results)
 
-	rc.Delete("key1")
+	rc.DeleteCachedSearchResults("key1")
 
-	got := rc.Get("key1")
+	got := rc.GetCachedSearchResults("key1")
 	if got != nil {
 		t.Error("Get() should return nil after Delete()")
 	}
@@ -135,21 +234,21 @@ func TestResultCacheDelete(t *testing.T) {
 func TestResultCacheDeleteNonExistent(t *testing.T) {
 	rc := newTestCache(time.Minute)
 	// Should not panic
-	rc.Delete("nonexistent")
+	rc.DeleteCachedSearchResults("nonexistent")
 }
 
 func TestResultCacheClear(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	rc.Set("key1", &model.SearchResults{Query: "test1"})
-	rc.Set("key2", &model.SearchResults{Query: "test2"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "test1"})
+	rc.StoreSearchResults("key2", &model.SearchResults{Query: "test2"})
 
 	rc.Clear()
 
-	if rc.Get("key1") != nil {
+	if rc.GetCachedSearchResults("key1") != nil {
 		t.Error("Get() should return nil after Clear()")
 	}
-	if rc.Get("key2") != nil {
+	if rc.GetCachedSearchResults("key2") != nil {
 		t.Error("Get() should return nil after Clear()")
 	}
 }
@@ -157,11 +256,11 @@ func TestResultCacheClear(t *testing.T) {
 func TestResultCacheClearResetsStats(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	rc.Set("key1", &model.SearchResults{Query: "test"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "test"})
 	// hit
-	rc.Get("key1")
+	rc.GetCachedSearchResults("key1")
 	// miss
-	rc.Get("nonexistent")
+	rc.GetCachedSearchResults("nonexistent")
 
 	rc.Clear()
 
@@ -174,14 +273,14 @@ func TestResultCacheClearResetsStats(t *testing.T) {
 func TestResultCacheStats(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	rc.Set("key1", &model.SearchResults{Query: "test"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "test"})
 
 	// hit
-	rc.Get("key1")
+	rc.GetCachedSearchResults("key1")
 	// hit
-	rc.Get("key1")
+	rc.GetCachedSearchResults("key1")
 	// miss
-	rc.Get("nonexistent")
+	rc.GetCachedSearchResults("nonexistent")
 
 	stats := rc.Stats()
 
@@ -209,10 +308,10 @@ func TestResultCacheStatsZeroTotal(t *testing.T) {
 func TestResultCacheSetOverwrite(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	rc.Set("key1", &model.SearchResults{Query: "original"})
-	rc.Set("key1", &model.SearchResults{Query: "updated"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "original"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "updated"})
 
-	got := rc.Get("key1")
+	got := rc.GetCachedSearchResults("key1")
 	if got.Query != "updated" {
 		t.Errorf("Set should overwrite, Query = %q, want 'updated'", got.Query)
 	}
@@ -223,11 +322,11 @@ func TestResultCacheSetWithEmptyResults(t *testing.T) {
 
 	results := &model.SearchResults{
 		Query:   "test",
-		Results: []model.Result{},
+		Results: []model.SearchResult{},
 	}
-	rc.Set("key1", results)
+	rc.StoreSearchResults("key1", results)
 
-	got := rc.Get("key1")
+	got := rc.GetCachedSearchResults("key1")
 	if got == nil {
 		t.Fatal("Should be able to cache empty results")
 	}
@@ -239,19 +338,19 @@ func TestResultCacheSetWithEmptyResults(t *testing.T) {
 func TestResultCacheStatsAfterOperations(t *testing.T) {
 	rc := newTestCache(time.Minute)
 
-	rc.Set("key1", &model.SearchResults{Query: "test1"})
-	rc.Set("key2", &model.SearchResults{Query: "test2"})
+	rc.StoreSearchResults("key1", &model.SearchResults{Query: "test1"})
+	rc.StoreSearchResults("key2", &model.SearchResults{Query: "test2"})
 	// hit
-	rc.Get("key1")
+	rc.GetCachedSearchResults("key1")
 	// hit
-	rc.Get("key2")
+	rc.GetCachedSearchResults("key2")
 	// miss
-	rc.Get("key3")
+	rc.GetCachedSearchResults("key3")
 	// miss
-	rc.Get("key4")
-	rc.Delete("key1")
+	rc.GetCachedSearchResults("key4")
+	rc.DeleteCachedSearchResults("key1")
 	// miss (after delete)
-	rc.Get("key1")
+	rc.GetCachedSearchResults("key1")
 
 	stats := rc.Stats()
 

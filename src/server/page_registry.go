@@ -9,7 +9,7 @@ import (
 type HubPage = hubpages.Page
 
 func (s *Server) preferencesPages() []HubPage {
-	return hubpages.Preferences(s.ownerManager != nil)
+	return hubpages.Preferences(s.currentOwnerManager() != nil)
 }
 
 func (s *Server) helpPages(r *http.Request) []HubPage {

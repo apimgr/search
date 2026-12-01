@@ -137,6 +137,5 @@ volumes/
 # Fully regenerated, never committed
 .aider/
 .ai/
-
 # Claude Code personal files (always gitignored)
 CLAUDE.local.md

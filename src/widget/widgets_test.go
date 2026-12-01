@@ -330,13 +330,38 @@ type mockFetcher struct {
 	cacheDuration time.Duration
 	data          *WidgetData
 	err           error
+	calls         int
 }
 
 func (f *mockFetcher) Fetch(ctx context.Context, params map[string]string) (*WidgetData, error) {
+	f.calls++
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.data, nil
+}
+
+func TestManagerDoesNotCachePreciseLocationRequests(t *testing.T) {
+	m := NewManager(&config.WidgetsConfig{Enabled: true})
+	fetcher := &mockFetcher{
+		widgetType:    WidgetWeather,
+		cacheDuration: time.Hour,
+		data:          &WidgetData{Type: WidgetWeather, Data: "weather"},
+	}
+	m.RegisterFetcher(fetcher)
+	params := map[string]string{"lat": "42.36", "lon": "-71.06", "units": "metric"}
+
+	for range 2 {
+		if _, err := m.FetchWidgetData(context.Background(), WidgetWeather, params); err != nil {
+			t.Fatalf("FetchWidgetData() error = %v", err)
+		}
+	}
+	if fetcher.calls != 2 {
+		t.Fatalf("precise location fetch count = %d, want 2 uncached requests", fetcher.calls)
+	}
+	if _, ok := m.cache.GetCachedWidgetData(m.buildCacheKey(WidgetWeather, params)); ok {
+		t.Fatal("precise location request was retained in widget cache")
+	}
 }
 
 func (f *mockFetcher) CacheDuration() time.Duration {
@@ -3065,7 +3090,7 @@ func TestCacheConcurrentMultipleOperations(t *testing.T) {
 	// Writer goroutine - Set
 	go func() {
 		for i := 0; i < 50; i++ {
-			c.Set(fmt.Sprintf("key%d", i), &WidgetData{}, 5*time.Minute)
+			c.StoreWidgetData(fmt.Sprintf("key%d", i), &WidgetData{}, 5*time.Minute)
 		}
 		done <- true
 	}()
@@ -3073,7 +3098,7 @@ func TestCacheConcurrentMultipleOperations(t *testing.T) {
 	// Reader goroutine - Get
 	go func() {
 		for i := 0; i < 50; i++ {
-			c.Get(fmt.Sprintf("key%d", i))
+			c.GetCachedWidgetData(fmt.Sprintf("key%d", i))
 		}
 		done <- true
 	}()
@@ -3081,7 +3106,7 @@ func TestCacheConcurrentMultipleOperations(t *testing.T) {
 	// Deleter goroutine
 	go func() {
 		for i := 0; i < 50; i++ {
-			c.Delete(fmt.Sprintf("key%d", i))
+			c.DeleteCachedWidgetData(fmt.Sprintf("key%d", i))
 		}
 		done <- true
 	}()
@@ -3198,10 +3223,10 @@ func TestCacheShortTTL(t *testing.T) {
 	c := NewCache()
 
 	data := &WidgetData{Type: WidgetWeather}
-	c.Set("short-ttl", data, 10*time.Millisecond)
+	c.StoreWidgetData("short-ttl", data, 10*time.Millisecond)
 
 	// Should exist immediately
-	result, ok := c.Get("short-ttl")
+	result, ok := c.GetCachedWidgetData("short-ttl")
 	if !ok {
 		t.Error("Item should exist immediately after Set")
 	}
@@ -3213,7 +3238,7 @@ func TestCacheShortTTL(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 
 	// Should be expired now
-	result, ok = c.Get("short-ttl")
+	result, ok = c.GetCachedWidgetData("short-ttl")
 	if ok {
 		t.Error("Item should be expired")
 	}

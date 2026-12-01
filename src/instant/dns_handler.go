@@ -100,7 +100,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	// Build content
 	var content strings.Builder
 	content.WriteString("<div class=\"dns-result\">")
-	fmt.Fprintf(&content, "<strong>DNS Records for:</strong> %s<br><br>", domain)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">DNS Records for:</strong> %s<br><br>", domain)
 
 	hasRecords := false
 
@@ -110,7 +110,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "A" {
 		if len(records.A) > 0 {
 			hasRecords = true
-			content.WriteString("<strong>A Records (IPv4):</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">A Records (IPv4):</strong><br>")
 			for _, ip := range records.A {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%s</code><br>", ip)
 			}
@@ -121,7 +121,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "AAAA" {
 		if len(records.AAAA) > 0 {
 			hasRecords = true
-			content.WriteString("<strong>AAAA Records (IPv6):</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">AAAA Records (IPv6):</strong><br>")
 			for _, ip := range records.AAAA {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%s</code><br>", ip)
 			}
@@ -132,7 +132,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "CNAME" {
 		if records.CNAME != "" {
 			hasRecords = true
-			content.WriteString("<strong>CNAME Record:</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">CNAME Record:</strong><br>")
 			fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%s</code><br><br>", records.CNAME)
 		}
 	}
@@ -140,7 +140,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "MX" {
 		if len(records.MX) > 0 {
 			hasRecords = true
-			content.WriteString("<strong>MX Records (Mail):</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">MX Records (Mail):</strong><br>")
 			for _, mx := range records.MX {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%d %s</code><br>", mx.Priority, mx.Host)
 			}
@@ -151,7 +151,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "NS" {
 		if len(records.NS) > 0 {
 			hasRecords = true
-			content.WriteString("<strong>NS Records (Name Servers):</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">NS Records (Name Servers):</strong><br>")
 			for _, ns := range records.NS {
 				fmt.Fprintf(&content, "&nbsp;&nbsp;<code>%s</code><br>", ns)
 			}
@@ -162,7 +162,7 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if showAll || recordType == "TXT" {
 		if len(records.TXT) > 0 {
 			hasRecords = true
-			content.WriteString("<strong>TXT Records:</strong><br>")
+			content.WriteString("<strong class=\"instant-answer-emphasis\">TXT Records:</strong><br>")
 			for _, txt := range records.TXT {
 				// Escape HTML in TXT records
 				escaped := strings.ReplaceAll(txt, "<", "&lt;")
@@ -179,9 +179,9 @@ func (h *DNSHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 
 	if !hasRecords {
 		if recordType != "" && recordType != "ALL" {
-			fmt.Fprintf(&content, "<em>No %s records found for this domain.</em><br>", recordType)
+			fmt.Fprintf(&content, "<em class=\"instant-answer-emphasis-muted\">No %s records found for this domain.</em><br>", recordType)
 		} else {
-			content.WriteString("<em>No DNS records found for this domain.</em><br>")
+			content.WriteString("<em class=\"instant-answer-emphasis-muted\">No DNS records found for this domain.</em><br>")
 		}
 	}
 

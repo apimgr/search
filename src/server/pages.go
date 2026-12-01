@@ -24,13 +24,15 @@ import (
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/health"
 	"github.com/apimgr/search/src/i2p"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/security"
-	"github.com/apimgr/search/src/version"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -42,11 +44,16 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := s.newPageData(w, r, "", "home")
+	data.Homepage = api.LocalizedHomepage(s.getI18nManager(), data.Lang, config.InternalName)
+	if err := api.ValidateHomepage(data.Homepage); err != nil {
+		s.handleInternalError(w, r, "homepage validation", err)
+		return
+	}
 	format := httputil.GetPreferredFormat(r)
 	if format == "application/json" {
 		respondJSON(w, http.StatusOK, api.APIResponse{
 			OK:   true,
-			Data: s.apiHandler.Info(),
+			Data: data.Homepage,
 			Meta: &api.APIMeta{Version: api.APIVersion},
 		})
 		return
@@ -58,7 +65,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if format == "text/plain" {
-		s.renderHTMLToText(w, "index", data)
+		s.renderHTMLToText(r.Context(), w, "index", data)
 		return
 	}
 
@@ -77,7 +84,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	data.WidgetsEnabled = true
 	data.EnabledWidgets = enabled
 
-	if err := s.renderer.Render(w, "index", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "index", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -86,8 +93,11 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "", "about")
 	data.Title = s.getI18nManager().T(data.Lang, "nav.about")
+	if description := strings.TrimSpace(data.Config.Server.Branding.Description); description != "" {
+		data.Description = description
+	}
 
-	if err := s.renderer.Render(w, "about", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "about", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -95,12 +105,12 @@ func (s *Server) handleAbout(w http.ResponseWriter, r *http.Request) {
 // handlePrivacy renders the privacy page
 func (s *Server) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	data := privacyPageData{
-		PageData:     s.newPageData(w, r, "", "privacy"),
+		PageData:      s.newPageData(w, r, "", "privacy"),
 		RequestSecure: httputil.GetProtoFromRequest(r) == "https",
 	}
 	data.Title = s.getI18nManager().T(data.Lang, "footer.privacy_policy")
 
-	if err := s.renderer.Render(w, "privacy", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "privacy", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -140,7 +150,7 @@ func (s *Server) handleDPO(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "", "dpo")
 	data.Title = s.getI18nManager().T(data.Lang, "dpo.title")
 	pageData := dpoPageData{PageData: *data, DPOName: contact.Name, DPOEmail: contact.Email}
-	if err := s.renderer.Render(w, "dpo", &pageData); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "dpo", &pageData); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -326,7 +336,7 @@ func (s *Server) renderContactFormValues(w http.ResponseWriter, r *http.Request,
 		data.ContactSent = true
 	}
 
-	if err := s.renderer.Render(w, "contact", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "contact", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -355,7 +365,7 @@ func (s *Server) renderContactReview(w http.ResponseWriter, r *http.Request, sec
 		ReviewSubject: reviewSubject, ReviewToken: s.ContactReviewToken(values, flags),
 		ConfirmAfter: minSeconds, ReviewFields: fields, SecurityMode: securityMode, SecurityID: securityID,
 	}
-	if err := s.renderer.Render(w, "contact", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "contact", data); err != nil {
 		s.handleInternalError(w, r, "contact review render", err)
 	}
 }
@@ -389,6 +399,12 @@ func (s *Server) handleContactSubmit(w http.ResponseWriter, r *http.Request) {
 		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
+	formBooleans, err := parseFormBooleans(r.PostForm,
+		"confirmed", "good_faith_statement", "accuracy_statement", "cve_requested", "agreed_to_disclosure")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+		return
+	}
 
 	securityID := strings.TrimSpace(r.PostFormValue("security_id"))
 	securityMode := securityID != "" && s.validateSecurityIDOrLog(r, securityID)
@@ -417,7 +433,7 @@ func (s *Server) handleContactSubmit(w http.ResponseWriter, r *http.Request) {
 			s.renderContactFormValues(w, r, securityID, securityMode, s.getI18nManager().T(lang, "errors.bad_request"), r.PostForm)
 			return
 		}
-	} else if !s.ValidateContactReviewToken(r.PostForm, r.PostFormValue("review_token"), config.IsTruthy(r.PostFormValue("confirmed"))) {
+	} else if !s.ValidateContactReviewToken(r.PostForm, r.PostFormValue("review_token"), formBooleans["confirmed"]) {
 		s.RecordContactBlock("review", r)
 		flags := ""
 		if ContactReviewHoneypot(r.PostFormValue("review_token")) {
@@ -502,7 +518,7 @@ func (s *Server) handleContactSubmit(w http.ResponseWriter, r *http.Request) {
 			respondJSON(w, http.StatusBadRequest, api.APIResponse{OK: false, Error: "VALIDATION_FAILED", Message: i18n.RequestString(r, "errors.contact_field_too_long"), Details: map[string]interface{}{"field": field.name, "rule": "max_length", "max_length": field.max}})
 		} else {
 			s.markContactCaptchaRequired(w, r)
-				s.renderContactFormValues(w, r, "", false, s.getI18nManager().T(lang, "errors.bad_request"), r.PostForm)
+			s.renderContactFormValues(w, r, "", false, s.getI18nManager().T(lang, "errors.bad_request"), r.PostForm)
 		}
 		return
 	}
@@ -539,8 +555,8 @@ func (s *Server) handleContactSubmit(w http.ResponseWriter, r *http.Request) {
 		Name: name, Email: address.Address, Subject: subject, Message: message, Type: r.PostFormValue("type"),
 		ReportedURL: r.PostFormValue("reported_url"), Reason: r.PostFormValue("reason"),
 		CopyrightedWork:    r.PostFormValue("copyrighted_work"),
-		GoodFaithStatement: config.IsTruthy(r.PostFormValue("good_faith_statement")),
-		AccuracyStatement:  config.IsTruthy(r.PostFormValue("accuracy_statement")),
+		GoodFaithStatement: formBooleans["good_faith_statement"],
+		AccuracyStatement:  formBooleans["accuracy_statement"],
 		Signature:          r.PostFormValue("signature"), RequestKind: r.PostFormValue("request_kind"),
 		SourceIP: getClientIPSimple(r),
 	}); err != nil {
@@ -567,8 +583,12 @@ func (s *Server) validContactReportFields(r *http.Request, values url.Values) bo
 			return false
 		}
 	}
-	if typeName == "dmca" && (!config.IsTruthy(values.Get("good_faith_statement")) || !config.IsTruthy(values.Get("accuracy_statement"))) {
-		return false
+	if typeName == "dmca" {
+		goodFaith, goodFaithErr := parseFormBoolean(values, "good_faith_statement")
+		accuracy, accuracyErr := parseFormBoolean(values, "accuracy_statement")
+		if goodFaithErr != nil || accuracyErr != nil || !goodFaith || !accuracy {
+			return false
+		}
 	}
 	if typeName == "abuse" || typeName == "dmca" {
 		if !s.validReportedURL(r, values.Get("reported_url")) {
@@ -808,7 +828,7 @@ func (s *Server) dispatchExactNotification(event notify.Event) {
 // handleSecurityReportSubmit implements AI.md PART 11's 7-step coordinated-
 // disclosure Submission Flow.
 func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Request, securityID string) {
-	if s.securityReportsRecoveryFailed {
+	if s.securityReportsRecoveryFailed.Load() {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
@@ -826,6 +846,12 @@ func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Reque
 		} else {
 			http.Redirect(w, r, "/server/contact?success=1", http.StatusSeeOther)
 		}
+		return
+	}
+	formBooleans, err := parseFormBooleans(r.PostForm,
+		"cve_requested", "agreed_to_disclosure")
+	if err != nil {
+		localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
 		return
 	}
 
@@ -852,8 +878,8 @@ func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Reque
 	case "real_name":
 		creditName = researcherName
 	}
-	cveRequested := config.IsTruthy(r.PostFormValue("cve_requested"))
-	agreedToDisclosure := config.IsTruthy(r.PostFormValue("agreed_to_disclosure"))
+	cveRequested := formBooleans["cve_requested"]
+	agreedToDisclosure := formBooleans["agreed_to_disclosure"]
 
 	disclosureDays := 90
 	if v := strings.TrimSpace(r.PostFormValue("disclosure_days")); v != "" {
@@ -925,7 +951,7 @@ func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	contactPayload, err := json.Marshal(struct {
-		Email        string `json:"email"`
+		Email         string `json:"email"`
 		ResearcherGPG string `json:"researcher_gpg,omitempty"`
 	}{Email: researcherEmail, ResearcherGPG: researcherGPG})
 	if err != nil {
@@ -953,19 +979,19 @@ func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Reque
 	disclosureDate := time.Now().UTC().AddDate(0, 0, disclosureDays)
 
 	report := security.Report{
-		TrackingID:        trackingID,
-		IDWindow:          idWindow,
-		Severity:          severity,
-		Component:         affectedComponent,
-		BodyEnc:           encryptedBody,
-		BodyAlg:           encryptionMethod,
-		ContactEnc:        []byte(contactEncrypted),
-		CreditPref:        creditPref,
-		CreditName:        creditName,
-		DisclosureDate:    &disclosureDate,
-		CVERequested:      cveRequested,
-		TokenHash:         tokenHash,
-		Summary:           summary,
+		TrackingID:     trackingID,
+		IDWindow:       idWindow,
+		Severity:       severity,
+		Component:      affectedComponent,
+		BodyEnc:        encryptedBody,
+		BodyAlg:        encryptionMethod,
+		ContactEnc:     []byte(contactEncrypted),
+		CreditPref:     creditPref,
+		CreditName:     creditName,
+		DisclosureDate: &disclosureDate,
+		CVERequested:   cveRequested,
+		TokenHash:      tokenHash,
+		Summary:        summary,
 	}
 
 	if s.dbManager != nil {
@@ -1007,7 +1033,7 @@ func (s *Server) handleSecurityReportSubmit(w http.ResponseWriter, r *http.Reque
 		SecurityMode: true,
 		TrackingID:   trackingID,
 	}
-	if err := s.renderer.Render(w, "contact", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "contact", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -1133,14 +1159,23 @@ func (s *Server) sendSecurityResearcherAck(r *http.Request, researcherEmail, res
 	}
 
 	statusURL := fmt.Sprintf("%s/server/security/report/%s?token=%s", s.getBaseURL(r), trackingID, rawToken)
-	// Per AI.md PART 30 "Email Template Translation": translated strings are
-	// resolved server-side via i18n.T before rendering — no hardcoded English.
-	lang := s.notificationLang()
-	body := fmt.Sprintf("%s\n\n%s %s\n%s %s\n",
-		i18n.T(lang, "email.security_report.ack_heading"),
-		i18n.T(lang, "email.security_report.label_tracking_id"), trackingID,
-		i18n.T(lang, "email.security_report.label_status"), statusURL)
-	subject := i18n.T(lang, "email.security_report.subject", trackingID)
+	lang := s.getI18nManager().DetectLanguage(r)
+	appName := strings.TrimSpace(s.config.Server.Branding.Title)
+	if appName == "" {
+		appName = strings.TrimSpace(s.config.Server.Title)
+	}
+	if appName == "" {
+		appName = "Search"
+	}
+	vars := map[string]string{
+		"app_name":    appName,
+		"tracking_id": trackingID,
+		"status_url":  statusURL,
+	}
+	subject, body, err := email.NewEmailTemplate().RenderLocalized(email.TemplateSecurityReportAck, lang, vars)
+	if err != nil {
+		return
+	}
 
 	if researcherGPGArmor != "" {
 		if armored, err := security.EncryptMessageToArmoredKey(researcherGPGArmor, []byte(body)); err == nil {
@@ -1149,16 +1184,22 @@ func (s *Server) sendSecurityResearcherAck(r *http.Request, researcherEmail, res
 	}
 
 	msg := email.NewMessage([]string{researcherEmail}, subject, body)
-	_ = mailer.Send(msg)
+	_ = mailer.SendNow(msg)
 }
 
 // handleHelp renders the help page
 func (s *Server) handleHelp(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "", "help")
 	data.Title = s.getI18nManager().T(data.Lang, "help.page_title")
-	data.Data = map[string]interface{}{"helpPages": s.helpPages(r), "bangs": s.bangManager.GetAll()}
+	helpContent, customHelpContent := config.ResolveHelpContent(s.config.Server.Pages.Help.Content, data.Lang)
+	data.Data = map[string]interface{}{
+		"helpPages":         s.helpPages(r),
+		"bangs":             s.bangManager.GetAll(),
+		"helpContent":       helpContent,
+		"customHelpContent": customHelpContent,
+	}
 
-	if err := s.renderer.Render(w, "help", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "help", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -1197,7 +1238,7 @@ func (s *Server) handleMCPHelp(w http.ResponseWriter, r *http.Request) {
 		MCPProjectMarkdown:             info.ProjectMarkdown,
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if err := s.renderer.Render(w, "help_mcp", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "help_mcp", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -1207,7 +1248,7 @@ func (s *Server) handleTerms(w http.ResponseWriter, r *http.Request) {
 	data := s.newPageData(w, r, "", "terms")
 	data.Title = s.getI18nManager().T(data.Lang, "footer.terms")
 
-	if err := s.renderer.Render(w, "terms", data); err != nil {
+	if err := s.renderer.RenderContext(r.Context(), w, "terms", data); err != nil {
 		s.handleInternalError(w, r, "template render", err)
 	}
 }
@@ -1261,6 +1302,16 @@ func (s *Server) handleLivez(w http.ResponseWriter, r *http.Request) {
 // Field order matches canonical spec: project, status, version, build, runtime,
 // features, checks, stats.
 func (s *Server) buildHealthInfo() *HealthResponse {
+	s.healthResponseSnapshotMu.RLock()
+	snapshot := s.healthResponseSnapshot
+	s.healthResponseSnapshotMu.RUnlock()
+	if snapshot == nil {
+		return s.buildHealthInfoSnapshot()
+	}
+	return s.cloneHealthResponse(snapshot)
+}
+
+func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 	// Per AI.md PART 13: Build Tor feature status
 	torStarting := s.torService != nil && s.torService.IsStarting()
 	torRunning, torHostname := false, ""
@@ -1285,51 +1336,21 @@ func (s *Server) buildHealthInfo() *HealthResponse {
 	}
 
 	// Per AI.md PART 13: checks use "ok" or "error" only (no "disabled")
-	checks := ChecksInfo{
-		Cache:     "ok",
-		Disk:      "ok",
-		Scheduler: "ok",
-	}
-
-	// Cache check — Ping exercises the backend; nil backend (caching
-	// disabled) is a valid configured state and healthy per AI.md PART 9.
-	if s.cache != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := s.cache.Ping(ctx); err != nil {
-			checks.Cache = "error"
-			if status == "healthy" {
-				status = "unhealthy"
+	checks := ChecksInfo{Database: "error", Cache: "error", Disk: "error", Scheduler: "error"}
+	healthRegistry := s.currentHealthRegistry()
+	if healthRegistry != nil {
+		for _, check := range healthRegistry.CoreChecks() {
+			switch check.Key {
+			case "database":
+				checks.Database = check.Status
+			case "cache":
+				checks.Cache = check.Status
+			case "disk":
+				checks.Disk = check.Status
+			case "scheduler":
+				checks.Scheduler = check.Status
 			}
 		}
-		cancel()
-	}
-
-	// Database check
-	if s.dbManager != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := s.dbManager.Probe(ctx); err != nil {
-			checks.Database = "error"
-			if status == "healthy" {
-				status = "unhealthy"
-			}
-		} else {
-			checks.Database = "ok"
-		}
-	} else {
-		checks.Database = "ok"
-	}
-
-	// Disk check - verify data directory is accessible
-	if dataDir := config.GetDataDir(); dataDir != "" {
-		if _, err := os.Stat(dataDir); err != nil {
-			checks.Disk = "error"
-		}
-	}
-
-	// The built-in scheduler is required by AI.md PART 18.
-	if s.scheduler == nil || !s.scheduler.IsRunning() {
-		checks.Scheduler = "error"
 	}
 
 	// Tor check (only when Tor is configured)
@@ -1356,7 +1377,6 @@ func (s *Server) buildHealthInfo() *HealthResponse {
 		}
 	}
 	var dynamicCriticalFailure, dynamicDegraded bool
-	healthRegistry := s.currentHealthRegistry()
 	if healthRegistry != nil {
 		checks.Extra = healthRegistry.Checks()
 		dynamicCriticalFailure, dynamicDegraded = aggregateDynamicHealth(checks.Extra)
@@ -1368,10 +1388,14 @@ func (s *Server) buildHealthInfo() *HealthResponse {
 		status = "shutting_down"
 	case s.config.Server.MaintenanceMode:
 		status = "maintenance"
+	case s.schemaMigrationFailed.Load():
+		status = "maintenance"
 	case checks.Database == "error" || checks.Disk == "error" || checks.Scheduler == "error":
 		status = "unhealthy"
 	case dynamicCriticalFailure:
 		status = "unhealthy"
+	case s.config.ConfigurationMigrationDegraded():
+		status = "degraded"
 	case checks.Cache == "error":
 		status = "degraded"
 	case checks.Tor == "degraded" || checks.I2P == "degraded":
@@ -1399,23 +1423,29 @@ func (s *Server) buildHealthInfo() *HealthResponse {
 			Date:   version.HealthBuildDate(),
 		},
 		// 4. Runtime info
-		Uptime:    formatDuration(time.Since(s.startTime)),
+		Uptime:    formatDuration(healthSnapshotUptime(s.startTime, healthRegistry)),
 		Mode:      s.config.Server.Mode,
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
+		Timestamp: healthSnapshotTimestamp(healthRegistry).Format(time.RFC3339),
 		// 5. Features - PUBLIC only (PARTS 19, 31)
 		Features: FeaturesInfo{
 			Tor: torInfo,
 			// I2P status from the eepsite manager per AI.md PART 13 /
 			// PART 31.2 — opt-in, so disabled is the default state.
 			I2P:   i2pInfo,
-			GeoIP: s.config.Server.GeoIP.Enabled,
+			GeoIP: "active",
+			Cache: func() *CacheFeatureInfo {
+				if healthRegistryCounter(healthRegistry, "cache_fallback") > 0 {
+					return &CacheFeatureInfo{Fallback: true}
+				}
+				return nil
+			}(),
 		},
 		// 7. Checks
 		Checks: checks,
 		// 8. Stats per AI.md PART 13: requests_total, requests_24h, active_connections
 		Stats: StatsInfo{
-			RequestsTotal: s.getRequestsTotal(),
-			Requests24h:   s.getRequests24h(),
+			RequestsTotal: healthRegistryCounter(healthRegistry, "requests_total"),
+			Requests24h:   healthRegistryCounter(healthRegistry, "requests_24h"),
 			ActiveConns:   s.getActiveConnections(),
 			Extra:         healthRegistryStats(healthRegistry),
 		},
@@ -1426,8 +1456,99 @@ func (s *Server) buildHealthInfo() *HealthResponse {
 		health.PendingRestart = true
 		health.RestartReason = s.config.RestartSettings()
 	}
+	if health.Status == "maintenance" {
+		if s.reportedMaintenanceSince.Load() == 0 {
+			s.reportedMaintenanceSince.CompareAndSwap(0, time.Now().UTC().UnixNano())
+		}
+		health.Maintenance = s.maintenanceHealthInfo()
+	} else {
+		s.reportedMaintenanceSince.Store(0)
+	}
 
 	return health
+}
+
+func (s *Server) refreshHealthResponseSnapshot() {
+	s.healthRefreshMu.Lock()
+	defer s.healthRefreshMu.Unlock()
+	s.storeHealthResponseSnapshot()
+}
+
+func (s *Server) storeHealthResponseSnapshot() {
+	snapshot := s.buildHealthInfoSnapshot()
+	s.healthResponseSnapshotMu.Lock()
+	s.healthResponseSnapshot = snapshot
+	s.healthResponseSnapshotMu.Unlock()
+}
+
+func (s *Server) cloneHealthResponse(source *HealthResponse) *HealthResponse {
+	if source == nil {
+		return nil
+	}
+	clone := *source
+	clone.RestartReason = append([]string(nil), source.RestartReason...)
+	clone.Checks.Extra = append([]health.Check(nil), source.Checks.Extra...)
+	clone.Stats.Extra = append([]health.Stat(nil), source.Stats.Extra...)
+	clone.Stats.ActiveConns = s.getActiveConnections()
+	if source.Features.Cache != nil {
+		cache := *source.Features.Cache
+		clone.Features.Cache = &cache
+	}
+	if source.Maintenance != nil {
+		maintenance := *source.Maintenance
+		if source.Maintenance.SelfHealing.LastAttempt != nil {
+			last := *source.Maintenance.SelfHealing.LastAttempt
+			maintenance.SelfHealing.LastAttempt = &last
+		}
+		if source.Maintenance.SelfHealing.NextAttempt != nil {
+			next := *source.Maintenance.SelfHealing.NextAttempt
+			maintenance.SelfHealing.NextAttempt = &next
+		}
+		clone.Maintenance = &maintenance
+	}
+	return &clone
+}
+
+func (s *Server) maintenanceHealthInfo() *MaintenanceInfo {
+	sinceValue := s.reportedMaintenanceSince.Load()
+	since := time.Now().UTC()
+	if sinceValue != 0 {
+		since = time.Unix(0, sinceValue).UTC()
+	}
+	reason := "operator"
+	message := "Server is in maintenance mode"
+	selfHealing := SelfHealingInfo{}
+	if migrationSince := s.schemaMigrationSince.Load(); migrationSince != 0 {
+		since = time.Unix(0, migrationSince).UTC()
+	}
+	if s.schemaMigrationFailed.Load() {
+		reason = s.maintenanceReason()
+		if s.databaseInitializationFailed.Load() {
+			message = "Database connection failed"
+		} else {
+			message = "Database schema migration failed"
+		}
+		selfHealing.Attempts = 0
+		if s.schemaRetry != nil {
+			selfHealing.Enabled = s.schemaRetry.Enabled()
+			selfHealing.Exhausted = s.schemaRetry.Exhausted()
+			selfHealing.Attempts = s.schemaRetry.Attempts()
+			if lastAttempt, ok := s.schemaRetry.LastAttempt(); ok {
+				formatted := lastAttempt.Format(time.RFC3339)
+				selfHealing.LastAttempt = &formatted
+			}
+			if nextAttempt, ok := s.schemaRetry.NextAttempt(); ok {
+				formatted := nextAttempt.Format(time.RFC3339)
+				selfHealing.NextAttempt = &formatted
+			}
+		}
+	}
+	return &MaintenanceInfo{
+		Reason:      reason,
+		Message:     message,
+		Since:       since.UTC().Format(time.RFC3339),
+		SelfHealing: selfHealing,
+	}
 }
 
 func aggregateDynamicHealth(checks []health.Check) (criticalFailure, degraded bool) {
@@ -1452,20 +1573,55 @@ func aggregateDynamicHealth(checks []health.Check) (criticalFailure, degraded bo
 // unversioned API health routes as the browser-facing endpoint.
 func (s *Server) HealthSnapshot() api.HealthSnapshot {
 	healthInfo := s.buildHealthInfo()
+	var maintenance *api.MaintenanceInfo
+	if healthInfo.Maintenance != nil {
+		maintenance = &api.MaintenanceInfo{
+			Reason: healthInfo.Maintenance.Reason, Message: healthInfo.Maintenance.Message,
+			Since: healthInfo.Maintenance.Since,
+			SelfHealing: api.SelfHealingInfo{
+				Enabled: healthInfo.Maintenance.SelfHealing.Enabled, Exhausted: healthInfo.Maintenance.SelfHealing.Exhausted,
+				Attempts:    healthInfo.Maintenance.SelfHealing.Attempts,
+				LastAttempt: healthInfo.Maintenance.SelfHealing.LastAttempt, NextAttempt: healthInfo.Maintenance.SelfHealing.NextAttempt,
+			},
+		}
+	}
+	cacheStatus := healthInfo.Checks.Cache
+	cacheFallback := healthRegistryCounter(s.currentHealthRegistry(), "cache_fallback") > 0
+	var cacheFeature *api.CacheFeatureInfo
+	if healthInfo.Features.Cache != nil {
+		cacheFeature = &api.CacheFeatureInfo{Fallback: healthInfo.Features.Cache.Fallback}
+	}
 	return api.HealthSnapshot{
-		Status:         healthInfo.Status,
+		Status:    healthInfo.Status,
+		Project:   api.ProjectInfo{Name: healthInfo.Project.Name, Tagline: healthInfo.Project.Tagline, Description: healthInfo.Project.Description},
+		Version:   healthInfo.Version,
+		GoVersion: healthInfo.GoVersion,
+		Build:     api.BuildInfo{Commit: healthInfo.Build.Commit, Date: healthInfo.Build.Date},
+		Uptime:    healthInfo.Uptime,
+		Mode:      healthInfo.Mode,
+		Timestamp: healthInfo.Timestamp,
+		Features: api.FeaturesInfo{
+			Tor:   api.TorInfo{Enabled: healthInfo.Features.Tor.Enabled, Running: healthInfo.Features.Tor.Running, State: healthInfo.Features.Tor.State, Status: healthInfo.Features.Tor.Status, Hostname: healthInfo.Features.Tor.Hostname},
+			I2P:   api.I2PInfo{Enabled: healthInfo.Features.I2P.Enabled, Running: healthInfo.Features.I2P.Running, Status: healthInfo.Features.I2P.Status, State: healthInfo.Features.I2P.State, Hostname: healthInfo.Features.I2P.Hostname, Provider: healthInfo.Features.I2P.Provider},
+			GeoIP: healthInfo.Features.GeoIP,
+			Cache: cacheFeature,
+		},
+		CacheFallback:  cacheFallback,
 		PendingRestart: healthInfo.PendingRestart,
 		RestartReason:  append([]string(nil), healthInfo.RestartReason...),
+		Maintenance:    maintenance,
 		Checks: api.ChecksInfo{
 			Database:  healthInfo.Checks.Database,
-			Cache:     healthInfo.Checks.Cache,
+			Cache:     cacheStatus,
 			Disk:      healthInfo.Checks.Disk,
 			Scheduler: healthInfo.Checks.Scheduler,
 			Tor:       healthInfo.Checks.Tor,
 			I2P:       healthInfo.Checks.I2P,
 			Extra:     append([]health.Check(nil), healthInfo.Checks.Extra...),
 		},
-		StatsExtra: append([]health.Stat(nil), healthInfo.Stats.Extra...),
+		RequestsTotal: healthInfo.Stats.RequestsTotal,
+		Requests24h:   healthInfo.Stats.Requests24h,
+		StatsExtra:    append([]health.Stat(nil), healthInfo.Stats.Extra...),
 	}
 }
 
@@ -1473,12 +1629,60 @@ func healthRegistryStats(registry *health.Registry) []health.Stat {
 	if registry == nil {
 		return nil
 	}
-	return registry.Stats()
+	all := registry.Stats()
+	result := make([]health.Stat, 0, len(all))
+	for _, stat := range all {
+		if stat.Key != "requests_total" && stat.Key != "requests_24h" && stat.Key != "cache_fallback" {
+			result = append(result, stat)
+		}
+	}
+	return result
+}
+
+func healthRegistryCounter(registry *health.Registry, key string) int64 {
+	if registry == nil {
+		return 0
+	}
+	for _, stat := range registry.Stats() {
+		if stat.Key == key {
+			return stat.Value
+		}
+	}
+	return 0
+}
+
+func healthSnapshotTimestamp(registry *health.Registry) time.Time {
+	if registry != nil {
+		if refreshed := registry.SnapshotTime(); !refreshed.IsZero() {
+			return refreshed
+		}
+	}
+	return time.Now().UTC()
+}
+
+func healthSnapshotUptime(start time.Time, registry *health.Registry) time.Duration {
+	refreshed := healthSnapshotTimestamp(registry)
+	if start.IsZero() || refreshed.Before(start) {
+		return 0
+	}
+	return refreshed.Sub(start)
 }
 
 func (s *Server) refreshHealthRegistry() {
+	s.healthRefreshMu.Lock()
+	defer s.healthRefreshMu.Unlock()
 	if registry := s.currentHealthRegistry(); registry != nil {
-		registry.Refresh()
+		registry.RefreshDependencies()
+		s.storeHealthResponseSnapshot()
+	}
+}
+
+func (s *Server) refreshCoreHealth() {
+	s.healthRefreshMu.Lock()
+	defer s.healthRefreshMu.Unlock()
+	if registry := s.currentHealthRegistry(); registry != nil {
+		registry.RefreshCore()
+		s.storeHealthResponseSnapshot()
 	}
 }
 
@@ -1495,11 +1699,14 @@ func (s *Server) rebuildHealthRegistry() {
 	if s == nil {
 		return
 	}
+	s.healthRefreshMu.Lock()
+	defer s.healthRefreshMu.Unlock()
 	registry := newHealthRegistry(s)
-	registry.Refresh()
+	registry.RefreshDependencies()
 	s.healthRegistryMu.Lock()
 	s.healthRegistry = registry
 	s.healthRegistryMu.Unlock()
+	s.storeHealthResponseSnapshot()
 }
 
 // buildI2PInfo derives the features.i2p payload from the eepsite manager,
@@ -1547,9 +1754,8 @@ func (s *Server) getActiveConnections() int {
 		if active := int(s.metrics.GetActiveConnections()); active > 0 {
 			return active
 		}
-		return 1
 	}
-	return 0
+	return 1
 }
 
 // detectResponseFormat determines the response format from the request
@@ -1591,7 +1797,7 @@ func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse
 	if len(languages) > 0 && languages[0] != "" {
 		lang = languages[0]
 	}
-	translate := func(key string) string { return s.getI18nManager().T(lang, key) }
+	translate := func(key string, args ...interface{}) string { return s.getI18nManager().T(lang, key, args...) }
 
 	// Frontend text is intended for people using curl, so keep labels and values
 	// human-readable instead of exposing the API's dotted machine format.
@@ -1604,19 +1810,31 @@ func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse
 	if statusLabel == "health."+health.Status {
 		statusLabel = humanizeHealthStatus(health.Status)
 	}
-	fmt.Fprintf(&b, "%s:    %s\n%s:   %s\nBuild:     %s (%s)\nGo:        %s\n%s:    %s\n%s:      %s\nChecked:   %s\n",
-		translate("health.status"), statusLabel, translate("health.version"), health.Version, health.Build.Commit,
-		formatHealthTimestamp(health.Build.Date), health.GoVersion,
+	fmt.Fprintf(&b, "%s:    %s\n", translate("health.status"), statusLabel)
+	if health.PendingRestart {
+		fmt.Fprintf(&b, "%s: true\n", translate("health.pending_restart"))
+		for _, reason := range health.RestartReason {
+			fmt.Fprintf(&b, "%s: %s\n", translate("health.restart_reason"), reason)
+		}
+	}
+	if health.Maintenance != nil {
+		fmt.Fprintf(&b, "\n%s\n  %s: %s\n  %s: %s\n  %s: %s\n  %s: %t\n  %s: %t\n  %s: %d\n  %s: %s\n  %s: %s\n",
+			translate("health.maintenance_details"), translate("health.maintenance_reason"), health.Maintenance.Reason,
+			translate("health.maintenance_message"), health.Maintenance.Message, translate("health.maintenance_since"), formatHealthTimestamp(health.Maintenance.Since),
+			translate("health.self_healing_enabled"), health.Maintenance.SelfHealing.Enabled,
+			translate("health.self_healing_exhausted"), health.Maintenance.SelfHealing.Exhausted,
+			translate("health.self_healing_attempts"), health.Maintenance.SelfHealing.Attempts,
+			translate("health.last_attempt"), nullableHealthTime(health.Maintenance.SelfHealing.LastAttempt),
+			translate("health.next_attempt"), nullableHealthTime(health.Maintenance.SelfHealing.NextAttempt))
+	}
+	fmt.Fprintf(&b, "%s:   %s\nBuild:     %s (%s)\nGo:        %s\n%s:    %s\n%s:      %s\nChecked:   %s\n",
+		translate("health.version"), health.Version, health.Build.Commit, formatHealthTimestamp(health.Build.Date), health.GoVersion,
 		translate("health.uptime"), formatDurationForHuman(health.Uptime), translate("health.mode"), health.Mode,
 		formatHealthTimestamp(health.Timestamp))
 	fmt.Fprintf(&b, "\n%s\n", translate("health.features_heading"))
-	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.tor"), healthFeatureText(health.Features.Tor.Status, health.Features.Tor.Hostname, translate))
-	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.i2p"), healthFeatureText(health.Features.I2P.Status, health.Features.I2P.Hostname, translate))
-	if health.Features.GeoIP {
-		fmt.Fprintf(&b, "  %s:   %s\n", translate("health.geoip"), translate("common.enabled"))
-	} else {
-		fmt.Fprintf(&b, "  %s:   %s\n", translate("health.geoip"), translate("common.disabled"))
-	}
+	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.tor"), healthFeatureText(health.Features.Tor.Status, health.Features.Tor.Hostname, func(key string) string { return translate(key) }))
+	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.i2p"), healthFeatureText(health.Features.I2P.Status, health.Features.I2P.Hostname, func(key string) string { return translate(key) }))
+	fmt.Fprintf(&b, "  %s:   %s\n", translate("health.geoip"), translate("health.active"))
 	fmt.Fprintf(&b, "\n%s\n", translate("health.component_status_heading"))
 	fmt.Fprintf(&b, "  %s:   %s\n  %s:      %s\n  %s:       %s\n  %s:  %s\n", translate("health.components.database"), health.Checks.Database, translate("health.components.cache"), health.Checks.Cache, translate("health.components.disk_space"), health.Checks.Disk, translate("health.components.scheduler"), health.Checks.Scheduler)
 	if health.Checks.Tor != "" {
@@ -1629,7 +1847,7 @@ func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse
 		labelKey := "health.check." + check.Key
 		label := translate(labelKey)
 		if label == labelKey {
-			label = humanizeHealthKey(check.Key)
+			label = translate("health.check.unknown", check.Key)
 		}
 		fmt.Fprintf(&b, "  %s: %s\n", label, check.Status)
 	}
@@ -1640,7 +1858,7 @@ func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse
 		labelKey := "health.stat." + stat.Key
 		label := translate(labelKey)
 		if label == labelKey {
-			label = humanizeHealthStatKey(stat.Key)
+			label = translate("health.stat.unknown", stat.Key)
 		}
 		fmt.Fprintf(&b, "  %s: %s\n", label, formatHealthCount(stat.Value))
 	}
@@ -1664,22 +1882,14 @@ func humanizeHealthKey(key string) string {
 		return "Blocklist: " + strings.Join(parts[1:], " ")
 	}
 	labels := map[string]string{"geoip": "GeoIP", "i2p": "I2P", "tor": "Tor", "api": "API", "cve": "CVE"}
-	for i, part := range parts {
-		if label, ok := labels[part]; ok {
-			parts[i] = label
+	for index, part := range parts {
+		if label, exists := labels[part]; exists {
+			parts[index] = label
 		} else if part != "" {
-			parts[i] = strings.ToUpper(part[:1]) + part[1:]
+			parts[index] = strings.ToUpper(part[:1]) + part[1:]
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func humanizeHealthStatKey(key string) string {
-	parts := strings.Split(strings.Trim(key, "_"), "_")
-	if len(parts) > 1 && (parts[len(parts)-1] == "total" || parts[len(parts)-1] == "active" || parts[len(parts)-1] == "24h") {
-		return humanizeHealthKey(strings.Join(parts[:len(parts)-1], "_")) + " " + parts[len(parts)-1]
-	}
-	return humanizeHealthKey(key)
 }
 
 func formatDurationForHuman(value string) string {
@@ -1750,6 +1960,20 @@ func formatHealthTimestamp(value string) string {
 	return parsed.UTC().Format("January 02, 2006 at 15:04:05 UTC")
 }
 
+func healthTimeISO(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func nullableHealthTime(value *string) string {
+	if value == nil {
+		return "null"
+	}
+	return formatHealthTimestamp(*value)
+}
+
 func formatHealthCount(value interface{}) string {
 	var count int64
 	switch number := value.(type) {
@@ -1771,21 +1995,34 @@ func formatHealthCount(value interface{}) string {
 
 // respondHealthHTML responds with HTML health page
 func (s *Server) respondHealthHTML(w http.ResponseWriter, r *http.Request, health *HealthResponse) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Use newPageData for TorAddress support per AI.md PART 32
-	baseData := s.newPageData(w, r, "", "healthz")
-	baseData.Title = s.getI18nManager().T(baseData.Lang, "health.page_title")
-	if health.Status == "unhealthy" || health.Status == "maintenance" || health.Status == "shutting_down" {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
+	pageTitle := config.ProjectName + " - Health Status"
+	baseData := s.newPageData(w, r, pageTitle, "healthz")
+	baseData.Title = pageTitle
+	baseData.SEO.Title = pageTitle
 
 	data := &HealthPageData{
 		PageData: *baseData,
 		Health:   health,
 	}
 
-	if err := s.renderer.Render(w, "healthz", data); err != nil {
-		s.handleInternalError(w, r, "template render", err)
+	if s.renderer == nil {
+		writeRecoveryHTMLStatus(w, r, http.StatusInternalServerError)
+		return
 	}
+	var rendered strings.Builder
+	if err := s.renderer.RenderContext(r.Context(), &rendered, "healthz", data); err != nil {
+		slog.Error("health page template render failed", "path", requestLogPath(r), "err", err)
+		writeRecoveryHTMLStatus(w, r, http.StatusInternalServerError)
+		return
+	}
+	if health.Status == "unhealthy" || health.Status == "maintenance" || health.Status == "shutting_down" {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	} else {
+		w.WriteHeader(http.StatusOK)
+	}
+	writeResponseText(w, rendered.String())
 }
 
 // handleNotFound renders a 404 error page or JSON response for API routes
@@ -1794,11 +2031,7 @@ func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 	lang := s.getI18nManager().DetectLanguage(r)
 	// Return JSON for API routes per AI.md PART 14
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		msg := s.getI18nManager().T(lang, "errors.not_found")
-		msgJSON, _ := json.Marshal(msg)
-		_, _ = w.Write([]byte(`{"ok":false,"error":"NOT_FOUND","message":` + string(msgJSON) + `,"details":{}}`))
+		localizedHTTPError(w, r, http.StatusNotFound, "errors.not_found")
 		return
 	}
 	title := s.getI18nManager().T(lang, "errors.not_found_title")
@@ -1808,8 +2041,6 @@ func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
 
 // handleError renders an error page
 func (s *Server) handleError(w http.ResponseWriter, r *http.Request, code int, title, message string) {
-	w.WriteHeader(code)
-
 	// Use newPageData for TorAddress support per AI.md PART 32
 	baseData := s.newPageData(w, r, title, "error")
 	// Never echo the original request path/query back into an error page body -
@@ -1825,26 +2056,30 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, code int, t
 		Message:    message,
 	}
 
-	if s.config.IsDevelopment() {
-		data.ErrorDetails = fmt.Sprintf("Request: %s %s", r.Method, r.URL.Path)
+	if s.config != nil && s.config.IsAppModeDevelopment() {
+		data.ErrorDetails = fmt.Sprintf("Request: %s %s", r.Method, requestLogPath(r))
 	}
 
 	// Guard against nil renderer (e.g. during tests or early startup)
 	if s.renderer == nil {
-		http.Error(w, fmt.Sprintf("%d - %s: %s", code, title, message), code)
+		writeRecoveryHTMLStatus(w, r, code)
 		return
 	}
-	if err := s.renderer.Render(w, "error", data); err != nil {
-		// Fallback to plain text
-		http.Error(w, fmt.Sprintf("%d - %s: %s", code, title, message), code)
+	var rendered strings.Builder
+	if err := s.renderer.RenderContext(r.Context(), &rendered, "error", data); err != nil {
+		slog.Error("error page template render failed", "path", requestLogPath(r), "err", err)
+		writeRecoveryHTMLStatus(w, r, code)
+		return
 	}
+	w.WriteHeader(code)
+	writeResponseText(w, rendered.String())
 }
 
 // handleInternalError logs the actual error internally and shows a generic message to the user.
 // Per AI.md PART 9: User sees "Minimal, helpful" messages; internal details go to logs only.
 func (s *Server) handleInternalError(w http.ResponseWriter, r *http.Request, context string, err error) {
 	// Log the actual error with context for debugging
-	slog.Error("internal error", "context", context, "method", r.Method, "path", r.URL.Path, "err", err)
+	slog.Error("internal error", "context", context, "method", r.Method, "path", requestLogPath(r), "err", err)
 	lang := s.getI18nManager().DetectLanguage(r)
 	title := s.getI18nManager().T(lang, "errors.server_error_title")
 	// Show generic message to user - never expose internal error details
@@ -1855,7 +2090,7 @@ func (s *Server) handleInternalError(w http.ResponseWriter, r *http.Request, con
 func (s *Server) contactCaptchaSigningKey() []byte {
 	secret := ""
 	if s.config != nil {
-		serverConfig := s.config.Get()
+		serverConfig := s.config.GetServerSettingsSnapshot()
 		secret = serverConfig.Security.InstallationSecret
 		if secret == "" {
 			secret = serverConfig.SecretKey
@@ -1873,7 +2108,11 @@ func (s *Server) contactCaptchaSigningKey() []byte {
 // mutating POSTs can be validated against the cookie.
 func (s *Server) getCSRFToken(w http.ResponseWriter, r *http.Request) string {
 	if s.csrf == nil {
-		s.csrf = NewCSRFMiddleware(s.config)
+		cfg := s.config
+		if cfg == nil {
+			cfg = config.DefaultServerConfig()
+		}
+		s.csrf = NewCSRFMiddleware(cfg)
 	}
 	return s.csrf.IssueToken(w, r)
 }
@@ -1906,7 +2145,7 @@ func getVersion() string {
 
 // jsonMarshal marshals data to JSON with 2-space indentation per AI.md PART 14
 func jsonMarshal(v interface{}) ([]byte, error) {
-	return json.MarshalIndent(v, "", "  ")
+	return json.MarshalIndent(output.SanitizeJSON(v, mode.IsAppModeProd()), "", "  ")
 }
 
 // handleAutocomplete handles autocomplete requests
@@ -2011,6 +2250,9 @@ func (s *Server) cookieSecure(r *http.Request) bool {
 	if s == nil || s.config == nil {
 		return false
 	}
+	if s.isI2PRequest(r) {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(s.config.Server.Security.CSRF.Secure)) {
 	case "true":
 		return true
@@ -2055,10 +2297,23 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		// accept all — defaults above
 	case "save":
 		// granular save from preferences form
-		prefEnabled, _ = config.ParseBool(prefs, false)
-		analyticsEnabled, _ = config.ParseBool(analytics, false)
+		var err error
+		prefEnabled, err = config.ParseBool(prefs, false)
+		if err != nil {
+			localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+			return
+		}
+		analyticsEnabled, err = config.ParseBool(analytics, false)
+		if err != nil {
+			localizedHTTPError(w, r, http.StatusBadRequest, "errors.bad_request")
+			return
+		}
 	default:
 		// unknown choice — treat as decline
+		prefEnabled = false
+		analyticsEnabled = false
+	}
+	if isPrivacyOptOut(r) {
 		prefEnabled = false
 		analyticsEnabled = false
 	}

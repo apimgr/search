@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,14 +14,78 @@ import (
 	"github.com/apimgr/search/src/config"
 )
 
+// ErrNoServiceManager means this platform environment has no supported system service manager.
+var ErrNoServiceManager = errors.New("no supported service manager is available")
+
+// ErrServiceNotInstalled means no service definition exists for this server.
+var ErrServiceNotInstalled = errors.New("service is not installed")
+
+// ErrNoUserServiceAvailable means the current platform has no per-user service manager.
+var ErrNoUserServiceAvailable = errors.New("no user service is available on this platform")
+
+// IsContainerServiceManager reports whether the process is managed by an application container runtime.
+func IsContainerServiceManager() bool {
+	return isContainerServiceManager()
+}
+
 // ServiceManager handles system service installation
 type ServiceManager struct {
-	config *config.Config
+	config *config.ServerConfig
+}
+
+// HelpStatus describes the installed service state shown by --service --help.
+type HelpStatus struct {
+	Installed    bool
+	Enabled      bool
+	EnabledKnown bool
+	State        string
+	PID          string
+}
+
+// HelpStatus returns the service installation and runtime state using the
+// host service manager and the configured PID file.
+func (sm *ServiceManager) HelpStatus() (HelpStatus, error) {
+	installed, enabled, state, err := sm.installationState()
+	if err != nil {
+		return HelpStatus{}, err
+	}
+	status := HelpStatus{Installed: installed, Enabled: enabled, EnabledKnown: installed, State: "stopped"}
+	if installed {
+		status.State = state
+		if !enabled && state != "active" && state != "running" && state != "started" {
+			status.State = "disabled"
+		}
+	}
+	if pidPath := config.GetPIDFile(); pidPath != "" {
+		if data, err := os.ReadFile(pidPath); err == nil {
+			pid := strings.TrimSpace(string(data))
+			if pid != "" {
+				status.PID = pid
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return HelpStatus{}, fmt.Errorf("read service PID file: %w", err)
+		}
+	}
+	return status, nil
 }
 
 // NewServiceManager creates a new service manager
-func NewServiceManager(cfg *config.Config) *ServiceManager {
+func NewServiceManager(cfg *config.ServerConfig) *ServiceManager {
 	return &ServiceManager{config: cfg}
+}
+
+// StartCommand returns a safely quoted command for starting the detected
+// service without invoking the service manager.
+func (sm *ServiceManager) StartCommand() (string, error) {
+	return sm.startCommand()
+}
+
+func shellCommand(arguments ...string) string {
+	quoted := make([]string, len(arguments))
+	for index, argument := range arguments {
+		quoted[index] = "'" + strings.ReplaceAll(argument, "'", "'\"'\"'") + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 // mkdirAll is a wrapper for os.MkdirAll enabling test injection
@@ -47,10 +112,6 @@ func (sm *ServiceManager) createServiceDirectories() error {
 		if err := mkdirAll(dir, 0755); err != nil {
 			return fmt.Errorf("failed to create %s: %w", dir, err)
 		}
-		// Set ownership to service user (non-fatal: may fail when not root)
-		if err := runCmd("chown", "-R", config.InternalName+":"+config.InternalName, dir); err != nil {
-			slog.Debug("Failed to chown service directory (non-fatal, expected when not root)", "dir", dir, "error", err)
-		}
 	}
 
 	// Security-sensitive subdirectories at 0700 per AI.md PART 23
@@ -64,11 +125,29 @@ func (sm *ServiceManager) createServiceDirectories() error {
 		if err := mkdirAll(dir, 0700); err != nil {
 			return fmt.Errorf("failed to create %s: %w", dir, err)
 		}
-		if err := runCmd("chown", "-R", config.InternalName+":"+config.InternalName, dir); err != nil {
-			slog.Debug("Failed to chown secure service directory (non-fatal, expected when not root)", "dir", dir, "error", err)
-		}
 	}
 
+	return nil
+}
+
+func (sm *ServiceManager) chownServiceDirectories() {
+	configDir := config.GetConfigDir()
+	dirs := []string{configDir, config.GetDataDir(), config.GetCacheDir(), config.GetLogDir(), filepath.Join(configDir, "security"), filepath.Join(configDir, "ssl"), filepath.Join(configDir, "tor")}
+	for _, dir := range dirs {
+		if err := runCmd("chown", "-R", config.InternalName+":"+config.InternalName, dir); err != nil {
+			slog.Debug("Failed to chown service directory (non-fatal, expected when not root)", "dir", dir, "error", err)
+		}
+	}
+}
+
+func (sm *ServiceManager) prepareSystemServiceDirectories() error {
+	if err := sm.createServiceDirectories(); err != nil {
+		return err
+	}
+	if err := sm.ensureSystemUser(); err != nil {
+		return err
+	}
+	sm.chownServiceDirectories()
 	return nil
 }
 
@@ -105,7 +184,7 @@ func appendToFile(path, content string) error {
 
 // GetServiceStatus returns formatted service status information
 func GetServiceStatus() string {
-	cfg := config.DefaultConfig()
+	cfg := config.DefaultServerConfig()
 	sm := NewServiceManager(cfg)
 
 	status, err := sm.Status()

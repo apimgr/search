@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cretz/bine/control"
-	"github.com/cretz/bine/tor"
 )
 
 func TestTorControlStatusOmitsUnavailableFields(t *testing.T) {
@@ -48,7 +47,7 @@ func TestTorControlStatusDoesNotHoldLifecycleLockDuringControlIO(t *testing.T) {
 
 	ts := newTestTorService(t, nil)
 	ts.running = true
-	ts.tor = &tor.Tor{Control: control.NewConn(textproto.NewConn(clientConn))}
+	ts.ctrl = control.NewConn(textproto.NewConn(clientConn))
 	statusDone := make(chan map[string]any, 1)
 	go func() { statusDone <- ts.ControlStatus() }()
 

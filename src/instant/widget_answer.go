@@ -605,7 +605,7 @@ func renderWeather(lang string, data interface{}) (string, string, string, strin
 	if len(d.Forecast) > 0 {
 		b.WriteString("<section class=\"weather-forecast\"><h2>")
 		b.WriteString(i18n.T(lang, "instant.widget_weather_forecast"))
-		b.WriteString("</h2><ol>")
+		b.WriteString("</h2><ol class=\"weather-forecast-list\">")
 		for _, day := range d.Forecast {
 			date := escapeHTML(day.Date)
 			b.WriteString("<li><time datetime=\"")
@@ -657,7 +657,7 @@ func renderCurrency(lang string, data interface{}) (string, string, string, stri
 		content.WriteString(i18n.T(lang, "instant.widget_currency_history"))
 		content.WriteString("\"><polyline class=\"currency-history-line\" fill=\"none\" points=\"")
 		content.WriteString(currencyHistoryPolyline(points))
-		content.WriteString("\"></polyline></svg><ol>")
+		content.WriteString("\"></polyline></svg><ol class=\"currency-history-list\">")
 		for _, point := range points {
 			date := escapeHTML(point.Date)
 			content.WriteString("<li><time datetime=\"")
@@ -918,7 +918,7 @@ func renderTranslate(lang string, data interface{}) (string, string, string, str
 	b.WriteString(i18n.T(lang, "instant.widget_translate_source", escapeHTML(d.SourceText)))
 	b.WriteString(`</p><p class="translation-result"><span>`)
 	b.WriteString(escapeHTML(d.TranslatedText))
-	b.WriteString(`</span> <button type="button" class="copy-btn" data-copy="`)
+	b.WriteString(`</span> <button type="button" class="copy-btn" data-js-copy data-copy="`)
 	b.WriteString(escapeHTML(d.TranslatedText))
 	b.WriteString(`">`)
 	b.WriteString(escapeHTML(i18n.T(lang, "common.copy")))

@@ -29,7 +29,7 @@ func (s *Server) handlePeerTubePreview(w http.ResponseWriter, r *http.Request) {
 			return http.ErrUseLastResponse
 		},
 	}
-	servePeerTubePreview(w, r, chi.URLParam(r, "*"), client)
+	servePeerTubePreview(w, r, strings.TrimSpace(chi.URLParam(r, "*")), client)
 }
 
 func servePeerTubePreview(w http.ResponseWriter, r *http.Request, filename string, client *http.Client) {

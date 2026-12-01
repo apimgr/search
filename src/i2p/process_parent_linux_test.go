@@ -61,7 +61,7 @@ func TestParentDeathSignalStopsManagedChild(t *testing.T) {
 
 func linuxProcessStopped(pid int) (bool, error) {
 	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		return true, nil
 	}
 	if err != nil {

@@ -2,16 +2,21 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/instant"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 )
 
@@ -25,7 +30,9 @@ func (s *Server) renderJSONSearchResults(w http.ResponseWriter, results *model.S
 		Data *model.SearchResults `json:"data"`
 	}
 	resp := jsonResponse{OK: true, Data: results}
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(output.SanitizeJSON(resp, mode.IsAppModeProd())); err != nil {
 		slog.Error("nojs: failed to encode JSON search results", "err", err)
 	}
 }
@@ -35,201 +42,137 @@ func (s *Server) renderJSONSearchResults(w http.ResponseWriter, results *model.S
 // via <a href>. No AJAX, no inline scripts, no framework dependencies.
 // Per AI.md PART 14: text browsers are INTERACTIVE, receive server-rendered HTML.
 func (s *Server) renderNoJSSearch(w http.ResponseWriter, r *http.Request, data *SearchPageData) {
-	lang := data.Lang
 	im := s.getI18nManager()
-
-	title := im.T(lang, "search.results_title")
+	view := noJSView{PageData: data.PageData, Title: im.T(data.Lang, "search.results_title"), Search: data, Labels: noJSLabels(im, data.Lang), ServerTitle: s.config.Server.Title}
 	if data.Query != "" {
-		title = fmt.Sprintf("%s - %s", html.EscapeString(data.Query), html.EscapeString(s.config.Server.Title))
+		view.Title = fmt.Sprintf("%s - %s", data.Query, s.config.Server.Title)
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-
-	var b strings.Builder
-	b.WriteString(`<!DOCTYPE html>` + "\n")
-	b.WriteString(`<html lang="` + html.EscapeString(lang) + `">` + "\n")
-	b.WriteString("<head>\n")
-	b.WriteString(`<meta charset="UTF-8">` + "\n")
-	b.WriteString(`<meta name="viewport" content="width=device-width, initial-scale=1.0">` + "\n")
-	b.WriteString(`<title>` + title + `</title>` + "\n")
-	b.WriteString(noJSMinimalCSS())
-	b.WriteString("</head>\n<body>\n")
-
-	// Header with search form
-	b.WriteString("<header>\n")
-	b.WriteString(`<nav><a href="/">` + html.EscapeString(s.config.Server.Title) + `</a></nav>` + "\n")
-
-	// Search form — GET /search, all controls via standard HTML
-	b.WriteString(`<form method="GET" action="/search" role="search">` + "\n")
-	b.WriteString(`<label for="q">` + html.EscapeString(im.T(lang, "search.placeholder")) + `</label>` + "\n")
-	b.WriteString(`<input id="q" type="search" name="q" value="` + html.EscapeString(data.Query) + `" required autofocus>` + "\n")
-	b.WriteString(`<input type="hidden" name="category" value="` + html.EscapeString(data.Category) + `">` + "\n")
-	b.WriteString(`<button type="submit">` + html.EscapeString(im.T(lang, "search.button")) + `</button>` + "\n")
-	b.WriteString("</form>\n")
-	b.WriteString("</header>\n")
-
-	b.WriteString("<main>\n")
-
-	// Category navigation — plain anchor links per AI.md PART 14
-	categories := []struct{ key, label string }{
-		{"general", im.T(lang, "preferences.default_category_general")},
-		{"images", im.T(lang, "search.categories.images")},
-		{"videos", im.T(lang, "search.categories.videos")},
-		{"news", im.T(lang, "search.categories.news")},
-		{"maps", im.T(lang, "search.categories.maps")},
-		{"files", im.T(lang, "search.categories.files")},
-		{"music", im.T(lang, "preferences.default_category_music")},
-		{"science", im.T(lang, "search.categories.science")},
-		{"it", im.T(lang, "search.categories.it")},
-		{"social", im.T(lang, "search.categories.social")},
-	}
-	b.WriteString(`<nav aria-label="` + html.EscapeString(im.T(lang, "search.categories_label")) + `">` + "\n<ul>\n")
-	for _, cat := range categories {
-		href := "/search?q=" + htmlQueryEscape(data.Query) + "&amp;category=" + cat.key
-		active := ""
-		if cat.key == data.Category {
-			active = ` aria-current="page"`
-		}
-		b.WriteString(`<li><a href="` + href + `"` + active + `>` + html.EscapeString(cat.label) + `</a></li>` + "\n")
-	}
-	b.WriteString("</ul>\n</nav>\n")
-
+	view.Results, _ = data.Results.([]model.SearchResult)
 	if answer, ok := data.InstantAnswer.(*instant.Answer); ok && answer != nil {
-		b.WriteString(`<section class="instant-answer-box" data-type="` + html.EscapeString(string(answer.Type)) + `"><h2>` + html.EscapeString(answer.Title) + `</h2>` + "\n")
-		b.WriteString(`<div class="instant-answer-content">` + answer.Content + `</div>` + "\n")
-		if answer.Source != "" {
-			b.WriteString(`<p class="instant-answer-source">` + html.EscapeString(answer.Source))
-			if answer.SourceURL != "" {
-				b.WriteString(` <a href="` + safeHref(answer.SourceURL) + `" rel="noopener noreferrer">Source</a>`)
-			}
-			b.WriteString("</p>\n")
-		}
-		b.WriteString("</section>\n")
+		copy := *answer
+		copy.Content = sanitizeAnswerHTML(answer.Content)
+		view.Answer = &copy
 	}
-
-	// Results section
-	results, _ := data.Results.([]model.Result)
-
+	view.Categories = []noJSCategory{
+		{"general", im.T(data.Lang, "preferences.default_category_general")},
+		{"images", im.T(data.Lang, "search.categories.images")},
+		{"videos", im.T(data.Lang, "search.categories.videos")},
+		{"news", im.T(data.Lang, "search.categories.news")},
+		{"maps", im.T(data.Lang, "search.categories.maps")},
+		{"files", im.T(data.Lang, "search.categories.files")},
+		{"music", im.T(data.Lang, "preferences.default_category_music")},
+		{"science", im.T(data.Lang, "search.categories.science")},
+		{"it", im.T(data.Lang, "search.categories.it")},
+		{"social", im.T(data.Lang, "search.categories.social")},
+	}
 	if data.TotalResults > 0 {
-		resultCountMsg := im.Tf(lang, "search.result_count_other", "count", itoa(data.TotalResults))
-		b.WriteString(`<p class="result-count">` + html.EscapeString(resultCountMsg) + `</p>` + "\n")
+		view.ResultCount = im.Tf(data.Lang, "search.result_count_other", "count", itoa(data.TotalResults))
 	}
-
-	if len(results) == 0 {
-		noResultsMsg := im.Tf(lang, "search.no_results_for", "query", data.Query)
-		b.WriteString(`<div class="empty-state">` + "\n")
-		b.WriteString(`<svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>` + "\n")
-		b.WriteString(`<h2 class="empty-state-title">` + html.EscapeString(noResultsMsg) + `</h2>` + "\n")
-		b.WriteString(`<p class="empty-state-message">` + html.EscapeString(im.T(lang, "search.no_results_hint")) + `</p>` + "\n")
-		b.WriteString(`<a class="btn btn-secondary" href="/search?q=` + html.EscapeString(url.QueryEscape(data.Query)) + `">` + html.EscapeString(im.T(lang, "common.clear")) + `</a>` + "\n</div>\n")
-	} else {
-		b.WriteString("<ol class=\"results\">\n")
-		for _, result := range results {
-			b.WriteString("<li>\n<article>\n")
-			if result.Thumbnail != "" {
-				b.WriteString(`<img src="` + safeImageSrc(result.Thumbnail) + `" alt="` + html.EscapeString(result.Title) + `" loading="lazy">` + "\n")
-			}
-			b.WriteString(`<h2><a href="` + safeHref(result.URL) + `" rel="noopener noreferrer">` + html.EscapeString(result.Title) + `</a></h2>` + "\n")
-			if result.Domain != "" {
-				b.WriteString(`<p class="result-url">` + html.EscapeString(result.Domain) + `</p>` + "\n")
-			}
-			if result.Content != "" {
-				b.WriteString(`<p class="result-snippet">` + html.EscapeString(result.Content) + `</p>` + "\n")
-			}
-			b.WriteString("</article>\n</li>\n")
-		}
-		b.WriteString("</ol>\n")
+	view.NoResults = im.Tf(data.Lang, "search.no_results_for", "query", data.Query)
+	if data.Pagination != nil {
+		view.Pagination = data.Pagination
 	}
+	s.renderNoJSHTML(r.Context(), w, "nojs_search", view)
+}
 
-	// Pagination — plain anchor links, no JS
-	if data.Pagination != nil && data.Pagination.TotalPages > 1 {
-		b.WriteString(`<nav aria-label="` + html.EscapeString(im.T(lang, "search.pagination_label")) + `">` + "\n<ul>\n")
-		if data.Pagination.HasPrev {
-			href := "/search?q=" + htmlQueryEscape(data.Query) + "&amp;category=" + html.EscapeString(data.Category) + "&amp;page=" + itoa(data.Pagination.PrevPage)
-			b.WriteString(`<li><a href="` + href + `" rel="prev">` + html.EscapeString(im.T(lang, "search.prev_page")) + `</a></li>` + "\n")
-		}
-		for _, p := range data.Pagination.Pages {
-			href := "/search?q=" + htmlQueryEscape(data.Query) + "&amp;category=" + html.EscapeString(data.Category) + "&amp;page=" + itoa(p)
-			current := ""
-			if p == data.Pagination.CurrentPage {
-				current = ` aria-current="page"`
-			}
-			b.WriteString(`<li><a href="` + href + `"` + current + `>` + itoa(p) + `</a></li>` + "\n")
-		}
-		if data.Pagination.HasNext {
-			href := "/search?q=" + htmlQueryEscape(data.Query) + "&amp;category=" + html.EscapeString(data.Category) + "&amp;page=" + itoa(data.Pagination.NextPage)
-			b.WriteString(`<li><a href="` + href + `" rel="next">` + html.EscapeString(im.T(lang, "search.next_page")) + `</a></li>` + "\n")
-		}
-		b.WriteString("</ul>\n</nav>\n")
+func (s *Server) renderNoJSHome(w http.ResponseWriter, r *http.Request, data *PageData) {
+	view := noJSView{PageData: *data, Title: data.Homepage.Title, ServerTitle: data.Homepage.Title, Labels: noJSLabels(s.getI18nManager(), data.Lang), Tagline: data.Homepage.Description}
+	s.renderNoJSHTML(r.Context(), w, "nojs_home", view)
+}
+
+type noJSView struct {
+	PageData
+	Title       string
+	ServerTitle string
+	Tagline     string
+	Labels      map[string]string
+	Search      *SearchPageData
+	Results     []model.SearchResult
+	Answer      *instant.Answer
+	Categories  []noJSCategory
+	ResultCount string
+	NoResults   string
+	Pagination  *Pagination
+}
+
+type noJSCategory struct {
+	Key   string
+	Label string
+}
+
+func noJSSafeURL(value string) template.URL {
+	if !safeAnswerLink(value) {
+		return ""
 	}
+	return template.URL(value)
+}
 
-	b.WriteString("</main>\n")
+func noJSImageURL(value string) template.URL {
+	if !safeAnswerImage(value) {
+		return ""
+	}
+	return template.URL(value)
+}
 
-	// Minimal footer
-	b.WriteString("<footer>\n")
-	b.WriteString(`<p><a href="/">` + html.EscapeString(s.config.Server.Title) + `</a> &mdash; <a href="/privacy">` + html.EscapeString(im.T(lang, "footer.privacy_policy")) + `</a></p>` + "\n")
-	b.WriteString("</footer>\n</body>\n</html>\n")
+func noJSLabels(im interface {
+	T(string, string, ...any) string
+}, lang string) map[string]string {
+	keys := []string{"accessibility.skip_to_main_content", "accessibility.skip_to_navigation", "accessibility.keyboard_navigation_heading", "preferences.title", "nav.preferences", "nav.toggle_theme", "nav.about", "nav.privacy", "nav.help", "footer.last_update", "search.placeholder", "search.button", "search.source_label", "search.categories_label", "search.pagination_label", "search.prev_page", "search.next_page", "search.no_results_hint", "search.show_more", "search.show_less", "search.author_label", "search.domain_label", "search.destination_url", "search.duplicate_count_label", "search.file_type_label", "search.file_size_label", "search.image_format_label", "search.video_duration", "search.views_label", "search.category", "search.language", "search.image_dimensions", "search.views_count", "common.clear"}
+	keys = append(keys,
+		"search.categories.general", "search.categories.images", "search.categories.videos",
+		"search.categories.news", "search.categories.maps", "search.categories.files",
+		"search.categories.music", "search.categories.science", "search.categories.it",
+		"search.categories.social",
+	)
+	labels := make(map[string]string, len(keys))
+	for _, key := range keys {
+		labels[key] = im.T(lang, key)
+	}
+	return labels
+}
 
-	if _, err := fmt.Fprint(w, b.String()); err != nil {
-		slog.Error("nojs: failed to write no-JS search response", "err", err)
+func (s *Server) renderNoJSHTML(ctx context.Context, w http.ResponseWriter, name string, data noJSView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if s.renderer == nil {
+		http.Error(w, s.getI18nManager().T(data.Lang, "errors.server_error_message"), http.StatusInternalServerError)
+		return
+	}
+	if err := s.renderer.RenderContext(ctx, w, name, data); err != nil {
+		slog.Error("nojs: failed to render HTML template", "template", name, "err", err)
+		http.Error(w, s.getI18nManager().T(data.Lang, "errors.server_error_message"), http.StatusInternalServerError)
 	}
 }
 
-// renderNoJSHome renders a JavaScript-free home page for text browsers.
-// Per AI.md PART 14: text browsers receive server-rendered HTML, no JS.
-func (s *Server) renderNoJSHome(w http.ResponseWriter, r *http.Request, data *PageData) {
-	lang := data.Lang
-	im := s.getI18nManager()
-	title := html.EscapeString(s.config.Server.Title)
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-
-	var b strings.Builder
-	b.WriteString("<!DOCTYPE html>\n")
-	b.WriteString(`<html lang="` + html.EscapeString(lang) + `">` + "\n")
-	b.WriteString("<head>\n")
-	b.WriteString(`<meta charset="UTF-8">` + "\n")
-	b.WriteString(`<meta name="viewport" content="width=device-width, initial-scale=1.0">` + "\n")
-	b.WriteString("<title>" + title + "</title>\n")
-	b.WriteString(noJSMinimalCSS())
-	b.WriteString("</head>\n<body>\n")
-
-	b.WriteString("<main>\n")
-	b.WriteString("<h1>" + title + "</h1>\n")
-	if s.config.Server.Branding.Tagline != "" {
-		b.WriteString(`<p class="tagline">` + html.EscapeString(s.config.Server.Branding.Tagline) + "</p>\n")
-	}
-
-	// Search form
-	b.WriteString(`<form method="GET" action="/search" role="search">` + "\n")
-	b.WriteString(`<label for="q">` + html.EscapeString(im.T(lang, "search.placeholder")) + `</label>` + "\n")
-	b.WriteString(`<input id="q" type="search" name="q" required autofocus>` + "\n")
-	b.WriteString(`<button type="submit">` + html.EscapeString(im.T(lang, "search.button")) + `</button>` + "\n")
-	b.WriteString("</form>\n")
-	b.WriteString("</main>\n")
-
-	b.WriteString("<footer>\n")
-	b.WriteString(`<ul>` + "\n")
-	b.WriteString(`<li><a href="/about">` + html.EscapeString(im.T(lang, "nav.about")) + `</a></li>` + "\n")
-	b.WriteString(`<li><a href="/privacy">` + html.EscapeString(im.T(lang, "footer.privacy_policy")) + `</a></li>` + "\n")
-	b.WriteString(`<li><a href="/server/preferences">` + html.EscapeString(im.T(lang, "nav.preferences")) + `</a></li>` + "\n")
-	b.WriteString(`</ul>` + "\n")
-	b.WriteString("</footer>\n</body>\n</html>\n")
-
-	if _, err := fmt.Fprint(w, b.String()); err != nil {
-		slog.Error("nojs: failed to write no-JS home response", "err", err)
+func noJSTheme(theme string) string {
+	switch theme {
+	case "dark", "light", "auto":
+		return theme
+	default:
+		return "dark"
 	}
 }
 
 // renderHTMLToText renders a named template to a buffer and converts the HTML
 // to terminal-formatted plain text using HTML2TextConverter.
 // Per AI.md PART 14: HTTP tools (curl, wget) receive formatted text, not HTML.
-func (s *Server) renderHTMLToText(w http.ResponseWriter, name string, data interface{}) {
+func (s *Server) renderHTMLToText(ctx context.Context, w http.ResponseWriter, name string, data interface{}) {
 	var buf bytes.Buffer
-	if err := s.renderer.Render(&buf, name, data); err != nil {
+	if err := s.renderer.RenderContext(ctx, &buf, name, data); err != nil {
 		slog.Warn("nojs: template render failed, using fallback plain text", "template", name, "err", err)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		if _, writeErr := fmt.Fprintf(w, "Error rendering page: %v\n", err); writeErr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		lang := "en"
+		switch page := data.(type) {
+		case *PageData:
+			if page.Lang != "" {
+				lang = page.Lang
+			}
+		case *SearchPageData:
+			if page.Lang != "" {
+				lang = page.Lang
+			}
+		}
+		if _, writeErr := fmt.Fprintln(w, s.getI18nManager().T(lang, "errors.server_error_message")); writeErr != nil {
 			slog.Debug("failed to write no-JS render error", "error", writeErr)
 		}
 		return
@@ -241,28 +184,98 @@ func (s *Server) renderHTMLToText(w http.ResponseWriter, name string, data inter
 	}
 }
 
-// noJSMinimalCSS returns a minimal embedded stylesheet for no-JS pages.
-// Ensures basic readability in graphical text browsers (w3m, links2).
-// Dark theme as default per AI.md PART 16; respects prefers-color-scheme.
+// noJSMinimalCSS links the shared stylesheets used by JavaScript-free pages.
 func noJSMinimalCSS() string {
-	return `<style>
-:root{color-scheme:dark light;--bg:#1a1a2e;--text:#eaeaea;--link:#7eb8f7;--border:#444}
-@media(prefers-color-scheme:light){:root{--bg:#f5f5f5;--text:#1a1a2e;--link:#0050a0;--border:#ccc}}
-body{background:var(--bg);color:var(--text);font-family:monospace,sans-serif;max-width:80ch;margin:0 auto;padding:1rem}
-a{color:var(--link)}
-header,footer{border-top:1px solid var(--border);padding:.5rem 0;margin:.5rem 0}
-form{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end}
-input[type=search]{flex:1;min-width:12ch;background:var(--bg);color:var(--text);border:1px solid var(--border);padding:.25rem}
-button{background:var(--link);color:var(--bg);border:none;padding:.25rem .75rem;cursor:pointer}
-nav ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:.5rem}
-ol.results{list-style:none;padding:0}
-ol.results li{margin-bottom:1.5rem}
-.result-url{font-size:.85em;opacity:.7}
-.result-snippet{margin:.25rem 0}
-h2{margin:.25rem 0;font-size:1em}
-[aria-current=page]{font-weight:bold;text-decoration:none}
-</style>
-`
+	return `<link rel="stylesheet" href="` + assetURL("/static/css/common.css") + `">` + "\n" +
+		`<link rel="stylesheet" href="` + assetURL("/static/css/components.css") + `">` + "\n" +
+		`<link rel="stylesheet" href="` + assetURL("/static/css/public.css") + `">` + "\n"
+}
+
+var htmlIndentTagPattern = regexp.MustCompile(`<\s*(/)?\s*([A-Za-z][A-Za-z0-9:-]*)\b[^>]*>`)
+
+// indentHTMLResponse formats complete HTML documents by element depth. Literal
+// contents of raw-text and preformatted elements are preserved as data.
+func indentHTMLResponse(source string) string {
+	voidElements := map[string]bool{
+		"area": true, "base": true, "br": true, "col": true, "embed": true,
+		"hr": true, "img": true, "input": true, "link": true, "meta": true,
+		"param": true, "source": true, "track": true, "wbr": true,
+	}
+	lines := strings.Split(source, "\n")
+	stack := make([]string, 0, 16)
+	var rawElement string
+	inComment := false
+	for index, line := range lines {
+		lowerLine := strings.ToLower(line)
+		if inComment {
+			if strings.Contains(line, "-->") {
+				inComment = false
+			}
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "<!--") {
+			if !strings.Contains(trimmed, "-->") {
+				inComment = true
+			}
+			continue
+		}
+		if rawElement != "" {
+			if offset := strings.Index(lowerLine, "</"+rawElement); offset >= 0 {
+				for _, match := range htmlIndentTagPattern.FindAllStringSubmatch(line[offset:], -1) {
+					if match[1] == "/" {
+						for position := len(stack) - 1; position >= 0; position-- {
+							if stack[position] == strings.ToLower(match[2]) {
+								stack = stack[:position]
+								break
+							}
+						}
+					}
+				}
+				rawElement = ""
+			}
+			continue
+		}
+		matches := htmlIndentTagPattern.FindAllStringSubmatch(line, -1)
+		if len(matches) == 0 {
+			if trimmed != "" {
+				indent := len(line) - len(strings.TrimLeft(line, " \t"))
+				lines[index] = strings.Repeat(" ", len(stack)*2) + line[indent:]
+			}
+			continue
+		}
+		expectedDepth := len(stack)
+		if matches[0][1] == "/" && expectedDepth > 0 {
+			expectedDepth--
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		lines[index] = strings.Repeat(" ", expectedDepth*2) + line[indent:]
+		for _, match := range htmlIndentTagPattern.FindAllStringSubmatch(lines[index], -1) {
+			closing := match[1] == "/"
+			name := strings.ToLower(match[2])
+			tag := match[0]
+			if closing {
+				for position := len(stack) - 1; position >= 0; position-- {
+					if stack[position] == name {
+						stack = stack[:position]
+						break
+					}
+				}
+				if rawElement == name {
+					rawElement = ""
+				}
+				continue
+			}
+			if voidElements[name] || strings.HasSuffix(strings.TrimSpace(tag), "/>") {
+				continue
+			}
+			stack = append(stack, name)
+			if name == "pre" || name == "code" || name == "script" || name == "style" || name == "textarea" {
+				rawElement = name
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // safeHref validates that a URL uses a safe scheme before use in an href attribute.
@@ -279,13 +292,6 @@ func safeHref(raw string) string {
 	default:
 		return "#"
 	}
-}
-
-func safeImageSrc(raw string) string {
-	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") && !strings.ContainsAny(raw, "\\\r\n") {
-		return html.EscapeString(raw)
-	}
-	return safeHref(raw)
 }
 
 // htmlQueryEscape percent-encodes a string for use in an HTML attribute

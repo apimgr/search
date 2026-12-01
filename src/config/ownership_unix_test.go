@@ -68,7 +68,7 @@ func TestSetOwnership(t *testing.T) {
 func TestSetOwnershipNonRoot(t *testing.T) {
 	// When not root, setOwnership should return nil without doing anything
 	if os.Getuid() == 0 {
-		t.Skip("This test is for non-root users")
+		t.Skip("setOwnership non-root test requires a non-root user")
 	}
 
 	tmpDir, err := os.MkdirTemp("", "ownership-test-*")

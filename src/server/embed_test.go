@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apimgr/search/src/config"
 )
 
 func TestFormatSearchDate(t *testing.T) {
@@ -15,6 +17,21 @@ func TestFormatSearchDate(t *testing.T) {
 	value := time.Date(2026, time.April, 23, 22, 4, 44, 0, time.UTC)
 	if got := formatSearchDate(value); got != "2026-04-23" {
 		t.Fatalf("formatSearchDate() = %q, want 2026-04-23", got)
+	}
+}
+
+func TestFormatSearchFileSize(t *testing.T) {
+	for _, test := range []struct {
+		size int64
+		want string
+	}{
+		{size: 0, want: ""},
+		{size: 512, want: "512 B"},
+		{size: 1536, want: "1.5 KB"},
+	} {
+		if got := formatSearchFileSize(test.size); got != test.want {
+			t.Errorf("formatSearchFileSize(%d) = %q, want %q", test.size, got, test.want)
+		}
 	}
 }
 
@@ -39,6 +56,23 @@ func TestOperatorContentHeadingsStayBelowCardHeading(t *testing.T) {
 	}
 	if strings.Contains(got, "<h1>") || strings.Contains(got, "<h2>") {
 		t.Errorf("operator content retained a page or card heading: %s", got)
+	}
+}
+
+func TestStrictOperatorFooterBlocksHTTPAndDataURLs(t *testing.T) {
+	got := string(sanitizeOperatorHTML(`<p><a href="http://example.test">HTTP</a><a href="https://example.test">HTTPS</a><img src="data:image/png;base64,AAAA" alt="data"><img src="/static/logo.png" alt="local"></p>`, true))
+	if strings.Contains(got, `href="http://example.test"`) || strings.Contains(got, `src="data:`) {
+		t.Fatalf("strict footer retained a disallowed URL: %s", got)
+	}
+	if !strings.Contains(got, `href="https://example.test"`) || !strings.Contains(got, `src="/static/logo.png"`) {
+		t.Fatalf("strict footer removed an allowed HTTPS or relative URL: %s", got)
+	}
+}
+
+func TestCookieConsentBannerIsAlwaysPresentInPageData(t *testing.T) {
+	page := NewPageData(&config.ServerConfig{}, "Search", "index")
+	if page.CookieConsent == nil || !page.CookieConsent.Enabled {
+		t.Fatal("cookie consent must always be enabled")
 	}
 }
 
