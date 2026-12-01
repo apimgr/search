@@ -8,9 +8,10 @@ masters with `rsvg-convert` 2.50.7; splash screens include the app name `Search`
 
 ## Asset inventory
 
-All assets below were generated for Search and passed local file, render, and
-display-size checks on 2026-11-29. They have not been separately approved as
-canonical CasjaysDev emblem artwork.
+All assets below are original content owned by the project owner. They are
+publicly available, with no license or copyright claimed. They passed local
+file, render, and display-size checks on 2026-11-29. They have not been
+separately approved as canonical CasjaysDev emblem artwork.
 
 | File | Format and dimensions | Bytes | Alpha | QA display |
 | --- | --- | ---: | --- | --- |

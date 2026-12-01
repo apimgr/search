@@ -18,6 +18,12 @@ maintainer_email: casjay@yahoo.com
 official_site:    https://scour.li
 resource_label_plural: alerts
 
+### Original branding content
+
+The included Search branding assets (logo, favicon, application icons, and
+splash artwork) are original content owned by the project owner. They are
+publicly available, with no license or copyright claimed.
+
 ---
 
 ## Business logic
