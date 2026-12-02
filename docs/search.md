@@ -40,7 +40,7 @@ Search autocomplete offers local bang shortcuts and direct-answer prefixes, plus
 
 ## Instant answers
 
-Weather answers show current conditions and a five-day outlook from Open-Meteo. In Preferences, the weather widget can follow the global units preference or use a metric/imperial override; that choice is included in preference sync. Currency answers use Frankfurter daily exchange rates, calculate conversions locally, and show a seven-day rate chart; currency amounts are not sent to the provider.
+Weather answers show current conditions and a five-day outlook from Open-Meteo. They accept US ZIP and ZIP+4 locations, resolved at the five-digit ZIP level. The explicit `zip 90210` instant answer returns an exact matching US location from Open-Meteo geocoding. In Preferences, the weather widget can follow the global units preference or use a metric/imperial override; that choice is included in preference sync. Currency answers use Frankfurter daily exchange rates, calculate conversions locally, and show a seven-day rate chart; currency amounts are not sent to the provider.
 
 Video results keep their proxied static thumbnails when no same-origin WebM/MP4 preview clip is available. Eligible clips load on hover or touch and can be disabled in Preferences. Third-party embeds are not used for previews.
 
@@ -71,7 +71,7 @@ are shown on the relevant result pages.
 
 `asn:` reads current registration and observed routing data from the RIPEstat Data API. Results include announced prefixes and unique address counts, observed upstream/downstream positions, registry country when available, neighbor history, and looking-glass links. RIS observations can be delayed or incomplete; path positions do not prove commercial relationships. Optional routing sections are omitted when their data source is unavailable. See the [RIPEstat Data API documentation](https://stat.ripe.net/docs/data-api/ripestat-data-api).
 
-`dict:` renders English definitions from the [Wiktionary API](https://en.wiktionary.org/api/rest_v1/), with optional pronunciation and etymology metadata from the [Free Dictionary API](https://dictionaryapi.dev/). It also shows an optional Datamuse estimate based on Google Books Ngrams. Frequency is shown as estimated occurrences per million words. Audio is fetched through `/direct/audio` from the supported HTTPS pronunciation providers, without following redirects; the proxy accepts only audio media types and bounded response sizes. See the [Datamuse API](https://www.datamuse.com/api/) documentation for frequency data.
+`dict:` renders English definitions, pronunciation, and etymology metadata from the [Free Dictionary API](https://dictionaryapi.dev/). It also shows an optional Datamuse estimate based on Google Books Ngrams. Frequency is shown as estimated occurrences per million words. Audio is fetched through `/direct/audio` from the supported HTTPS pronunciation providers, without following redirects; the proxy accepts only audio media types and bounded response sizes. See the [Datamuse API](https://www.datamuse.com/api/) documentation for frequency data.
 
 `thesaurus:` combines Datamuse synonym, antonym, and related-word results with optional Free Dictionary senses and examples. [ABC Thesaurus](https://abcthesaurus.com/data/) adds sense-level formal/informal register labels and a sourced −2 to +2 intensity scale. Result pages attribute this metadata to ABC Thesaurus and link its CC BY-SA 4.0 license. Provider failures leave other available thesaurus content visible.
 

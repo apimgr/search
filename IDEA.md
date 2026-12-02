@@ -75,7 +75,7 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 |------------------|-------------|--------------|
 | Primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) | Web/image/video/news/maps results | Engine health monitor marks providers unavailable after consecutive failures; failover to remaining providers; results cached briefly to mask transient outages |
 | Specialized engines (Wikipedia, YouTube, PeerTube, Reddit, StackOverflow, GitHub, HN, arXiv, PubMed, OpenStreetMap) | Domain-specific search/answers | Same as above |
-| Instant-answer providers (Open-Meteo, Nominatim, Frankfurter, Wiktionary, ip-location-db, etc.) | Read-only widget data; conversion requests send currency codes, not amounts | Validate bounded responses; skip the widget on failure and never block main search |
+| Instant-answer providers (Open-Meteo, Nominatim, Frankfurter, Free Dictionary API, ip-location-db, etc.) | Read-only widget data; conversion requests send currency codes, not amounts | Validate bounded responses; skip the widget on failure and never block main search |
 | RIPEstat Data API for `asn:` answers | Current public registration and RIS routing observations; data may be delayed or incomplete | A failed core AS overview fails that direct answer, while unavailable optional prefixes, neighbors, history, or registry details are omitted; observed path positions do not prove commercial relationships. Operators using RIPEstat commercially must contact RIPE NCC. |
 | Outbound responses from any engine | Untrusted | Provider content cannot execute markup or scripts; user queries are not sent as scraped HTML; tracking parameters are stripped |
 | SMTP for alert delivery | Trusted to deliver | Retry with backoff; pause channel on repeated failures (per AI.md PART 17) |
@@ -305,16 +305,18 @@ convert 500 euros to dollars
 ---
 
 ##### Weather
-**Triggers**: "weather", "weather in [location]", "[location] weather"
+**Triggers**: "weather", "weather in [location]", "[location] weather", or an explicit US ZIP code such as "weather 90210"
 ```
 weather, weather in tokyo, new york weather
-forecast london, temperature paris
+forecast london, temperature paris, weather 10001
 ```
 **Displays**:
 - Current: temp, feels like, conditions, humidity, wind
 - Forecast: 5-day outlook with highs/lows
 - Icon: sun, cloud, rain, snow, etc.
 **Settings**: per-widget units override (metric/imperial) with a third "Use global preference" auto option (default) that follows the user's global units preference from the Preferences page instead of locking to a stored value. The user may opt in to browser geolocation and explicitly request a one-time current-location weather fetch. Coordinates are not persisted, logged, cached, or reused. `uses_geolocation: true` declares this browser capability for the project's Permissions-Policy.
+
+Bare `weather` uses the requester's city from the local GeoIP database when available, then the operator-configured default weather city. If neither location is available, it falls through to ordinary search. The requester's IP is never sent to the weather provider.
 
 ---
 
@@ -330,6 +332,8 @@ what does "catharsis" mean
 - Definitions (numbered)
 - Example sentences
 - Etymology (origin)
+
+**Data source**: Free Dictionary API.
 
 ---
 
@@ -347,6 +351,7 @@ words like "important"
 **Triggers**: IP address, "my ip", "what is my ip", "ip [address]"
 ```
 my ip, what is my ip, 8.8.8.8, ip 1.1.1.1
+2001:4860:4860::8888, ip 2606:4700:4700::1111
 ip address, my ip address
 ```
 **Displays**:
@@ -355,6 +360,18 @@ ip address, my ip address
 - ISP / Organization
 - Timezone
 - Map preview (optional)
+
+---
+
+##### ZIP Code Lookup
+**Triggers**: explicit `zip`, `zipcode`, or `zip code` followed by a US five-digit ZIP code or ZIP+4 code. Bare numeric queries remain ordinary searches.
+```
+zip 90210
+zipcode 10001
+zip code 94105-1234
+```
+**Displays**: matched ZIP code, city/place, state, country, coordinates, and timezone when available. ZIP+4 lookups resolve at the five-digit ZIP level; they do not identify a delivery point.
+**Data source**: Open-Meteo geocoding. Only explicitly requested ZIP lookups are sent to the provider. If the provider has no exact matching US postal-code result, the lookup returns no result rather than selecting a nearby location.
 
 ---
 
@@ -2013,7 +2030,7 @@ used by these features.
 | Calculator and conversion widgets | `.calculator-widget`, `.calc-display`, `.calc-buttons`, `.calc-clear`, `.calc-eq`, `.calc-op`, `.converter-widget`, `.converter-row`, `.converter-equals`, `.conversion-result`, `.currency-widget`, `.currency-row`, `.currency-input`, `.currency-select`, `.currency-equals`, `.currency-convert-btn`, `.currency-history`, `.currency-history-list`, `.currency-history-chart`, `.currency-history-line`, `.price-history-line`, `.crypto-widget`, `.crypto-item`, `.crypto-name`, `.crypto-price`, `.crypto-change`, `.crypto-price-chart`, `.stocks-widget`, `.stock-item`, `.stock-symbol`, `.stock-price`, `.stock-change`, `.stock-price-chart` | None | `.is-positive`, `.is-negative`, error |
 | Date, time, weather, and calendar widgets | `.calendar-widget`, `.calendar-header`, `.calendar-weekdays`, `.calendar-days`, `.calendar-day`, `.calendar-preview`, `.calendar-preview-caption`, `.calendar-preview-head-cell`, `.calendar-preview-cell`, `.calendar-previews`, `.calendar-result`, `.clock-widget`, `.clock-time`, `.clock-date`, `.world-clock`, `.world-clock-list`, `.world-clock-time`, `.world-clock-zone`, `.timezone-widget`, `.timezone-item`, `.timezone-city`, `.timezone-time`, `.weather-widget`, `.weather-location`, `.weather-main`, `.weather-temp`, `.weather-description`, `.weather-icon`, `.weather-details`, `.weather-extra`, `.weather-forecast`, `.weather-forecast-list`, `.weather-forecast-item`, `.weather-day-condition`, `.weather-day-range`, `.date-result`, `.time-result` | None | `[aria-current="date"]`, loading, unavailable |
 | Reference and utility widgets | `.dictionary-widget`, `.dictionary-search-input`, `.dict-result`, `.dict-word`, `.dict-phonetic`, `.dict-pos`, `.dict-meaning`, `.dict-def`, `.dict-example`, `.dict-placeholder`, `.lorem-widget`, `.lorem-options`, `.lorem-select`, `.lorem-count`, `.lorem-generate`, `.lorem-output`, `.lorem-copy`, `.qrcode-widget`, `.qrcode-input`, `.qr-canvas`, `.qr-placeholder`, `.quicklinks-widget`, `.quicklink-item`, `.quicklink-name`, `.quicklink-favicon`, `.quicklink-add`, `.tracking-widget`, `.tracking-input-row`, `.tracking-input`, `.tracking-button`, `.tracking-placeholder`, `.nutrition-widget`, `.nutrition-search-input`, `.nutrition-name`, `.nutrition-serving`, `.nutrition-result`, `.nutrition-facts`, `.nutrition-row`, `.translate-widget`, `.translate-row`, `.translate-select`, `.translate-input`, `.translate-arrow`, `.translate-output`, `.timer-widget`, `.timer-display`, `.timer-buttons`, `.timer-button`, `.timer-presets`, `.timer-preset`, `.ip-widget`, `.ip-label`, `.ip-value`, `.ip-copy`, `.ip-error`, `.hash-result`, `.random-result`, `.random-value`, `.math-result`, `.expression`, `.phonetic` | None | `.is-rolling`, Loading, copied, error, unavailable |
-| Preferences and custom bangs | `.setting-group`, `.setting-help`, `.setting-checkbox`, `.form-row`, `.form-label`, `.form-input`, `.form-select`, `.form-textarea`, `.form-help`, `.form-error`, `.form-group-inline`, `.field-hint`, `.field-error`, `.password-input-wrapper`, `.password-requirements`, `.password-strength`, `.password-toggle`, `.custom-bang-item`, `.bang-info`, `.bang-suggestion-item`, `.bang-category-table`, `.search-operators-table`, `.shortcuts-help-table`, `.shortcuts-table`, `.preference-export-value`, `.copy-btn`, `.copy-icon`, `.copy-text`, `.copy-value` | Error, success, inline | `.is-copied`, Invalid, valid, required, disabled |
+| Preferences and custom bangs | `.setting-group`, `.setting-help`, `.setting-checkbox`, `.form-row`, `.form-label`, `.form-input`, `.form-select`, `.form-textarea`, `.form-help`, `.form-error`, `.form-group-inline`, `.field-hint`, `.field-error`, `.password-input-wrapper`, `.password-requirements`, `.password-strength`, `.password-toggle`, `.custom-bang-item`, `.bang-info`, `.bang-suggestion-item`, `.bang-category-table`, `.search-operators-table`, `.shortcuts-help-table`, `.shortcuts-table`, `.preference-export-value`, `.copy-btn`, `.copy-icon`, `.copy-text`, `.copy-value`, `.mobile-preferences-sheet` | Error, success, inline | `.is-copied`, Invalid, valid, required, disabled |
 | Dialogs, PWA, and status feedback | `.modal-backdrop`, `.modal-close`, `.modal-content`, `.modal-header`, `.modal-title`, `.modal-footer`, `.modal-panel`, `.close-btn`, `.pwa-install-dialog`, `.pwa-install-button`, `.flash`, `.flash-close`, `.flash-error`, `.flash-info`, `.flash-success`, `.flash-warning`, `.status-badge`, `.status-icon`, `.success-icon`, `.verify-icon`, `.verify-message`, `.verify-actions`, `.forgot-link`, `.resend-form`, `.contact-honeypot` | Error, info, success, warning | `.is-visible`, open, closed, hidden, verifying, verified |
 | Documentation, code, and debug views | `.api-endpoints-table`, `.archive-comparison`, `.archive-timeline`, `.archived-page-content`, `.beautify-content`, `.cache-content`, `.chmod-table`, `.chmod-toggle`, `.chmod-warning`, `.component-gallery`, `.component-gallery__contexts`, `.component-gallery__context`, `.component-gallery__sample`, `.component-gallery__variant`, `.diff-options`, `.diff-option-link`, `.diff-table`, `.diff-cell`, `.diff-deletion`, `.diff-insertion`, `.footer-container`, `.footer-info`, `.footer-links`, `.footer-version`, `.footer-row`, `.footer-link`, `.footer-separator`, `.graphql-explorer`, `.graphql-query-form`, `.graphql-query-input`, `.graphql-response`, `.graphql-schema`, `.graphql-schema-content`, `.line-counts`, `.line-number`, `.live-preview-unavailable`, `.main-content`, `.man-content`, `.man-copy-buffer`, `.man-copy-button`, `.man-search-label`, `.man-search-input`, `.man-toc-list`, `.man-toc-link`, `.man-section-link`, `.man-section-summary`, `.man-code-block`, `.man-highlight`, `.man-section`, `.man-section-body`, `.man-sections`, `.man-toc`, `.man-token-command`, `.man-token-option`, `.man-token-string`, `.man-token-variable`, `.minified-code`, `.operators-table`, `.page-info`, `.page-link`, `.responsive-grid`, `.responsive-grid-desktop`, `.responsive-grid-left`, `.responsive-grid-right`, `.responsive-grid-tablet`, `.safe-content`, `.static-page`, `.syntax-comment`, `.syntax-keyword`, `.syntax-number`, `.syntax-string`, `.syntax-tag`, `.syntax-variable`, `.unified-diff`, `.wrapper` | Compact, responsive | `.is-added`, `.is-removed`, Loading, empty, hidden |
 | Additional shared rendered hooks | `.archive-comparison-panel`, `.archive-comparison-image`, `.archive-timeline-output`, `.archive-timeline-range`, `.auto-refresh`, `.beautify-code-output`, `.calendar-result-summary`, `.captcha-group`, `.captcha-label`, `.captcha-input`, `.check-indicator`, `.code-content`, `.color-preview`, `.colorpicker-widget`, `.color-picker-input`, `.color-values`, `.color-row`, `.color-field-label`, `.color-value-input`, `.color-action`, `.contact-honeypot-control`, `.converter-category`, `.converter-value`, `.converter-unit`, `.custom-bang-delete`, `.data-table-sm`, `.formatter-options`, `.keyboard-help-dialog`, `.keyboard-help-header`, `.keyboard-help-title`, `.keyboard-help-content`, `.keyboard-help-footer`, `.last-updated`, `.loading-spinner`, `.man-code`, `.notes-widget`, `.notes-textarea`, `.play-icon`, `.popover-panel`, `.pwa-install-dialog__steps`, `.pwa-install-dialog__step-icon`, `.search-form__fallback`, `.search-form__fallback-select`, `.site-brand-image`, `.sports-widget`, `.sports-game`, `.sports-teams`, `.sports-vs`, `.sports-score`, `.sports-status`, `.shortcut-group`, `.shortcut-group-title`, `.shortcut`, `.shortcut-key`, `.shortcut-description`, `.toast-error`, `.update-banner`, `.update-banner-text`, `.update-banner-update`, `.update-banner-later`, `.uuid`, `.video-title-link`, `.video-meta-item`, `.wikipedia-widget`, `.wikipedia-search-input` | None | `.is-paused`, `.is-nav-collapsed` |
@@ -2024,7 +2041,7 @@ used by these features.
 
 #### Search Query
 - query: string - Search query text
-- category: enum - web, images, videos, news, maps, files, music, science, it, social
+- category: enum - general, images, videos, news, maps, files, music, science, it, social
 - page: int - Pagination (1-indexed)
 - language: string - ISO language code
 - region: string - ISO country code
@@ -2077,7 +2094,7 @@ used by these features.
 - theme: string - dark, light, auto
 - safe_search: string - off, moderate, strict
 - default_category: string - Default search category
-- results_per_page: int - 10, 20, 50, 100
+- results_per_page: int - 10, 20, 30, 50, 100
 - new_tab: bool - Open results in new tab
 - keyboard_shortcuts: bool - Enable keyboard navigation
 - infinite_scroll: bool - Use infinite scroll vs pagination
@@ -2162,7 +2179,7 @@ used by these features.
 #### Caching
 - Search results cached 5 minutes (configurable)
 - Autocomplete cached 1 hour
-- Instant answers cached by type (weather: 30min, currency: 1hr, etc.)
+- Instant answers use the type-specific refresh intervals listed in Instant Answer Data.
 - Engine health status cached 1 minute
 
 ---
@@ -2239,8 +2256,9 @@ Primary engines with their own indexes - no proxies or metasearch:
 |------|--------|------------------|
 | Weather | Open-Meteo | 15 minutes |
 | Currency | Frankfurter | 30 minutes |
-| Dictionary | Wiktionary API | On demand |
+| Dictionary | Free Dictionary API | On demand |
 | IP Geolocation | sapics/ip-location-db | Weekly |
+| US ZIP Code Lookup | Open-Meteo geocoding | On demand |
 | Timezone | Built-in | Static |
 | Calculator | Built-in | Static |
 

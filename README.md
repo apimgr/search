@@ -362,14 +362,15 @@ Zero-click answers displayed above search results:
 | Calculator | `2 + 2`, `sqrt(144)` |
 | Unit Converter | `5 miles in km`, `100F to C` |
 | Currency | `100 usd to eur` |
-| Weather | `weather tokyo` |
+| Weather | `weather tokyo`, `weather 10001` |
 | Dictionary | `define ubiquitous` |
-| IP Lookup | `my ip`, `8.8.8.8` |
+| IP Lookup | `my ip`, `8.8.8.8`, `ip 2001:4860:4860::8888` |
+| US ZIP Code Lookup | `zip 90210`, `zip code 94105-1234` |
 | QR Code | `qr https://example.com` |
 | UUID | `uuid` |
 | Hash | `sha256 hello` |
 
-Dictionary definitions come from the [Wiktionary API](https://en.wiktionary.org/api/rest_v1/). Optional pronunciation and etymology metadata comes from the [Free Dictionary API](https://dictionaryapi.dev/), and word frequency estimates come from the [Datamuse API](https://www.datamuse.com/api/) using Google Books Ngrams (occurrences per million words). Thesaurus answers combine Datamuse synonym, antonym, and related-word results with optional Free Dictionary senses and examples plus [ABC Thesaurus](https://abcthesaurus.com/data/) sense-level register and intensity metadata. ABC Thesaurus data is attributed on result pages and licensed under CC BY-SA 4.0. Each provider can fail independently; available results remain visible. Successful thesaurus responses are cached for up to 24 hours. Datamuse states that API keys will be required starting February 1, 2027; its public documentation does not yet specify the request authentication format.
+Dictionary definitions, pronunciation, and etymology metadata come from the [Free Dictionary API](https://dictionaryapi.dev/). Word frequency estimates come from the [Datamuse API](https://www.datamuse.com/api/) using Google Books Ngrams (occurrences per million words). Thesaurus answers combine Datamuse synonym, antonym, and related-word results with optional Free Dictionary senses and examples plus [ABC Thesaurus](https://abcthesaurus.com/data/) sense-level register and intensity metadata. ABC Thesaurus data is attributed on result pages and licensed under CC BY-SA 4.0. Each provider can fail independently; available results remain visible. Successful thesaurus responses are cached for up to 24 hours. Datamuse states that API keys will be required starting February 1, 2027; its public documentation does not yet specify the request authentication format.
 
 ### Bang Shortcuts
 
