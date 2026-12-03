@@ -154,10 +154,11 @@ server:
         - id: phishing_domains
           type: domain
           url: https://feeds.example.net/domains.txt
+          format: auto
           enabled: true
 ```
 
-The built-in `firehol_level1` source is always active and cannot be disabled or removed. Additional sources use `id`, `type`, `url`, and `enabled`: `id` is a unique lowercase identifier; `type` is `ip` (an IPv4 or IPv6 address or CIDR per line) or `domain` (a lowercase hostname per line); and `url` must use HTTPS. Domain entries may use a leading `*.` to match subdomains. Invalid lines are skipped and counted, but an update with no valid entries is rejected and leaves the previous file in use. Each source has its own last-success timestamp and health check; sources older than the fixed 72-hour freshness limit report `degraded`, while sources that have never loaded report `error`.
+The built-in `firehol_level1` source is always active and cannot be disabled or removed. Additional sources use exactly `id`, `type`, `url`, `format`, and `enabled`: `id` is a unique lowercase identifier; `type` is `ip` or `domain`; `format` defaults to `auto` and accepts `plain`, `cidr`, or `hosts` (`cidr` and `hosts` require `type: ip`); and `url` must use HTTPS. IP feeds read the first field as an address or CIDR; `hosts` reads the first field as an address and ignores later hostnames. Domain feeds read one hostname per line; a leading `*.` matches subdomains but not the apex. Invalid lines are skipped and counted, but an update with no valid entries is rejected and leaves the previous file in use. Each source has its own last-success timestamp and health check; sources older than the fixed 72-hour freshness limit report `degraded`, as do sources that have never loaded.
 
 ### Regular Updates
 
