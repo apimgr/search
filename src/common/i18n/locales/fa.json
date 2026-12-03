@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "جست‌وجوی کد پستی آمریکا",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "کد پستی آمریکا",
+    "zip_lookup_code": "کد پستی",
+    "zip_lookup_location": "مکان",
+    "zip_lookup_coordinates": "مختصات",
+    "zip_lookup_timezone": "منطقه زمانی",
+    "zip_lookup_precision": "مکان فقط تا سطح کد پستی پنج‌رقمی مشخص می‌شود، نه نشانی تحویل.",
+    "zip_lookup_unavailable": "جست‌وجوی کد پستی موقتاً در دسترس نیست.",
+    "zip_lookup_not_found": "مکان منطبقی برای کد پستی آمریکا %s پیدا نشد.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

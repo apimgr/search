@@ -220,11 +220,24 @@ func TestWidgetAnswerIgnoresOrdinaryQueries(t *testing.T) {
 }
 
 func TestResolveWeatherParamsUsesLocalGeoIPCity(t *testing.T) {
-	if got := resolveWeatherParams(context.Background(), map[string]string{"city": "auto"}); got != nil {
-		t.Fatalf("without GeoIP context, got params %v; want fallback to web search", got)
+	if got := resolveWeatherParams(context.Background(), map[string]string{"city": "auto"}); got == nil || got["city"] != "" {
+		t.Fatalf("without GeoIP context, got params %v; want configured default-location fallback", got)
 	}
 	if got := resolveWeatherParams(context.Background(), map[string]string{"city": "Tokyo"}); got["city"] != "Tokyo" {
 		t.Fatalf("explicit location changed: got %v", got)
+	}
+}
+
+func TestWeatherTriggerAcceptsUSZIP(t *testing.T) {
+	var params map[string]string
+	for _, pattern := range weatherPatterns() {
+		if match := pattern.regex.FindStringSubmatch("weather 90210"); match != nil {
+			params = pattern.params(match)
+			break
+		}
+	}
+	if params["city"] != "90210" {
+		t.Fatalf("weather ZIP params = %v, want city 90210", params)
 	}
 }
 

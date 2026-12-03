@@ -213,11 +213,11 @@ func resolveWeatherParams(ctx context.Context, params map[string]string) map[str
 	lookup := GeoIPLookupFromContext(ctx)
 	clientIP := ClientIPFromContext(ctx)
 	if lookup == nil || clientIP == "" {
-		return nil
+		return map[string]string{"city": ""}
 	}
 	location := lookup.Lookup(clientIP)
 	if location == nil || !location.Found || strings.TrimSpace(location.City) == "" {
-		return nil
+		return map[string]string{"city": ""}
 	}
 	return map[string]string{"city": strings.TrimSpace(location.City)}
 }

@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "Look up a US ZIP code",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "US ZIP Code",
+    "zip_lookup_code": "ZIP code",
+    "zip_lookup_location": "Location",
+    "zip_lookup_coordinates": "Coordinates",
+    "zip_lookup_timezone": "Timezone",
+    "zip_lookup_precision": "Location is resolved only to the five-digit ZIP level, not to a delivery address.",
+    "zip_lookup_unavailable": "ZIP code lookup is temporarily unavailable.",
+    "zip_lookup_not_found": "No matching location was found for US ZIP code %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

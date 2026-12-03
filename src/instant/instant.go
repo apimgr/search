@@ -131,6 +131,7 @@ const (
 	AnswerTypeTimezone   AnswerType = "timezone"
 	AnswerTypeStopwatch  AnswerType = "stopwatch"
 	AnswerTypeIP         AnswerType = "ip"
+	AnswerTypeZIP        AnswerType = "zip"
 	AnswerTypeHash       AnswerType = "hash"
 	AnswerTypeBase64     AnswerType = "base64"
 	AnswerTypeURL        AnswerType = "url"
@@ -214,6 +215,7 @@ func NewManager(widgetMgr *widget.Manager) *Manager {
 	// IPHandler must precede DefinitionHandler because "what is my ip?" matches both;
 	// IPHandler handles it correctly while DefinitionHandler would waste an HTTP round-trip.
 	m.Register(NewIPHandler())
+	m.Register(NewZIPHandler())
 	// WidgetAnswerHandler also matches "what is [thing]" (Wikipedia), and per IDEA.md
 	// that trigger belongs to Wikipedia rather than the definition lookup, so it is
 	// registered after IPHandler but before DefinitionHandler.

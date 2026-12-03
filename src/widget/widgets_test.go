@@ -598,13 +598,7 @@ func TestWeatherDataStruct(t *testing.T) {
 
 func TestGeocodingResponseStruct(t *testing.T) {
 	resp := GeocodingResponse{}
-	resp.Results = make([]struct {
-		Name      string  `json:"name"`
-		Latitude  float64 `json:"latitude"`
-		Longitude float64 `json:"longitude"`
-		Country   string  `json:"country"`
-		Admin1    string  `json:"admin1"`
-	}, 1)
+	resp.Results = make([]GeocodingResult, 1)
 
 	resp.Results[0].Name = "New York"
 	resp.Results[0].Latitude = 40.7128

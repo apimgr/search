@@ -2121,6 +2121,7 @@
         "convert": "Conversión de unidades",
         "time": "Hora actual y búsqueda de zona horaria",
         "ip": "Su dirección IP actual",
+        "zip": "Buscar un código postal de EE. UU.",
         "color": "Vista previa y conversión de color"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "Código postal de EE. UU.",
+    "zip_lookup_code": "Código postal",
+    "zip_lookup_location": "Ubicación",
+    "zip_lookup_coordinates": "Coordenadas",
+    "zip_lookup_timezone": "Zona horaria",
+    "zip_lookup_precision": "La ubicación se resuelve solo al nivel del código postal de cinco dígitos, no a una dirección de entrega.",
+    "zip_lookup_unavailable": "La búsqueda del código postal no está disponible temporalmente.",
+    "zip_lookup_not_found": "No se encontró una ubicación coincidente para el código postal de EE. UU. %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

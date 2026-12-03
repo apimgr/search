@@ -21,6 +21,10 @@ type IPHandler struct {
 	specificIPPattern *regexp.Regexp
 	// bareIPPattern matches a bare IPv4 address as the entire query
 	bareIPPattern *regexp.Regexp
+	// specificIPv6Pattern matches an explicitly prefixed IPv6 address.
+	specificIPv6Pattern *regexp.Regexp
+	// bareIPv6Pattern matches a bare IPv6 literal as the entire query.
+	bareIPv6Pattern *regexp.Regexp
 }
 
 func NewIPHandler() *IPHandler {
@@ -38,15 +42,18 @@ func NewIPHandler() *IPHandler {
 		specificIPPattern: regexp.MustCompile(`(?i)^ip[:\s]+([\d]{1,3}\.[\d]{1,3}\.[\d]{1,3}\.[\d]{1,3})\s*$`),
 		// matches a bare IPv4 address, e.g. "8.8.8.8"
 		bareIPPattern: regexp.MustCompile(`^([\d]{1,3}\.[\d]{1,3}\.[\d]{1,3}\.[\d]{1,3})\s*$`),
+		// IPv6 literals always contain a colon; net.ParseIP validates the captured address.
+		specificIPv6Pattern: regexp.MustCompile(`(?i)^ip[:\s]+([0-9a-f:.]*:[0-9a-f:.]+)\s*$`),
+		bareIPv6Pattern:     regexp.MustCompile(`(?i)^([0-9a-f:.]*:[0-9a-f:.]+)\s*$`),
 	}
 }
 
 func (h *IPHandler) Name() string { return "ip" }
 
 func (h *IPHandler) Patterns() []*regexp.Regexp {
-	all := make([]*regexp.Regexp, 0, len(h.myIPPatterns)+2)
+	all := make([]*regexp.Regexp, 0, len(h.myIPPatterns)+4)
 	all = append(all, h.myIPPatterns...)
-	all = append(all, h.specificIPPattern, h.bareIPPattern)
+	all = append(all, h.specificIPPattern, h.bareIPPattern, h.specificIPv6Pattern, h.bareIPv6Pattern)
 	return all
 }
 
@@ -56,7 +63,15 @@ func (h *IPHandler) CanHandle(query string) bool {
 			return true
 		}
 	}
-	return h.specificIPPattern.MatchString(query) || h.bareIPPattern.MatchString(query)
+	if h.specificIPPattern.MatchString(query) || h.bareIPPattern.MatchString(query) {
+		return true
+	}
+	for _, pattern := range []*regexp.Regexp{h.specificIPv6Pattern, h.bareIPv6Pattern} {
+		if match := pattern.FindStringSubmatch(query); len(match) == 2 && net.ParseIP(match[1]) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *IPHandler) HandleInstantQuery(ctx context.Context, query string) (*Answer, error) {
@@ -66,6 +81,11 @@ func (h *IPHandler) HandleInstantQuery(ctx context.Context, query string) (*Answ
 	}
 	if m := h.bareIPPattern.FindStringSubmatch(query); len(m) == 2 {
 		return h.lookupSpecificIP(ctx, query, m[1])
+	}
+	for _, pattern := range []*regexp.Regexp{h.specificIPv6Pattern, h.bareIPv6Pattern} {
+		if m := pattern.FindStringSubmatch(query); len(m) == 2 && net.ParseIP(m[1]) != nil {
+			return h.lookupSpecificIP(ctx, query, m[1])
+		}
 	}
 	return h.handleMyIP(ctx, query)
 }

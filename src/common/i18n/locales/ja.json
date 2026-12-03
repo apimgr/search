@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "米国の郵便番号を検索",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "米国の郵便番号",
+    "zip_lookup_code": "郵便番号",
+    "zip_lookup_location": "場所",
+    "zip_lookup_coordinates": "座標",
+    "zip_lookup_timezone": "タイムゾーン",
+    "zip_lookup_precision": "場所は5桁の郵便番号レベルで解決され、配達先住所までは特定されません。",
+    "zip_lookup_unavailable": "郵便番号検索は一時的に利用できません。",
+    "zip_lookup_not_found": "米国の郵便番号 %s に一致する場所が見つかりません。",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

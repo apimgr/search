@@ -2242,6 +2242,70 @@ func TestBrowserMobileSearchAndNavigationControls(t *testing.T) {
 	requireNoFailures(t, pf, "/search (375x812 mobile layout)")
 }
 
+func TestBrowserMobilePreferencesOpensBottomSheet(t *testing.T) {
+	site := newTestSite(t)
+	ctx := newBrowserContext(t)
+	pf := watchForFailures(ctx)
+	if err := chromedp.Run(ctx, network.SetBypassServiceWorker(true)); err != nil {
+		t.Fatalf("bypass service worker for mobile preferences flow: %v", err)
+	}
+	var pageURL string
+	var dialogOpen bool
+	var sheetReady bool
+	if err := chromedp.Run(ctx,
+		chromedp.EmulateViewport(375, 812),
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.WaitVisible(`.site-header-actions a[href="/server/preferences"]`, chromedp.ByQuery),
+		chromedp.Click(`.site-header-actions a[href="/server/preferences"]`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("open mobile preferences bottom sheet: %v", err)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`document.querySelector('dialog[data-js-mobile-preferences]')?.open === true`, &dialogOpen,
+			chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		var pageState string
+		if inspectErr := chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({url: location.href, ready: document.readyState, content: document.querySelector('[data-js-mobile-preferences-content]')?.innerText, app: !!document.querySelector('script[src*="app.js"]')})`, &pageState)); inspectErr != nil {
+			t.Fatalf("mobile preferences sheet did not open: %v (page inspection failed: %v)", err, inspectErr)
+		}
+		t.Fatalf("mobile preferences sheet did not open: %v (%s)", err, pageState)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Poll(`(() => { const dialog = document.querySelector('dialog[data-js-mobile-preferences]'); return !!dialog?.querySelector('#general-settings') && Math.abs(dialog.getBoundingClientRect().bottom - window.innerHeight) < 2 })()`, &sheetReady,
+			chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Location(&pageURL),
+	); err != nil {
+		t.Fatalf("mobile preferences form did not load into a bottom sheet: %v", err)
+	}
+	if !dialogOpen {
+		t.Fatal("mobile preferences dialog did not open")
+	}
+	if !sheetReady {
+		var sheetContent string
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('[data-js-mobile-preferences-content]')?.innerText || ''`, &sheetContent)); err != nil {
+			t.Fatalf("inspect mobile preferences sheet content: %v", err)
+		}
+		t.Fatalf("mobile preferences form did not load into a bottom sheet: %q", sheetContent)
+	}
+	if !strings.HasSuffix(pageURL, "/") {
+		t.Errorf("opening mobile preferences navigated to %q, want to remain on the current page", pageURL)
+	}
+	if !dialogOpen {
+		t.Error("mobile preferences dialog is not open")
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Click(`dialog[data-js-mobile-preferences] .modal-close`, chromedp.ByQuery),
+		chromedp.WaitNotPresent(`dialog[data-js-mobile-preferences][open]`, chromedp.ByQuery),
+		chromedp.Location(&pageURL),
+	); err != nil {
+		t.Fatalf("close mobile preferences bottom sheet: %v", err)
+	}
+	if !strings.HasSuffix(pageURL, "/") {
+		t.Errorf("closing mobile preferences navigated to %q, want to remain on the current page", pageURL)
+	}
+	requireNoFailures(t, pf, "/ (375x812 mobile preferences sheet)")
+}
+
 // TestBrowserErrorPageNoConsoleErrors loads a 404 to make sure the themed
 // error page (PART 16) itself doesn't throw — error pages are frequently
 // undertested because the happy-path crawl never hits them.

@@ -4490,6 +4490,94 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         }
     }
 
+    function initMobilePreferencesSheet() {
+        var dialog = document.querySelector('[data-js-mobile-preferences]');
+        var content = dialog && dialog.querySelector('[data-js-mobile-preferences-content]');
+        var loading = dialog && dialog.querySelector('[data-js-mobile-preferences-loading]');
+        if (!dialog || !content || !loading || typeof dialog.showModal !== 'function') return;
+
+        var mobileViewport = window.matchMedia('(max-width: 767px)');
+        var activeURL = '';
+        var activeTrigger = null;
+
+        function resetSheet() {
+            content.replaceChildren(loading);
+            loading.hidden = false;
+            content.setAttribute('aria-busy', 'false');
+            activeURL = '';
+            if (activeTrigger && activeTrigger.isConnected) activeTrigger.focus();
+            activeTrigger = null;
+        }
+
+        dialog.addEventListener('close', resetSheet);
+        dialog.addEventListener('click', function(event) {
+            if (event.target === dialog) dialog.close();
+        });
+
+        mobileViewport.addEventListener('change', function(event) {
+            if (event.matches || !dialog.open || !activeURL) return;
+            var destination = activeURL;
+            dialog.close();
+            window.location.assign(destination);
+        });
+
+        document.addEventListener('click', async function(event) {
+            if (!mobileViewport.matches || dialog.open || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            var link = event.target.closest('a[href]');
+            if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+
+            var destination;
+            try {
+                destination = new URL(link.href, window.location.href);
+            } catch (error) {
+                return;
+            }
+            if (destination.origin !== window.location.origin || destination.pathname !== '/server/preferences' || window.location.pathname === '/server/preferences') return;
+
+            event.preventDefault();
+            activeURL = destination.href;
+            activeTrigger = link;
+            content.replaceChildren(loading);
+            loading.hidden = false;
+            content.setAttribute('aria-busy', 'true');
+            try {
+                dialog.showModal();
+            } catch (error) {
+                window.location.assign(destination.href);
+                return;
+            }
+
+            try {
+                var response = await nativeFetch(destination.href, {
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': 'text/html' }
+                });
+                if (!response.ok || new URL(response.url, destination.href).origin !== window.location.origin) throw new Error('preferences page unavailable');
+                var parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
+                if (!dialog.open || activeURL !== destination.href) return;
+                var preferences = parsed.querySelector('#main-content > .container.container-sm');
+                if (!preferences || !preferences.querySelector('#general-settings')) throw new Error('preferences content unavailable');
+
+                var page = preferences.cloneNode(true);
+                content.replaceChildren(page);
+                loading.hidden = true;
+                content.setAttribute('aria-busy', 'false');
+                initPreferencesPage();
+                var heading = page.querySelector('.page-title');
+                if (heading) {
+                    heading.setAttribute('tabindex', '-1');
+                    heading.focus();
+                }
+            } catch (error) {
+                if (dialog.open && activeURL === destination.href) {
+                    dialog.close();
+                    window.location.assign(destination.href);
+                }
+            }
+        });
+    }
+
     // ========================================================================
     // INITIALIZATION
     // ========================================================================
@@ -4517,6 +4605,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         initHomepage();
         initHealthzCountdown();
         initPreferencesPage();
+        initMobilePreferencesSheet();
         initUserPages();
         initAnnouncements();
         initCookieConsent();

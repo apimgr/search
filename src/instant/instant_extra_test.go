@@ -1889,7 +1889,7 @@ func TestManagerIncludesAllHandlers(t *testing.T) {
 	handlers := m.GetHandlers()
 
 	expectedNames := []string{
-		"case", "slug", "escape", "stopwatch", "unicode", "timezone",
+		"case", "slug", "escape", "stopwatch", "unicode", "timezone", "zip",
 		"json", "yaml", "regex", "asn", "whois", "dns",
 	}
 	nameSet := make(map[string]bool)
@@ -1900,6 +1900,23 @@ func TestManagerIncludesAllHandlers(t *testing.T) {
 		if !nameSet[name] {
 			t.Errorf("Manager missing handler %q", name)
 		}
+	}
+}
+
+func TestIPHandlerReturnsCanonicalIPv6(t *testing.T) {
+	handler := NewIPHandler()
+	answer, err := handler.HandleInstantQuery(context.Background(), "ip 2001:4860:4860::8888")
+	if err != nil {
+		t.Fatalf("HandleInstantQuery() error = %v", err)
+	}
+	if answer == nil || answer.Data["ip"] != "2001:4860:4860::8888" || answer.Data["valid"] != true {
+		t.Fatalf("IPv6 answer = %#v", answer)
+	}
+	if !strings.Contains(answer.Content, "IPv6") {
+		t.Errorf("IPv6 answer omitted address version: %s", answer.Content)
+	}
+	if handler.CanHandle("2001:4860:4860::zzzz") {
+		t.Error("CanHandle accepted an invalid IPv6 literal")
 	}
 }
 
@@ -1925,7 +1942,11 @@ func TestIDEAInstantAnswerTriggersResolveLocally(t *testing.T) {
 		{name: "public ip question", query: "what is my ip", handler: "ip"},
 		{name: "explicit ip", query: "8.8.8.8", handler: "ip"},
 		{name: "explicit ip prefix", query: "ip 1.1.1.1", handler: "ip"},
+		{name: "explicit IPv6", query: "2001:4860:4860::8888", handler: "ip"},
+		{name: "explicit IPv6 prefix", query: "ip 2001:4860:4860::8888", handler: "ip"},
 		{name: "ip address trigger", query: "ip address", handler: "ip"},
+		{name: "explicit ZIP code", query: "zip 90210", handler: "zip"},
+		{name: "explicit ZIP+4", query: "zip code 94105-1234", handler: "zip"},
 		{name: "color picker hex", query: "#ff5733", handler: "color"},
 		{name: "color picker rgb", query: "rgb(255,87,51)", handler: "color"},
 		{name: "color picker hsl", query: "hsl(11,100%,60%)", handler: "color"},

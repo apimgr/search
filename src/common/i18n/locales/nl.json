@@ -2121,6 +2121,7 @@
         "convert": "Eenheidsconversie",
         "time": "Huidige tijd en tijdzone-opzoeking",
         "ip": "Uw huidige IP-adres",
+        "zip": "Een Amerikaanse postcode opzoeken",
         "color": "Kleurvoorbeeld en -conversie"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "Amerikaanse postcode",
+    "zip_lookup_code": "Postcode",
+    "zip_lookup_location": "Locatie",
+    "zip_lookup_coordinates": "Coördinaten",
+    "zip_lookup_timezone": "Tijdzone",
+    "zip_lookup_precision": "De locatie wordt alleen bepaald op het niveau van de vijf tekens lange postcode, niet tot een afleveradres.",
+    "zip_lookup_unavailable": "Postcode zoeken is tijdelijk niet beschikbaar.",
+    "zip_lookup_not_found": "Geen overeenkomende locatie gevonden voor de Amerikaanse postcode %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

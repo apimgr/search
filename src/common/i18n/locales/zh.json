@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "查询美国邮政编码",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "美国邮政编码",
+    "zip_lookup_code": "邮政编码",
+    "zip_lookup_location": "位置",
+    "zip_lookup_coordinates": "坐标",
+    "zip_lookup_timezone": "时区",
+    "zip_lookup_precision": "位置仅解析到五位邮政编码级别，不会定位到投递地址。",
+    "zip_lookup_unavailable": "邮政编码查询暂时不可用。",
+    "zip_lookup_not_found": "未找到与美国邮政编码 %s 匹配的位置。",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

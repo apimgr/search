@@ -2121,6 +2121,7 @@
         "convert": "Einheitenumrechnung",
         "time": "Aktuelle Uhrzeit und Zeitzonen-Abfrage",
         "ip": "Ihre aktuelle IP-Adresse",
+        "zip": "US-Postleitzahl nachschlagen",
         "color": "Farb-Vorschau und -Konvertierung"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "US-Postleitzahl",
+    "zip_lookup_code": "Postleitzahl",
+    "zip_lookup_location": "Ort",
+    "zip_lookup_coordinates": "Koordinaten",
+    "zip_lookup_timezone": "Zeitzone",
+    "zip_lookup_precision": "Der Standort wird nur auf Ebene der fünfstelligen Postleitzahl aufgelöst, nicht bis zur Zustelladresse.",
+    "zip_lookup_unavailable": "Die Postleitzahl kann vorübergehend nicht gesucht werden.",
+    "zip_lookup_not_found": "Für die US-Postleitzahl %s wurde kein passender Ort gefunden.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

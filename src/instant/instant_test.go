@@ -27,6 +27,7 @@ func TestAnswerTypeConstants(t *testing.T) {
 		{AnswerTypeTime, "time"},
 		{AnswerTypeDate, "date"},
 		{AnswerTypeIP, "ip"},
+		{AnswerTypeZIP, "zip"},
 		{AnswerTypeHash, "hash"},
 		{AnswerTypeBase64, "base64"},
 		{AnswerTypeURL, "url"},
@@ -39,6 +40,70 @@ func TestAnswerTypeConstants(t *testing.T) {
 	for _, tt := range tests {
 		if string(tt.at) != tt.want {
 			t.Errorf("AnswerType = %q, want %q", tt.at, tt.want)
+		}
+	}
+}
+
+func TestZIPHandlerLookup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		query := request.URL.Query()
+		if query.Get("name") != "90210" || query.Get("countryCode") != "US" {
+			t.Errorf("geocoding query = %v", query)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"results":[{"name":"Beverly Hills","postcodes":["90210"],"country":"United States","country_code":"US","admin1":"California","latitude":34.0901,"longitude":-118.4065,"timezone":"America/Los_Angeles"}]}`))
+	}))
+	defer server.Close()
+
+	handler := NewZIPHandler()
+	handler.client = &http.Client{Transport: &redirectTransport{target: server.URL}}
+	answer, err := handler.HandleInstantQuery(WithLang(context.Background(), "en"), "zip code 90210-1234")
+	if err != nil {
+		t.Fatalf("HandleInstantQuery() error = %v", err)
+	}
+	if answer == nil || answer.Type != AnswerTypeZIP {
+		t.Fatalf("answer = %#v, want ZIP answer", answer)
+	}
+	if answer.Data["zip"] != "90210" || answer.Data["timezone"] != "America/Los_Angeles" {
+		t.Errorf("answer data = %#v", answer.Data)
+	}
+	if !strings.Contains(answer.Content, "Beverly Hills, California, United States") || !strings.Contains(answer.Content, "34.0901, -118.4065") {
+		t.Errorf("answer content missing place details: %s", answer.Content)
+	}
+	if answer.Source != "Open-Meteo" || answer.SourceURL == "" {
+		t.Errorf("source attribution = %q %q", answer.Source, answer.SourceURL)
+	}
+}
+
+func TestZIPHandlerRequiresExactUSPostcodeMatch(t *testing.T) {
+	for _, body := range []string{
+		`{"results":[{"name":"Nearby","postcodes":["90211"],"country_code":"US"}]}`,
+		`{"results":[{"name":"Foreign","postcodes":["90210"],"country_code":"CA"}]}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			_, _ = writer.Write([]byte(body))
+		}))
+		handler := NewZIPHandler()
+		handler.client = &http.Client{Transport: &redirectTransport{target: server.URL}}
+		answer, err := handler.HandleInstantQuery(context.Background(), "zip 90210")
+		server.Close()
+		if err != nil {
+			t.Fatalf("HandleInstantQuery() error = %v", err)
+		}
+		if answer == nil || !strings.Contains(answer.Content, "No matching location") {
+			t.Errorf("answer = %#v, want exact-match no-result answer", answer)
+		}
+	}
+}
+
+func TestZIPHandlerOnlyHandlesExplicitZIPQueries(t *testing.T) {
+	handler := NewZIPHandler()
+	for query, want := range map[string]bool{
+		"zip 90210": true, "zipcode 10001": true, "zip code 94105-1234": true,
+		"90210": false, "weather 90210": false, "zip 1234": false,
+	} {
+		if got := handler.CanHandle(query); got != want {
+			t.Errorf("CanHandle(%q) = %v, want %v", query, got, want)
 		}
 	}
 }

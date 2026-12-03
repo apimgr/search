@@ -227,6 +227,25 @@ func TestFetchWeatherIncludesFiveDayForecastAndCurrentHour(t *testing.T) {
 	}
 }
 
+func TestWeatherGeocodesUSZIPExactly(t *testing.T) {
+	fetcher := NewWeatherFetcher(&config.WeatherWidgetConfig{})
+	fetcher.client = &http.Client{Transport: weatherRoundTripper(func(request *http.Request) (*http.Response, error) {
+		query := request.URL.Query()
+		if query.Get("name") != "90210" || query.Get("countryCode") != "US" {
+			t.Errorf("geocoding query = %v", query)
+		}
+		body := `{"results":[{"name":"Beverly Hills","postcodes":["90210"],"country":"United States","country_code":"US","admin1":"California","latitude":34.0901,"longitude":-118.4065}]}`
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+	})}
+	lat, lon, name, err := fetcher.geocodeCity(context.Background(), "90210-1234")
+	if err != nil {
+		t.Fatalf("geocodeCity() error = %v", err)
+	}
+	if lat != 34.0901 || lon != -118.4065 || name != "Beverly Hills, California, United States" {
+		t.Errorf("geocodeCity() = (%v, %v, %q)", lat, lon, name)
+	}
+}
+
 func TestCurrentWeatherHourIndexFallsBackWhenNoMatch(t *testing.T) {
 	if got := currentWeatherHourIndex([]string{"2026-10-11T12:00", "2026-10-11T13:00"}, "2026-10-11T14:00"); got != 0 {
 		t.Errorf("fallback hour index = %d, want 0", got)

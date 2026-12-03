@@ -2121,6 +2121,7 @@
         "convert": "Преобразование единиц",
         "time": "Текущее время и поиск часового пояса",
         "ip": "Ваш текущий IP-адрес",
+        "zip": "Поиск почтового индекса США",
         "color": "Предпросмотр и преобразование цвета"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "Почтовый индекс США",
+    "zip_lookup_code": "Почтовый индекс",
+    "zip_lookup_location": "Местоположение",
+    "zip_lookup_coordinates": "Координаты",
+    "zip_lookup_timezone": "Часовой пояс",
+    "zip_lookup_precision": "Местоположение определяется только по пятизначному индексу, а не по адресу доставки.",
+    "zip_lookup_unavailable": "Поиск почтового индекса временно недоступен.",
+    "zip_lookup_not_found": "Для почтового индекса США %s подходящее место не найдено.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

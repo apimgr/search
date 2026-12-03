@@ -1,9 +1,10 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/postal"
+	"github.com/apimgr/search/src/common/requestid"
 	"math"
 	"net/http"
 	"net/url"
@@ -13,8 +14,8 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/config"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/config"
 )
 
 // US state abbreviations to full names
@@ -101,14 +102,18 @@ type WeatherForecastDay struct {
 
 // GeocodingResponse represents Open-Meteo geocoding API response
 type GeocodingResponse struct {
-	Results []struct {
-		Name      string  `json:"name"`
-		Latitude  float64 `json:"latitude"`
-		Longitude float64 `json:"longitude"`
-		Country   string  `json:"country"`
-		// State/Region
-		Admin1 string `json:"admin1"`
-	} `json:"results"`
+	Results []GeocodingResult `json:"results"`
+}
+
+// GeocodingResult is one place returned by the Open-Meteo geocoding API.
+type GeocodingResult struct {
+	Name        string   `json:"name"`
+	Latitude    float64  `json:"latitude"`
+	Longitude   float64  `json:"longitude"`
+	Country     string   `json:"country"`
+	Admin1      string   `json:"admin1"`
+	CountryCode string   `json:"country_code"`
+	Postcodes   []string `json:"postcodes"`
 }
 
 // OpenMeteoResponse represents Open-Meteo weather API response
@@ -332,6 +337,10 @@ func (f *WeatherFetcher) reverseGeocode(ctx context.Context, lat, lon float64) (
 
 // geocodeCity converts a city name to coordinates
 func (f *WeatherFetcher) geocodeCity(ctx context.Context, city string) (float64, float64, string, error) {
+	if zipCode, ok := postal.NormalizeUSZIP(strings.TrimSpace(city)); ok {
+		return f.geocodeUSZIP(ctx, zipCode)
+	}
+
 	// Parse city input - could be "City", "City, State", "City, Country", etc.
 	parts := strings.Split(city, ",")
 	cityName := strings.TrimSpace(parts[0])
@@ -410,6 +419,52 @@ func (f *WeatherFetcher) geocodeCity(ctx context.Context, city string) (float64,
 	}
 
 	return result.Latitude, result.Longitude, locationName, nil
+}
+
+func (f *WeatherFetcher) geocodeUSZIP(ctx context.Context, zipCode string) (float64, float64, string, error) {
+	query := url.Values{
+		"name":        {zipCode},
+		"countryCode": {"US"},
+		"count":       {"10"},
+		"language":    {"en"},
+		"format":      {"json"},
+	}
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, "https://geocoding-api.open-meteo.com/v1/search?"+query.Encode(), nil)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer closeutil.Close(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, "", fmt.Errorf("geocoding API returned status %d", resp.StatusCode)
+	}
+	var geoResp GeocodingResponse
+	if err := decodeWidgetJSON(resp.Body, &geoResp); err != nil {
+		return 0, 0, "", err
+	}
+	for _, result := range geoResp.Results {
+		if !strings.EqualFold(result.CountryCode, "US") {
+			continue
+		}
+		for _, postcode := range result.Postcodes {
+			matchedZIP, valid := postal.NormalizeUSZIP(postcode)
+			if !valid || matchedZIP != zipCode {
+				continue
+			}
+			location := result.Name
+			if result.Admin1 != "" {
+				location += ", " + result.Admin1
+			}
+			if result.Country != "" {
+				location += ", " + result.Country
+			}
+			return result.Latitude, result.Longitude, location, nil
+		}
+	}
+	return 0, 0, "", fmt.Errorf("US ZIP code not found: %s", zipCode)
 }
 
 // fetchWeather fetches weather data from Open-Meteo

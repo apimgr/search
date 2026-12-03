@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "امریکی زپ کوڈ تلاش کریں",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "امریکی زپ کوڈ",
+    "zip_lookup_code": "زپ کوڈ",
+    "zip_lookup_location": "مقام",
+    "zip_lookup_coordinates": "محددات",
+    "zip_lookup_timezone": "ٹائم زون",
+    "zip_lookup_precision": "مقام صرف پانچ ہندسوں والے زپ کوڈ کی سطح پر متعین ہوتا ہے، ترسیلی پتے تک نہیں۔",
+    "zip_lookup_unavailable": "زپ کوڈ کی تلاش عارضی طور پر دستیاب نہیں۔",
+    "zip_lookup_not_found": "امریکی زپ کوڈ %s کے لیے کوئی مماثل مقام نہیں ملا۔",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

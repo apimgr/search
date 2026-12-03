@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "חיפוש מיקוד בארה״ב",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "מיקוד בארה״ב",
+    "zip_lookup_code": "מיקוד",
+    "zip_lookup_location": "מיקום",
+    "zip_lookup_coordinates": "קואורדינטות",
+    "zip_lookup_timezone": "אזור זמן",
+    "zip_lookup_precision": "המיקום מזוהה ברמת מיקוד בן חמש ספרות בלבד, ולא עד לכתובת למשלוח.",
+    "zip_lookup_unavailable": "חיפוש המיקוד אינו זמין כרגע.",
+    "zip_lookup_not_found": "לא נמצא מיקום תואם למיקוד האמריקאי %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

@@ -481,6 +481,46 @@ dialog.modal .modal-footer {
     border-block-start: var(--border-width) solid var(--color-border);
 }
 
+dialog.modal.mobile-preferences-sheet {
+    position: fixed;
+    inset-block-start: auto;
+    inset-block-end: 0;
+    inset-inline: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    max-block-size: min(92dvh, 48rem);
+    overflow: hidden;
+    margin-block: 0;
+    margin-inline: 0;
+    border-end-start-radius: var(--space-0);
+    border-end-end-radius: var(--space-0);
+    border-start-start-radius: var(--radius-lg);
+    border-start-end-radius: var(--radius-lg);
+}
+
+dialog.modal.mobile-preferences-sheet .modal-content {
+    max-block-size: min(92dvh, 48rem);
+}
+
+dialog.modal.mobile-preferences-sheet .modal-header {
+    padding-inline: var(--space-4);
+}
+
+dialog.modal.mobile-preferences-sheet .modal-close {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+}
+
+dialog.modal.mobile-preferences-sheet .modal-body {
+    flex: 1;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-block-start: var(--space-4);
+    padding-inline: var(--space-4);
+    padding-block-end: calc(var(--space-6) + env(safe-area-inset-bottom));
+}
+
 /* Modal responsive - mobile-first, see base dialog.modal styles above */
 .component-gallery__variant dialog[data-gallery-modal][open]:not(:modal) {
     position: static;
@@ -7079,6 +7119,42 @@ textarea.form-input + .form-help {
         border-start-end-radius: var(--radius-none);
         border-end-end-radius: var(--radius-none);
         border-end-start-radius: var(--radius-none);
+    }
+}
+
+/* md */
+@media (min-width: 768px) {
+    dialog.modal.mobile-preferences-sheet {
+        inset-block-start: 0;
+        inset-block-end: 0;
+        inset-inline-start: 0;
+        inset-inline-end: 0;
+        inline-size: min(100%, var(--container-sm));
+        max-inline-size: var(--container-sm);
+        max-block-size: calc(100% - var(--space-8));
+        overflow: auto;
+        margin-block: auto;
+        margin-inline: auto;
+        border-start-start-radius: var(--radius-lg);
+        border-start-end-radius: var(--radius-lg);
+        border-end-start-radius: var(--radius-lg);
+        border-end-end-radius: var(--radius-lg);
+    }
+
+    dialog.modal.mobile-preferences-sheet .modal-content {
+        max-block-size: none;
+    }
+
+    dialog.modal.mobile-preferences-sheet .modal-header {
+        padding-inline: var(--space-6);
+    }
+
+    dialog.modal.mobile-preferences-sheet .modal-body {
+        flex: initial;
+        min-block-size: auto;
+        overflow: visible;
+        padding-block: var(--space-6);
+        padding-inline: var(--space-6);
     }
 }
 

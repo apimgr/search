@@ -2121,6 +2121,7 @@
         "convert": "Konwersja jednostek",
         "time": "Aktualny czas i wyszukiwanie strefy czasowej",
         "ip": "Twój aktualny adres IP",
+        "zip": "Wyszukaj amerykański kod pocztowy",
         "color": "Podgląd i konwersja koloru"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "Kod pocztowy USA",
+    "zip_lookup_code": "Kod pocztowy",
+    "zip_lookup_location": "Lokalizacja",
+    "zip_lookup_coordinates": "Współrzędne",
+    "zip_lookup_timezone": "Strefa czasowa",
+    "zip_lookup_precision": "Lokalizacja jest ustalana tylko na poziomie pięciocyfrowego kodu pocztowego, a nie adresu dostawy.",
+    "zip_lookup_unavailable": "Wyszukiwanie kodu pocztowego jest tymczasowo niedostępne.",
+    "zip_lookup_not_found": "Nie znaleziono lokalizacji pasującej do amerykańskiego kodu pocztowego %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",

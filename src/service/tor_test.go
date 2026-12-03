@@ -1262,8 +1262,17 @@ func TestGetTorConfigUseNetwork(t *testing.T) {
 	ts := newTestTorService(t, cfg)
 
 	content := ts.getTorConfig()
-	if !strings.Contains(content, "SocksPort 127.0.0.1:auto") {
-		t.Errorf("getTorConfig() missing 'SocksPort auto' when UseNetwork=true; got:\n%s", content)
+	for _, directive := range []string{
+		"SocksPort 127.0.0.1:auto",
+		"SocksPolicy accept 127.0.0.1",
+		"SocksPolicy reject *",
+	} {
+		if !strings.Contains(content, directive) {
+			t.Errorf("getTorConfig() missing %q when UseNetwork=true; got:\n%s", directive, content)
+		}
+	}
+	if strings.Contains(content, "SocksPort 0.0.0.0:") || strings.Contains(content, "SocksPort [::]:") {
+		t.Errorf("getTorConfig() must not expose the SOCKS listener publicly; got:\n%s", content)
 	}
 }
 

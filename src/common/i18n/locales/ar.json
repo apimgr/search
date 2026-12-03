@@ -2121,6 +2121,7 @@
         "convert": "Unit conversion",
         "time": "Current time and timezone lookups",
         "ip": "Your current IP address",
+        "zip": "بحث عن رمز بريدي أمريكي",
         "color": "Color preview and conversion"
       }
     },
@@ -2223,6 +2224,14 @@
     "url_parser_title": "URL Parser",
     "work_timer_message": "Work time!",
     "work_timer_title": "Work Timer",
+    "zip_lookup_title": "الرمز البريدي الأمريكي",
+    "zip_lookup_code": "الرمز البريدي",
+    "zip_lookup_location": "الموقع",
+    "zip_lookup_coordinates": "الإحداثيات",
+    "zip_lookup_timezone": "المنطقة الزمنية",
+    "zip_lookup_precision": "يُعرض الموقع على مستوى الرمز البريدي ذي الخمسة أرقام فقط، وليس عنوان توصيل.",
+    "zip_lookup_unavailable": "تعذر مؤقتًا البحث عن الرمز البريدي.",
+    "zip_lookup_not_found": "لم يُعثر على موقع مطابق للرمز البريدي الأمريكي %s.",
     "widget_crypto_change": "24h change: %s%%",
     "widget_crypto_quote": "%s: %s",
     "widget_crypto_title": "Crypto",
