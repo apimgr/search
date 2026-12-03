@@ -24,6 +24,7 @@ over client detection.
 | `/healthz` | GET | Optional public health alias; enabled by `server.healthz.root.enabled` |
 | `/server/docs/swagger` | GET | Swagger UI |
 | `/api/v1/server/swagger` | GET | Versioned OpenAPI specification (JSON) |
+| `/api/v1` | GET | Versioned API discovery document; same envelope as `/api/autodiscover` |
 | `/api/swagger` | GET | OpenAPI specification for the current API version (JSON) |
 | `/server/docs/graphql` | GET | GraphiQL interactive explorer for read-only queries |
 | `/api/graphql` | GET, POST | Read-only GraphQL query endpoint, unversioned alias |
@@ -616,8 +617,9 @@ error responses use `private, no-store` or `no-store` as appropriate.
   representable in GraphQL. Fields excluded from GraphQL include Binary
   responses, token-gated reads, operator-only routes, visitor-personalized
   preference reads, the stateful contact challenge read, API description
-  documents, GraphQL transport routes, and the state-changing preference-import
-  GET route. OpenAPI maps are represented as sorted `{key, value}` entry lists.
+  documents, GraphQL transport routes, redirect-only aliases, third-party
+  compatibility paths, and the state-changing preference-import GET route.
+  OpenAPI maps are represented as sorted `{key, value}` entry lists.
 - REST errors become GraphQL errors with the REST error code and HTTP status in
   `extensions.code` and `extensions.status`.
 
