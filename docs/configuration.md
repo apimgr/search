@@ -360,6 +360,8 @@ server:
       format: iso8601
     audit:
       filename: audit.log
+      # Existing system group allowed to read the audit log; ignored in user mode
+      group: ""
       format: json
     security:
       filename: security.log
@@ -1167,6 +1169,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 | `server.logs.access.rotate` | `monthly` |
 | `server.logs.audit.custom` | `` |
 | `server.logs.audit.filename` | `audit.log` |
+| `server.logs.audit.group` | `` (system mode only) |
 | `server.logs.audit.format` | `json` |
 | `server.logs.audit.keep` | `none` |
 | `server.logs.audit.rotate` | `daily` |
