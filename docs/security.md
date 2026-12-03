@@ -291,6 +291,11 @@ requests closed if Tor is unavailable. Requests to destinations supplied by a
 visitor, including favicon lookup and image proxying, use their separate
 validated direct transports and never use the app's Tor client.
 
+Operators may also assign named SOCKS5 proxy chains to specific search
+providers. Chain hop settings and credentials are saved to `secrets.yml`. A selected chain that
+is missing or unavailable fails closed. Visitors cannot choose a proxy chain
+or destination, and no inbound proxy listener is exposed.
+
 ## GeoIP Blocking
 
 Block or allow traffic from specific countries (as a risk signal, not the sole gate):

@@ -595,26 +595,36 @@ error responses use `private, no-store` or `no-store` as appropriate.
 
 ### Query fields
 
-- `search(q:, category:, page:, lang:, limit:, safeSearch:, timeRange:, region:, engines:)`
-  returns result data, pagination (limit defaults to 250 and is capped at 250),
-  engine names, and suggestions.
-- `autocomplete(q:)` returns provider suggestions.
-- `relatedSearches(q:, limit:)` returns cached, provider-backed, and generated related queries (limit 1–20; default 8).
-- `engines`, `engine(id:)`, `categories`, `bangs(category:, search:)`, and `widgets(category:)` return public catalogs. `widgetData(type:, params:)` fetches data through the same widget manager as REST.
-- `instant(q:)` processes the same instant-answer triggers as web search.
-- `directAnswer(type:, term:)` runs a named direct-answer handler.
-- `health` exposes the public health snapshot, including component checks and
-  `features.cache.fallback` when configured cache counters use local fallback.
-- `preferences`, `preferenceTools`, and `preferencesExport` expose the read-only preferences schema, browser-local tools descriptor, and export data.
-- `serverPage(name:)` returns the REST page data for `about`, `privacy`, `dpo`, `security`, `security/policy`, `security/thanks`, `help`, or `terms`.
+- Query fields are generated from the listed public GET routes. The field name
+  comes from the route's OpenAPI `operationId`: lowerCamelCase after removing a
+  leading `get`, `list`, `read`, or `fetch`. Each field accepts the route's
+  path and query parameters and returns the typed REST `data` object without
+  its `{ok, data}` envelope. The exact field and argument list is available
+  through GraphQL introspection and `src/graphql/schema.graphql`.
+- The core search fields are `search(q:, category:, page:, limit:, safeSearch:,
+  timeRange:, timeFrom:, timeTo:, region:, engines:, lang:)`,
+  `relatedSearches(q:, limit:)`, `autocomplete(q:)`, `engines(limit:, offset:,
+  sort:, order:)`, `engine(engineId:)`, `categories`, `bangs(category:, search:,
+  limit:, offset:, sort:, order:)`, `widgets(category:)`,
+  `widgetData(widgetId:)`, `instant(q:)`, and `directAnswer(type:, term:)`.
+- Public server data uses individual REST-backed fields such as `health`,
+  `aboutPage`, `privacyPolicy`, `dpoContact`, `helpPage`, `mcpHelp`,
+  `termsOfService`, `contactInfo`, `security`, `securityPolicy`,
+  `securityThanks`, `preferences`, `preferenceTools`, and `preferencesExport`.
+  The versioned health field exposes `checks` as `{name, status, message}`
+  entries and `stats` as `{name, value}` entries so dynamic REST keys remain
+  representable in GraphQL. Fields excluded from GraphQL include Binary
+  responses, token-gated reads, operator-only routes, and the state-changing
+  preference-import GET route.
+- REST errors become GraphQL errors with the REST error code and HTTP status in
+  `extensions.code` and `extensions.status`.
 
-Search results expose `title`, `url`, `content`, `engine`, `score`, `category`,
-`thumbnail`, `imageUrl`, `imageWidth`, `imageHeight`, `imageFormat`, `fileSize`,
-`duration`, `viewCount`, `author`, `embedUrl`, `published`, and `domain`. Image
-and video fields are zero/empty when the source does not provide them. Search response fields include
-`query`, `category`, `results`, `totalResults`, `page`, `perPage`, `totalPages`,
-`searchTime`, `engines`, and `suggestions`. Direct and instant answers expose
-`details: JSON` for the type-specific `data` object returned by REST.
+The search result fields mirror REST: `title`, `url`, `description`, `engine`,
+`score`, `category`, `thumbnail`, `imageUrl`, `imageWidth`, `imageHeight`,
+`imageFormat`, `fileSize`, `duration`, `viewCount`, `author`, `embedUrl`,
+`date`, and `domain`. Search response data includes `query`, `category`,
+`results`, `searchTimeMs`, and `enginesUsed`; pagination metadata remains in the
+REST response envelope and is not duplicated in the GraphQL result.
 
 ### Example query
 
@@ -622,7 +632,8 @@ and video fields are zero/empty when the source does not provide them. Search re
 query Search($q: String!, $limit: Int) {
   search(q: $q, category: "general", limit: $limit) {
     query
-    totalResults
+    searchTimeMs
+    enginesUsed
     results {
       title
       url

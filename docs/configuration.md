@@ -455,6 +455,30 @@ SOCKS listener. If Tor is unavailable, those requests fail closed instead of
 falling back to the clearnet. User-supplied image proxy destinations use their
 separate SSRF-checked transport and are never sent through the Tor client.
 
+Named SOCKS5 chains can be assigned to individual search engines. Requests for
+an engine with a selected chain fail closed if the chain is missing or cannot
+connect; they never fall back to a direct connection. The configuration saver
+stores each chain's hop list in `secrets.yml`, keeping the proxy endpoint and
+credentials together as one protected config value.
+
+```yaml
+server:
+  proxy_chains:
+    research:
+      hops:
+        - address: proxy.example.net:1080
+          username: proxy-user
+          password: proxy-password
+
+engines:
+  google:
+    proxy_chain: research
+```
+
+Proxy chains are used only for application-owned provider requests. Visitor
+input cannot select a chain or destination, and Search does not expose an
+inbound proxy endpoint.
+
 ### I2P Eepsite
 
 I2P is enabled by default in application containers and disabled by default on
