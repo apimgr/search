@@ -609,13 +609,15 @@ error responses use `private, no-store` or `no-store` as appropriate.
   `widgetData(widgetId:)`, `instant(q:)`, and `directAnswer(type:, term:)`.
 - Public server data uses individual REST-backed fields such as `health`,
   `aboutPage`, `privacyPolicy`, `dpoContact`, `helpPage`, `mcpHelp`,
-  `termsOfService`, `contactInfo`, `security`, `securityPolicy`,
-  `securityThanks`, `preferences`, `preferenceTools`, and `preferencesExport`.
+  `termsOfService`, `security`, `securityPolicy`, `securityThanks`, and
+  `preferenceTools`.
   The versioned health field exposes `checks` as `{name, status, message}`
   entries and `stats` as `{name, value}` entries so dynamic REST keys remain
   representable in GraphQL. Fields excluded from GraphQL include Binary
-  responses, token-gated reads, operator-only routes, and the state-changing
-  preference-import GET route.
+  responses, token-gated reads, operator-only routes, visitor-personalized
+  preference reads, the stateful contact challenge read, API description
+  documents, GraphQL transport routes, and the state-changing preference-import
+  GET route. OpenAPI maps are represented as sorted `{key, value}` entry lists.
 - REST errors become GraphQL errors with the REST error code and HTTP status in
   `extensions.code` and `extensions.status`.
 
