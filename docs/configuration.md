@@ -498,8 +498,7 @@ server:
 ### Contact Form CAPTCHA
 
 The contact form uses the built-in challenge by default. To use reCAPTCHA or
-hCaptcha after a failed submission, set its public site key and private server
-key in `server.yml`:
+hCaptcha, set its public site key and private server key in `server.yml`:
 
 ```yaml
 server:
@@ -513,8 +512,11 @@ server:
 
 Provider modes fail closed when either key is missing. Keep
 `captcha_secret_key` private and restrict access to the configuration file.
-Requests through the Tor hidden service use the built-in challenge and never
-send verification traffic to a clearnet provider.
+The provider is used on every clearnet form submission; the local arithmetic
+challenge remains available when JavaScript is disabled. Requests through the
+Tor hidden service use the built-in challenge and never send verification
+traffic to a clearnet provider. The privacy page discloses the selected
+provider and the browser data it may receive.
 
 ### Contact Notification Webhooks
 

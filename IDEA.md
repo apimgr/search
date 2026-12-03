@@ -79,8 +79,41 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | RIPEstat Data API for `asn:` answers | Current public registration and RIS routing observations; data may be delayed or incomplete | A failed core AS overview fails that direct answer, while unavailable optional prefixes, neighbors, history, or registry details are omitted; observed path positions do not prove commercial relationships. Operators using RIPEstat commercially must contact RIPE NCC. |
 | Outbound responses from any engine | Untrusted | Provider content cannot execute markup or scripts; user queries are not sent as scraped HTML; tracking parameters are stripped |
 | SMTP for alert delivery | Trusted to deliver | Retry with backoff; pause channel on repeated failures (per AI.md PART 17) |
-| Webhook destinations (per-alert) | Untrusted (user-supplied URL) | Signed payload (HMAC); SSRF defenses on outbound URL (private CIDRs blocked, scheme allowlist); retry with backoff |
+| Webhook destinations (per-alert) | Untrusted (user-supplied URL) | Signed payload (HMAC); HTTPS-only SSRF defenses pin the validated public address, reject credentials/fragments and private addresses, and revalidate same-origin redirects; retry with backoff |
 | Tor SOCKS5 proxy (optional, AI.md PART 31) | Privacy-preserving outbound | Loopback-only listener with non-loopback clients rejected; incoming visitors never choose outbound destinations |
+| Google reCAPTCHA or hCaptcha (optional contact configuration) | Contact and security-report bot prevention | Loaded only for the configured provider on clearnet pages; its browser widget may receive the visitor's IP address and browser data. Tor and I2P pages use the built-in challenge |
+
+Server-side search and data providers receive only the query or lookup inputs needed for the requested feature; the server does not forward visitor cookies, account identifiers, or the visitor's IP address. When configured, a CAPTCHA provider is contacted directly by the visitor's browser and may receive the visitor's IP address and browser data. Failures omit the affected results or widget and do not stop the main search page.
+
+| Service | Purpose | Data sent | Provider policy | Failure behavior |
+|---------|---------|-----------|-----------------|------------------|
+| Google | Web, image, video, news, and map search | Query and requested result type; the server's egress IP is visible to Google | [Google Privacy Policy](https://policies.google.com/privacy) | Provider is marked unavailable after repeated failures; remaining engines and cached results are used |
+| Bing | Web, image, video, and news search | Query and requested result type | [Microsoft Privacy Statement](https://www.microsoft.com/en-US/privacy/privacystatement) | Same engine failover behavior |
+| DuckDuckGo | Web and image search | Query and requested result type | [DuckDuckGo Privacy Policy](https://duckduckgo.com/privacy) | Same engine failover behavior |
+| Brave Search | Web, image, video, and news search | Query and requested result type | [Brave Search Privacy Notice](https://search.brave.com/help/privacy-policy) | Same engine failover behavior |
+| Yahoo | Web, image, and news search | Query and requested result type | [Yahoo Privacy Policy](https://legal.yahoo.com/us/en/yahoo/privacy/index.html) | Same engine failover behavior |
+| Yandex | Web and image search | Query and requested result type | [Yandex Privacy Policy](https://yandex.com/legal/confidential/en/) | Same engine failover behavior |
+| Baidu | Web and image search | Query and requested result type | [Baidu Privacy Policy](https://privacy.baidu.com/policy/) | Same engine failover behavior |
+| Wikipedia | Search and article answers | Query or article title | [Wikimedia Foundation Privacy Policy](https://foundation.wikimedia.org/wiki/Policy:Privacy_policy/en) | The related answer is omitted |
+| YouTube | Video search | Query | [Google Privacy Policy](https://policies.google.com/privacy) | The related results are omitted |
+| PeerTube.tv | Federated video search and same-origin previews | Query; preview media is loaded only from the result's PeerTube instance after navigation or explicit playback | [PeerTube.tv instance information](https://peertube.tv/about/instance) | Video results are omitted |
+| Reddit | Social search when OAuth prerequisites are configured | Query and category; operator-configured OAuth credentials authenticate the provider request | [Reddit Privacy Policy](https://www.reddit.com/policies/privacy-policy) | Reddit is unavailable until configured or while its API is failing; other engines continue |
+| Stack Exchange | Programming Q&A search | Query and result limit | [Stack Overflow Privacy Policy](https://stackoverflow.com/legal/privacy-policy) | The related results are omitted |
+| GitHub | Code and repository search | Query and result limit; a configured API credential is sent only to GitHub for authentication | [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) | The related results are omitted |
+| Hacker News via Algolia | Technology-news search | Query and result limit | [Algolia Privacy Policy](https://www.algolia.com/policies/privacy/) | The related results are omitted |
+| arXiv | Academic-paper search | Query and result limit | [arXiv Privacy Policy](https://info.arxiv.org/help/policies/privacy_policy.html) | The related results are omitted |
+| PubMed | Biomedical literature search | Query and result limit | [U.S. National Library of Medicine policies](https://www.nlm.nih.gov/web_policies.html) | The related results are omitted |
+| OpenStreetMap Nominatim | Map search and geocoding | The submitted place query; no visitor address or coordinates are inferred | [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/) | Map answers are omitted |
+| Open-Meteo | Weather lookup and geocoding | Requested city, ZIP code, or explicitly submitted coordinates; no visitor IP is sent | [Open-Meteo terms and privacy](https://open-meteo.com/en/terms) | The weather widget is omitted |
+| Frankfurter | Currency-rate lookup | Currency codes only; conversion amounts remain local | [Frankfurter license and provider terms](https://frankfurter.dev/license/) | The conversion answer is omitted |
+| Free Dictionary API | Word definitions | Requested word | [Free Dictionary API privacy policy](https://github.com/meetDeveloper/freeDictionaryAPI#privacy) | The definition answer is omitted |
+| ip-location-db | Server-side GeoIP database updates | Public database download request; no visitor lookup data is sent | [Project repository](https://github.com/sapics/ip-location-db) | The last valid database remains in use; GeoIP health degrades if unavailable |
+| RIPEstat Data API | Public ASN registration and routing answers | Requested ASN or prefix | [RIPEstat service terms](https://www.ripe.net/about-us/legal/ripestat-service-terms-and-conditions/) | Optional answer sections are omitted; failure of the core lookup returns a direct-answer error |
+| NVD | Vulnerability database updates | Server-side database update requests; no visitor query data is sent | [NIST Privacy Policy](https://www.nist.gov/privacy-policy) | The last valid data remains in use and the data health check degrades |
+| Google reCAPTCHA | Contact and security-report bot prevention when `server.pages.contact.captcha` is `recaptcha` | The visitor's browser connects to Google and sends the challenge response; Google can receive the visitor's IP address and browser data | [Google Privacy Policy](https://policies.google.com/privacy) | The submission fails closed and can be retried; Tor and I2P use the built-in challenge |
+| hCaptcha | Contact and security-report bot prevention when `server.pages.contact.captcha` is `hcaptcha` | The visitor's browser connects to hCaptcha and sends the challenge response; hCaptcha can receive the visitor's IP address and browser data | [hCaptcha Privacy Policy](https://www.hcaptcha.com/privacy) | The submission fails closed and can be retried; Tor and I2P use the built-in challenge |
+
+The disclosure shown on `/server/privacy` includes every currently available search provider and the fixed data services above. A provider is omitted only when the feature is unavailable (for example Reddit without its required OAuth configuration). Operator-added disclosure rows may add services but cannot remove these built-in entries.
 
 ### Threat model & abuse cases
 
