@@ -20,10 +20,12 @@ There is no admin web UI, no login form, no session management, and no user acco
 - **TLS/SSL** encryption
 - **Let's Encrypt** integration (HTTP-01, TLS-ALPN-01, DNS-01)
 - **HSTS** headers when SSL is enabled
+- Dual-port HTTP requests use a safe `308 Permanent Redirect` to the configured HTTPS port. HTTP-01 challenges and loopback health checks remain on HTTP. Requests matched to the configured Tor or I2P address also remain on HTTP and do not receive HSTS.
 - **Preference cookies** (`theme`, `lang`, and `{project_name}_pref_*`) use
   SameSite=Lax and remain JavaScript-readable so the preference controls work.
   They are set only with preferences consent and are Secure on HTTPS requests.
 - **Owner-token cookies** are HttpOnly, Secure on HTTPS, and SameSite=Strict.
+- A newly issued owner token is shown only on the page reached by its `303` response. A signed, destination-scoped, one-use cookie authorizes that page load; its nonce is persisted in `server.db`, and the response uses `Cache-Control: no-store`.
 - **CSRF cookies** are JavaScript-readable for the double-submit flow and use
   SameSite=Strict, with Secure governed by the CSRF configuration.
 
