@@ -1255,7 +1255,7 @@ The table below lists every YAML path emitted by the current `config.DefaultConf
 
 The live tool list above is generated from the API operations available to this request. Every MCP request requires a valid bearer token; create a linked token for the assistant with the scopes it needs. Never send the operator token.
 
-Use \`getApiV1Search\` or \`postApiV1Search\` to search across available engines and filter by category. Use \`getApiV1Autocomplete\` for query suggestions, and \`getApiV1Instant\` for a single instant answer. \`getApiV1Categories\` and \`getApiV1Engines\` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.
+Use \`getSearch\` or \`postApiV1Search\` to search across available engines and filter by category. Use \`getAutocomplete\` for query suggestions, and \`getInstant\` for a single instant answer. \`getCategories\` and \`getEngines\` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.
 
 Example prompt: Search for recent privacy-preserving search engine projects, then summarize the distinct results and identify their source engines.` |
 | `server.pages.privacy.content` | `` |
