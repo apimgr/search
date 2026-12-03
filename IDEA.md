@@ -80,7 +80,7 @@ Full provider list under `### Data Sources`. Trust assumptions and failure modes
 | Outbound responses from any engine | Untrusted | Provider content cannot execute markup or scripts; user queries are not sent as scraped HTML; tracking parameters are stripped |
 | SMTP for alert delivery | Trusted to deliver | Retry with backoff; pause channel on repeated failures (per AI.md PART 17) |
 | Webhook destinations (per-alert) | Untrusted (user-supplied URL) | Signed payload (HMAC); SSRF defenses on outbound URL (private CIDRs blocked, scheme allowlist); retry with backoff |
-| Tor SOCKS5 proxy (optional, AI.md PART 31) | Privacy-preserving outbound | If unavailable, fall back to direct or surface error per admin config |
+| Tor SOCKS5 proxy (optional, AI.md PART 31) | Privacy-preserving outbound | Loopback-only listener with non-loopback clients rejected; incoming visitors never choose outbound destinations |
 
 ### Threat model & abuse cases
 
@@ -173,8 +173,8 @@ The following inventory records product-specific API capabilities and routes dec
 - **Zero Tracking**: No server-side logging of queries or user behavior. Error logs may include the canonical client IP and request context required by AI.md PART 9; these diagnostics are not associated with search queries or used for tracking.
 - **No Cookies Required**: Fully functional without cookies
 - **No JavaScript Required**: Core search works with JS disabled (progressive enhancement)
-- **Tor Integration**: SOCKS5 proxy support, automatic circuit rotation, .onion hidden service
-- **Proxy Chain Support**: Route requests through custom proxy chains
+- **Tor Integration**: SOCKS5 proxy support, automatic circuit rotation, .onion hidden service. Outbound SOCKS listens only on loopback and cannot relay visitor-selected destinations.
+- **Proxy Chain Support**: Route app-owned outbound search-provider requests through custom SOCKS5 proxy chains. Never expose an inbound proxy or relay visitor-selected destinations.
 - **Request Sanitization**: Strip tracking parameters from outgoing requests
 - **Referrer Hiding**: Never leak search queries to result sites
 

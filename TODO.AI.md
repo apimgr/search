@@ -2,4 +2,4 @@
 
 ## IDEA.md feature completion
 
-- [ ] Implement IDEA.md custom proxy chains after resolving AI.md PART 0's SPEC.md conflict and specifying the chain protocols and outbound-request scope. No proxy behavior has been guessed.
+- [ ] Implement IDEA.md custom SOCKS5 proxy chains for application-owned outbound requests. Keep any SOCKS listener loopback-only and never relay visitor-supplied destinations.

@@ -394,6 +394,10 @@ process for the hidden service; it does not use a system Tor daemon. The binary
 is discovered from `server.tor.binary` or `PATH`. Configuration in the merged
 server config (`yaml.d/tor.yml`):
 
+When outbound SOCKS5 is enabled, its listener binds only to `127.0.0.1` and
+rejects non-loopback clients. Incoming visitors cannot use it to relay requests
+or choose outbound destinations.
+
 ```yaml
 server:
   tor:
