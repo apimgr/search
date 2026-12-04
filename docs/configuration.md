@@ -874,7 +874,7 @@ always disables terminal control sequences.
 |----------|---------|-------------|
 | `SEARCH_BACKUP_PASSWORD` | `--maintenance restore`, `--maintenance backup test` | Password for a non-interactive archive operation; otherwise the CLI prompts |
 | `SEARCH_BACKUP_PASSWORD_NEW` | `--maintenance restore` | New scheduled-backup password required when restoring an encrypted archive |
-| `SEARCH_OUTPUT_COLOR` | Server and CLI output | `auto`, `yes`, or `no` color preference |
+| `SEARCH_OUTPUT_COLOR` | Server and CLI output | `auto`, `on`, `off`, or another truthy/falsey color preference |
 | `SEARCH_OUTPUT_EMOJI` | Server and CLI output | Boolean emoji preference; `TERM=dumb` still disables emojis |
 
 ### Backup password
@@ -903,12 +903,13 @@ warning thresholds are accepted and logged.
 |----------|-------------|
 | `NO_COLOR` | Disable ANSI color output when set and non-empty |
 | `TERM` | `dumb` disables ANSI output and selects CLI mode |
-| `SEARCH_OUTPUT_COLOR` | `output.color` override (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_COLOR` | `output.color` override (`auto`, `on`, `off`, or another truthy/falsey value) |
 | `SEARCH_OUTPUT_EMOJI` | `output.emoji` override |
 
-Explicit server color settings override `NO_COLOR`, but not `TERM=dumb`.
-Explicit `output.emoji` overrides `NO_COLOR`, but emojis remain disabled for
-`TERM=dumb`. Output to pipes and files is always plain.
+Any non-empty `NO_COLOR` disables both color and emojis and cannot be
+overridden. `TERM=dumb` disables configured color and emojis; only
+`--color=on` can enable ANSI color there. Output to pipes and files is always
+plain.
 
 ```yaml
 output:
@@ -924,7 +925,7 @@ Client-side (`search-cli` talking to a remote server):
 | `SEARCH_TOKEN` | Operator token for privileged CLI actions |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
-| `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `on`, `off`, or another truthy/falsey value) |
 | `SEARCH_OUTPUT_EMOJI` | Emoji output override (`true` or `false`) |
 | `SEARCH_PAGE` | Default client result page when `--page` is omitted |
 | `SEARCH_LIMIT` | Default client results per page when `--limit` is omitted |
@@ -952,7 +953,7 @@ Options:
   --port PORT            Listen port
   --baseurl URL          Public base URL override
   --lang CODE            Default language
-  --color MODE           Color output (auto|yes|no; respects NO_COLOR)
+  --color MODE           Color output (auto|on|off; respects NO_COLOR)
   --pid FILE             Write PID to file
   --status               Show server status
   --service CMD          Service management
