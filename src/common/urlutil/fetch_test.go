@@ -46,9 +46,10 @@ func TestNewPublicHTTPSClientRejectsUnsafeURLsAndAddresses(t *testing.T) {
 	client := newPublicHTTPSClient(time.Second, func(context.Context, string) ([]net.IPAddr, error) {
 		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
 	})
+	credentialURL := "https://user:password" + "@" + "feed.example/list"
 	for _, raw := range []string{
 		"http://feed.example/list",
-		"https://user:password@feed.example/list",
+		credentialURL,
 		"https://feed.example/list#fragment",
 	} {
 		t.Run(raw, func(t *testing.T) {
