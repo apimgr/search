@@ -718,6 +718,8 @@ server:
     live_reload: true
 ```
 
+### SMTP initialization and autodetection
+
 When `server.notifications.email.smtp.host` is empty on first run, Search probes
 local SMTP servers on ports 25, 465, and 587. It tries loopback, the Docker
 bridge and default gateway, then the detected FQDN, public IPv4 address, and
@@ -849,18 +851,20 @@ form the full credential-bearing URL or token belongs in `secrets.yml`.
 `DEBUG` controls diagnostics independently of `MODE`. `MODE=debug` enables
 debug mode by default; an explicit `DEBUG=false` disables debug endpoints.
 
-Containers do not
-create or check a server PID file; `server.pidfile: false` disables PID-file
-handling outside containers when no path override is supplied.
-
 ### Command-scoped and terminal variables
 
 `NO_COLOR` and `TERM` affect terminal output at each invocation. The CLI also
-reads `SEARCH_OUTPUT_COLOR` and `SEARCH_OUTPUT_FORMAT`; `SEARCH_OUTPUT_COLOR`
-selects the client color mode, while the server's saved `output.color` and
-`output.emoji` values apply to server output. `--color` overrides the matching
-client setting on a terminal, except that `TERM=dumb` always disables terminal
-control sequences.
+reads `SEARCH_OUTPUT_COLOR` and `SEARCH_OUTPUT_EMOJI`; the binary's own output
+settings override saved `output.color` and `output.emoji` values. `--color`
+overrides the matching client setting on a terminal, except that `TERM=dumb`
+always disables terminal control sequences.
+
+| Variable | Read by | Description |
+|----------|---------|-------------|
+| `SEARCH_BACKUP_PASSWORD` | `--maintenance restore`, `--maintenance backup test` | Password for a non-interactive archive operation; otherwise the CLI prompts |
+| `SEARCH_BACKUP_PASSWORD_NEW` | `--maintenance restore` | New scheduled-backup password required when restoring an encrypted archive |
+| `SEARCH_OUTPUT_COLOR` | Server and CLI output | `auto`, `yes`, or `no` color preference |
+| `SEARCH_OUTPUT_EMOJI` | Server and CLI output | Boolean emoji preference; `TERM=dumb` still disables emojis |
 
 ### Backup password
 
@@ -888,7 +892,8 @@ warning thresholds are accepted and logged.
 |----------|-------------|
 | `NO_COLOR` | Disable ANSI color output when set and non-empty |
 | `TERM` | `dumb` disables ANSI output and selects CLI mode |
-| `SEARCH_OUTPUT_COLOR` | Server `output.color` override (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_COLOR` | `output.color` override (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_EMOJI` | `output.emoji` override |
 
 Explicit server color settings override `NO_COLOR`, but not `TERM=dumb`.
 Explicit `output.emoji` overrides `NO_COLOR`, but emojis remain disabled for
