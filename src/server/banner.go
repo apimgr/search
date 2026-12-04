@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/display"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
@@ -486,7 +487,7 @@ func printTimestampLine(info *BannerInfo, innerWidth int) {
 }
 
 func formatBannerTimestamp(value time.Time) string {
-	return value.Format("January 02, 2006 at 15:04:05 MST")
+	return localizedformat.FormatTimeInZone(value, "en", value.Location())
 }
 
 func bannerStartupDatetime(info *BannerInfo) string {
@@ -506,19 +507,23 @@ func bannerStartupDatetime(info *BannerInfo) string {
 	} else if loaded, fallbackErr := time.LoadLocation("America/New_York"); fallbackErr == nil {
 		location = loaded
 	}
-	return formatBannerTimestamp(time.Now().In(location))
+	language := "en"
+	if info != nil && info.Language != "" {
+		language = info.Language
+	}
+	return localizedformat.FormatTimeInZone(time.Now(), language, location)
 }
 
 // BuildBannerInfo creates banner info from server configuration
 func BuildBannerInfo(cfg *config.ServerConfig, torAddr string) *BannerInfo {
 	info := &BannerInfo{
-		AppName:         "Search",
-		Language:        cfg.Server.I18n.DefaultLanguage,
-		Version:         config.Version,
-		Mode:            cfg.Server.Mode,
-		Debug:           mode.IsDebugEnabled(),
-		StartupDatetime: bannerStartupDatetime(nil),
+		AppName:  "Search",
+		Language: cfg.Server.I18n.DefaultLanguage,
+		Version:  config.Version,
+		Mode:     cfg.Server.Mode,
+		Debug:    mode.IsDebugEnabled(),
 	}
+	info.StartupDatetime = bannerStartupDatetime(info)
 	if smtp := cfg.Server.Notifications.Email.SMTP; strings.TrimSpace(smtp.Host) != "" {
 		info.SMTPAddress = net.JoinHostPort(smtp.Host, strconv.Itoa(smtp.Port))
 	}

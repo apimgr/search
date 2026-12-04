@@ -81,12 +81,12 @@ func TestValidateSecurityUpdateFields(t *testing.T) {
 		return validateSecurityUpdateFields(status, comment, disclosure, severity)
 	}
 	tests := []struct {
-		name      string
-		status    string
-		comment   string
+		name       string
+		status     string
+		comment    string
 		disclosure string
-		severity  string
-		wantError bool
+		severity   string
+		wantError  bool
 	}{
 		{name: "valid fields", status: "triaged", comment: "reviewed", disclosure: "2026-12-01", severity: "high"},
 		{name: "invalid status", status: "unknown", wantError: true},

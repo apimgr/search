@@ -25,7 +25,7 @@ func TestWidgetAnswerRenderersShowAvailableIdeaDetails(t *testing.T) {
 	start := time.Date(2026, time.January, 2, 15, 4, 0, 0, time.UTC).Format(time.RFC3339)
 	sports := &widget.SportsData{Games: []widget.GameData{{League: "League", Status: widget.GameStatusScheduled, StartTime: start}}}
 	_, game, _, _, ok := renderSports("en", sports)
-	if !ok || !strings.Contains(game, "2026-01-02 15:04 UTC") {
+	if !ok || !strings.Contains(game, "January 02, 2026 at 15:04:00 UTC") {
 		t.Fatalf("sports answer omitted scheduled start time: %q", game)
 	}
 

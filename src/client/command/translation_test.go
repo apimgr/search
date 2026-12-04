@@ -31,7 +31,7 @@ func TestRootFlagDescriptionsExistInEveryLocale(t *testing.T) {
 		"read token from file",
 		"user or org context (@user, +org, or auto-detect)",
 		"output format: table, json, plain",
-		"color output: auto, yes, no",
+		"color output: auto, on, off",
 		"shell integration: completions|init|--help",
 		"output language code (e.g. en, es, zh, fr, ar, de, ja)",
 		"check for or install a client update: check|yes",

@@ -924,6 +924,12 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 		"offline-strings.json",
 		"Object.assign({}, DEFAULT_STRINGS",
 		"async function offlineFallbackResponse(request)",
+		"async function fetchNavigation(request)",
+		"return fetchWithTimeout(request, NAV_TIMEOUT_MS)",
+		"const offline = self.navigator.onLine === false",
+		"<meta name=\"color-scheme\" content=\"dark light\">",
+		"<meta http-equiv=\"refresh\" content=\"10\">",
+		"unavailable_message: 'The site did not respond.",
 		"if (response.redirected || response.type === 'opaqueredirect')",
 		"response.headers.get('X-Offline-Cache') === 'public' && validOfflineVariant(variant)",
 		"function validOfflineVariant(variant)",
@@ -942,6 +948,21 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 	}
 	if strings.Contains(workerText, "'/offline.html'") {
 		t.Error("service worker precaches a static offline page")
+	}
+	manager := i18n.NewManager("en", i18n.DefaultSupportedLanguages())
+	if err := manager.LoadFromFS(i18n.LocalesFS(), "locales"); err != nil {
+		t.Fatalf("load locales for offline fallback: %v", err)
+	}
+	for _, language := range manager.SupportedLanguages() {
+		for _, key := range []string{
+			"offline.unavailable_title",
+			"offline.unavailable_heading",
+			"offline.unavailable_message",
+		} {
+			if value := manager.T(language.Code, key); value == "" || value == key {
+				t.Errorf("locale %s is missing offline fallback translation %s", language.Code, key)
+			}
+		}
 	}
 }
 

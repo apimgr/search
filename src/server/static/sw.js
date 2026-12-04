@@ -25,6 +25,9 @@ const API_PATH_ALIASES = new Set(['/graphql', '/api/graphql', '/mcp', '/api/mcp'
 const DEFAULT_STRINGS = {
   lang: 'en', dir: 'ltr', title: 'Offline', heading: 'You are offline',
   message: 'This page could not be loaded and no cached copy is available. Check your connection and try again.',
+  unavailable_title: 'Site unavailable',
+  unavailable_heading: 'This page could not be loaded',
+  unavailable_message: 'The site did not respond. It may be restarting; this page tries again automatically.',
   reload: 'Reload page'
 };
 const STATIC_ASSETS = [
@@ -208,6 +211,14 @@ function fetchWithTimeout(request, timeoutMs = FETCH_TIMEOUT_MS) {
   });
 }
 
+async function fetchNavigation(request) {
+  try {
+    return await fetchWithTimeout(request, NAV_TIMEOUT_MS);
+  } catch (error) {
+    return fetchWithTimeout(request, NAV_TIMEOUT_MS);
+  }
+}
+
 // The strings cache contains the visitor's last server-translated offline text.
 // English is used only before a page has stored that translation.
 function escapeHtml(text) {
@@ -224,11 +235,17 @@ async function offlineFallbackResponse(request) {
   } catch (error) {
     strings = DEFAULT_STRINGS;
   }
+  const offline = self.navigator.onLine === false;
+  const title = offline ? strings.title : strings.unavailable_title;
+  const heading = offline ? strings.heading : strings.unavailable_heading;
+  const message = offline ? strings.message : strings.unavailable_message;
   return new Response(
     '<!doctype html><html lang="' + escapeHtml(strings.lang) + '" dir="' + escapeHtml(strings.dir) + '"><head><meta charset="utf-8">'
       + '<meta name="viewport" content="width=device-width,initial-scale=1">'
-      + '<title>' + escapeHtml(strings.title) + '</title></head><body><main>'
-      + '<h1>' + escapeHtml(strings.heading) + '</h1><p>' + escapeHtml(strings.message) + '</p>'
+      + '<meta name="color-scheme" content="dark light">'
+      + '<meta http-equiv="refresh" content="10">'
+      + '<title>' + escapeHtml(title) + '</title></head><body><main>'
+      + '<h1>' + escapeHtml(heading) + '</h1><p>' + escapeHtml(message) + '</p>'
       + '<p><a href="' + escapeHtml(new URL(request.url).pathname + new URL(request.url).search) + '">' + escapeHtml(strings.reload) + '</a></p>'
       + '</main></body></html>',
     { status: 503, statusText: 'Service Unavailable',
@@ -300,7 +317,7 @@ self.addEventListener('fetch', (event) => {
   // redirects in the browser.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetchWithTimeout(request, NAV_TIMEOUT_MS)
+      fetchNavigation(request)
         .then(async (response) => {
           if (response.redirected || response.type === 'opaqueredirect') {
             throw new Error('redirected navigation response');

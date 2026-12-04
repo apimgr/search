@@ -1,10 +1,10 @@
 package search
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log"
 	"net/http"
@@ -15,9 +15,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/cache"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 const (

@@ -124,7 +124,7 @@ func TestMainVersionDispatch(t *testing.T) {
 		"DATA_DIR", "CONFIG_DIR", "CACHE_DIR",
 		"LOG_DIR", "BACKUP_DIR", "PID_FILE",
 		"LISTEN", "PORT", "SEARCH_BASE_URL",
-		"SEARCH_COLOR", "SEARCH_LANG", "LANG",
+		"SEARCH_LANG", "LANG",
 	)
 	t.Cleanup(restore)
 

@@ -60,89 +60,7 @@ func TestVersionLessThan(t *testing.T) {
 	}
 }
 
-// ---- applyColorMode ----
-
-// TestApplyColorModeNOCOLOR covers path 3: NO_COLOR env var → resolved = "no".
-func TestApplyColorModeNOCOLOR(t *testing.T) {
-	orig := colorMode
-	defer func() {
-		colorMode = orig
-		os.Unsetenv("NO_COLOR")
-		os.Unsetenv("SEARCH_COLOR")
-	}()
-
-	colorMode = "auto"
-	os.Setenv("NO_COLOR", "1")
-	clicfg.Reset()
-
-	applyColorMode()
-
-	got := os.Getenv("SEARCH_COLOR")
-	if got != "no" {
-		t.Errorf("applyColorMode() SEARCH_COLOR = %q, want 'no' (NO_COLOR set)", got)
-	}
-}
-
-// TestApplyColorModeExplicitYes covers path 1: explicit --color yes flag.
-func TestApplyColorModeExplicitYes(t *testing.T) {
-	orig := colorMode
-	defer func() {
-		colorMode = orig
-		os.Unsetenv("SEARCH_COLOR")
-	}()
-
-	colorMode = "yes"
-	clicfg.Reset()
-
-	applyColorMode()
-
-	got := os.Getenv("SEARCH_COLOR")
-	if got != "yes" {
-		t.Errorf("applyColorMode() SEARCH_COLOR = %q, want 'yes' (explicit yes)", got)
-	}
-}
-
-// TestApplyColorModeExplicitNo covers path 1: explicit --color no flag.
-func TestApplyColorModeExplicitNo(t *testing.T) {
-	orig := colorMode
-	defer func() {
-		colorMode = orig
-		os.Unsetenv("SEARCH_COLOR")
-	}()
-
-	colorMode = "no"
-	clicfg.Reset()
-
-	applyColorMode()
-
-	got := os.Getenv("SEARCH_COLOR")
-	if got != "no" {
-		t.Errorf("applyColorMode() SEARCH_COLOR = %q, want 'no' (explicit no)", got)
-	}
-}
-
-// TestApplyColorModeFromConfig covers path 2: config file sets output.color.
-func TestApplyColorModeFromConfig(t *testing.T) {
-	orig := colorMode
-	defer func() {
-		colorMode = orig
-		os.Unsetenv("NO_COLOR")
-		os.Unsetenv("SEARCH_COLOR")
-		clicfg.Reset()
-	}()
-
-	colorMode = "auto"
-	os.Unsetenv("NO_COLOR")
-	clicfg.Reset()
-	clicfg.SetCLIConfigValue("output.color", "no")
-
-	applyColorMode()
-
-	got := os.Getenv("SEARCH_COLOR")
-	if got != "no" {
-		t.Errorf("applyColorMode() SEARCH_COLOR = %q, want 'no' (from config)", got)
-	}
-}
+// ---- output setup ----
 
 func TestOutputEmojiOverridePreservesAutomaticDefault(t *testing.T) {
 	clicfg.Reset()
@@ -162,7 +80,7 @@ func TestOutputEmojiOverridePreservesAutomaticDefault(t *testing.T) {
 	}
 }
 
-func TestInitConfigLoadsColorBeforeApplyingPriority(t *testing.T) {
+func TestInitConfigLoadsColorBeforeApplyingOutput(t *testing.T) {
 	originalConfigFile := cfgFile
 	originalColorMode := colorMode
 	t.Cleanup(func() {
@@ -179,37 +97,11 @@ func TestInitConfigLoadsColorBeforeApplyingPriority(t *testing.T) {
 	colorMode = "auto"
 	clicfg.Reset()
 	t.Setenv("NO_COLOR", "")
-	t.Setenv("SEARCH_COLOR", "")
 
 	initConfig()
 
-	if got := os.Getenv("SEARCH_COLOR"); got != "no" {
-		t.Fatalf("SEARCH_COLOR = %q, want no from the loaded output.color config", got)
-	}
-}
-
-// TestApplyColorModeTTYAutoDetect covers path 4: TTY auto-detect when TERM=dumb.
-func TestApplyColorModeTTYAutoDetect(t *testing.T) {
-	orig := colorMode
-	origTERM := os.Getenv("TERM")
-	defer func() {
-		colorMode = orig
-		os.Setenv("TERM", origTERM)
-		os.Unsetenv("NO_COLOR")
-		os.Unsetenv("SEARCH_COLOR")
-		clicfg.Reset()
-	}()
-
-	colorMode = "auto"
-	os.Unsetenv("NO_COLOR")
-	os.Setenv("TERM", "dumb")
-	clicfg.Reset()
-
-	applyColorMode()
-
-	got := os.Getenv("SEARCH_COLOR")
-	if got != "no" {
-		t.Errorf("applyColorMode() SEARCH_COLOR = %q, want 'no' (TERM=dumb)", got)
+	if got := clicfg.GetString("output.color"); got != "no" {
+		t.Fatalf("output.color = %q, want the configured falsey alias", got)
 	}
 }
 

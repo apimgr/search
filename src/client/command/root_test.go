@@ -14,8 +14,8 @@ import (
 	"github.com/apimgr/search/src/client/clicfg"
 
 	"github.com/apimgr/search/src/client/api"
-	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/common/display"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // TestMain sets up HOME environment for all tests in this package.

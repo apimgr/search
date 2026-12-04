@@ -1,11 +1,11 @@
 package security
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net/http"

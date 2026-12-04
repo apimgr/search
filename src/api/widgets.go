@@ -25,7 +25,7 @@ func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 	if h.widgetManager == nil {
 		// Return basic widgets even without manager
 		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widgetsResponse]{
-			OK: true,
+			OK:   true,
 			Data: widgetsResponse{Enabled: true, Widgets: []*widget.Widget{}, Defaults: []string{"clock", "calculator", "quicklinks", "notes"}},
 			Meta: &APIMeta{Version: APIVersion},
 		})
@@ -50,7 +50,7 @@ func (h *Handler) handleWidgets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.jsonResponse(w, http.StatusOK, &routeAPIResponse[widgetsResponse]{
-		OK: true,
+		OK:   true,
 		Data: widgetsResponse{Enabled: h.widgetManager.IsEnabled(), Widgets: allWidgets, Defaults: defaults},
 		Meta: &APIMeta{Version: APIVersion},
 	})

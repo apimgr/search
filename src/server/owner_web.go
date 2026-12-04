@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/owner"
@@ -339,8 +340,8 @@ func (s *Server) renderOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 			linked = append(linked, map[string]interface{}{
 				"ID": token.ID, "Name": token.Name, "Masked": masked, "Scope": token.Scope,
 				"ScopeLabel": i18n.RequestString(r, ownerScopeLabelKey(token.Scope)),
-				"CreatedAt":  token.CreatedAt.Format(time.RFC3339),
-				"LastUsedAt": formatOwnerTime(token.LastUsedAt), "ExpiresAt": formatOwnerTime(token.ExpiresAt),
+				"CreatedAt":  localizedformat.FormatTime(r, token.CreatedAt, page.Lang),
+				"LastUsedAt": formatOwnerTime(r, token.LastUsedAt, page.Lang), "ExpiresAt": formatOwnerTime(r, token.ExpiresAt, page.Lang),
 				"ExpiresOn": expiresOn, "ExpiryValue": expiryValue, "Status": status,
 				"StatusLabel": i18n.RequestString(r, statusKey),
 				"Revealed":    revealed, "RevealedValue": revealedValue,

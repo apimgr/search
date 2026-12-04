@@ -1,10 +1,10 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
 
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SafeHandler performs basic URL safety checks
@@ -115,6 +116,7 @@ func (h *SafeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	// Build content
 	var content strings.Builder
+	lang := LangFromContext(ctx)
 
 	// Overall status
 	statusIcon := "Warning"
@@ -154,7 +156,7 @@ func (h *SafeHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Subject: %s<br>", result.Certificate.Subject)
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Issuer: %s<br>", result.Certificate.Issuer)
 		fmt.Fprintf(&content, "&nbsp;&nbsp;Valid Until: %s (%d days left)<br>",
-			result.Certificate.ValidUntil.Format("2006-01-02"),
+			localizedformat.FormatDateInContext(ctx, result.Certificate.ValidUntil, lang),
 			result.Certificate.DaysLeft)
 	}
 

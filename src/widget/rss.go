@@ -1,11 +1,11 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"net/url"
 	"sort"
@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // RSSFetcher fetches items from user-configured RSS feeds

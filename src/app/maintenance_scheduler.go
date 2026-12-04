@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/logging"
 	"github.com/apimgr/search/src/scheduler"
@@ -53,7 +54,7 @@ func runMaintenanceScheduler(action, taskID string) {
 				enabled = serverCLIText("common.yes")
 			}
 			if !task.LastRun.IsZero() {
-				lastRun = task.LastRun.Local().Format("2006-01-02 15:04:05")
+				lastRun = localizedformat.FormatTimeInZone(task.LastRun, serverCLILanguage(), localizedformat.ClientLocation())
 			}
 			fmt.Println(serverCLITf("server_cli.maintenance.scheduler_list_row", "task", task.ID, "state", maintenanceSchedulerStatus(task.LastStatus), "enabled", enabled, "last_run", lastRun, "schedule", task.Schedule))
 		}
@@ -74,7 +75,7 @@ func runMaintenanceScheduler(action, taskID string) {
 				fmt.Println(serverCLIText("server_cli.maintenance.scheduler_no_history"))
 			}
 			for _, entry := range history {
-				fmt.Print(serverCLITf("server_cli.maintenance.scheduler_history_row", "date", entry.StartedAt.Local().Format("2006-01-02 15:04:05"), "state", maintenanceSchedulerStatus(entry.Status), "duration", entry.Duration))
+				fmt.Print(serverCLITf("server_cli.maintenance.scheduler_history_row", "date", localizedformat.FormatTimeInZone(entry.StartedAt, serverCLILanguage(), localizedformat.ClientLocation()), "state", maintenanceSchedulerStatus(entry.Status), "duration", entry.Duration))
 				if entry.Error != "" {
 					fmt.Print(serverCLITf("server_cli.maintenance.scheduler_history_error", "error", entry.Error))
 				}
@@ -139,7 +140,7 @@ func formatSchedulerTimeCLI(value time.Time) string {
 	if value.IsZero() {
 		return serverCLIText("server_cli.maintenance.never")
 	}
-	return value.Local().Format("2006-01-02 15:04:05")
+	return localizedformat.FormatTimeInZone(value, serverCLILanguage(), localizedformat.ClientLocation())
 }
 
 func maintenanceSchedulerStatus(status string) string {
@@ -180,7 +181,7 @@ func schedulerTaskConfig(tasks *config.SchedulerTasksConfig, id string) (*config
 	case "database_check":
 		return &tasks.DatabaseCheck, nil
 	default:
-		return nil, fmt.Errorf("task %q is not configurable as skippable in yaml.d/maintenance.yml", id)
+		return nil, fmt.Errorf("task %q is not configurable as skippable", id)
 	}
 }
 

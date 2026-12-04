@@ -169,6 +169,9 @@ func (s *Server) renderNoJSHTML(ctx context.Context, w http.ResponseWriter, name
 			data.Page = "search"
 		}
 	}
+	if data.NavigationLinks == nil {
+		data.NavigationLinks = publicNavigationLinks(data.Page)
+	}
 	if s.renderer == nil {
 		http.Error(w, s.getI18nManager().T(data.Lang, "errors.server_error_message"), http.StatusInternalServerError)
 		return

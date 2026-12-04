@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -274,8 +275,8 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 <div class="timezone-info">%s (%s)</div>
 <div class="offset-info"><small>%s</small></div>
 </div>%s`,
-			now.Format("3:04 PM"),
-			now.Format("Monday, January 2, 2006"),
+			localizedformat.FormatClockInZone(now, lang, loc),
+			localizedformat.FormatDateInZone(now, lang, loc),
 			zoneName,
 			tzName,
 			offsetStr,
@@ -324,7 +325,7 @@ func renderWorldClock(at time.Time, lang string) (string, []map[string]string) {
 		content.WriteString(`</strong> <time class="world-clock-time" datetime="`)
 		content.WriteString(cityTime.Format(time.RFC3339))
 		content.WriteString(`">`)
-		content.WriteString(cityTime.Format("Mon 3:04 PM"))
+		content.WriteString(localizedformat.FormatClockInZone(cityTime, lang, location))
 		content.WriteString(`</time> <span class="world-clock-zone">`)
 		content.WriteString(escapeHTML(zone))
 		content.WriteString(`</span></li>`)
@@ -421,10 +422,10 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 <div class="arrow">=</div>
 <div class="to-time"><strong class="instant-answer-emphasis">%s</strong> %s (%s)%s</div>
 </div>`,
-			sourceTime.Format("3:04 PM"),
+			localizedformat.FormatClockInZone(sourceTime, lang, fromLoc),
 			fromZone,
 			fromTZName,
-			targetTime.Format("3:04 PM"),
+			localizedformat.FormatClockInZone(targetTime, lang, toLoc),
 			toZone,
 			toTZName,
 			dayChange),

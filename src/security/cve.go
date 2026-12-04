@@ -64,7 +64,7 @@ func NewCVEManager(dataDir string, sources []CVESource) *CVEManager {
 		securityDir: filepath.Join(dataDir, "security"),
 		sources:     sources,
 		entries:     make(map[string]CVEEntry),
-		client: retryhttp.RetryingClient(urlutil.NewPublicHTTPSClient(5 * time.Minute)),
+		client:      retryhttp.RetryingClient(urlutil.NewPublicHTTPSClient(5 * time.Minute)),
 	}
 }
 

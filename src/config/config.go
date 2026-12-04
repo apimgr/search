@@ -92,6 +92,9 @@ type ServerConfig struct {
 	generatedSecretPaths    []string
 	serverTokenRegenerated  bool
 	legacyAppSecretValues   map[string]string
+	configWinners           map[string]string
+	loadedConfig            *yaml.Node
+	runtimeOverrides        map[string]bool
 	i2pEnabledExplicit      bool
 	i2pEnabledOverride      *bool
 	logsLevelExplicit       bool
@@ -123,6 +126,35 @@ type ServerConfig struct {
 	BuildDate    string           `yaml:"-"`
 	OfficialSite string           `yaml:"-"`
 	Process      ProcessOptions   `yaml:"-"`
+}
+
+var (
+	i2pFlagOverrideMu     sync.RWMutex
+	i2pFlagOverride       *bool
+	configPathWarnings    sync.Map
+	configSourceSnapshots sync.Map
+)
+
+// SetI2PFlagOverride stores the per-start CLI flag separately from I2P_ENABLED,
+// which seeds configuration only on the first run.
+func SetI2PFlagOverride(explicit, enabled bool) {
+	i2pFlagOverrideMu.Lock()
+	defer i2pFlagOverrideMu.Unlock()
+	if !explicit {
+		i2pFlagOverride = nil
+		return
+	}
+	i2pFlagOverride = &enabled
+}
+
+func getI2PFlagOverride() *bool {
+	i2pFlagOverrideMu.RLock()
+	defer i2pFlagOverrideMu.RUnlock()
+	if i2pFlagOverride == nil {
+		return nil
+	}
+	enabled := *i2pFlagOverride
+	return &enabled
 }
 
 // OutputConfig controls terminal color and emoji output for the server and client binaries.
@@ -157,7 +189,7 @@ type CLIBinaryDownloadConfig struct {
 	RequireAuth bool   `yaml:"require_auth"`
 }
 
-// WebConfig contains top-level web.* settings stored in yaml.d/web.yml.
+// WebConfig contains top-level web.* settings in the merged configuration.
 type WebConfig struct {
 	Headers struct {
 		// HonorDNT opts into the PART 11 legacy Do Not Track privacy signal.
@@ -377,7 +409,7 @@ func (c *ServerConfig) Reload() error {
 	if err != nil {
 		return err
 	}
-	newCfg.ApplyRuntimeEnv(&EnvConfig{I2PEnabled: os.Getenv("I2P_ENABLED")})
+	newCfg.ApplyRuntimeEnv(LoadRuntimeFromEnv())
 	if newCfg.needsSave {
 		if err := newCfg.SaveServerConfigToFile(path); err != nil {
 			return fmt.Errorf("persist normalized configuration: %w", err)
@@ -399,6 +431,9 @@ func (c *ServerConfig) Reload() error {
 		newCfg.configPath = c.configPath
 		c.i2pEnabledExplicit = newCfg.i2pEnabledExplicit
 		c.i2pEnabledOverride = newCfg.i2pEnabledOverride
+		c.configWinners = newCfg.configWinners
+		c.loadedConfig = newCfg.loadedConfig
+		c.runtimeOverrides = newCfg.runtimeOverrides
 		c.logsLevelExplicit = newCfg.logsLevelExplicit
 		c.serverTokenRegenerated = newCfg.serverTokenRegenerated
 
@@ -492,9 +527,9 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 		closeutil.Close(watcher)
 		return fmt.Errorf("failed to watch config directory %s: %w", configDir, err)
 	}
-	dropInDir := filepath.Join(configDir, "yaml.d")
+	dropInDir := configDropInDirectory(configDir)
 	assetsDir := filepath.Join(configDir, "assets")
-	if info, statErr := os.Stat(dropInDir); statErr == nil && info.IsDir() {
+	if info, statErr := os.Lstat(dropInDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 		if err := watcher.Add(dropInDir); err != nil {
 			closeutil.Close(watcher)
 			return fmt.Errorf("failed to watch drop-in directory %s: %w", dropInDir, err)
@@ -536,8 +571,10 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 				inAssets := filepath.Dir(cleanName) == assetsDir
 				inOperatorHTML := filepath.Dir(cleanName) == htmlDir
 				if cleanName == dropInDir && event.Has(fsnotify.Create) {
-					if err := watcher.Add(dropInDir); err != nil {
-						slog.Error("config watcher could not watch yaml.d", "err", err, "path", dropInDir)
+					if info, statErr := os.Lstat(dropInDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+						if err := watcher.Add(dropInDir); err != nil {
+							slog.Error("config watcher could not watch server.d", "err", err, "path", dropInDir)
+						}
 					}
 				}
 				if cleanName == assetsDir && event.Has(fsnotify.Create) {
@@ -1471,6 +1508,8 @@ type TrackingConfig struct {
 // shows a "we do not sell" notice, when true it renders the opt-out form that
 // POSTs to /server/ccpa.
 type PrivacyConfig struct {
+	// HashReportIPs anonymizes client IPs in browser-report log entries using a daily-rotating keyed hash.
+	HashReportIPs bool `yaml:"hash_report_ips"`
 	// Data controls data-handling and CCPA compliance.
 	Data PrivacyDataPolicy `yaml:"data"`
 	// Retention controls how long data is kept and which user rights apply.
@@ -2079,6 +2118,16 @@ type DatabaseDriverConfig struct {
 	Token string `yaml:"token"`
 	// Pool controls database connection limits.
 	Pool DatabasePoolConfig `yaml:"pool"`
+	// Cache configures the always-on local SQLite mirror for a remote primary.
+	Cache DatabaseMirrorConfig `yaml:"cache"`
+}
+
+// DatabaseMirrorConfig configures remote-database mirroring. It is ignored
+// when the primary driver is local SQLite.
+type DatabaseMirrorConfig struct {
+	Path         string `yaml:"path"`
+	SyncInterval string `yaml:"sync_interval"`
+	MaxAge       string `yaml:"max_age"`
 }
 
 // DatabasePoolConfig defines connection pool limits from AI.md PART 10.
@@ -2834,6 +2883,7 @@ func DefaultServerConfig() *ServerConfig {
 			// Per AI.md PART 12 "Privacy Settings": data is never sold by default,
 			// always stored on this server, and the consent banner is opt-out.
 			Privacy: PrivacyConfig{
+				HashReportIPs: true,
 				Data: PrivacyDataPolicy{
 					Sold:           false,
 					StoredOnServer: true,
@@ -3091,8 +3141,9 @@ Precise location coordinates are sent only when you explicitly request current-l
 				// Pure Go SQLite driver (CGO_ENABLED=0 compliant)
 				Driver: "sqlite",
 				// Empty = auto-generated from data dir at runtime
-				URL:  "",
-				Pool: DatabasePoolConfig{MaxOpen: 25, MaxIdle: 5, MaxLifetime: "5m", MaxIdleTime: "1m"},
+				URL:   "",
+				Pool:  DatabasePoolConfig{MaxOpen: 25, MaxIdle: 5, MaxLifetime: "5m", MaxIdleTime: "1m"},
+				Cache: DatabaseMirrorConfig{SyncInterval: "30s", MaxAge: "1h"},
 			},
 			Maintenance: MaintenanceSelfHealConfig{
 				SelfHealing: MaintenanceSelfHealingConfig{
@@ -3313,26 +3364,66 @@ func NormalizeUpdateBranch(branch string) string {
 	}
 }
 
+func configDropInDirectory(configDir string) string {
+	serverDropInDir := filepath.Join(configDir, "server.d")
+	legacyDropInDir := filepath.Join(configDir, "yaml.d")
+	serverInfo, serverErr := os.Lstat(serverDropInDir)
+	legacyInfo, legacyErr := os.Lstat(legacyDropInDir)
+	serverExists := serverErr == nil && serverInfo.Mode().IsDir() && serverInfo.Mode()&os.ModeSymlink == 0
+	legacyExists := legacyErr == nil && legacyInfo.Mode().IsDir() && legacyInfo.Mode()&os.ModeSymlink == 0
+	if serverExists {
+		if legacyExists {
+			warnConfigPathOnce("legacy-directory:"+legacyDropInDir, "legacy yaml.d ignored because server.d exists", legacyDropInDir)
+		}
+		return serverDropInDir
+	}
+	if serverErr == nil {
+		warnConfigPathOnce("unsafe-directory:"+serverDropInDir, "ignoring config drop-ins; server.d must be a real directory", serverDropInDir)
+		return serverDropInDir
+	}
+	if legacyExists {
+		if err := os.Rename(legacyDropInDir, serverDropInDir); err == nil {
+			return serverDropInDir
+		}
+		warnConfigPathOnce("legacy-readonly:"+legacyDropInDir, "could not rename legacy yaml.d; reading it as server.d", legacyDropInDir)
+		return legacyDropInDir
+	}
+	return serverDropInDir
+}
+
+func warnConfigPathOnce(key, message, path string) {
+	if _, loaded := configPathWarnings.LoadOrStore(key, struct{}{}); !loaded {
+		slog.Warn(message, "path", path)
+	}
+}
+
 func configDropInPaths(path string) ([]string, error) {
-	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")
-	if info, statErr := os.Stat(dropInDir); statErr == nil {
+	dropInDir := configDropInDirectory(filepath.Dir(path))
+	if info, statErr := os.Lstat(dropInDir); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			slog.Warn("ignoring config drop-ins; server.d must not be a symlink", "path", dropInDir)
+			return nil, nil
+		}
 		if !info.IsDir() {
-			slog.Warn("ignoring config drop-ins; yaml.d path is not a directory", "path", dropInDir)
+			slog.Warn("ignoring config drop-ins; server.d path is not a directory", "path", dropInDir)
 			return nil, nil
 		}
 		if info.Mode().Perm() != 0o700 {
 			if err := os.Chmod(dropInDir, 0o700); err != nil {
-				slog.Warn("ignoring config drop-ins; yaml.d directory permissions could not be secured", "path", dropInDir, "err", err)
-				return nil, nil
+				if info.Mode().Perm()&0o022 != 0 {
+					slog.Warn("ignoring config drop-ins; writable server.d permissions could not be secured", "path", dropInDir, "err", err)
+					return nil, nil
+				}
+				warnConfigPathOnce("readonly-directory:"+dropInDir, "using read-only server.d with restrictive permissions", dropInDir)
 			}
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		slog.Warn("ignoring config drop-ins; yaml.d directory could not be inspected", "path", dropInDir, "err", statErr)
+		slog.Warn("ignoring config drop-ins; server.d directory could not be inspected", "path", dropInDir, "err", statErr)
 		return nil, nil
 	}
 	entries, err := os.ReadDir(dropInDir)
 	if err != nil && !os.IsNotExist(err) {
-		slog.Warn("ignoring config drop-ins; yaml.d directory could not be read", "path", dropInDir, "err", err)
+		slog.Warn("ignoring config drop-ins; server.d directory could not be read", "path", dropInDir, "err", err)
 		return nil, nil
 	}
 	var paths []string
@@ -3357,7 +3448,7 @@ func configDropInPaths(path string) ([]string, error) {
 			}
 			rel, err := filepath.Rel(dropInDir, target)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				slog.Warn("ignoring config drop-in; symlink target is outside yaml.d", "path", filePath)
+				slog.Warn("ignoring config drop-in; symlink target is outside server.d", "path", filePath)
 				continue
 			}
 			info, err = os.Stat(filePath)
@@ -3379,10 +3470,25 @@ func configDropInPaths(path string) ([]string, error) {
 }
 
 func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
+	runtimeEnv := LoadRuntimeFromEnv()
+	runtimePaths := runtimeConfigOverridePaths(runtimeEnv)
 	root, _, err := loadConfigSource(path, configSourceMain)
 	if err != nil {
 		return nil, err
 	}
+	dropInPaths, err := configDropInPaths(path)
+	if err != nil {
+		return nil, err
+	}
+	encryptionKey, dnsContext, err := migrationContext(path, root)
+	if err != nil {
+		return nil, err
+	}
+	higherPaths, err := higherPrecedenceConfigPaths(append(append([]string(nil), dropInPaths...), filepath.Join(filepath.Dir(path), "secrets.yml")))
+	if err != nil {
+		return nil, err
+	}
+	migrationDegraded := applyLegacyConfigToMemory(root, path, encryptionKey, &dnsContext, higherPaths)
 	legacySecretPaths := map[string]bool{}
 	for _, secretPath := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version"} {
 		if configPathPresent(root, secretPath) {
@@ -3393,11 +3499,8 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	if err := recordConfigSources(root, "", path, winners, false); err != nil {
 		return nil, err
 	}
-	dropInPaths, err := configDropInPaths(path)
-	if err != nil {
-		return nil, err
-	}
-	for _, filePath := range dropInPaths {
+	sanitizeInvalidConfigTypes(root, reflect.TypeOf(ServerConfig{}), "", winners, runtimePaths)
+	for index, filePath := range dropInPaths {
 		node, _, err := loadConfigSource(filePath, configSourceDropIn)
 		if err != nil {
 			return nil, err
@@ -3405,6 +3508,19 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		if node == nil {
 			continue
 		}
+		higherFiles := append(append([]string(nil), dropInPaths[index+1:]...), filepath.Join(filepath.Dir(path), "secrets.yml"))
+		higherPaths, err := higherPrecedenceConfigPaths(higherFiles)
+		if err != nil {
+			return nil, err
+		}
+		if applyLegacyConfigToMemory(node, filePath, encryptionKey, &dnsContext, higherPaths) {
+			migrationDegraded = true
+		}
+		layerWinners := make(map[string]string)
+		if err := recordConfigSources(node, "", filePath, layerWinners, false); err != nil {
+			return nil, err
+		}
+		sanitizeInvalidConfigTypes(node, reflect.TypeOf(ServerConfig{}), "", layerWinners, runtimePaths)
 		mergeConfigNodes(root, node, "", filePath, winners)
 		slog.Info("loaded configuration drop-in", "path", filePath)
 	}
@@ -3415,6 +3531,11 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		if secretErr != nil {
 			return nil, secretErr
 		}
+		secretWinners := make(map[string]string)
+		if err := recordConfigSources(secretNode, "", secretsPath, secretWinners, false); err != nil {
+			return nil, err
+		}
+		sanitizeInvalidConfigTypes(secretNode, reflect.TypeOf(ServerConfig{}), "", secretWinners, runtimePaths)
 		mergeConfigNodes(root, secretNode, "", secretsPath, winners)
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("stat secrets file %s: %w", secretsPath, statErr)
@@ -3426,7 +3547,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	}
 	if legacySecretPaths["server.token"] {
 		value := configPathValue(root, "server.token")
-		if !isGeneratedHexSecret(value) {
+		if value == nil || value.Kind != yaml.ScalarNode || !isValidAdminToken(value.Value) {
 			delete(legacySecretPaths, "server.token")
 		}
 	}
@@ -3452,6 +3573,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		legacySecretPaths["server.security.encryption_key_version"] = true
 	}
 	legacyMaintenanceMode := removeConfigPath(root, "server.maintenance_mode")
+	applyRuntimeOverridesToConfigNode(root, runtimeEnv)
 	if err := normalizeConfigBooleanNodes(root, reflect.ValueOf(DefaultServerConfig()), "", winners); err != nil {
 		return nil, err
 	}
@@ -3459,7 +3581,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	sanitizeInvalidConfigTypes(root, reflect.TypeOf(ServerConfig{}), "", winners)
+	sanitizeInvalidConfigTypes(root, reflect.TypeOf(ServerConfig{}), "", winners, runtimePaths)
 	retentionWarnings := normalizeBackupRetentionNode(root)
 	encoded, err := yaml.Marshal(root)
 	if err != nil {
@@ -3485,6 +3607,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	}
 	cfg := DefaultServerConfig()
 	cfg.needsSave = portWasNormalized
+	cfg.configMigrationDegraded = migrationDegraded
 	cfg.logsLevelExplicit = configPathPresent(root, "server.logs.level")
 	cfg.i2pEnabledExplicit = i2pEnabledExplicit
 	cfg.firstRun = false
@@ -3502,6 +3625,22 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	}
 	if err := yaml.Unmarshal(encoded, cfg); err != nil {
 		return nil, fmt.Errorf("decode merged configuration: %w", err)
+	}
+	if cacheType := cacheTypeForURL(cfg.Server.Cache.URL); cacheType != "" {
+		if configuredType := strings.ToLower(strings.TrimSpace(cfg.Server.Cache.Type)); configuredType != "" && configuredType != cacheType {
+			slog.Warn("cache type does not match connection URL scheme; using URL scheme", "configured_type", configuredType, "url_type", cacheType)
+		}
+		cfg.Server.Cache.Type = cacheType
+	}
+	cfg.ApplyRuntimeEnv(runtimeEnv)
+	if token := strings.TrimSpace(cfg.Server.Token); token != "" && !isValidAdminToken(token) {
+		return nil, fmt.Errorf("invalid server.token in %s: expected adm_ plus 32 base62 characters; value redacted", winners["server.token"])
+	}
+	if configPathPresent(root, "server.branding.title") {
+		cfg.Server.Title = cfg.Server.Branding.Title
+	}
+	if configPathPresent(root, "server.branding.description") {
+		cfg.Server.Description = cfg.Server.Branding.Description
 	}
 	var configuredKeys map[string]map[string]any
 	if err := yaml.Unmarshal(encoded, &configuredKeys); err != nil {
@@ -3566,8 +3705,71 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		}
 		slog.Warn("configuration warning", "file", warning.Source, "line", warning.Line, "key", warning.Field, "message", warning.Message)
 	}
+	cfg.configWinners = cloneConfigSources(winners)
+	cfg.loadedConfig, err = configNodeFromServer(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot effective configuration: %w", err)
+	}
 
 	return cfg, nil
+}
+
+func applyLegacyConfigToMemory(node *yaml.Node, source, encryptionKey string, dnsContext *legacyDNSMigrationContext, higherPaths map[string]struct{}) bool {
+	if node == nil {
+		return false
+	}
+	original := cloneYAMLNode(node)
+	if _, err := migrateLegacyKeysWithHigherPaths(node, encryptionKey, dnsContext, higherPaths); err != nil {
+		*node = *original
+		slog.Error("legacy configuration could not be interpreted in memory", "path", source, "err", err)
+		return true
+	}
+	migrateLegacyHTTPSPortWithHigherPaths(node, higherPaths)
+	migrateSchedulerTaskKeys(node)
+	return false
+}
+
+func cloneConfigSources(sources map[string]string) map[string]string {
+	cloned := make(map[string]string, len(sources))
+	for key, source := range sources {
+		cloned[key] = source
+	}
+	return cloned
+}
+
+func configNodeFromServer(cfg *ServerConfig) (*yaml.Node, error) {
+	var node yaml.Node
+	if err := node.Encode(cfg); err != nil {
+		return nil, err
+	}
+	defaults := DefaultServerConfig()
+	if cfg.Server.Title != defaults.Server.Title && cfg.Server.Branding.Title == defaults.Server.Branding.Title {
+		replaceConfigPath(&node, "server.branding.title", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: cfg.Server.Title})
+	}
+	if cfg.Server.Branding.Title == "" && cfg.Server.Title != defaults.Server.Title {
+		replaceConfigPath(&node, "server.branding.title", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: cfg.Server.Title})
+	}
+	if cfg.Server.Branding.Description == "" && cfg.Server.Description != defaults.Server.Description {
+		replaceConfigPath(&node, "server.branding.description", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: cfg.Server.Description})
+	}
+	removeConfigPath(&node, "server.title")
+	removeConfigPath(&node, "server.description")
+	for _, path := range []string{
+		"server.security.installation_secret",
+		"server.security.installation_secret_previous",
+		"server.security.installation_secret_previous_expires",
+		"server.security.encryption_key_previous",
+		"server.security.encryption_key_previous_expires",
+	} {
+		removeConfigPath(&node, path)
+	}
+	if !cfg.i2pEnabledExplicit {
+		removeConfigPath(&node, "server.i2p.enabled")
+	}
+	if cfg.Server.HTTPSPort > 0 {
+		serializeDualPortNode(&node, cfg.Server.Port, cfg.Server.HTTPSPort)
+	}
+	return &node, nil
 }
 
 func normalizeConfigBooleanNodes(node *yaml.Node, defaults reflect.Value, path string, winners map[string]string) error {
@@ -3680,15 +3882,67 @@ func normalizeConfigBooleanNodes(node *yaml.Node, defaults reflect.Value, path s
 	return nil
 }
 
-func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path string, winners map[string]string) bool {
+func runtimeConfigOverridePaths(env *EnvConfig) map[string]struct{} {
+	paths := make(map[string]struct{})
+	if env == nil {
+		return paths
+	}
+	if port, _, err := ParsePortValue(strings.TrimSpace(env.Port)); env.Port != "" && err == nil && port > 0 {
+		paths["server.port"] = struct{}{}
+	}
+	if strings.TrimSpace(env.Listen) != "" {
+		paths["server.address"] = struct{}{}
+	}
+	if strings.TrimSpace(env.Domain) != "" {
+		paths["server.fqdn"] = struct{}{}
+	}
+	if strings.TrimSpace(env.Mode) != "" {
+		paths["server.mode"] = struct{}{}
+	}
+	return paths
+}
+
+func applyRuntimeOverridesToConfigNode(node *yaml.Node, env *EnvConfig) {
+	if node == nil || env == nil {
+		return
+	}
+	if port, httpsPort, err := ParsePortValue(strings.TrimSpace(env.Port)); env.Port != "" && err == nil && port > 0 {
+		if httpsPort > 0 {
+			replaceConfigPath(node, "server.port", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("%d,%d", port, httpsPort)})
+		} else {
+			replaceConfigPath(node, "server.port", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(port)})
+		}
+		removeConfigPath(node, "server.https_port")
+	}
+	for _, override := range []struct{ value, path string }{
+		{value: strings.TrimSpace(env.Listen), path: "server.address"},
+		{value: strings.TrimSpace(env.Domain), path: "server.fqdn"},
+	} {
+		if override.value != "" {
+			replaceConfigPath(node, override.path, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: override.value})
+		}
+	}
+	if strings.TrimSpace(env.Mode) != "" {
+		replaceConfigPath(node, "server.mode", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: env.GetApplicationMode()})
+	}
+}
+
+func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path string, winners map[string]string, shadowed map[string]struct{}) bool {
+	if _, ok := shadowed[path]; ok {
+		return true
+	}
 	for expected.Kind() == reflect.Pointer {
 		expected = expected.Elem()
 	}
 	if expected.Kind() == reflect.Interface {
 		return true
 	}
+	if path == "server.port" && node.Kind == yaml.ScalarNode && node.Tag == "!!str" {
+		_, _, err := ParsePortValue(node.Value)
+		return err == nil
+	}
 	if node.Kind == yaml.DocumentNode {
-		return len(node.Content) > 0 && sanitizeInvalidConfigTypes(node.Content[0], expected, path, winners)
+		return len(node.Content) > 0 && sanitizeInvalidConfigTypes(node.Content[0], expected, path, winners, shadowed)
 	}
 	switch expected.Kind() {
 	case reflect.Struct:
@@ -3704,7 +3958,7 @@ func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path str
 				continue
 			}
 			fieldPath := joinConfigField(path, key.Value)
-			if !sanitizeInvalidConfigTypes(value, fieldType, fieldPath, winners) {
+			if !sanitizeInvalidConfigTypes(value, fieldType, fieldPath, winners, shadowed) {
 				file := winners[fieldPath]
 				if file == "" {
 					file = "configuration"
@@ -3723,7 +3977,7 @@ func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path str
 		for index := 0; index+1 < len(node.Content); {
 			key, value := node.Content[index], node.Content[index+1]
 			fieldPath := joinConfigField(path, key.Value)
-			if !sanitizeInvalidConfigTypes(value, expected.Elem(), fieldPath, winners) {
+			if !sanitizeInvalidConfigTypes(value, expected.Elem(), fieldPath, winners, shadowed) {
 				file := winners[fieldPath]
 				if file == "" {
 					file = "configuration"
@@ -3743,7 +3997,7 @@ func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path str
 			return false
 		}
 		for index, child := range node.Content {
-			if !sanitizeInvalidConfigTypes(child, expected.Elem(), fmt.Sprintf("%s[%d]", path, index), winners) {
+			if !sanitizeInvalidConfigTypes(child, expected.Elem(), fmt.Sprintf("%s[%d]", path, index), winners, shadowed) {
 				return false
 			}
 		}
@@ -3751,7 +4005,17 @@ func sanitizeInvalidConfigTypes(node *yaml.Node, expected reflect.Type, path str
 	case reflect.String:
 		return node.Kind == yaml.ScalarNode && (node.Tag == "!!str" || node.Tag == "!!timestamp" || node.Tag == "!!binary")
 	case reflect.Bool:
-		return node.Kind == yaml.ScalarNode && node.Tag == "!!bool"
+		if node.Kind != yaml.ScalarNode {
+			return false
+		}
+		if node.Tag == "!!bool" {
+			return true
+		}
+		if node.Tag == "!!str" {
+			_, err := ParseBool(node.Value, false)
+			return err == nil
+		}
+		return false
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return node.Kind == yaml.ScalarNode && node.Tag == "!!int"
@@ -3858,12 +4122,16 @@ func joinConfigField(parent, field string) string {
 	return parent + "." + field
 }
 
-func isGeneratedHexSecret(value *yaml.Node) bool {
-	if value == nil || value.Kind != yaml.ScalarNode || len(value.Value) != 64 {
+func isValidAdminToken(value string) bool {
+	if len(value) != len("adm_")+32 || !strings.HasPrefix(value, "adm_") {
 		return false
 	}
-	decoded, err := hex.DecodeString(value.Value)
-	return err == nil && len(decoded) == 32 && value.Value == strings.ToLower(value.Value)
+	for _, character := range value[len("adm_"):] {
+		if !strings.ContainsRune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", character) {
+			return false
+		}
+	}
+	return true
 }
 
 func isGeneratedBase64Secret(value *yaml.Node) bool {
@@ -3941,11 +4209,7 @@ func yamlNodeFromConfig(path string) (*yaml.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Retain the last syntactically valid source so a later malformed edit can
-	// be ignored without losing the operator's last working configuration.
-	if err := writeTextAtomic(configLastGoodPath(path), string(data), ".config-last-good-*"); err != nil {
-		slog.Warn("could not update last-good configuration snapshot", "path", path, "error", err)
-	}
+	configSourceSnapshots.Store(path, cloneYAMLNode(document))
 	return document, nil
 }
 
@@ -3972,23 +4236,12 @@ const (
 	configSourceSecrets
 )
 
-func configLastGoodPath(path string) string { return path + ".last-good" }
-
 func emptyConfigNode() *yaml.Node {
 	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 }
 
-func defaultConfigNode() (*yaml.Node, error) {
-	var document yaml.Node
-	if err := document.Encode(DefaultServerConfig()); err != nil {
-		return nil, fmt.Errorf("encode default configuration: %w", err)
-	}
-	return &document, nil
-}
-
-// loadConfigSource ignores malformed files using a parse-verified last-good
-// snapshot. The malformed source remains untouched. A missing snapshot falls
-// back to defaults for the main config/secrets and skips a malformed drop-in.
+// loadConfigSource keeps the last valid document in memory during this process.
+// A malformed file at startup contributes nothing; sidecar snapshots are never read or written.
 func loadConfigSource(path string, fallback configSourceFallback) (*yaml.Node, bool, error) {
 	node, err := yamlNodeFromConfig(path)
 	if err == nil {
@@ -3998,28 +4251,15 @@ func loadConfigSource(path string, fallback configSourceFallback) (*yaml.Node, b
 		return nil, false, err
 	}
 
-	snapshotPath := configLastGoodPath(path)
-	if secureErr := enforceOwnerOnlyFile(snapshotPath); secureErr == nil {
-		snapshot, readErr := os.ReadFile(snapshotPath)
-		if readErr != nil {
-			return nil, false, fmt.Errorf("read last-good config snapshot %s: %w", snapshotPath, readErr)
-		}
-		if recovered, parseErr := parseConfigData(snapshot, path); parseErr == nil {
-			slog.Warn("ignoring malformed configuration file; using last-good snapshot", "path", path)
-			return recovered, true, nil
-		}
-	} else if !errors.Is(secureErr, os.ErrNotExist) {
-		return nil, false, fmt.Errorf("secure last-good config snapshot %s: %w", snapshotPath, secureErr)
+	if snapshot, ok := configSourceSnapshots.Load(path); ok {
+		slog.Warn("ignoring malformed configuration file; retaining in-memory last-good copy", "path", path)
+		return cloneYAMLNode(snapshot.(*yaml.Node)), true, nil
 	}
 
 	switch fallback {
 	case configSourceMain:
-		recovered, defaultErr := defaultConfigNode()
-		if defaultErr != nil {
-			return nil, false, defaultErr
-		}
-		slog.Warn("ignoring malformed configuration file; using defaults", "path", path)
-		return recovered, true, nil
+		slog.Warn("ignoring malformed configuration file; skipping it and using lower configuration layers", "path", path)
+		return emptyConfigNode(), true, nil
 	case configSourceSecrets:
 		slog.Warn("ignoring malformed secrets file; using defaults", "path", path)
 		return emptyConfigNode(), true, nil
@@ -4039,7 +4279,10 @@ func enforceOwnerOnlyFile(path string) error {
 	}
 	if info.Mode().Perm() != 0o600 {
 		if err := os.Chmod(path, 0o600); err != nil {
-			return fmt.Errorf("set mode 0600: %w", err)
+			if info.Mode().Perm()&0o022 != 0 {
+				return fmt.Errorf("group/world-writable file cannot be secured to mode 0600: %w", err)
+			}
+			warnConfigPathOnce("readonly-file:"+path, "using read-only configuration file with restrictive permissions", path)
 		}
 	}
 	return nil
@@ -4090,7 +4333,7 @@ func sanitizeInvalidConfigNodes(node *yaml.Node, file, path string) bool {
 }
 
 func warnInvalidConfigValue(file string, line int, key, reason string) {
-	slog.Warn("invalid configuration value; using default", "source", file, "line", line, "key", key, "reason", reason)
+	slog.Warn("invalid configuration value; using default", "file", file, "line", line, "key", key, "reason", reason)
 }
 
 func mergeConfigNodes(dst, src *yaml.Node, path, file string, winners map[string]string) {
@@ -4106,6 +4349,9 @@ func mergeConfigNodes(dst, src *yaml.Node, path, file string, winners map[string
 		full := key.Value
 		if path != "" {
 			full = path + "." + key.Value
+		}
+		if configValueIsUnset(value, full) {
+			continue
 		}
 		found := -1
 		for j := 0; j+1 < len(dm.Content); j += 2 {
@@ -4126,6 +4372,23 @@ func mergeConfigNodes(dst, src *yaml.Node, path, file string, winners map[string
 		}
 		dm.Content[found+1] = value
 		markConfigWinners(value, full, file, winners)
+	}
+}
+
+func configValueIsUnset(value *yaml.Node, path string) bool {
+	if value == nil || value.Tag == "!!null" {
+		return true
+	}
+	if path == "server.tor.contact_email" {
+		return false
+	}
+	switch value.Kind {
+	case yaml.ScalarNode:
+		return value.Tag == "!!str" && value.Value == ""
+	case yaml.SequenceNode, yaml.MappingNode:
+		return len(value.Content) == 0
+	default:
+		return false
 	}
 }
 
@@ -4168,70 +4431,210 @@ func (c *ServerConfig) applyTorOverlay() {
 // SaveServerConfigToFile writes the current server configuration with comments.
 // Comments are placed ABOVE each setting, never inline
 func (c *ServerConfig) SaveServerConfigToFile(path string) error {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
-	// Marshal to yaml.Node for comment support
-	var node yaml.Node
-	if err := node.Encode(c); err != nil {
+	desired, err := configNodeFromServer(c)
+	if err != nil {
 		return err
 	}
-	secrets := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	if existing, _, err := loadConfigSource(secretsPath, configSourceSecrets); err == nil {
-		secrets = existing
+	if c.loadedConfig == nil {
+		return c.writeInitialConfiguration(path, desired)
+	}
+	return c.persistConfigurationChanges(path, desired, secretsPath)
+}
+
+func (c *ServerConfig) writeInitialConfiguration(path string, desired *yaml.Node) error {
+	generated := emptyConfigNode()
+	extractConfigSecrets(desired, generated)
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	if existing, err := yamlNodeFromConfig(secretsPath); err == nil {
+		mergeConfigNodes(generated, existing, "", secretsPath, make(map[string]string))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read existing secrets file: %w", err)
 	}
-	generated := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
-	extractConfigSecrets(&node, generated)
-	if len(c.legacyAppSecretValues) == 0 {
-		for _, legacyPath := range []string{
-			"server.security.installation_secret",
-			"server.security.installation_secret_previous",
-			"server.security.installation_secret_previous_expires",
-			"server.security.encryption_key_previous",
-			"server.security.encryption_key_previous_expires",
-		} {
-			removeConfigPath(&node, legacyPath)
-		}
-	}
-	removeSecretFileValues(&node, secrets)
-	mergeConfigNodes(secrets, generated, "", secretsPath, make(map[string]string))
-	if len(secrets.Content[0].Content) > 0 {
-		if err := writeYAMLAtomic(secretsPath, secrets, ".secrets.yml-*"); err != nil {
+	if len(generated.Content[0].Content) > 0 {
+		if err := writeYAMLAtomic(secretsPath, generated, ".secrets.yml-*"); err != nil {
 			return err
 		}
 	}
-	if err := saveAreaConfig(path, &node); err != nil {
+	base := emptyConfigNode()
+	base.HeadComment = serverConfigHeader
+	defaults, err := configNodeFromServer(DefaultServerConfig())
+	if err != nil {
+		return fmt.Errorf("encode built-in configuration defaults: %w", err)
+	}
+	changes := make(map[string]*yaml.Node)
+	collectConfigChanges(defaults, desired, "", changes)
+	for key, value := range changes {
+		if configSecretPath(key) || (value != nil && configSecretURLPath(key, value)) || c.runtimeOverrides[key] {
+			continue
+		}
+		if value != nil {
+			setConfigPath(base, key, cloneYAMLNode(value))
+		}
+	}
+	var contents strings.Builder
+	encoder := yaml.NewEncoder(&contents)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(base); err != nil {
 		return err
 	}
-	_, partitioned := partitionConfigNode(&node)
-	node = *partitioned
-	node.HeadComment = serverConfigHeader
-	serializeDualPortNode(&node, c.Server.Port, c.Server.HTTPSPort)
-
-	// Add comments to top-level sections
-	addConfigComments(&node)
-
-	// Encode with comments
-	var buf strings.Builder
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&node); err != nil {
+	if err := encoder.Close(); err != nil {
 		return err
 	}
-	if err := enc.Close(); err != nil {
-		return fmt.Errorf("finish YAML encoding: %w", err)
-	}
-
-	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := writeTextAtomic(path, contents.String(), ".server.yml-*"); err != nil {
 		return err
 	}
+	return nil
+}
 
-	return writeTextAtomic(path, buf.String(), ".server.yml-*")
+func (c *ServerConfig) persistConfigurationChanges(path string, desired *yaml.Node, secretsPath string) error {
+	changes := make(map[string]*yaml.Node)
+	collectConfigChanges(c.loadedConfig, desired, "", changes)
+	for _, key := range c.generatedSecretPaths {
+		if !configSecretPath(key) {
+			continue
+		}
+		if value := configPathValue(desired, key); value != nil && value.Kind == yaml.ScalarNode && strings.TrimSpace(value.Value) != "" {
+			changes[key] = value
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	files := make(map[string]*yaml.Node)
+	for key, value := range changes {
+		if c.runtimeOverrides[key] {
+			continue
+		}
+		target := c.configWinners[key]
+		if target == "" {
+			target = path
+		}
+		if configSecretPath(key) || (value != nil && configSecretURLPath(key, value)) {
+			target = secretsPath
+		}
+		node := files[target]
+		if node == nil {
+			if target == secretsPath {
+				var err error
+				node, err = yamlNodeFromConfig(target)
+				if errors.Is(err, os.ErrNotExist) {
+					node = emptyConfigNode()
+				} else if err != nil {
+					return fmt.Errorf("read secrets source %s: %w", target, err)
+				}
+			} else {
+				var err error
+				node, err = yamlNodeFromConfig(target)
+				if errors.Is(err, os.ErrNotExist) {
+					if target != path {
+						return fmt.Errorf("configuration source %s no longer exists; refusing to write the changed value elsewhere", target)
+					}
+					node = emptyConfigNode()
+				} else if err != nil {
+					return fmt.Errorf("read configuration source %s: %w", target, err)
+				}
+			}
+			files[target] = node
+		}
+		if value == nil {
+			removeConfigPath(node, key)
+		} else {
+			replaceConfigPath(node, key, value)
+		}
+	}
+	filePaths := make([]string, 0, len(files))
+	for target := range files {
+		filePaths = append(filePaths, target)
+	}
+	sort.Strings(filePaths)
+	for _, target := range filePaths {
+		node := files[target]
+		if target == path {
+			if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+				node.HeadComment = serverConfigHeader
+			}
+		}
+		if err := writeYAMLAtomic(target, node, ".server-config.yml-*"); err != nil {
+			return fmt.Errorf("write configuration source %s: %w", target, err)
+		}
+		configSourceSnapshots.Store(target, cloneYAMLNode(node))
+	}
+	for key := range changes {
+		if c.runtimeOverrides[key] {
+			continue
+		}
+		target := c.configWinners[key]
+		if target == "" {
+			target = path
+		}
+		if value := changes[key]; configSecretPath(key) || (value != nil && configSecretURLPath(key, value)) {
+			target = secretsPath
+		}
+		c.configWinners[key] = target
+	}
+	c.loadedConfig = cloneYAMLNode(desired)
+	return nil
+}
+
+func replaceConfigPath(document *yaml.Node, dottedPath string, value *yaml.Node) {
+	current := configPathValue(document, dottedPath)
+	if current == nil {
+		setConfigPath(document, dottedPath, value)
+		return
+	}
+	replacement := cloneYAMLNode(value)
+	replacement.HeadComment = current.HeadComment
+	replacement.LineComment = current.LineComment
+	replacement.FootComment = current.FootComment
+	replacement.Style = current.Style
+	*current = *replacement
+}
+
+func collectConfigChanges(previous, desired *yaml.Node, path string, changes map[string]*yaml.Node) {
+	previousRoot, desiredRoot := configYAMLRoot(previous), configYAMLRoot(desired)
+	if previousRoot == nil && desiredRoot == nil {
+		return
+	}
+	if previousRoot == nil || desiredRoot == nil {
+		changes[path] = desiredRoot
+		return
+	}
+	if previousRoot.Kind == yaml.MappingNode && desiredRoot.Kind == yaml.MappingNode {
+		keys := make(map[string]struct{})
+		for index := 0; index+1 < len(previousRoot.Content); index += 2 {
+			keys[previousRoot.Content[index].Value] = struct{}{}
+		}
+		for index := 0; index+1 < len(desiredRoot.Content); index += 2 {
+			keys[desiredRoot.Content[index].Value] = struct{}{}
+		}
+		ordered := make([]string, 0, len(keys))
+		for key := range keys {
+			ordered = append(ordered, key)
+		}
+		sort.Strings(ordered)
+		for _, key := range ordered {
+			full := key
+			if path != "" {
+				full = path + "." + key
+			}
+			collectConfigChanges(mappingValue(previousRoot, key), mappingValue(desiredRoot, key), full, changes)
+		}
+		return
+	}
+	previousBytes, _ := yaml.Marshal(previousRoot)
+	desiredBytes, _ := yaml.Marshal(desiredRoot)
+	if bytes.Equal(previousBytes, desiredBytes) {
+		return
+	}
+	if desiredRoot == nil {
+		changes[path] = nil
+		return
+	}
+	changes[path] = desiredRoot
 }
 
 func writeYAMLAtomic(path string, node *yaml.Node, pattern string) error {
@@ -4312,37 +4715,6 @@ func extractConfigSecrets(mainNode, secretNode *yaml.Node) {
 		}
 	}
 	walk(mainRoot, "", secretRoot)
-}
-
-func removeSecretFileValues(mainNode, secretNode *yaml.Node) {
-	mainRoot, secretRoot := configYAMLRoot(mainNode), configYAMLRoot(secretNode)
-	if mainRoot == nil || secretRoot == nil {
-		return
-	}
-	var remove func(*yaml.Node, *yaml.Node)
-	remove = func(mainMap, secretMap *yaml.Node) {
-		if mainMap.Kind != yaml.MappingNode || secretMap.Kind != yaml.MappingNode {
-			return
-		}
-		for i := 0; i+1 < len(secretMap.Content); i += 2 {
-			secretKey, secretValue := secretMap.Content[i], secretMap.Content[i+1]
-			for j := 0; j+1 < len(mainMap.Content); j += 2 {
-				if mainMap.Content[j].Value != secretKey.Value {
-					continue
-				}
-				if secretValue.Kind == yaml.MappingNode && mainMap.Content[j+1].Kind == yaml.MappingNode {
-					remove(mainMap.Content[j+1], secretValue)
-					if len(mainMap.Content[j+1].Content) == 0 {
-						mainMap.Content = append(mainMap.Content[:j], mainMap.Content[j+2:]...)
-					}
-				} else {
-					mainMap.Content = append(mainMap.Content[:j], mainMap.Content[j+2:]...)
-				}
-				break
-			}
-		}
-	}
-	remove(mainRoot, secretRoot)
 }
 
 func configYAMLRoot(node *yaml.Node) *yaml.Node {
@@ -4510,6 +4882,17 @@ func validateSOCKS5ProxyChain(chain SOCKS5ProxyChainConfig) error {
 
 func configSecretURLPath(path string, value *yaml.Node) bool {
 	if (path != "server.database.url" && path != "server.cache.url") || value == nil || value.Kind != yaml.ScalarNode {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(value.Value), "unix://") {
+		unixPath := value.Value[len("unix://"):]
+		if delimiter := strings.LastIndex(unixPath, "@"); delimiter >= 0 {
+			userinfo := unixPath[:delimiter]
+			if _, password, hasSeparator := strings.Cut(userinfo, ":"); hasSeparator {
+				return strings.TrimSpace(password) != ""
+			}
+			return strings.TrimSpace(userinfo) != ""
+		}
 		return false
 	}
 	parsed, err := url.Parse(value.Value)
@@ -4762,17 +5145,86 @@ func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 	defer c.mu.Unlock()
 
 	// Per AI.md PART 5: connection and branding values seed files on first run.
-	if env.DatabaseDriver != "" {
-		c.Server.Database.Driver = strings.TrimSpace(env.DatabaseDriver)
+	databaseType := normalizeDatabaseDriver(env.DatabaseType)
+	legacyDatabaseDriver := normalizeDatabaseDriver(env.DatabaseDriver)
+	if legacyDatabaseDriver != "" {
+		if databaseType != "" && databaseType != legacyDatabaseDriver {
+			slog.Warn("deprecated DATABASE_DRIVER differs from DB_TYPE; DB_TYPE takes precedence", "env", "DATABASE_DRIVER")
+		} else if databaseType == "" {
+			slog.Warn("DATABASE_DRIVER is deprecated; use DB_TYPE", "env", "DATABASE_DRIVER")
+		}
 	}
 	if env.DatabaseURL != "" {
 		c.Server.Database.URL = env.DatabaseURL
+		if env.DatabaseType != "" || env.DatabaseDriver != "" || env.DatabaseHost != "" {
+			slog.Warn("DATABASE_URL is set; ignoring separate database connection variables", "ignored", "DB_TYPE, DB_HOST, DATABASE_DRIVER")
+		}
 		if driver := databaseDriverForURL(env.DatabaseURL); driver != "" {
-			configuredDriver := strings.ToLower(strings.TrimSpace(c.Server.Database.Driver))
+			configuredDriver := databaseType
+			if configuredDriver == "" {
+				configuredDriver = legacyDatabaseDriver
+			}
 			if driver != "invalid-url" && configuredDriver != "" && configuredDriver != driver {
-				slog.Warn("DATABASE_DRIVER does not match DATABASE_URL scheme; using URL scheme")
+				slog.Warn("database type does not match DATABASE_URL scheme; using URL scheme", "configured_env", databaseTypeEnvName(env))
 			}
 			c.Server.Database.Driver = driver
+		}
+	} else if env.DatabaseHost != "" || databaseType != "" || legacyDatabaseDriver != "" {
+		driver := databaseType
+		if driver == "" {
+			driver = legacyDatabaseDriver
+		}
+		host := strings.TrimSpace(env.DatabaseHost)
+		if driver == "" {
+			if isSQLiteDatabaseHost(host) {
+				driver = "sqlite"
+			} else {
+				slog.Error("DB_TYPE is required for a database hostname in DB_HOST", "env", "DB_TYPE")
+				driver = "invalid-url"
+				c.Server.Database.URL = "invalid://database-type-required"
+				host = ""
+			}
+		}
+		switch driver {
+		case "sqlite":
+			if host != "" {
+				if !isSQLiteDatabaseHost(host) {
+					slog.Error("DB_HOST for SQLite must be an absolute path or file URL", "env", "DB_HOST")
+					c.Server.Database.URL = "invalid://database-host-rejected"
+					c.Server.Database.Driver = "invalid-url"
+				} else if strings.HasPrefix(strings.ToLower(host), "file:") {
+					c.Server.Database.URL = host
+					c.Server.Database.Driver = "sqlite"
+				} else {
+					c.Server.Database.URL = (&url.URL{Scheme: "file", Path: host}).String()
+					c.Server.Database.Driver = "sqlite"
+				}
+			} else {
+				c.Server.Database.Driver = driver
+			}
+		case "libsql":
+			c.Server.Database.Driver = driver
+			if host != "" {
+				c.Server.Database.URL = "libsql://" + host
+			}
+		default:
+			c.Server.Database.Driver = driver
+			if host != "" {
+				c.Server.Database.URL = "invalid://database-driver-rejected"
+			}
+		}
+	}
+	if strings.TrimSpace(env.DatabaseToken) != "" {
+		activeDriver := c.Server.Database.Driver
+		if env.DatabaseURL != "" {
+			if driver := databaseDriverForURL(env.DatabaseURL); driver != "" {
+				activeDriver = driver
+			}
+		}
+		if normalizeDatabaseDriver(activeDriver) == "libsql" {
+			c.Server.Database.Token = strings.TrimSpace(env.DatabaseToken)
+		} else {
+			slog.Warn("DB_TOKEN applies only to libSQL and was ignored", "env", "DB_TOKEN")
 		}
 	}
 	if env.CacheURL != "" {
@@ -4780,6 +5232,31 @@ func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 		if cacheType := cacheTypeForURL(env.CacheURL); cacheType != "" {
 			c.Server.Cache.Type = cacheType
 		}
+	}
+	if env.I2PEnabled != "" {
+		c.Server.I2P.Enabled = ParseBoolOrDefault("I2P_ENABLED", env.I2PEnabled, c.Server.I2P.Enabled)
+		c.i2pEnabledExplicit = true
+	}
+	if env.SMTPHost != "" {
+		c.Server.Notifications.Email.SMTP.Host = env.SMTPHost
+	}
+	if env.SMTPPort > 0 {
+		c.Server.Notifications.Email.SMTP.Port = env.SMTPPort
+	}
+	if env.SMTPUsername != "" {
+		c.Server.Notifications.Email.SMTP.Username = env.SMTPUsername
+	}
+	if env.SMTPPassword != "" {
+		c.Server.Notifications.Email.SMTP.Password = env.SMTPPassword
+	}
+	if env.SMTPFromName != "" {
+		c.Server.Notifications.Email.From.Name = env.SMTPFromName
+	}
+	if env.SMTPFromEmail != "" {
+		c.Server.Notifications.Email.From.Email = env.SMTPFromEmail
+	}
+	if env.SMTPTLS != "" {
+		c.Server.Notifications.Email.SMTP.TLS = env.SMTPTLS
 	}
 
 	// APPLICATION_NAME — application title
@@ -4792,6 +5269,31 @@ func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 	if env.ApplicationTagline != "" {
 		c.Server.Branding.Tagline = env.ApplicationTagline
 	}
+}
+
+func normalizeDatabaseDriver(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "sqlite", "sqlite2", "sqlite3":
+		return "sqlite"
+	case "libsql", "turso":
+		return "libsql"
+	case "":
+		return ""
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
+	}
+}
+
+func isSQLiteDatabaseHost(value string) bool {
+	value = strings.TrimSpace(value)
+	return strings.HasPrefix(strings.ToLower(value), "file:") || filepath.IsAbs(value)
+}
+
+func databaseTypeEnvName(env *EnvConfig) string {
+	if strings.TrimSpace(env.DatabaseType) != "" {
+		return "DB_TYPE"
+	}
+	return "DATABASE_DRIVER"
 }
 
 func databaseDriverForURL(raw string) string {
@@ -4821,7 +5323,7 @@ func cacheTypeForURL(raw string) string {
 		return ""
 	}
 	switch strings.ToLower(parsed.Scheme) {
-	case "valkey", "valkeys":
+	case "valkey", "valkeys", "unix":
 		return "valkey"
 	case "redis", "rediss":
 		return "redis"
@@ -4837,10 +5339,8 @@ func cacheTypeForURL(raw string) string {
 func (c *ServerConfig) ApplyRuntimeEnv(env *EnvConfig) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if env.I2PEnabled != "" {
-		enabled := ParseBoolOrDefault("I2P_ENABLED", env.I2PEnabled, c.Server.I2P.Enabled)
-		c.i2pEnabledOverride = &enabled
-	}
+	c.i2pEnabledOverride = env.I2PFlagOverride
+	c.runtimeOverrides = make(map[string]bool)
 	if env.Port != "" {
 		port, httpsPort, err := ParsePortValue(env.Port)
 		if err != nil {
@@ -4848,60 +5348,30 @@ func (c *ServerConfig) ApplyRuntimeEnv(env *EnvConfig) {
 		} else {
 			c.Server.Port = port
 			c.Server.HTTPSPort = httpsPort
+			c.runtimeOverrides["server.port"] = true
 		}
 	}
 	if env.Listen != "" {
 		c.Server.Address = env.Listen
+		c.runtimeOverrides["server.address"] = true
 	}
 
 	// DOMAIN — FQDN override (highest priority for hostname resolution)
 	// Per AI.md PART 5: Sets FQDN directly, not just BaseURL
 	if env.Domain != "" {
 		c.Server.FQDN = env.Domain
+		c.runtimeOverrides["server.fqdn"] = true
 	}
 
 	// MODE — production (default) or development
 	if env.Mode != "" {
 		c.Server.Mode = env.GetApplicationMode()
+		c.runtimeOverrides["server.mode"] = true
 	}
 
-	// SMTP_HOST — SMTP server hostname
-	if env.SMTPHost != "" {
-		c.Server.Notifications.Email.SMTP.Host = env.SMTPHost
-	}
-
-	// SMTP_PORT — SMTP server port
-	if env.SMTPPort != 0 {
-		c.Server.Notifications.Email.SMTP.Port = env.SMTPPort
-	}
-
-	// SMTP_USERNAME — SMTP authentication username
-	if env.SMTPUsername != "" {
-		c.Server.Notifications.Email.SMTP.Username = env.SMTPUsername
-	}
-
-	// SMTP_PASSWORD — SMTP authentication password
-	if env.SMTPPassword != "" {
-		c.Server.Notifications.Email.SMTP.Password = env.SMTPPassword
-	}
-
-	// SMTP_FROM_NAME — Sender name
-	if env.SMTPFromName != "" {
-		c.Server.Notifications.Email.From.Name = env.SMTPFromName
-	}
-
-	// SMTP_FROM_EMAIL — Sender email
-	if env.SMTPFromEmail != "" {
-		c.Server.Notifications.Email.From.Email = env.SMTPFromEmail
-	}
-
-	// SMTP_TLS — TLS mode: auto, starttls, tls, none
-	if env.SMTPTLS != "" {
-		c.Server.Notifications.Email.SMTP.TLS = env.SMTPTLS
-	}
 }
 
-// I2PEnabled resolves an explicit runtime override, configured value, or the
+// I2PEnabled resolves the per-start CLI override, configured value, or the
 // application-container default in that order.
 func (c *ServerConfig) I2PEnabled() bool {
 	c.mu.RLock()
@@ -5042,10 +5512,8 @@ func ParsePortValue(value string) (int, int, error) {
 
 // GetConfigPath returns the path to the configuration file
 func GetConfigPath() string {
-	env := LoadFromEnv()
-
-	// Use CONFIG_DIR env var if set (AI.md PART 5: init-only variable)
-	configDir := env.ConfigDir
+	// CONFIG_DIR locates configuration on every startup (AI.md PART 5).
+	configDir := LoadRuntimeFromEnv().ConfigDir
 	if configDir == "" {
 		configDir = GetConfigDir()
 	}
@@ -5308,7 +5776,7 @@ func InitializeServerConfig() (*ServerConfig, error) {
 	}
 
 	// Load environment variables
-	env := LoadFromEnv()
+	env := LoadRuntimeFromEnv()
 
 	// Get config path
 	configPath := GetConfigPath()
@@ -5319,10 +5787,10 @@ func InitializeServerConfig() (*ServerConfig, error) {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 	if !created {
-		migrated, migrationErr := migrateConfigAreas(configPath)
+		migrated, migrationErr := migrateLegacyConfiguration(configPath)
 		if migrationErr != nil {
 			cfg.MarkConfigurationMigrationDegraded()
-			slog.Warn("configuration area migration skipped", "path", configPath, "err", migrationErr)
+			slog.Warn("legacy configuration migration skipped", "path", configPath, "err", migrationErr)
 		} else if migrated {
 			cfg, _, err = LoadOrCreateServerConfig(configPath)
 			if err != nil {
@@ -5331,20 +5799,9 @@ func InitializeServerConfig() (*ServerConfig, error) {
 		}
 	}
 
-	// Per AI.md PART 5: Runtime env vars (MODE, DOMAIN, SMTP_*, I2P_ENABLED)
-	// are always applied on every startup, regardless of whether this is first run.
+	// Per AI.md PART 5: deployment variables apply every start; init-only
+	// variables are consumed only below when this is the first run.
 	cfg.ApplyRuntimeEnv(env)
-	if !created {
-		if env.DatabaseDriver != "" && !strings.EqualFold(env.DatabaseDriver, cfg.Server.Database.Driver) {
-			slog.Warn("DATABASE_DRIVER is first-run-only; using saved database configuration")
-		}
-		if env.DatabaseURL != "" && env.DatabaseURL != cfg.Server.Database.URL {
-			slog.Warn("DATABASE_URL is first-run-only; using saved database configuration")
-		}
-		if env.CacheURL != "" && env.CacheURL != cfg.Server.Cache.URL {
-			slog.Warn("CACHE_URL is first-run-only; using saved cache configuration")
-		}
-	}
 
 	// Per AI.md PART 5: first-run seed variables are applied once; runtime and
 	// directory variables have already been applied independently on every start.
@@ -5359,7 +5816,7 @@ func InitializeServerConfig() (*ServerConfig, error) {
 		} {
 			cfg.generatedSecretPaths = appendUnique(cfg.generatedSecretPaths, secretPath)
 		}
-		cfg.ApplyEnv(env)
+		cfg.ApplyEnv(LoadInitFromEnv())
 
 		// Per AI.md PART 5: First run selects a random port in 64000-64999 and persists it.
 		// Port 0 means "not yet assigned"; resolve it now so the saved value is stable.
@@ -5545,11 +6002,16 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 		warnings = append(warnings, ValidationWarning{Field: "server.url_detection.sample_window", Message: "Invalid sample window; using default 5m", Default: "5m"})
 		c.Server.URLDetection.SampleWindow = "5m"
 	}
-	if c.Output.Color != "" && c.Output.Color != "auto" && c.Output.Color != "yes" && c.Output.Color != "no" {
-		warnings = append(warnings, ValidationWarning{
-			Field: "output.color", Message: "Invalid output color; using auto", Default: "auto",
-		})
-		c.Output.Color = ""
+	if c.Output.Color != "" {
+		color, err := NormalizeOutputColor(c.Output.Color)
+		if err != nil {
+			warnings = append(warnings, ValidationWarning{
+				Field: "output.color", Message: "Invalid output color; using auto", Default: "auto",
+			})
+			c.Output.Color = ""
+		} else {
+			c.Output.Color = color
+		}
 	}
 	if c.Output.Emoji != nil {
 		if _, ok := c.Output.Emoji.(bool); !ok {

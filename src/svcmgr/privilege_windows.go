@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"golang.org/x/term"
 	"golang.org/x/sys/windows"
+	"golang.org/x/term"
 
 	"github.com/apimgr/search/src/common/i18n"
 )

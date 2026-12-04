@@ -7,15 +7,14 @@ import (
 	"golang.org/x/term"
 )
 
-// Package-level function variables for testing
-// These can be replaced in tests to mock system calls
+// Package-level function variables for testing.
+// These can be replaced in tests to mock system calls.
 var (
 	isTerminalFunc = term.IsTerminal
 	getSizeFunc    = term.GetSize
 )
 
-// Package-level state for emoji and color output
-// Per AI.md PART 8: NO_COLOR and TERM=dumb disable colors AND emojis
+// Package-level state for emoji and color output.
 var (
 	emojiEnabled = true
 	colorEnabled = true
@@ -25,48 +24,23 @@ var (
 
 // InitOutput initializes color and emoji output state based on environment
 // Per AI.md PART 8: Must be called early, before any output
-// colorFlag: "auto", "yes", or "no" (from --color flag)
-// Accepted values are "auto", "yes", and "no".
+// colorFlag is the normalized "auto", "on", or "off" value from config.
 func InitOutput(colorFlag string) {
 	stdoutIsTerminal := isTerminalFunc(int(os.Stdout.Fd()))
-	stderrIsTerminal := isTerminalFunc(int(os.Stderr.Fd()))
-	// Handle --color flag (highest priority)
-	// Per AI.md PART 8: --color {auto|yes|no}
 	switch colorFlag {
-	case "yes":
+	case "on":
 		t := true
 		colorForce = &t
 		colorEnabled = stdoutIsTerminal
-		emojiEnabled = stdoutIsTerminal && stderrIsTerminal && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
-		return
-	case "no":
+	case "off":
 		f := false
 		colorForce = &f
 		colorEnabled = false
-		emojiEnabled = false
-		return
+	default:
+		colorForce = nil
+		colorEnabled = stdoutIsTerminal && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	}
-	// "auto" or empty - reset any forced state and continue with detection
-	colorForce = nil
-
-	// Check NO_COLOR environment variable (standard)
-	if os.Getenv("NO_COLOR") != "" || !stdoutIsTerminal {
-		colorEnabled = false
-		emojiEnabled = false
-		return
-	}
-
-	// Check TERM environment variable
-	term := os.Getenv("TERM")
-	if term == "" || term == "dumb" {
-		colorEnabled = false
-		emojiEnabled = false
-		return
-	}
-
-	// Default: enabled
-	colorEnabled = true
-	emojiEnabled = stdoutIsTerminal && stderrIsTerminal
+	emojiEnabled = stdoutIsTerminal && isTerminalFunc(int(os.Stderr.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 }
 
 // ApplyOutputConfig applies the output.color and output.emoji configuration
@@ -80,6 +54,11 @@ func ApplyOutputConfig(environmentColor, configColor string, emojiOverride *bool
 		emojiEnabled = false
 		return
 	}
+	if os.Getenv("NO_COLOR") != "" {
+		colorEnabled = false
+		emojiEnabled = false
+		return
+	}
 
 	if colorForce == nil {
 		color := configColor
@@ -87,12 +66,12 @@ func ApplyOutputConfig(environmentColor, configColor string, emojiOverride *bool
 			color = environmentColor
 		}
 		switch color {
-		case "yes":
+		case "on":
 			colorEnabled = !termDumb
-		case "no":
+		case "off":
 			colorEnabled = false
 		default:
-			colorEnabled = !termDumb && os.Getenv("NO_COLOR") == ""
+			colorEnabled = !termDumb
 		}
 	}
 
@@ -101,15 +80,18 @@ func ApplyOutputConfig(environmentColor, configColor string, emojiOverride *bool
 	} else if emojiOverride != nil {
 		emojiEnabled = *emojiOverride
 	} else {
-		emojiEnabled = os.Getenv("NO_COLOR") == ""
+		emojiEnabled = true
 	}
 }
 
 // IsColorOutputEnabled returns whether color output is enabled
 // Per AI.md PART 8: NO_COLOR disables colors
 func IsColorOutputEnabled() bool {
+	if !isTerminalFunc(int(os.Stdout.Fd())) || os.Getenv("NO_COLOR") != "" {
+		return false
+	}
 	if colorForce != nil {
-		return *colorForce && isTerminalFunc(int(os.Stdout.Fd()))
+		return *colorForce
 	}
 	return colorEnabled
 }

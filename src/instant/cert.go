@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
 )
 
 // AnswerTypeCert is the answer type for certificate information
@@ -180,8 +181,9 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 
 	// Validity period
 	content.WriteString("<strong class=\"instant-answer-emphasis\">Validity:</strong><br>")
-	fmt.Fprintf(&content, "&nbsp;&nbsp;Not Before: %s<br>", cert.NotBefore.Format("2006-01-02 15:04:05 MST"))
-	fmt.Fprintf(&content, "&nbsp;&nbsp;Not After: %s<br><br>", cert.NotAfter.Format("2006-01-02 15:04:05 MST"))
+	lang := LangFromContext(ctx)
+	fmt.Fprintf(&content, "&nbsp;&nbsp;Not Before: %s<br>", localizedformat.FormatTimeInContext(ctx, cert.NotBefore, lang))
+	fmt.Fprintf(&content, "&nbsp;&nbsp;Not After: %s<br><br>", localizedformat.FormatTimeInContext(ctx, cert.NotAfter, lang))
 
 	// SANs (Subject Alternative Names)
 	if len(cert.DNSNames) > 0 {

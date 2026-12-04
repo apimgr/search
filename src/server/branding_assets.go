@@ -1,7 +1,6 @@
 package server
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -9,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -31,9 +31,9 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/go-chi/chi/v5"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const (

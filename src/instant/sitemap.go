@@ -1,11 +1,11 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"regexp"
@@ -14,8 +14,8 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SitemapHandler parses and displays sitemap.xml contents

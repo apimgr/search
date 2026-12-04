@@ -96,6 +96,9 @@ function appendBanner(banner) {
             title: meta('offline-title', defaults.title),
             heading: meta('offline-heading', defaults.heading),
             message: meta('offline-message', defaults.message),
+            unavailable_title: meta('offline-unavailable-title', 'Site unavailable'),
+            unavailable_heading: meta('offline-unavailable-heading', 'This page could not be loaded'),
+            unavailable_message: meta('offline-unavailable-message', 'The site did not respond. It may be restarting; this page tries again automatically.'),
             reload: meta('offline-reload', defaults.reload),
             lang: document.documentElement.lang || defaults.lang,
             dir: document.documentElement.dir || defaults.dir
@@ -321,6 +324,9 @@ function appendBanner(banner) {
             title: metaContent('offline-title', 'Offline'),
             heading: metaContent('offline-heading', 'You are offline'),
             message: metaContent('offline-message', 'This page could not be loaded and no cached copy is available. Check your connection and try again.'),
+            unavailable_title: metaContent('offline-unavailable-title', 'Site unavailable'),
+            unavailable_heading: metaContent('offline-unavailable-heading', 'This page could not be loaded'),
+            unavailable_message: metaContent('offline-unavailable-message', 'The site did not respond. It may be restarting; this page tries again automatically.'),
             reload: metaContent('offline-reload', 'Reload page')
         };
         if (!('caches' in window) || typeof window.Response !== 'function') return;

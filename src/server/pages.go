@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/apimgr/search/src/api"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
@@ -1276,7 +1277,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	case "application/json":
 		s.respondHealthJSON(w, health)
 	case "text/plain":
-		s.respondHealthText(w, health, s.getI18nManager().DetectLanguage(r))
+		s.respondHealthTextRequest(w, r, health, s.getI18nManager().DetectLanguage(r))
 	default:
 		s.respondHealthHTML(w, r, health)
 	}
@@ -1363,6 +1364,10 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 			}
 		}
 	}
+	databaseFallback := s.dbManager != nil && s.dbManager.ServerDB() != nil && s.dbManager.ServerDB().IsDegraded()
+	if databaseFallback {
+		checks.Database = "degraded"
+	}
 
 	// Tor check (only when Tor is configured)
 	if torInfo.Enabled {
@@ -1396,7 +1401,7 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 	// Resolve status once, following the canonical precedence from PART 13.
 	maintenance := s.config.Server.MaintenanceMode || s.schemaMigrationFailed.Load()
 	unhealthy := checks.Database == "error" || checks.Disk == "error" || checks.Scheduler == "error" || dynamicCriticalFailure
-	degraded := s.config.ConfigurationMigrationDegraded() || checks.Cache == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" || dynamicDegraded
+	degraded := databaseFallback || s.config.ConfigurationMigrationDegraded() || checks.Cache == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" || dynamicDegraded
 	status = resolveOverallHealthStatus(s.shuttingDown.Load(), maintenance, unhealthy, degraded, s.config.PendingRestart())
 	databaseType, databaseLocality := serverDatabaseIdentity(s.dbManager)
 
@@ -1427,9 +1432,10 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 			Tor: torInfo,
 			// I2P status from the eepsite manager per AI.md PART 13 /
 			// PART 31.2 — opt-in, so disabled is the default state.
-			I2P:   i2pInfo,
-			GeoIP: "active",
-			Cache: CacheFeatureInfo{Fallback: healthRegistryCounter(healthRegistry, "cache_fallback") > 0},
+			I2P:      i2pInfo,
+			GeoIP:    "active",
+			Cache:    CacheFeatureInfo{Fallback: healthRegistryCounter(healthRegistry, "cache_fallback") > 0},
+			Database: DatabaseFeatureInfo{Fallback: databaseFallback},
 		},
 		// 7. Checks
 		Checks: checks,
@@ -1617,10 +1623,11 @@ func (s *Server) HealthSnapshot() api.HealthSnapshot {
 		DBLocality: healthInfo.DBLocality,
 		Timestamp:  healthInfo.Timestamp,
 		Features: api.FeaturesInfo{
-			Tor:   api.TorInfo{Enabled: healthInfo.Features.Tor.Enabled, Running: healthInfo.Features.Tor.Running, State: healthInfo.Features.Tor.State, Status: healthInfo.Features.Tor.Status, Hostname: healthInfo.Features.Tor.Hostname},
-			I2P:   api.I2PInfo{Enabled: healthInfo.Features.I2P.Enabled, Running: healthInfo.Features.I2P.Running, Status: healthInfo.Features.I2P.Status, State: healthInfo.Features.I2P.State, Hostname: healthInfo.Features.I2P.Hostname, Provider: healthInfo.Features.I2P.Provider},
-			GeoIP: healthInfo.Features.GeoIP,
-			Cache: api.CacheFeatureInfo{Fallback: healthInfo.Features.Cache.Fallback},
+			Tor:      api.TorInfo{Enabled: healthInfo.Features.Tor.Enabled, Running: healthInfo.Features.Tor.Running, State: healthInfo.Features.Tor.State, Status: healthInfo.Features.Tor.Status, Hostname: healthInfo.Features.Tor.Hostname},
+			I2P:      api.I2PInfo{Enabled: healthInfo.Features.I2P.Enabled, Running: healthInfo.Features.I2P.Running, Status: healthInfo.Features.I2P.Status, State: healthInfo.Features.I2P.State, Hostname: healthInfo.Features.I2P.Hostname, Provider: healthInfo.Features.I2P.Provider},
+			GeoIP:    healthInfo.Features.GeoIP,
+			Cache:    api.CacheFeatureInfo{Fallback: healthInfo.Features.Cache.Fallback},
+			Database: api.DatabaseFeatureInfo{Fallback: healthInfo.Features.Database.Fallback},
 		},
 		CacheFallback:  cacheFallback,
 		PendingRestart: healthInfo.PendingRestart,
@@ -1800,6 +1807,10 @@ func (s *Server) respondHealthJSON(w http.ResponseWriter, health *HealthResponse
 // respondHealthText responds with plain text health info per AI.md PART 13.
 // Format: key: value pairs, one per line.
 func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse, languages ...string) {
+	s.respondHealthTextRequest(w, nil, health, languages...)
+}
+
+func (s *Server) respondHealthTextRequest(w http.ResponseWriter, request *http.Request, health *HealthResponse, languages ...string) {
 	w.Header().Set("Content-Type", "text/plain")
 
 	statusCode := http.StatusOK
@@ -1836,18 +1847,18 @@ func (s *Server) respondHealthText(w http.ResponseWriter, health *HealthResponse
 	if health.Maintenance != nil {
 		fmt.Fprintf(&b, "\n%s\n  %s: %s\n  %s: %s\n  %s: %s\n  %s: %t\n  %s: %t\n  %s: %d\n  %s: %s\n  %s: %s\n",
 			translate("health.maintenance_details"), translate("health.maintenance_reason"), health.Maintenance.Reason,
-			translate("health.maintenance_message"), health.Maintenance.Message, translate("health.maintenance_since"), formatHealthTimestamp(health.Maintenance.Since),
+			translate("health.maintenance_message"), health.Maintenance.Message, translate("health.maintenance_since"), formatHealthTimestamp(request, health.Maintenance.Since, lang),
 			translate("health.self_healing_enabled"), health.Maintenance.SelfHealing.Enabled,
 			translate("health.self_healing_exhausted"), health.Maintenance.SelfHealing.Exhausted,
 			translate("health.self_healing_attempts"), health.Maintenance.SelfHealing.Attempts,
-			translate("health.last_attempt"), nullableHealthTime(health.Maintenance.SelfHealing.LastAttempt),
-			translate("health.next_attempt"), nullableHealthTime(health.Maintenance.SelfHealing.NextAttempt))
+			translate("health.last_attempt"), nullableHealthTime(request, health.Maintenance.SelfHealing.LastAttempt, lang),
+			translate("health.next_attempt"), nullableHealthTime(request, health.Maintenance.SelfHealing.NextAttempt, lang))
 	}
 	fmt.Fprintf(&b, "%s:   %s\nBuild:     %s (%s)\nGo:        %s\n%s:    %s\n%s:      %s\n%s: %s\nChecked:   %s\n",
-		translate("health.version"), health.Version, health.Build.Commit, formatHealthTimestamp(health.Build.Date), health.GoVersion,
+		translate("health.version"), health.Version, health.Build.Commit, formatHealthTimestamp(request, health.Build.Date, lang), health.GoVersion,
 		translate("health.uptime"), formatLocalizedHealthDuration(health.Uptime, lang, s.getI18nManager()), translate("health.mode"), health.Mode,
 		translate("health.components.database"), healthDatabaseDisplay(health.DBType, health.DBLocality),
-		formatHealthTimestamp(health.Timestamp.Format(time.RFC3339)))
+		formatHealthTimestamp(request, health.Timestamp.Format(time.RFC3339), lang))
 	fmt.Fprintf(&b, "\n%s\n", translate("health.features_heading"))
 	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.tor"), healthFeatureText(health.Features.Tor.Status, health.Features.Tor.Hostname, func(key string) string { return translate(key) }))
 	fmt.Fprintf(&b, "  %s:     %s\n", translate("health.components.i2p"), healthFeatureText(health.Features.I2P.Status, health.Features.I2P.Hostname, func(key string) string { return translate(key) }))
@@ -1949,12 +1960,23 @@ func healthDatabaseDisplay(databaseType, locality string) string {
 	return databaseName + " (" + locality + ")"
 }
 
-func formatHealthTimestamp(value string) string {
-	parsed, err := time.Parse(time.RFC3339, value)
+func formatHealthTimestamp(request *http.Request, value, lang string) string {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil {
 		return value
 	}
-	return parsed.UTC().Format("January 02, 2006 at 15:04:05 UTC")
+	if request != nil {
+		return localizedformat.FormatTime(request, parsed, lang)
+	}
+	return localizedformat.FormatTimeInZone(parsed, lang, localizedformat.ServerLocation())
+}
+
+func formatHealthTimestampContext(ctx context.Context, value, lang string) string {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return value
+	}
+	return localizedformat.FormatTimeInContext(ctx, parsed, lang)
 }
 
 func healthTimeISO(value *string) string {
@@ -1964,11 +1986,11 @@ func healthTimeISO(value *string) string {
 	return *value
 }
 
-func nullableHealthTime(value *string) string {
+func nullableHealthTime(request *http.Request, value *string, lang string) string {
 	if value == nil {
 		return "null"
 	}
-	return formatHealthTimestamp(*value)
+	return formatHealthTimestamp(request, *value, lang)
 }
 
 // respondHealthHTML responds with HTML health page
@@ -1981,8 +2003,15 @@ func (s *Server) respondHealthHTML(w http.ResponseWriter, r *http.Request, healt
 	baseData.SEO.Title = pageTitle
 
 	data := &HealthPageData{
-		PageData: *baseData,
-		Health:   health,
+		PageData:         *baseData,
+		Health:           health,
+		BuildDateDisplay: formatHealthTimestamp(r, health.Build.Date, baseData.Lang),
+		TimestampDisplay: formatHealthTimestamp(r, health.Timestamp.Format(time.RFC3339), baseData.Lang),
+	}
+	if health.Maintenance != nil {
+		data.MaintenanceSinceDisplay = formatHealthTimestamp(r, health.Maintenance.Since, baseData.Lang)
+		data.SelfHealingLastAttemptDisplay = nullableHealthTime(r, health.Maintenance.SelfHealing.LastAttempt, baseData.Lang)
+		data.SelfHealingNextAttemptDisplay = nullableHealthTime(r, health.Maintenance.SelfHealing.NextAttempt, baseData.Lang)
 	}
 
 	if s.renderer == nil {

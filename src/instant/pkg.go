@@ -1,7 +1,6 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -9,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"net/url"

@@ -58,10 +58,10 @@ func TestShutdownCompletesCleanupAfterHTTPDrainTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &Server{
-		config:          config.DefaultServerConfig(),
-		logManager:      logManager,
+		config:           config.DefaultServerConfig(),
+		logManager:       logManager,
 		httpServerReload: reloadable,
-		pidFile:         pidFile,
+		pidFile:          pidFile,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()

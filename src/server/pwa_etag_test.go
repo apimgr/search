@@ -334,10 +334,10 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 
 func TestOfflineVariantEncodesRenderedThemeLanguageAndConsent(t *testing.T) {
 	tests := []struct {
-		name                          string
-		theme, language               string
+		name                               string
+		theme, language                    string
 		hasConsent, preferences, analytics bool
-		want                          string
+		want                               string
 	}{
 		{name: "default rendering", theme: "dark", language: "en", want: "dark.en.unset"},
 		{name: "consented preferences", theme: "light", language: "fr", hasConsent: true, preferences: true, want: "light.fr.p1a0"},

@@ -11,7 +11,7 @@ type contextKey struct{}
 // Tracker accumulates response-local durations without sharing values between requests.
 type Tracker struct {
 	databaseNanos atomic.Int64
-	renderNanos  atomic.Int64
+	renderNanos   atomic.Int64
 }
 
 // NewTracker creates a request-scoped timing tracker.

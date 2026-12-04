@@ -1362,6 +1362,14 @@
                             }
                           }
                         },
+                        "database": {
+                          "type": "object",
+                          "properties": {
+                            "fallback": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
                         "geoip": {
                           "type": "string"
                         },
@@ -15699,6 +15707,14 @@
                       "type": "object",
                       "properties": {
                         "cache": {
+                          "type": "object",
+                          "properties": {
+                            "fallback": {
+                              "type": "boolean"
+                            }
+                          }
+                        },
+                        "database": {
                           "type": "object",
                           "properties": {
                             "fallback": {

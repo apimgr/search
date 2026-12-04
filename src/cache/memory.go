@@ -17,7 +17,7 @@ type MemoryCache struct {
 	cleanupStop chan struct{}
 	cleanupOnce sync.Once
 	cleanupWG   sync.WaitGroup
-	diagnostic   DiagnosticObserver
+	diagnostic  DiagnosticObserver
 }
 
 // cacheItem represents a cached item

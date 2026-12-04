@@ -31,6 +31,7 @@ import (
 	"github.com/apimgr/search/src/backup"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/display"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/logging"
@@ -368,7 +369,7 @@ func runMaintenanceToken(action, prefix string) {
 			}
 			fmt.Print(serverCLITf("server_cli.maintenance.token_list_row", "prefix", tokenPrefix, "kind", kind, "name", name, "owner", ownerID, "status", serverCLIText("server_cli.maintenance.token_status_"+status)))
 			if createdAt.Valid {
-				fmt.Print(serverCLITf("server_cli.maintenance.token_created", "date", time.Unix(createdAt.Int64, 0).UTC().Format(time.RFC3339)))
+				fmt.Print(serverCLITf("server_cli.maintenance.token_created", "date", localizedformat.FormatTimeInZone(time.Unix(createdAt.Int64, 0), serverCLILanguage(), localizedformat.ClientLocation())))
 			}
 			fmt.Println()
 		}
@@ -1114,7 +1115,7 @@ func printComplianceReport(cfg *config.ServerConfig) error {
 	fmt.Println(serverCLITf("server_cli.maintenance.report_open_security_reports", "count", openReports))
 	lastBackupText := serverCLIText("server_cli.maintenance.none")
 	if !lastBackup.IsZero() {
-		lastBackupText = lastBackup.UTC().Format(time.RFC3339)
+		lastBackupText = localizedformat.FormatTimeInZone(lastBackup, serverCLILanguage(), localizedformat.ClientLocation())
 	}
 	fmt.Println(serverCLITf("server_cli.maintenance.report_last_backup", "date", lastBackupText))
 	fmt.Println()

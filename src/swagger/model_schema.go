@@ -148,6 +148,6 @@ func RequestBodyFromModel(model any, required bool) *RequestBody {
 	}
 	return &RequestBody{
 		Required: required,
-		Content: map[string]MediaType{"application/json": {Schema: schema}},
+		Content:  map[string]MediaType{"application/json": {Schema: schema}},
 	}
 }

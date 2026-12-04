@@ -1,7 +1,6 @@
 package direct
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"bytes"
 	"compress/gzip"
@@ -13,6 +12,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"mime"
 	"net"
@@ -27,12 +27,13 @@ import (
 	"unicode"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // RobotsHandler handles robots:{domain} queries
@@ -1620,7 +1621,7 @@ func performNetworkSafetyChecks(ctx context.Context, client *http.Client, domain
 
 	registration, found, registrantPrivate, privacyKnown := fetchDomainRegistrationInfo(ctx, client, domain)
 	if found {
-		checks = append(checks, safetyCheck{Name: "Domain Age", Passed: true, Known: true, Details: fmt.Sprintf("RDAP registration date %s; domain age %d days", registration.Format("2006-01-02"), int(time.Since(registration).Hours()/24))})
+		checks = append(checks, safetyCheck{Name: "Domain Age", Passed: true, Known: true, Details: fmt.Sprintf("RDAP registration date %s; domain age %d days", localizedformat.FormatDateInContext(ctx, registration, LangFromContext(ctx)), int(time.Since(registration).Hours()/24))})
 	} else {
 		checks = append(checks, safetyCheck{Name: "Domain Age", Details: "RDAP registration date is unavailable"})
 	}

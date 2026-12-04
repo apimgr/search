@@ -13,8 +13,12 @@ import (
 type EnvConfig struct {
 	// Runtime Variables (Always Checked) - per AI.md PART 5
 	// NO_COLOR and TERM are checked directly where needed (not stored here)
-	Domain        string // FQDN override (highest priority for hostname resolution)
-	Mode          string // production (default) or development
+	Domain string // FQDN override (highest priority for hostname resolution)
+	Mode   string // production (default) or development
+	Port   string // Server port
+	Listen string // Listen address
+
+	// Init-only variables seed configuration on first run.
 	SMTPHost      string // SMTP server hostname
 	SMTPPort      int    // SMTP server port (default: 587)
 	SMTPUsername  string // SMTP authentication username
@@ -22,8 +26,9 @@ type EnvConfig struct {
 	SMTPFromName  string // Sender name (default: app title)
 	SMTPFromEmail string // Sender email (default: no-reply@{fqdn})
 	SMTPTLS       string // TLS mode: auto, starttls, tls, none
-	// I2P_ENABLED overrides the configured and container-derived value.
-	I2PEnabled string
+	// I2P_ENABLED seeds server.i2p.enabled on first run.
+	I2PEnabled      string
+	I2PFlagOverride *bool
 
 	// Directory Variables (Every Startup) - per AI.md PART 5
 	ConfigDir   string // Configuration directory
@@ -31,12 +36,12 @@ type EnvConfig struct {
 	LogDir      string // Log directory
 	DatabaseDir string // SQLite database directory
 	BackupDir   string // Backup directory
-	// Runtime bind overrides (every startup).
-	Port   string // Server port
-	Listen string // Listen address
-
 	// Init-Only Variables (First Run Only) - per AI.md PART 5
-	// First-run database driver; aliases are normalized by the database layer.
+	// First-run database driver and host.
+	DatabaseType  string
+	DatabaseHost  string
+	DatabaseToken string
+	// Deprecated first-run database driver alias.
 	DatabaseDriver string
 	// First-run database connection URL.
 	DatabaseURL string
@@ -49,7 +54,31 @@ type EnvConfig struct {
 // LoadFromEnv loads configuration from environment variables per AI.md PART 5.
 // Only loads the exact env vars specified in AI.md - no undocumented variants.
 func LoadFromEnv() *EnvConfig {
+	cfg := LoadRuntimeFromEnv()
+	initValues := LoadInitFromEnv()
+	cfg.SMTPHost = initValues.SMTPHost
+	cfg.SMTPPort = initValues.SMTPPort
+	cfg.SMTPUsername = initValues.SMTPUsername
+	cfg.SMTPPassword = initValues.SMTPPassword
+	cfg.SMTPFromName = initValues.SMTPFromName
+	cfg.SMTPFromEmail = initValues.SMTPFromEmail
+	cfg.SMTPTLS = initValues.SMTPTLS
+	cfg.I2PEnabled = initValues.I2PEnabled
+	cfg.DatabaseDriver = initValues.DatabaseDriver
+	cfg.DatabaseType = initValues.DatabaseType
+	cfg.DatabaseHost = initValues.DatabaseHost
+	cfg.DatabaseToken = initValues.DatabaseToken
+	cfg.DatabaseURL = initValues.DatabaseURL
+	cfg.CacheURL = initValues.CacheURL
+	cfg.ApplicationName = initValues.ApplicationName
+	cfg.ApplicationTagline = initValues.ApplicationTagline
+	return cfg
+}
+
+// LoadRuntimeFromEnv reads only variables that apply on every start.
+func LoadRuntimeFromEnv() *EnvConfig {
 	cfg := &EnvConfig{}
+	cfg.I2PFlagOverride = getI2PFlagOverride()
 
 	// Runtime Variables (Always Checked) - per AI.md PART 5
 	// NO_COLOR and TERM checked directly via os.Getenv where needed
@@ -57,6 +86,22 @@ func LoadFromEnv() *EnvConfig {
 	// Left empty when MODE is unset so server.yml's own mode still applies;
 	// GetApplicationMode() falls back to production for an empty or unknown value
 	cfg.Mode = os.Getenv("MODE")
+	cfg.Port = os.Getenv("PORT")
+	cfg.Listen = os.Getenv("LISTEN")
+
+	// Directory Variables (Every Startup) - per AI.md PART 5
+	cfg.ConfigDir = os.Getenv("CONFIG_DIR")
+	cfg.DataDir = os.Getenv("DATA_DIR")
+	cfg.LogDir = os.Getenv("LOG_DIR")
+	cfg.DatabaseDir = os.Getenv("DATABASE_DIR")
+	cfg.BackupDir = os.Getenv("BACKUP_DIR")
+	return cfg
+}
+
+// LoadInitFromEnv reads variables only when creating the first-run config.
+func LoadInitFromEnv() *EnvConfig {
+	cfg := &EnvConfig{}
+	// Init-Only Variables (First Run Only) - per AI.md PART 5
 	cfg.SMTPHost = os.Getenv("SMTP_HOST")
 	if rawPort := strings.TrimSpace(os.Getenv("SMTP_PORT")); rawPort != "" {
 		port, err := strconv.Atoi(rawPort)
@@ -74,18 +119,9 @@ func LoadFromEnv() *EnvConfig {
 	cfg.SMTPTLS = os.Getenv("SMTP_TLS")
 	cfg.I2PEnabled = os.Getenv("I2P_ENABLED")
 
-	// Directory Variables (Every Startup) - per AI.md PART 5
-	cfg.ConfigDir = os.Getenv("CONFIG_DIR")
-	cfg.DataDir = os.Getenv("DATA_DIR")
-	cfg.LogDir = os.Getenv("LOG_DIR")
-	cfg.DatabaseDir = os.Getenv("DATABASE_DIR")
-	cfg.BackupDir = os.Getenv("BACKUP_DIR")
-
-	// Runtime bind overrides (Every Startup) - per AI.md PART 5
-	cfg.Port = os.Getenv("PORT")
-	cfg.Listen = os.Getenv("LISTEN")
-
-	// Init-Only Variables (First Run Only) - per AI.md PART 5
+	cfg.DatabaseType = os.Getenv("DB_TYPE")
+	cfg.DatabaseHost = os.Getenv("DB_HOST")
+	cfg.DatabaseToken = os.Getenv("DB_TOKEN")
 	cfg.DatabaseDriver = os.Getenv("DATABASE_DRIVER")
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
 	cfg.CacheURL = os.Getenv("CACHE_URL")
@@ -93,6 +129,24 @@ func LoadFromEnv() *EnvConfig {
 	cfg.ApplicationTagline = os.Getenv("APPLICATION_TAGLINE")
 
 	return cfg
+}
+
+// OutputEmojiOverrideFromEnv applies the binary-scoped output override over a
+// saved output.emoji value while leaving automatic terminal behavior intact.
+func OutputEmojiOverrideFromEnv(raw string, configured *bool) *bool {
+	if strings.TrimSpace(raw) == "" {
+		return configured
+	}
+	defaultValue := false
+	if configured != nil {
+		defaultValue = *configured
+	}
+	value, err := ParseBool(raw, defaultValue)
+	if err != nil {
+		slog.Warn("invalid boolean; using configured output setting", "setting", "output.emoji", "env", "SEARCH_OUTPUT_EMOJI")
+		return configured
+	}
+	return &value
 }
 
 // GetApplicationMode returns the normalized application mode.

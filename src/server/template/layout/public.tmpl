@@ -1,62 +1,32 @@
-{{define "public"}}
-<!DOCTYPE html>
-{{/* Per AI.md PART 31: Dynamic lang and dir for RTL support */}}
-<html lang="{{default "en" .Lang}}" dir="{{default "ltr" .Dir}}" class="theme-{{default "dark" .Theme}} font-size-{{default "medium" .Prefs.FontSize}} results-density-{{default "comfortable" .Prefs.ResultsDensity}}" data-theme-mode="{{default "dark" .ThemeMode}}" data-api-base="{{.APIBasePath}}" data-build="{{buildStamp}}">
-  <head>
-    {{template "head" .}}
-    {{block "extra_head" .}}{{end}}
-    {{/* Per AI.md PART 16: analytics only when server.tracking is configured AND
-    the visitor's cookie_consent grants the analytics category. Empty
-    TrackingHTML renders nothing — no third-party script is fetched. */}}
-    {{if .TrackingHTML}}{{.TrackingHTML}}{{end}}
-  </head>
-  <body class="page-{{.Page}}">
-    {{/* Skip link for keyboard navigation - WCAG 2.1 AA */}}
-    <a href="#main-content" class="skip-link">{{t "accessibility.skip_to_main_content"}}</a>
-    <a href="#navigation" class="skip-link">{{t "accessibility.skip_to_navigation"}}</a>
+{{define "body"}}
+{{template "public/header" .}}
+<main id="main-content" class="site-main">
+  {{if .Flash}}
+  <div class="flash flash-{{.Flash.Type}}" role="alert">
+    {{.Flash.Message}}
+    <button class="flash-close" aria-label="{{t "common.close"}}">&times;</button>
+  </div>
+  {{end}}
+  {{block "content" .}}{{end}}
+</main>
+{{template "public/footer" .}}
+{{template "public/nav_drawer" .}}
+{{end}}
 
-    {{/* Announcements remain above the bottom banner dock. */}}
-    {{template "announcements" .}}
-    <div class="banner-dock">
-      {{template "cookie_consent" .}}
+{{define "dialogs"}}
+{{template "public/cookie_consent_dialog" .}}
+<dialog class="modal mobile-preferences-sheet" data-js-mobile-preferences role="dialog" aria-modal="true" aria-labelledby="mobile-preferences-title">
+  <div class="modal-content">
+    <div class="dialog-header modal-header">
+      <h2 class="modal-title" id="mobile-preferences-title">{{t "preferences.title"}}</h2>
+      <form method="dialog">
+        <button type="submit" class="modal-close" aria-label="{{t "common.close"}}" autofocus>&times;</button>
+      </form>
     </div>
-
-    {{/* Public header */}}
-    {{template "public/header" .}}
-
-    <main id="main-content" class="main-content page-{{.Page}}">
-      {{/* Flash messages */}}
-      {{if .Flash}}
-      <div class="flash flash-{{.Flash.Type}}" role="alert">
-        {{.Flash.Message}}
-        <button class="flash-close" aria-label="{{t "common.close"}}">&times;</button>
-      </div>
-      {{end}}
-
-      {{/* Main content area */}}
-      {{block "content" .}}{{end}}
-    </main>
-    {{template "public/footer" .}}
-
-    <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-label="{{t "accessibility.notifications"}}" data-toast-duration="{{.Config.Server.Notifications.WebUI.Duration}}" data-toast-warning-duration="{{.Config.Server.Notifications.WebUI.WarningDuration}}"></div>
-    {{template "public/cookie_consent_dialog" .}}
-    <dialog class="modal mobile-preferences-sheet" data-js-mobile-preferences role="dialog" aria-modal="true" aria-labelledby="mobile-preferences-title">
-      <div class="modal-content">
-        <div class="dialog-header modal-header">
-          <h2 class="modal-title" id="mobile-preferences-title">{{t "preferences.title"}}</h2>
-          <form method="dialog">
-            <button type="submit" class="modal-close" aria-label="{{t "common.close"}}" autofocus>&times;</button>
-          </form>
-        </div>
-        <div class="dialog-body modal-body" data-js-mobile-preferences-content aria-busy="false">
-          <p role="status" data-js-mobile-preferences-loading>{{t "common.loading"}}</p>
-        </div>
-      </div>
-    </dialog>
-    {{template "public/page_dialogs" .}}
-    {{if .TrackingNoscriptHTML}}{{.TrackingNoscriptHTML}}{{end}}
-
-    {{template "scripts" .}}
-  </body>
-</html>
+    <div class="dialog-body modal-body" data-js-mobile-preferences-content aria-busy="false">
+      <p role="status" data-js-mobile-preferences-loading>{{t "common.loading"}}</p>
+    </div>
+  </div>
+</dialog>
+{{template "public/page_dialogs" .}}
 {{end}}

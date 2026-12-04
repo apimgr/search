@@ -58,12 +58,15 @@ func TestConfigSaveMigratesGeneratedSecretsAndPreservesOperatorSecrets(t *testin
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
 	secretPath := filepath.Join(dir, "secrets.yml")
-	generatedToken := strings.Repeat("a", 64)
+	generatedToken := "adm_" + strings.Repeat("a", 32)
 	if err := os.WriteFile(path, []byte("server:\n  token: "+generatedToken+"\n  pages:\n    contact:\n      captcha_secret_key: operator-captcha-secret\n  backup:\n    encryption_password: backup-key-material\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(secretPath, []byte("server:\n  notifications:\n    email:\n      smtp:\n        password: smtp-password\n"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	if changed, err := migrateLegacyConfiguration(path); err != nil || !changed {
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v", changed, err)
 	}
 	cfg, err := LoadServerConfigFromFile(path)
 	if err != nil {
@@ -99,9 +102,12 @@ func TestConfigSaveMigratesGeneratedSecretsAndPreservesOperatorSecrets(t *testin
 func TestConfigSavePreservesOperatorTokenInServerConfig(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
-	const operatorToken = "operator-managed-token"
+	const operatorToken = "adm_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	if err := os.WriteFile(path, []byte("server:\n  token: "+operatorToken+"\n"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	if changed, err := migrateLegacyConfiguration(path); err != nil || !changed {
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v", changed, err)
 	}
 	cfg, err := LoadServerConfigFromFile(path)
 	if err != nil {
@@ -132,7 +138,7 @@ func TestConfigLoadCorrectsConfigAndDropInModes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  port: 8080\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropInDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -149,32 +155,34 @@ func TestConfigLoadCorrectsConfigAndDropInModes(t *testing.T) {
 		}
 	}
 	if mode := fileMode(t, dropInDir); mode != 0700 {
-		t.Errorf("yaml.d mode = %04o, want 0700", mode)
+		t.Errorf("server.d mode = %04o, want 0700", mode)
 	}
 }
 
-func TestGeneratedLogConfigUsesSharedDefaultsAndOnlyOverrides(t *testing.T) {
+func TestInitialConfigWritesOnlyNonDefaultValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
 	cfg := DefaultServerConfig()
 	cfg.Server.Logs.Level = "debug"
 	if err := cfg.SaveServerConfigToFile(path); err != nil {
 		t.Fatalf("Save() error = %v", err)
 	}
-	logsPath := filepath.Join(filepath.Dir(path), "yaml.d", "logs.yml")
-	data, err := os.ReadFile(logsPath)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read generated logs area: %v", err)
+		t.Fatalf("read server.yml: %v", err)
 	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
-		t.Fatalf("parse generated logs area: %v", err)
+		t.Fatalf("parse server.yml: %v", err)
 	}
 	logs := mappingValue(mappingValue(document.Content[0], "server"), "logs")
 	if got := mappingValue(logs, "level"); got == nil || got.Value != "debug" {
-		t.Fatalf("logs override = %#v, want debug", got)
+		t.Fatalf("server.logs.level = %#v, want debug", got)
 	}
 	if mappingValue(logs, "defaults") != nil {
 		t.Fatalf("default log settings should not be written: %#v", logs)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("initial config unexpectedly created server.d: %v", err)
 	}
 	loaded, err := LoadServerConfigFromFile(path)
 	if err != nil {
@@ -191,7 +199,7 @@ func TestPeekServerAuditSettingsUsesMergedLogsDropIns(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("server:\n  logs:\n    audit:\n      filename: audit-main.jsonl\n      group: main-readers\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dropInDir := filepath.Join(configDir, "yaml.d")
+	dropInDir := filepath.Join(configDir, "server.d")
 	if err := os.Mkdir(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -299,9 +307,9 @@ func TestPeekServerPortAndAddressMergeOrderedDropIns(t *testing.T) {
 	if err := os.WriteFile(path, []byte("server:\n  port: \"8080,8443\"\n  address: 127.0.0.1\n"), 0600); err != nil {
 		t.Fatalf("write server.yml: %v", err)
 	}
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.Mkdir(dropInDir, 0700); err != nil {
-		t.Fatalf("create yaml.d: %v", err)
+		t.Fatalf("create server.d: %v", err)
 	}
 	for name, content := range map[string]string{
 		"10-listen.yml": "server:\n  port: \"8181,8444\"\n  address: \"::1\"\n",
@@ -344,9 +352,9 @@ func TestPeekServerSkipsMalformedFilesUntilFullLoadFile(t *testing.T) {
 			if err := os.WriteFile(path, []byte(base), 0600); err != nil {
 				t.Fatalf("write server.yml: %v", err)
 			}
-			dropInDir := filepath.Join(dir, "yaml.d")
+			dropInDir := filepath.Join(dir, "server.d")
 			if err := os.Mkdir(dropInDir, 0700); err != nil {
-				t.Fatalf("create yaml.d: %v", err)
+				t.Fatalf("create server.d: %v", err)
 			}
 			if err := os.WriteFile(filepath.Join(dropInDir, "10-invalid.yml"), []byte("server: [\n"), 0600); err != nil {
 				t.Fatalf("write malformed drop-in: %v", err)

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	legacycrypto "github.com/ProtonMail/gopenpgp/v2/crypto"
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
+	legacycrypto "github.com/ProtonMail/gopenpgp/v2/crypto"
 )
 
 // generateTestKeypair is a shared helper so every test that needs a real

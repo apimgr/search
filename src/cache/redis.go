@@ -73,39 +73,36 @@ func NewRedisCache(cfg *RedisConfig) (*RedisCache, error) {
 
 	var client redis.UniversalClient
 
+	var err error
 	var tlsEnabled bool
 	var skipVerify = cfg.TLSSkipVerify
 	if cfg.URL != "" {
-		// URL-based connection
-		connectionURL, enabled, skipOverride, err := parseRedisConnectionURL(cfg.URL)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse cache URL: %w", err)
+		parsedURL, parseErr := url.Parse(strings.TrimSpace(cfg.URL))
+		if parseErr != nil {
+			return nil, fmt.Errorf("failed to parse cache URL: %w", parseErr)
 		}
-		tlsEnabled = enabled
-		if skipOverride != nil {
-			skipVerify = *skipOverride
+		if strings.EqualFold(parsedURL.Scheme, "unix") {
+			opts, err := parseRedisUnixSocketURL(cfg.URL, cfg.Timeout)
+			if err != nil {
+				return nil, fmt.Errorf("failed to parse cache URL: %w", err)
+			}
+			if cfg.PoolSize > 0 {
+				opts.PoolSize = cfg.PoolSize
+			}
+			if cfg.MinIdle > 0 {
+				opts.MinIdleConns = cfg.MinIdle
+			}
+			newClient, err := newRedisClient(opts, cfg)
+			if err != nil {
+				return nil, err
+			}
+			client = newClient
+		} else {
+			client, err = newRedisURLClient(cfg, &tlsEnabled, &skipVerify)
+			if err != nil {
+				return nil, err
+			}
 		}
-		opts, err := redis.ParseURL(connectionURL)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse cache URL: %w", err)
-		}
-		if cfg.PoolSize > 0 {
-			opts.PoolSize = cfg.PoolSize
-		}
-		if cfg.MinIdle > 0 {
-			opts.MinIdleConns = cfg.MinIdle
-		}
-		if !tlsEnabled {
-			opts.TLSConfig = nil
-		}
-		if tlsEnabled {
-			opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: skipVerify}
-		}
-		newClient, err := newRedisClient(opts, cfg)
-		if err != nil {
-			return nil, err
-		}
-		client = newClient
 	} else {
 		// Host/port based connection
 		addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
@@ -137,7 +134,110 @@ func NewRedisCache(cfg *RedisConfig) (*RedisCache, error) {
 	}, nil
 }
 
+func newRedisURLClient(cfg *RedisConfig, tlsEnabled *bool, skipVerify *bool) (redis.UniversalClient, error) {
+	connectionURL, enabled, skipOverride, err := parseRedisConnectionURL(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse cache URL: %w", err)
+	}
+	*tlsEnabled = enabled
+	if skipOverride != nil {
+		*skipVerify = *skipOverride
+	}
+	opts, err := redis.ParseURL(connectionURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse cache URL: %w", err)
+	}
+	if cfg.PoolSize > 0 {
+		opts.PoolSize = cfg.PoolSize
+	}
+	if cfg.MinIdle > 0 {
+		opts.MinIdleConns = cfg.MinIdle
+	}
+	if !*tlsEnabled {
+		opts.TLSConfig = nil
+	}
+	if *tlsEnabled {
+		opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: *skipVerify}
+	}
+	return newRedisClient(opts, cfg)
+}
+
+func parseRedisUnixSocketURL(raw string, timeout time.Duration) (*redis.Options, error) {
+	value := strings.TrimSpace(raw)
+	if len(value) < len("unix://") || !strings.EqualFold(value[:len("unix://")], "unix://") {
+		return nil, fmt.Errorf("unsupported cache URL scheme")
+	}
+	pathAndQuery := value[len("unix://"):]
+	password := ""
+	if delimiter := strings.LastIndex(pathAndQuery, "@"); delimiter >= 0 {
+		userinfo := pathAndQuery[:delimiter]
+		pathAndQuery = pathAndQuery[delimiter+1:]
+		if strings.Contains(userinfo, ":") {
+			username, rawPassword, _ := strings.Cut(userinfo, ":")
+			if username != "" {
+				return nil, fmt.Errorf("unix cache URL does not support a username")
+			}
+			password = decodeURLUserInfo(rawPassword)
+		} else {
+			password = decodeURLUserInfo(userinfo)
+		}
+	}
+	u, err := url.Parse("unix://" + pathAndQuery)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(u.Scheme, "unix") || u.Host != "" || !filepath.IsAbs(u.Path) || u.Path == "/" {
+		return nil, fmt.Errorf("unix cache URL must contain an absolute socket path")
+	}
+	query := u.Query()
+	databaseIndex := 0
+	if values, exists := query["db"]; exists {
+		if len(values) != 1 {
+			return nil, fmt.Errorf("unix cache URL db option must appear once")
+		}
+		databaseIndex, err = strconv.Atoi(values[0])
+		if err != nil || databaseIndex < 0 {
+			return nil, fmt.Errorf("unix cache URL db option must be a nonnegative integer")
+		}
+		query.Del("db")
+	}
+	if len(query) != 0 || u.Fragment != "" {
+		return nil, fmt.Errorf("unix cache URL has unsupported options")
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	return &redis.Options{
+		Network:      "unix",
+		Addr:         filepath.Clean(u.Path),
+		Password:     password,
+		DB:           databaseIndex,
+		DialTimeout:  timeout,
+		ReadTimeout:  timeout,
+		WriteTimeout: timeout,
+	}, nil
+}
+
+func decodeURLUserInfo(value string) string {
+	var decoded strings.Builder
+	decoded.Grow(len(value))
+	for index := 0; index < len(value); index++ {
+		if value[index] == '%' && index+2 < len(value) {
+			if high, highErr := strconv.ParseUint(value[index+1:index+2], 16, 8); highErr == nil {
+				if low, lowErr := strconv.ParseUint(value[index+2:index+3], 16, 8); lowErr == nil {
+					decoded.WriteByte(byte(high<<4 | low))
+					index += 2
+					continue
+				}
+			}
+		}
+		decoded.WriteByte(value[index])
+	}
+	return decoded.String()
+}
+
 func parseRedisConnectionURL(raw string) (string, bool, *bool, error) {
+	// URL-based connection
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", false, nil, err

@@ -703,38 +703,6 @@ dialog.modal.mobile-preferences-sheet .modal-body {
     padding-inline: var(--space-0);
 }
 
-.cookie-banner .btn-accept,
-.cookie-banner .btn-decline {
-    min-block-size: var(--tap-target);
-    padding-block: var(--space-2);
-    padding-inline: var(--space-6);
-    border-start-start-radius: var(--radius-base);
-    border-start-end-radius: var(--radius-base);
-    border-end-end-radius: var(--radius-base);
-    border-end-start-radius: var(--radius-base);
-    font-size: var(--font-size-sm);
-    cursor: pointer;
-    border: none;
-}
-
-.cookie-banner .btn-accept {
-    background: var(--color-on-overlay);
-    color: var(--color-accent);
-}
-
-.cookie-banner .btn-decline {
-    background: transparent;
-    color: var(--color-on-overlay);
-}
-
-.cookie-banner .btn-decline:hover {
-	text-decoration: underline;
-}
-
-.cookie-banner .btn-accept:hover {
-    opacity: 0.9;
-}
-
 /* ==============================================================================
  * PWA UPDATE BANNER
  * Per AI.md PART 16: overlay stacking order is
@@ -1087,101 +1055,6 @@ dialog.modal.mobile-preferences-sheet .modal-body {
 .nav-link:hover,
 .nav-link[aria-current="page"] {
     color: var(--color-primary);
-}
-
-/* Sub-header search bar — shown below header on non-home pages */
-.subheader {
-    background-color: var(--color-bg);
-    border-block-end: var(--border-width) solid var(--color-border);
-    padding-block: var(--space-2);
-    padding-inline: var(--space-4);
-    display: flex;
-    justify-content: center;
-    box-sizing: border-box;
-    inline-size: 100%;
-    min-inline-size: 0;
-}
-
-.subheader-form {
-    display: flex;
-    align-items: stretch;
-    inline-size: 100%;
-    min-inline-size: 0;
-    max-inline-size: 700px;
-    box-shadow: var(--shadow-sm);
-    border-start-start-radius: var(--radius-full);
-    border-start-end-radius: var(--radius-full);
-    border-end-end-radius: var(--radius-full);
-    border-end-start-radius: var(--radius-full);
-}
-
-.subheader-input {
-    flex: 1;
-    min-inline-size: 0;
-    min-block-size: 44px;
-    padding-block: var(--space-2);
-    padding-inline: var(--space-4);
-    background-color: var(--color-bg-active);
-    border: var(--border-width-strong) solid var(--color-border);
-    border-inline-end: none;
-    border-start-start-radius: var(--radius-full);
-    border-start-end-radius: var(--radius-none);
-    border-end-end-radius: var(--radius-none);
-    border-end-start-radius: var(--radius-full);
-    color: var(--color-text);
-    font-size: var(--font-size-sm);
-}
-
-.subheader-input:focus {
-    outline: none;
-    border-color: var(--color-primary);
-}
-
-.subheader-adv-btn {
-    background: var(--color-bg-secondary);
-    border: var(--border-width-strong) solid var(--color-border);
-    border-inline-start: none;
-    border-inline-end: none;
-    color: var(--color-muted);
-    cursor: pointer;
-    min-block-size: 44px;
-    min-inline-size: 44px;
-    padding-block: var(--space-0);
-    padding-inline: var(--space-3);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background-color var(--transition-base), color var(--transition-base);
-}
-
-.subheader-adv-btn:hover {
-    background: var(--color-bg-active);
-    color: var(--color-text);
-}
-
-.subheader-btn {
-    min-block-size: 44px;
-    min-inline-size: 44px;
-    padding-block: var(--space-2);
-    padding-inline: var(--space-5);
-    background-color: var(--color-primary);
-    border: var(--border-width-strong) solid var(--color-primary);
-    border-start-start-radius: var(--radius-none);
-    border-start-end-radius: var(--radius-full);
-    border-end-end-radius: var(--radius-full);
-    border-end-start-radius: var(--radius-none);
-    color: var(--color-on-primary);
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background-color var(--transition-base);
-    flex-shrink: 0;
-}
-
-.subheader-btn:hover {
-    background-color: var(--color-secondary);
-    border-color: var(--color-secondary);
 }
 
 /* Header actions - theme toggle + settings icons, grouped on the right */
@@ -6141,24 +6014,12 @@ pre.code-block .copy-value {
 }
 
 .feature-list {
-    display: grid;
-    gap: var(--space-3);
     list-style: none;
-    padding-block: var(--space-0);
-    padding-inline: var(--space-0);
-    margin-block: var(--space-0);
-    margin-inline: var(--space-0);
-}
-
-.feature-list > li {
-    display: grid;
-    gap: var(--space-2);
-    padding-block: var(--space-3);
-    border-block-end: var(--border-width) solid var(--color-border);
-}
-
-.feature-list > li:last-child {
-    border-block-end: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
 }
 
 .feature-enabled {
@@ -6168,6 +6029,27 @@ pre.code-block .copy-value {
 .feature-disabled {
     color: var(--color-muted);
     text-decoration: line-through;
+}
+
+.node-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.node-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.node-list .code-block {
+    flex: 1;
+    min-inline-size: 0;
 }
 
 .auto-refresh {
@@ -6952,6 +6834,20 @@ textarea.form-input + .form-help {
         border-start-end-radius: var(--radius-none);
         border-end-end-radius: var(--radius-none);
         border-end-start-radius: var(--radius-none);
+    }
+}
+
+/* md */
+@media (min-width: 768px) {
+    .feature-list {
+        flex-direction: row;
+        flex-wrap: wrap;
+        gap: var(--space-2) var(--space-6);
+    }
+
+    .feature-enabled:has(.code-block),
+    .feature-disabled:has(.code-block) {
+        flex-basis: 100%;
     }
 }
 

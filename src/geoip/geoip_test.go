@@ -182,7 +182,7 @@ func TestUpdateDatabasesKeepsFreshnessPerSuccessfulSource(t *testing.T) {
 	dir := t.TempDir()
 	writeTempMMDB(t, dir, countryFile)
 	writeTempMMDB(t, dir, asnFile)
-	oldMarker := time.Now().UTC().Add(-22 * 24 * time.Hour).Format(time.RFC3339) + "\n"
+	oldMarker := time.Now().UTC().Add(-22*24*time.Hour).Format(time.RFC3339) + "\n"
 	for _, marker := range []string{"country.last_updated", "asn.last_updated"} {
 		if err := os.WriteFile(filepath.Join(dir, marker), []byte(oldMarker), 0600); err != nil {
 			t.Fatalf("write stale %s: %v", marker, err)
@@ -802,7 +802,6 @@ func TestLookupCountryUsesCanonicalNestedFormat(t *testing.T) {
 		t.Errorf("LookupCountry country.iso_code = %q, want %q", got, "DE")
 	}
 }
-
 
 func TestLookupCountryIgnoresDeprecatedFlatFields(t *testing.T) {
 	for _, field := range []string{"country_code", "iso_code"} {

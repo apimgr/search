@@ -265,10 +265,10 @@ func isOfflineCachePublicPage(r *http.Request, status int, csrfCookieName string
 		return false
 	}
 	allowedCookies := map[string]struct{}{
-		csrfCookieName: {},
-		"search_build": {},
-		"theme": {},
-		"lang": {},
+		csrfCookieName:   {},
+		"search_build":   {},
+		"theme":          {},
+		"lang":           {},
 		"cookie_consent": {},
 	}
 	for _, cookie := range r.Cookies() {

@@ -25,10 +25,10 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/owner"
 	"github.com/apimgr/search/src/swagger"
-	"github.com/apimgr/search/src/common/version"
 )
 
 const mcpProtocolVersion = "2026-07-28"
@@ -43,9 +43,9 @@ type mcpRequest struct {
 }
 
 type mcpResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  interface{}     `json:"result,omitempty"`
+	JSONRPC string            `json:"jsonrpc"`
+	ID      json.RawMessage   `json:"id"`
+	Result  interface{}       `json:"result,omitempty"`
 	Error   *mcpResponseError `json:"error,omitempty"`
 }
 
@@ -303,7 +303,7 @@ func (h *Handler) baseMCPTools(r *http.Request) []mcpTool {
 			continue
 		}
 		if route.Auth == "operator" && h.operatorAuthError(r) != nil {
-				continue
+			continue
 		}
 		tools = append(tools, mcpTool{Name: route.OperationID, Description: route.Summary, InputSchema: mcpInputSchema(operation), Annotations: mcpToolAnnotations(method), Path: path, Method: method, Operation: operation})
 	}

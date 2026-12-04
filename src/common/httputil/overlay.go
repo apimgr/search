@@ -46,7 +46,16 @@ func OverlayURLFromRequest(r *http.Request) (OverlayURL, bool) {
 	if r == nil {
 		return OverlayURL{}, false
 	}
-	overlay, ok := r.Context().Value(overlayURLContextKey{}).(OverlayURL)
+	return OverlayURLFromContext(r.Context())
+}
+
+// OverlayURLFromContext returns a configured hidden-service origin carried by
+// a request context.
+func OverlayURLFromContext(ctx context.Context) (OverlayURL, bool) {
+	if ctx == nil {
+		return OverlayURL{}, false
+	}
+	overlay, ok := ctx.Value(overlayURLContextKey{}).(OverlayURL)
 	return overlay, ok && overlay.Host != "" && (overlay.Kind == "tor" || overlay.Kind == "i2p")
 }
 

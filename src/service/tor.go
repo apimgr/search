@@ -18,11 +18,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/search/engine"
 	"github.com/cretz/bine/control"
 	"golang.org/x/net/proxy"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // findTorBinary finds the Tor binary using config, PATH, or common locations
@@ -688,13 +688,13 @@ func (t *TorService) startTorProcess() error {
 	t.waitForDescriptorUpload(serviceID)
 
 	for path, mode := range map[string]os.FileMode{
-		torrcPath: 0o600,
-		filepath.Join(t.dataDir, "control_port"): 0o600,
-		filepath.Join(t.dataDir, "tor.pid"): 0o600,
+		torrcPath:                                                 0o600,
+		filepath.Join(t.dataDir, "control_port"):                  0o600,
+		filepath.Join(t.dataDir, "tor.pid"):                       0o600,
 		filepath.Join(t.dataDir, "site", "hs_ed25519_secret_key"): 0o600,
 		filepath.Join(t.dataDir, "site", "hs_ed25519_public_key"): 0o600,
-		filepath.Join(t.dataDir, "site", "hostname"): 0o600,
-		filepath.Join(config.GetLogDir(), "tor.log"): 0o600,
+		filepath.Join(t.dataDir, "site", "hostname"):              0o600,
+		filepath.Join(config.GetLogDir(), "tor.log"):              0o600,
 	} {
 		if err := enforceTorPrivate(path, mode); err != nil {
 			t.cleanupFailedTorProcess(process)

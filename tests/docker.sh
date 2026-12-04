@@ -225,8 +225,8 @@ fi
 kill "$BOOTSTRAP_PID"
 wait "$BOOTSTRAP_PID" 2>/dev/null || true
 
-mkdir -p "$CONFIG_DIR/yaml.d"
-cat > "$CONFIG_DIR/yaml.d/50-integration-test.yml" <<'YAML'
+mkdir -p "$CONFIG_DIR/server.d"
+cat > "$CONFIG_DIR/server.d/50-integration-test.yml" <<'YAML'
 server:
   security:
     allowlist:
@@ -235,9 +235,9 @@ server:
       - cidr: ::1/128
         description: Docker integration test loopback
 YAML
-chown -R search:search "$CONFIG_DIR/yaml.d"
-chmod 0700 "$CONFIG_DIR/yaml.d"
-chmod 0600 "$CONFIG_DIR/yaml.d/50-integration-test.yml"
+chown -R search:search "$CONFIG_DIR/server.d"
+chmod 0700 "$CONFIG_DIR/server.d"
+chmod 0600 "$CONFIG_DIR/server.d/50-integration-test.yml"
 
 echo '=== Starting Server for API Tests ==='
 "/app/$PROJECTNAME" --port 64580 >"$SERVER_LOG" 2>&1 &

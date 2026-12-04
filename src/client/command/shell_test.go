@@ -105,9 +105,9 @@ func TestPrintCompletionsBash(t *testing.T) {
 	if len(output) == 0 {
 		t.Error("printCompletions('bash') produced no output")
 	}
-			if strings.Contains(output, "@@") {
-				t.Error("printCompletions('bash') left an unresolved translation marker")
-			}
+	if strings.Contains(output, "@@") {
+		t.Error("printCompletions('bash') left an unresolved translation marker")
+	}
 }
 
 func TestPrintCompletionsZsh(t *testing.T) {

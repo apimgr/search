@@ -20,9 +20,9 @@ func TestMigrateLegacySchedulerSchedulesAndTaskKeys(t *testing.T) {
 	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %t, %v; want changed migration", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v; want changed migration", changed, err)
 	}
 
 	backup, err := os.ReadFile(serverPath + ".bak")
@@ -33,10 +33,9 @@ func TestMigrateLegacySchedulerSchedulesAndTaskKeys(t *testing.T) {
 		t.Fatalf("migration backup did not preserve unknown/malformed legacy schedules: %s", backup)
 	}
 
-	areaPath := filepath.Join(dir, "yaml.d", "maintenance.yml")
-	area, err := yamlNodeFromConfig(areaPath)
+	area, err := yamlNodeFromConfig(serverPath)
 	if err != nil {
-		t.Fatalf("read migrated maintenance area: %v", err)
+		t.Fatalf("read migrated server config: %v", err)
 	}
 	if got := configScalarValue(area, "server.scheduler.tasks.database_check.schedule"); got != "@every 3m" {
 		t.Fatalf("migrated scalar schedule = %q, want %q", got, "@every 3m")
@@ -54,7 +53,7 @@ func TestMigrateLegacySchedulerSchedulesAndTaskKeys(t *testing.T) {
 
 func TestMigrateLegacyKeyDoesNotOverrideHigherPrecedenceCanonicalValue(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +65,8 @@ func TestMigrateLegacyKeyDoesNotOverrideHigherPrecedenceCanonicalValue(t *testin
 	if err := os.WriteFile(canonicalPath, []byte("server:\n  logs:\n    level: error\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrateConfigAreas(serverPath); err != nil {
-		t.Fatalf("migrateConfigAreas() error = %v", err)
+	if _, err := migrateLegacyConfiguration(serverPath); err != nil {
+		t.Fatalf("migrateLegacyConfiguration() error = %v", err)
 	}
 	server, err := yamlNodeFromConfig(serverPath)
 	if err != nil {
@@ -83,12 +82,8 @@ func TestMigrateLegacyKeyDoesNotOverrideHigherPrecedenceCanonicalValue(t *testin
 	if got := configScalarValue(canonical, "server.logs.level"); got != "error" {
 		t.Fatalf("higher-precedence canonical value = %q, want %q", got, "error")
 	}
-	branding, err := yamlNodeFromConfig(filepath.Join(dropInDir, "branding.yml"))
-	if err != nil {
-		t.Fatalf("read migrated branding drop-in: %v", err)
-	}
-	if got := configScalarValue(branding, "server.branding.title"); got != "Migrated title" {
-		t.Fatalf("independent legacy key = %q, want migrated title", got)
+	if got := configScalarValue(server, "server.branding.title"); got != "Migrated title" {
+		t.Fatalf("in-place legacy key = %q, want migrated title", got)
 	}
 	if _, err := os.Stat(filepath.Join(dropInDir, "logging.yml")); !os.IsNotExist(err) {
 		t.Fatalf("legacy value was materialized in logging.yml: err = %v", err)
@@ -97,7 +92,7 @@ func TestMigrateLegacyKeyDoesNotOverrideHigherPrecedenceCanonicalValue(t *testin
 
 func TestMigrateLegacyHTTPSPortDropsLegacyValueWhenDropInSetsCanonicalPort(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +104,8 @@ func TestMigrateLegacyHTTPSPortDropsLegacyValueWhenDropInSetsCanonicalPort(t *te
 	if err := os.WriteFile(canonicalPath, []byte("server:\n  port: 8080\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrateConfigAreas(serverPath); err != nil {
-		t.Fatalf("migrateConfigAreas() error = %v", err)
+	if _, err := migrateLegacyConfiguration(serverPath); err != nil {
+		t.Fatalf("migrateLegacyConfiguration() error = %v", err)
 	}
 	server, err := yamlNodeFromConfig(serverPath)
 	if err != nil {
@@ -128,9 +123,9 @@ func TestMigrateLegacyHTTPSPortDropsLegacyValueWhenDropInSetsCanonicalPort(t *te
 	}
 }
 
-func TestMigrateConfigAreasMovesLegacyAndSecrets(t *testing.T) {
+func TestMigrateLegacyKeysInPlaceAndSecrets(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -142,20 +137,16 @@ func TestMigrateConfigAreasMovesLegacyAndSecrets(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dropInDir, "branding.yml"), []byte("server:\n  branding:\n    title: Existing title\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %v, %v", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %v, %v", changed, err)
 	}
 	server, err := os.ReadFile(serverPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const expectedHeader = "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml."
-	if !strings.HasPrefix(string(server), expectedHeader) {
-		t.Fatalf("server header missing: %s", server)
-	}
-	if strings.Contains(string(server), "token:") || strings.Contains(string(server), "title:") || strings.Contains(string(server), "metrics:") {
-		t.Fatalf("moved keys remain in server.yml: %s", server)
+	if strings.Contains(string(server), "token:") || strings.Contains(string(server), "branding:") || !strings.Contains(string(server), "safe_search: true") {
+		t.Fatalf("settings did not remain in server.yml while credentials moved: %s", server)
 	}
 	backup, err := os.Stat(serverPath + ".bak")
 	if err != nil || backup.Mode().Perm() != 0o600 {
@@ -176,15 +167,37 @@ func TestMigrateConfigAreasMovesLegacyAndSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if brandingConfig.Server.Branding.Title != "Existing title" {
-		t.Fatalf("existing area value lost: %s", branding)
+		t.Fatalf("existing drop-in value lost: %s", branding)
 	}
 	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
 	if err != nil || !strings.Contains(string(secrets), "operator-token") {
 		t.Fatalf("operator token not moved to secrets.yml: %s, err %v", secrets, err)
 	}
-	web, err := os.ReadFile(filepath.Join(dropInDir, "web.yml"))
-	if err != nil || !strings.Contains(string(web), "frame_src_extra") {
-		t.Fatalf("legacy server.web not moved to web.yml: %s, err %v", web, err)
+	if !strings.Contains(string(server), "frame_src_extra") {
+		t.Fatalf("legacy server.web was not migrated in place: %s", server)
+	}
+}
+
+func TestLegacyYAMLDropInDirectoryRenamesToServerD(t *testing.T) {
+	dir := t.TempDir()
+	legacyDir := filepath.Join(dir, "yaml.d")
+	if err := os.Mkdir(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(legacyDir, "20-test.yml")
+	if err := os.WriteFile(legacyPath, []byte("server:\n  title: legacy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := configDropInPaths(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(dir, "server.d", "20-test.yml")
+	if len(paths) != 1 || paths[0] != wantPath {
+		t.Fatalf("drop-in paths = %#v, want %q", paths, wantPath)
+	}
+	if _, err := os.Stat(legacyDir); !os.IsNotExist(err) {
+		t.Fatalf("legacy directory remains after successful rename: %v", err)
 	}
 }
 
@@ -200,9 +213,9 @@ func TestMigrateEncryptedLegacyDNSCredentialsIntoFlatSecretMap(t *testing.T) {
 	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %t, %v", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v", changed, err)
 	}
 	server, err := os.ReadFile(serverPath)
 	if err != nil {
@@ -245,8 +258,8 @@ func TestMigrateEncryptedLegacyDNSCredentialsPreservesSourceOnFailure(t *testing
 	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := migrateConfigAreas(serverPath); err == nil || changed {
-		t.Fatalf("migrateConfigAreas() = %t, %v, want preserved migration failure", changed, err)
+	if changed, err := migrateLegacyConfiguration(serverPath); err == nil || changed {
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v, want preserved migration failure", changed, err)
 	}
 	current, err := os.ReadFile(serverPath)
 	if err != nil {
@@ -280,8 +293,8 @@ func TestLoadMigratesWebSettingsToCanonicalRoot(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if migrated, err := migrateConfigAreas(configPath); err != nil || !migrated {
-		t.Fatalf("migrateConfigAreas() = %t, %v, want migration", migrated, err)
+	if migrated, err := migrateLegacyConfiguration(configPath); err != nil || !migrated {
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v, want migration", migrated, err)
 	}
 
 	cfg, err := LoadServerConfigFromFile(configPath)
@@ -325,7 +338,7 @@ func TestLoadDefaultsCORSOriginsToWildcard(t *testing.T) {
 	}
 }
 
-func TestMigrateRemovedGeoIPSettingsAndPreserveComplianceUnknownKeyInServerYML(t *testing.T) {
+func TestMigrateRemovedGeoIPSettingsInServerYML(t *testing.T) {
 	dir := t.TempDir()
 	serverPath := filepath.Join(dir, "server.yml")
 	contents := `server:
@@ -343,27 +356,20 @@ func TestMigrateRemovedGeoIPSettingsAndPreserveComplianceUnknownKeyInServerYML(t
 	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %v, %v", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %v, %v, want removed legacy keys", changed, err)
 	}
 
-	security, err := os.ReadFile(filepath.Join(dir, "yaml.d", "security.yml"))
+	server, err := os.ReadFile(serverPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(security), "enabled:") || !strings.Contains(string(security), "deny_countries") {
-		t.Fatalf("supported GeoIP settings were not preserved: %s", security)
+	if strings.Contains(string(server), "dir:") || strings.Contains(string(server), "databases:") || strings.Contains(string(server), "enabled: false") {
+		t.Fatalf("removed GeoIP settings remained after migration: %s", server)
 	}
-	if strings.Contains(string(security), "dir:") || strings.Contains(string(security), "databases:") || strings.Contains(string(security), "enabled:") {
-		t.Fatalf("removed GeoIP settings remained after migration: %s", security)
-	}
-	privacy, err := os.ReadFile(filepath.Join(dir, "yaml.d", "privacy.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(privacy), "enabled: true") || !strings.Contains(string(privacy), "gdpr: false") {
-		t.Fatalf("unmapped compliance key or standard was changed: %s", privacy)
+	if !strings.Contains(string(server), "compliance:") || !strings.Contains(string(server), "gdpr: false") {
+		t.Fatalf("unrelated compliance settings were changed: %s", server)
 	}
 }
 
@@ -374,11 +380,11 @@ func TestMigrateRemovedWebLLMSEnabledSetting(t *testing.T) {
 	if err := os.WriteFile(serverPath, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %t, %v, want removed legacy setting", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %t, %v, want removed legacy setting", changed, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "yaml.d", "web.yml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "server.d", "web.yml")); !os.IsNotExist(err) {
 		t.Fatalf("removed web.llms.enabled setting was written to web.yml: err = %v", err)
 	}
 	server, err := yamlNodeFromConfig(serverPath)
@@ -392,7 +398,7 @@ func TestMigrateRemovedWebLLMSEnabledSetting(t *testing.T) {
 
 func TestMigrateRemovedGeoIPSettingsFromDropIns(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
+	dropInDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -406,9 +412,9 @@ func TestMigrateRemovedGeoIPSettingsFromDropIns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dropInDir, "privacy.yml"), []byte("server:\n  compliance:\n    enabled: true\n    hipaa: false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %v, %v", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %v, %v, want removed legacy keys", changed, err)
 	}
 
 	security, err := os.ReadFile(filepath.Join(dropInDir, "security.yml"))
@@ -430,66 +436,47 @@ func TestMigrateRemovedGeoIPSettingsFromDropIns(t *testing.T) {
 	}
 }
 
-func TestMigrateTopLevelCLIConfigToMaintenanceArea(t *testing.T) {
+func TestMigrateTopLevelCLIConfigStaysInServerYML(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
-	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	serverPath := filepath.Join(dir, "server.yml")
 	if err := os.WriteFile(serverPath, []byte("server:\n  cluster:\n    enabled: true\ncli:\n  binary_download:\n    dir: /data/search/cli\n    require_auth: true\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
+	changed, err := migrateLegacyConfiguration(serverPath)
 	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %v, %v", changed, err)
+		t.Fatalf("migrateLegacyConfiguration() = %v, %v", changed, err)
 	}
 	server, err := os.ReadFile(serverPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(server), "binary_download:") {
-		t.Fatalf("CLI settings remained in server.yml: %s", server)
+	if !strings.Contains(string(server), "binary_download:") {
+		t.Fatalf("CLI settings were removed from server.yml: %s", server)
 	}
 	if strings.Contains(string(server), "cluster:") {
 		t.Fatalf("unsupported cluster setting remained in server.yml: %s", server)
 	}
-	app, err := os.ReadFile(filepath.Join(dropInDir, "app.yml"))
-	if err == nil && strings.Contains(string(app), "cluster:") {
-		t.Fatalf("unsupported cluster setting was routed to app.yml: %s", app)
-	}
-	maintenance, err := os.ReadFile(filepath.Join(dropInDir, "maintenance.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(maintenance), "cli:") || !strings.Contains(string(maintenance), "binary_download:") || !strings.Contains(string(maintenance), "require_auth: true") {
-		t.Fatalf("CLI settings not migrated to maintenance.yml: %s", maintenance)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("migration created server.d unexpectedly: %v", err)
 	}
 }
 
-func TestMigrateUnassignedServerSectionToAppArea(t *testing.T) {
+func TestMigrateUnassignedServerSectionStaysInServerYML(t *testing.T) {
 	dir := t.TempDir()
-	dropInDir := filepath.Join(dir, "yaml.d")
-	if err := os.MkdirAll(dropInDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	serverPath := filepath.Join(dir, "server.yml")
 	if err := os.WriteFile(serverPath, []byte("server:\n  auth:\n    enabled: false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := migrateConfigAreas(serverPath)
-	if err != nil || !changed {
-		t.Fatalf("migrateConfigAreas() = %v, %v", changed, err)
+	changed, err := migrateLegacyConfiguration(serverPath)
+	if err != nil || changed {
+		t.Fatalf("migrateLegacyConfiguration() = %v, %v, want unchanged", changed, err)
 	}
-	app, err := os.ReadFile(filepath.Join(dropInDir, "app.yml"))
-	if err != nil {
-		t.Fatal(err)
+	server, err := os.ReadFile(serverPath)
+	if err != nil || !strings.Contains(string(server), "auth:") || !strings.Contains(string(server), "enabled: false") {
+		t.Fatalf("unassigned project section was not kept in server.yml: %s, %v", server, err)
 	}
-	if !strings.Contains(string(app), "auth:") || !strings.Contains(string(app), "enabled: false") {
-		t.Fatalf("unassigned project section was not migrated to app.yml: %s", app)
-	}
-	if _, err := os.Stat(filepath.Join(dropInDir, "accounts.yml")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected non-spec area file accounts.yml: err = %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("migration created server.d unexpectedly: %v", err)
 	}
 }
 

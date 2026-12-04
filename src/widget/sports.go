@@ -1,9 +1,9 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,9 +11,9 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // SportsFetcher fetches sports scores from TheSportsDB API

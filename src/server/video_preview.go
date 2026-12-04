@@ -1,8 +1,8 @@
 package server
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"mime"
 	"net/http"
@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/go-chi/chi/v5"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/go-chi/chi/v5"
 )
 
 const maxVideoPreviewRange = 8 << 20

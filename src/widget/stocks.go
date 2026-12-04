@@ -1,10 +1,10 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log"
 	"math"
@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // StocksFetcher fetches stock prices

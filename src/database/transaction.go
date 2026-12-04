@@ -73,6 +73,7 @@ type TimedRow struct {
 	started  time.Time
 	observe  func(time.Duration, error)
 	diagnose func(int64, error)
+	fallback func(error, ...any) error
 }
 
 type queryContextRunner interface {
@@ -93,6 +94,9 @@ func (row *TimedRow) Scan(dest ...any) error {
 		defer row.cancel()
 	}
 	err := row.row.Scan(dest...)
+	if err != nil && row.fallback != nil && isRemoteConnectionError(err) {
+		err = row.fallback(err, dest...)
+	}
 	if row.observe != nil {
 		row.observe(time.Since(row.started), err)
 	}

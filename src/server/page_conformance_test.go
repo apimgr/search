@@ -2017,12 +2017,12 @@ func TestAppJSDoesNotHardcodeAPIVersion(t *testing.T) {
 }
 
 func TestPWARecoveryContractsArePresentInEmbeddedAssets(t *testing.T) {
-	layout, err := EmbeddedFS.ReadFile("template/layout/public.tmpl")
+	layout, err := EmbeddedFS.ReadFile("template/layout/base.tmpl")
 	if err != nil {
-		t.Fatalf("read public layout: %v", err)
+		t.Fatalf("read base layout: %v", err)
 	}
 	if !strings.Contains(string(layout), `data-build="{{buildStamp}}"`) {
-		t.Fatal("public page layout does not expose its rendered build stamp")
+		t.Fatal("base page layout does not expose its rendered build stamp")
 	}
 	head, err := EmbeddedFS.ReadFile("template/partial/head.tmpl")
 	if err != nil {
@@ -2608,8 +2608,16 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 	if children[2].Data != "div" || !hasHTMLAttribute(children[2], "class", "site-header-actions") {
 		t.Errorf("%s header child 3 is not the header actions group", path)
 	}
-	if navLinks := countDescendants(children[1], "a"); navLinks != 1 {
-		t.Errorf("%s single-section navigation has %d links, want one and no drawer", path, navLinks)
+	wantNavLinks := 1
+	if path == "/" {
+		wantNavLinks = 0
+	}
+	navLinks := countDescendants(children[1], "a")
+	if navLinks != wantNavLinks {
+		t.Errorf("%s single-section navigation has %d links, want %d and no drawer", path, navLinks, wantNavLinks)
+	}
+	if navLinks <= 1 && (findHTMLNode(document, "input", "id", "nav-toggle") != nil || findHTMLNode(document, "label", "class", "nav-toggle") != nil || findHTMLNode(document, "div", "id", "nav-panel") != nil || findHTMLNode(document, "label", "class", "nav-overlay") != nil) {
+		t.Errorf("%s rendered mobile drawer controls for navigation with %d links", path, navLinks)
 	}
 	actions := make([]*xhtml.Node, 0, 2)
 	for child := children[2].FirstChild; child != nil; child = child.NextSibling {
@@ -2673,7 +2681,7 @@ func assertBodyChromeConformance(t *testing.T, path string, document *xhtml.Node
 		return
 	}
 	index++
-	if index >= len(children) || children[index].Data != "main" || !hasHTMLAttribute(children[index], "id", "main-content") {
+	if index >= len(children) || children[index].Data != "main" || !hasHTMLAttribute(children[index], "id", "main-content") || !hasHTMLAttribute(children[index], "class", "site-main") {
 		t.Errorf("%s body does not place its main content after the header", path)
 		return
 	}

@@ -70,10 +70,10 @@ func (h *Handler) handleMCPHelp(w http.ResponseWriter, r *http.Request) {
 		OK: true,
 		Data: mcpHelpResponse{
 			Enabled: info.Enabled,
-			URL: info.URL,
+			URL:     info.URL,
 			Aliases: info.Aliases,
-			Auth: mcpAuthInfo{Scheme: "Bearer"},
-			Tools: info.Tools,
+			Auth:    mcpAuthInfo{Scheme: "Bearer"},
+			Tools:   info.Tools,
 			Project: info.ProjectMarkdown,
 		},
 		Meta: &APIMeta{Version: APIVersion},

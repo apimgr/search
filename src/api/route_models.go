@@ -114,11 +114,11 @@ type contactCaptchaResponse struct {
 
 type securityOverviewResponse struct {
 	Contacts  []securityContactResponse `json:"contacts"`
-	Expires   string                   `json:"expires"`
-	PGP       securityPGPResponse      `json:"pgp"`
-	PolicyURL string                   `json:"policy_url"`
-	ThanksURL string                   `json:"thanks_url"`
-	ReportURL string                   `json:"report_url,omitempty"`
+	Expires   string                    `json:"expires"`
+	PGP       securityPGPResponse       `json:"pgp"`
+	PolicyURL string                    `json:"policy_url"`
+	ThanksURL string                    `json:"thanks_url"`
+	ReportURL string                    `json:"report_url,omitempty"`
 }
 type securityContactResponse struct {
 	Type  string `json:"type"`

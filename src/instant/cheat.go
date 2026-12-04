@@ -1,9 +1,9 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"net/url"

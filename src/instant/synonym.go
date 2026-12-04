@@ -1,10 +1,10 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,8 +17,8 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 
 	"github.com/apimgr/search/src/cache"
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // SynonymHandler handles synonym lookups

@@ -26,6 +26,12 @@ func InitSchema(ctx context.Context, dm *DatabaseManager) error {
 	if err := initUsersSchema(ctx, dm.UsersDB()); err != nil {
 		return fmt.Errorf("users database schema init failed: %w", err)
 	}
+	serverDB := dm.ServerDB()
+	if serverDB != nil && serverDB.mirror != nil && !serverDB.IsDegraded() {
+		if err := serverDB.mirror.fullSync(ctx, serverDB.remoteDB); err != nil {
+			return fmt.Errorf("initial SQLite mirror sync failed: %w", err)
+		}
+	}
 	return nil
 }
 

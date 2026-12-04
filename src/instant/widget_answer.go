@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/widget"
 )
@@ -151,6 +152,9 @@ func (h *WidgetAnswerHandler) HandleInstantQuery(ctx context.Context, query stri
 			}
 
 			title, content, source, sourceURL, ok := t.render(lang, wd.Data)
+			if t.widgetType == widget.WidgetSports {
+				title, content, source, sourceURL, ok = renderSportsInZone(lang, wd.Data, localizedformat.LocationInContext(ctx))
+			}
 			if !ok {
 				continue
 			}
@@ -955,6 +959,10 @@ func renderWiki(lang string, data interface{}) (string, string, string, string, 
 }
 
 func renderSports(lang string, data interface{}) (string, string, string, string, bool) {
+	return renderSportsInZone(lang, data, time.UTC)
+}
+
+func renderSportsInZone(lang string, data interface{}, zone *time.Location) (string, string, string, string, bool) {
 	d, ok := data.(*widget.SportsData)
 	if !ok || d == nil || len(d.Games) == 0 {
 		return "", "", "", "", false
@@ -971,7 +979,7 @@ func renderSports(lang string, data interface{}) (string, string, string, string
 		if g.Status == widget.GameStatusScheduled && g.StartTime != "" {
 			if start, err := time.Parse(time.RFC3339, g.StartTime); err == nil {
 				b.WriteString(" ")
-				b.WriteString(start.UTC().Format("2006-01-02 15:04 UTC"))
+				b.WriteString(localizedformat.FormatTimeInZone(start, lang, zone))
 			}
 		}
 		b.WriteString("\n")

@@ -827,17 +827,21 @@ func TestServerFlagsIncludeI2P(t *testing.T) {
 
 func TestI2PFlagOverridePrecedence(t *testing.T) {
 	t.Setenv("I2P_ENABLED", "configured")
+	t.Cleanup(func() { config.SetI2PFlagOverride(false, false) })
 	if err := applyI2PFlagOverride(false, false); err != nil {
 		t.Fatalf("unset flag override: %v", err)
 	}
-	if got := os.Getenv("I2P_ENABLED"); got != "configured" {
-		t.Fatalf("unset --i2p changed I2P_ENABLED to %q", got)
+	if got := config.LoadFromEnv().I2PFlagOverride; got != nil {
+		t.Fatalf("unset --i2p produced override %v", *got)
 	}
 	if err := applyI2PFlagOverride(true, false); err != nil {
 		t.Fatalf("explicit false flag override: %v", err)
 	}
-	if got := os.Getenv("I2P_ENABLED"); got != "false" {
-		t.Fatalf("explicit --i2p=false set I2P_ENABLED to %q", got)
+	if got := config.LoadFromEnv().I2PFlagOverride; got == nil || *got {
+		t.Fatalf("explicit --i2p=false override = %v, want false", got)
+	}
+	if got := config.LoadFromEnv().I2PEnabled; got != "configured" {
+		t.Fatalf("--i2p changed init-only I2P_ENABLED to %q", got)
 	}
 }
 

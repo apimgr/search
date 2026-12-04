@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02 January 2006 alle 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789",
+    "months": "gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Cerca sul web in modo privato con {project_name}."
@@ -317,6 +326,7 @@
     "engines_order_help": "Trascina i motori per modificarne l’ordine di priorità.",
     "owner_tokens": {
       "heading": "Token proprietario",
+      "never": "Mai",
       "primary_token": "Token principale",
       "linked_tokens": "Token collegati",
       "reveal_notice": "Copia subito questo token. Rimarrà disponibile tramite l’azione di visualizzazione.",
@@ -2433,6 +2443,10 @@
         "subject": "Problema di connessione al database - {app_name}",
         "body": "PROBLEMA DI CONNESSIONE AL DATABASE\n\nDa: {app_name} ({fqdn})\nOrario: {timestamp}\n\nIl server ha riscontrato un problema di connessione al database.\n\nIl problema è iniziato: {since}\nErrore: {error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "Database ripristinato - {app_name}",
+        "body": "Il database remoto è nuovamente raggiungibile e la copia locale è sincronizzata.\n\nDurata dell’interruzione: {duration}\nScritture locali riprodotte: {replayed_writes}\nConflitti mantenuti dal database remoto: {conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "Server ripristinato - {app_name}",
         "body": "SERVER RIPRISTINATO\n\nDa: {app_name} ({fqdn})\nOra: {timestamp}\n\nIl server è uscito dalla modalità manutenzione.\n\nCausa: {cause}\nDurata: {duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "controlla o installa un aggiornamento del client: controlla | sì",
       "check_server_status_and_health_fe2b7103191c": "Controlla lo stato e l'integrità del server",
       "cli_client_for_search_api_3d22116a5a64": "Client CLI per l'API di ricerca",
-      "color_output_auto_yes_no_4a4ffc213b50": "output a colori: automatico, sì, no",
       "commands_b269dc4e81a5": "Comandi",
       "config_file_path_e75bbf3deaf6": "percorso del file di configurazione",
       "description_9cc358405149": "DESCRIZIONE",
@@ -3093,7 +3106,8 @@
       "binary_version_commit_98a97285f5ff": "{binary} {version} ({commit})",
       "built_date_4abe55261fa8": "Compilato: {date}",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "Nessun server configurato; imposta server.primary in cli.yml o avvia la procedura guidata di configurazione.",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "Nessun server configurato; imposta server.primary in cli.yml o esegui {binary} per completare la configurazione."
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "Nessun server configurato; imposta server.primary in cli.yml o esegui {binary} per completare la configurazione.",
+      "color_output_auto_on_off_ef18fc3a0f59": "output a colori: auto, on, off"
     },
     "surface": {
       "title": "CLI Search",
@@ -3256,6 +3270,9 @@
     "title": "Offline",
     "heading": "Sei offline",
     "message": "Impossibile caricare questa pagina e non è disponibile alcuna copia nella cache. Controlla la connessione e riprova.",
+    "unavailable_title": "Sito non disponibile",
+    "unavailable_heading": "Impossibile caricare questa pagina",
+    "unavailable_message": "Il sito non ha risposto. Potrebbe essere in fase di riavvio; questa pagina riproverà automaticamente.",
     "reload": "Ricarica la pagina"
   },
   "mcp": {
@@ -3537,7 +3554,7 @@
       "scheduler_history_error": "errore={error}",
       "scheduler_ran": "L'attività pianificata {task} è stata eseguita correttamente",
       "scheduler_required_task": "l'attività {task} è obbligatoria e non può essere disabilitata",
-      "scheduler_task_changed": "Attività pianificata {task} {action}d in yaml.d/maintenance.yml",
+      "scheduler_task_changed": "Attività pianificata {task} {action}d in configuration",
       "scheduler_action_failed": "Errore: pianificatore {action} non riuscito: {error}",
       "scheduler_status_unknown": "sconosciuto",
       "scheduler_status_success": "successo",
@@ -3753,7 +3770,7 @@
       "failed_create_system_user": "Impossibile creare l’account di servizio di sistema"
     },
     "help": {
-      "full": "{binary} - Motore di metaricerca rispettoso della privacy\n\nUtilizzo:\n  {binary} [opzioni] Avvia il server con flag opzionali\n  {binary} [comando] Esegue un comando\n\nFlag di runtime:\n  --mode <mode> Imposta modalità applicazione (produzione|sviluppo|debug)\n  --data <dir> Imposta la directory dei dati\n  --config <dir> Imposta la directory di configurazione\n  --cache <dir> Imposta la directory della cache\n  --log <dir> Imposta la directory del registro\n  --backup <dir> Imposta la directory di backup\n  --pid <file> Imposta il percorso del file PID\n  --address <addr> Imposta l'indirizzo di ascolto\n  --port <porta[,https]> Imposta la/e porta/e di ascolto\n  --i2p Abilita l'eepsite I2P (attivo per impostazione predefinita nei contenitori delle applicazioni)\n  --baseurl <path> Imposta URL prefisso percorso per proxy inverso (predefinito: /)\n  --color <mode> Imposta la modalità di output del colore (auto|sì|no)\n  --lang <code> Imposta la lingua per l'output (predefinito: automatico, da LANG env)\n  --daemon Daemonize (scollegato dal terminale, solo Unix)\n  --debug Abilita la modalità debug (registrazione dettagliata, endpoint di debug)\n\nInformazioni:\n  --help, -h Mostra questo messaggio di aiuto\n  --version, -v Mostra informazioni sulla versione\n  --status Mostra lo stato e l'integrità del server\n\nIntegrazione della shell:\n  Completamenti --shell [SHELL] Stampa lo script di completamenti della shell\n  --shell init [SHELL] Stampa il comando init della shell per eval\n  --shell --help Mostra la guida della shell\n\nGestione del servizio:\n  --service <action> Gestione del servizio (richiede privilegi):\n    --install Installa, abilita e avvia il servizio di sistema\n    --uninstall Arresta, disabilita e rimuove il servizio di sistema\n    start Avvia il servizio\n    stop Interrompe il servizio\n    riavvio Riavvia il servizio\n    ricarica Ricarica configurazione (SIGHUP)\n    --disable Arresta e disabilita l'avvio automatico del servizio\n    --help Mostra i comandi di servizio e lo stato attuale\n\nManutenzione:--maintenance <action> Comandi di manutenzione:\n    backup [file] Crea un archivio di backup\n    backup test [file] Verifica un backup senza ripristinarlo\n                           Configura server.backup.encryption_password in secrets.yml per la crittografia\n    ripristina <file> Ripristina dal backup\n                           Immettere la password quando richiesto se crittografata\n    aggiorna Alias per --update sì\n    modalità Attiva/disattiva la modalità di manutenzione\n    setup Ripristina la configurazione ai valori predefiniti\n    pgp <action> PGP gestione coppie di chiavi (genera/esporta/importa)\n    rotazione segreta <name> Ruota un segreto di installazione o crittografia\n    elenco token|revocare <prefix> Gestisci token API\n    esportazione dati --owner <prefix> [--output FILE]\n                             Esporta i dati di un proprietario (FILE potrebbe essere - per stdout)\n    cancellazione dati --owner <prefix> [--yes]\n                             Elimina un proprietario e le relative risorse\n    rapporto di conformità Stampa un riepilogo di conformità\n    prova email [--to ADDRESS] [--dry-run]\n                           Invia o visualizza in anteprima i modelli di email\n    elenco dello scheduler|mostra|esegui|abilita|disabilita|cronologia\n                           Ispezionare e controllare le attività pianificate\n    --help Mostra i comandi di manutenzione\n\nAggiornamenti:\n  --update [sottocomando] Gestione aggiornamenti:\n    check Controlla gli aggiornamenti disponibili\n    sì Scarica e installa l'aggiornamento (impostazione predefinita)\n    branch <name> Imposta il ramo di aggiornamento (stable|beta|devel; alias: daily, rolling, dev, development)\n\nServizio nascosto Tor:\n  --maintenance tor <subcommand> Gestione del servizio nascosto Tor (parla con un\n                           server sul relativo endpoint di controllo di loopback):\n    status Visualizza lo stato del servizio nascosto Tor\n    validate Convalida la configurazione Tor\n    restart Riavvia il processo Tor\n    rigenerate Rigenera l'indirizzo .onion\n    vanity start <prefix> Avvia la ricerca dell'indirizzo vanity\n    vanity apply Applica l'indirizzo vanity trovatoimport-keys <path> Importa un file di chiave Tor esistente\n\nVariabili d'ambiente:\n  DOMAIN Sostituzione del nome host pubblico\n  MODE Modalità applicazione (produzione|sviluppo|debug)\n  DATABASE_DRIVER Driver del database\n  DATABASE_URL Stringa di connessione al database\n  Connessione al server SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticazione SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identità e trasporto del mittente\n  I2P_ENABLED Abilita o disabilita l'eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Directory di configurazione, dati e registro\n  DATABASE_DIR, BACKUP_DIR Database e directory di backup\n  PORT, LISTEN Porta del server e indirizzo di ascolto, verificati a ogni avvio\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Titolo e descrizione di prima esecuzione\n  DEBUG Abilita le funzionalità di debug\n  NO_COLOR, TERM Comportamento terminale standard\n\nEsempi:\n  {binary} Avvia il server con le impostazioni predefinite\n  {binary} --port 8080 Avvia sulla porta 8080\n  Sviluppo {binary} --mode Avvia in modalità sviluppatore\n  {binary} --config /etc/search --data /var/lib/search Directory personalizzate\n  {binary} --service --install Installa come servizio di sistema\n  {binary} --service ricarica Ricarica la configurazione\n  {binary} --update controlla Controlla gli aggiornamenti\n\nPer ulteriori informazioni: https://github.com/apimgr/search"
+      "full": "{binary} - Motore di metaricerca rispettoso della privacy\n\nUtilizzo:\n  {binary} [opzioni] Avvia il server con flag opzionali\n  {binary} [comando] Esegue un comando\n\nFlag di runtime:\n  --mode <mode> Imposta modalità applicazione (produzione|sviluppo|debug)\n  --data <dir> Imposta la directory dei dati\n  --config <dir> Imposta la directory di configurazione\n  --cache <dir> Imposta la directory della cache\n  --log <dir> Imposta la directory del registro\n  --backup <dir> Imposta la directory di backup\n  --pid <file> Imposta il percorso del file PID\n  --address <addr> Imposta l'indirizzo di ascolto\n  --port <porta[,https]> Imposta la/e porta/e di ascolto\n  --i2p Abilita l'eepsite I2P (attivo per impostazione predefinita nei contenitori delle applicazioni)\n  --baseurl <path> Imposta URL prefisso percorso per proxy inverso (predefinito: /)\n  --color <mode> Imposta la modalità di output del colore (auto|on|off)\n  --lang <code> Imposta la lingua per l'output (predefinito: automatico, da LANG env)\n  --daemon Daemonize (scollegato dal terminale, solo Unix)\n  --debug Abilita la modalità debug (registrazione dettagliata, endpoint di debug)\n\nInformazioni:\n  --help, -h Mostra questo messaggio di aiuto\n  --version, -v Mostra informazioni sulla versione\n  --status Mostra lo stato e l'integrità del server\n\nIntegrazione della shell:\n  Completamenti --shell [SHELL] Stampa lo script di completamenti della shell\n  --shell init [SHELL] Stampa il comando init della shell per eval\n  --shell --help Mostra la guida della shell\n\nGestione del servizio:\n  --service <action> Gestione del servizio (richiede privilegi):\n    --install Installa, abilita e avvia il servizio di sistema\n    --uninstall Arresta, disabilita e rimuove il servizio di sistema\n    start Avvia il servizio\n    stop Interrompe il servizio\n    riavvio Riavvia il servizio\n    ricarica Ricarica configurazione (SIGHUP)\n    --disable Arresta e disabilita l'avvio automatico del servizio\n    --help Mostra i comandi di servizio e lo stato attuale\n\nManutenzione:--maintenance <action> Comandi di manutenzione:\n    backup [file] Crea un archivio di backup\n    backup test [file] Verifica un backup senza ripristinarlo\n                           Configura server.backup.encryption_password in secrets.yml per la crittografia\n    ripristina <file> Ripristina dal backup\n                           Immettere la password quando richiesto se crittografata\n    aggiorna Alias per --update sì\n    modalità Attiva/disattiva la modalità di manutenzione\n    setup Ripristina la configurazione ai valori predefiniti\n    pgp <action> PGP gestione coppie di chiavi (genera/esporta/importa)\n    rotazione segreta <name> Ruota un segreto di installazione o crittografia\n    elenco token|revocare <prefix> Gestisci token API\n    esportazione dati --owner <prefix> [--output FILE]\n                             Esporta i dati di un proprietario (FILE potrebbe essere - per stdout)\n    cancellazione dati --owner <prefix> [--yes]\n                             Elimina un proprietario e le relative risorse\n    rapporto di conformità Stampa un riepilogo di conformità\n    prova email [--to ADDRESS] [--dry-run]\n                           Invia o visualizza in anteprima i modelli di email\n    elenco dello scheduler|mostra|esegui|abilita|disabilita|cronologia\n                           Ispezionare e controllare le attività pianificate\n    --help Mostra i comandi di manutenzione\n\nAggiornamenti:\n  --update [sottocomando] Gestione aggiornamenti:\n    check Controlla gli aggiornamenti disponibili\n    sì Scarica e installa l'aggiornamento (impostazione predefinita)\n    branch <name> Imposta il ramo di aggiornamento (stable|beta|devel; alias: daily, rolling, dev, development)\n\nServizio nascosto Tor:\n  --maintenance tor <subcommand> Gestione del servizio nascosto Tor (parla con un\n                           server sul relativo endpoint di controllo di loopback):\n    status Visualizza lo stato del servizio nascosto Tor\n    validate Convalida la configurazione Tor\n    restart Riavvia il processo Tor\n    rigenerate Rigenera l'indirizzo .onion\n    vanity start <prefix> Avvia la ricerca dell'indirizzo vanity\n    vanity apply Applica l'indirizzo vanity trovatoimport-keys <path> Importa un file di chiave Tor esistente\n\nVariabili d'ambiente:\n  DOMAIN Sostituzione del nome host pubblico\n  MODE Modalità applicazione (produzione|sviluppo|debug)\n  DATABASE_DRIVER Driver del database\n  DATABASE_URL Stringa di connessione al database\n  Connessione al server SMTP_HOST, SMTP_PORT SMTP\n  SMTP_USERNAME, SMTP_PASSWORD\n                           Autenticazione SMTP\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identità e trasporto del mittente\n  I2P_ENABLED Abilita o disabilita l'eepsite I2P\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Directory di configurazione, dati e registro\n  DATABASE_DIR, BACKUP_DIR Database e directory di backup\n  PORT, LISTEN Porta del server e indirizzo di ascolto, verificati a ogni avvio\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Titolo e descrizione di prima esecuzione\n  DEBUG Abilita le funzionalità di debug\n  NO_COLOR, TERM Comportamento terminale standard\n\nEsempi:\n  {binary} Avvia il server con le impostazioni predefinite\n  {binary} --port 8080 Avvia sulla porta 8080\n  Sviluppo {binary} --mode Avvia in modalità sviluppatore\n  {binary} --config /etc/search --data /var/lib/search Directory personalizzate\n  {binary} --service --install Installa come servizio di sistema\n  {binary} --service ricarica Ricarica la configurazione\n  {binary} --update controlla Controlla gli aggiornamenti\n\nPer ulteriori informazioni: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4262,28 +4279,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "Regole di scansione dei motori di ricerca",
-      "api_heading": "API",
-      "base_url": "URL di base",
-      "authentication": "Autenticazione",
-      "rest_open": "Gli endpoint REST accettano richieste anonime.",
-      "token_ownership": "I token associano le risorse create al proprietario.",
-      "mcp_bearer": "MCP richiede un token Bearer.",
-      "rate_limit_read": "Limite di lettura",
-      "rate_limit_write": "Limite di scrittura",
-      "rate_per_minute": "{count} richieste al minuto",
-      "rate_per_window": "{count} richieste ogni {seconds} secondi",
-      "mcp": "MCP",
-      "endpoints": "Endpoint",
-      "capabilities": "Funzionalità",
-      "capability_metasearch": "Metaricerca rispettosa della privacy su più motori",
-      "capability_instant": "Risposte immediate (calcolatrice, conversione unità, definizioni)",
-      "capability_direct": "Risposte dirette (wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "Nessun tracciamento, annuncio o account richiesto",
-      "contact": "Contatto",
-      "api_issues": "Problemi API",
-      "security": "Sicurezza",
-      "owner_token_required": "Token proprietario richiesto",
-      "schemas": "Schemi"
+    "robots_comment": "Regole di scansione dei motori di ricerca",
+    "api_heading": "API",
+    "base_url": "URL di base",
+    "authentication": "Autenticazione",
+    "rest_open": "Gli endpoint REST accettano richieste anonime.",
+    "token_ownership": "I token associano le risorse create al proprietario.",
+    "mcp_bearer": "MCP richiede un token Bearer.",
+    "rate_limit_read": "Limite di lettura",
+    "rate_limit_write": "Limite di scrittura",
+    "rate_per_minute": "{count} richieste al minuto",
+    "rate_per_window": "{count} richieste ogni {seconds} secondi",
+    "mcp": "MCP",
+    "endpoints": "Endpoint",
+    "capabilities": "Funzionalità",
+    "capability_metasearch": "Metaricerca rispettosa della privacy su più motori",
+    "capability_instant": "Risposte immediate (calcolatrice, conversione unità, definizioni)",
+    "capability_direct": "Risposte dirette (wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "Nessun tracciamento, annuncio o account richiesto",
+    "contact": "Contatto",
+    "api_issues": "Problemi API",
+    "security": "Sicurezza",
+    "owner_token_required": "Token proprietario richiesto",
+    "schemas": "Schemi"
   }
 }

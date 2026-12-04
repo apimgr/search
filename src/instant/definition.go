@@ -1,10 +1,10 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // DefinitionHandler handles word definitions

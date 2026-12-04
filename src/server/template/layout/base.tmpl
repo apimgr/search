@@ -1,0 +1,24 @@
+{{define "base"}}
+<!DOCTYPE html>
+<html lang="{{default "en" .Lang}}" dir="{{default "ltr" .Dir}}" class="theme-{{default "dark" .Theme}} font-size-{{default "medium" .Prefs.FontSize}} results-density-{{default "comfortable" .Prefs.ResultsDensity}}" data-theme-mode="{{default "dark" .ThemeMode}}" data-api-base="{{.APIBasePath}}" data-build="{{buildStamp}}">
+  <head>
+    {{template "head" .}}
+    {{block "extra_head" .}}{{end}}
+    {{if .TrackingHTML}}{{.TrackingHTML}}{{end}}
+  </head>
+  <body class="page-{{.Page}}">
+    {{template "skip_links" .}}
+    {{template "announcements" .}}
+    {{template "banner_dock" .}}
+    {{if gt (len .NavigationLinks) 1}}
+    <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t "accessibility.toggle_navigation"}}">
+    {{end}}
+    {{block "body" .}}{{end}}
+    {{template "toast" .}}
+    {{template "confirm_dialog" .}}
+    {{block "dialogs" .}}{{end}}
+    {{if .TrackingNoscriptHTML}}{{.TrackingNoscriptHTML}}{{end}}
+    {{template "scripts" .}}
+  </body>
+</html>
+{{end}}

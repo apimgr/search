@@ -1,7 +1,6 @@
 package direct
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"archive/tar"
 	"archive/zip"
 	"bytes"
@@ -10,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"math"
 	"net"
@@ -25,13 +25,13 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
-	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/widget"
 	xhtml "golang.org/x/net/html"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 func htmlText(raw string) string {

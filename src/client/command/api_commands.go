@@ -6,8 +6,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apimgr/search/src/client/api"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -103,7 +105,7 @@ enabled features, dependency checks and request statistics.`,
 					{"uptime", statusDisplayValue("uptime", h.Uptime)},
 				}
 				if h.Build != nil {
-					rows = append(rows, []string{"commit", h.Build.Commit}, []string{"build_date", h.Build.Date})
+					rows = append(rows, []string{"commit", h.Build.Commit}, []string{"build_date", formatClientDateTime(h.Build.Date)})
 				}
 				flattenHealthFields(&rows, "feature", h.Features)
 				flattenHealthFields(&rows, "check", h.Checks)
@@ -354,7 +356,7 @@ Examples:
 				}
 				rows := [][]string{
 					{"type", data.Type},
-					{"updated_at", data.UpdatedAt},
+					{"updated_at", formatClientDateTime(data.UpdatedAt)},
 					{"data", string(data.Data)},
 				}
 				if data.Error != "" {
@@ -373,6 +375,14 @@ Examples:
 			})
 		},
 	}
+}
+
+func formatClientDateTime(value string) string {
+	parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
+	if err != nil {
+		return value
+	}
+	return localizedformat.FormatTimeInZone(parsed, cliLanguage(), localizedformat.ClientLocation())
 }
 
 func newInstantCommand() *command {

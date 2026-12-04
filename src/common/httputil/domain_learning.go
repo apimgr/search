@@ -18,19 +18,19 @@ type domainObservation struct {
 }
 
 type domainLearningOptions struct {
-	enabled    bool
-	liveReload bool
-	minSamples int
-	window     time.Duration
-	logChanges bool
+	enabled     bool
+	liveReload  bool
+	minSamples  int
+	window      time.Duration
+	logChanges  bool
 	development bool
 }
 
 var domainLearning = struct {
 	sync.RWMutex
-	options domainLearningOptions
-	items   []domainObservation
-	lastHost string
+	options   domainLearningOptions
+	items     []domainObservation
+	lastHost  string
 	lastProto string
 }{options: domainLearningOptions{enabled: true, liveReload: true, minSamples: 3, window: 5 * time.Minute, logChanges: true}}
 

@@ -1,10 +1,11 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log"
 	"math"
@@ -13,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxCurrencyResponseBytes = 1 << 20

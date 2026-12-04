@@ -3,6 +3,7 @@ package geoip
 import (
 	"errors"
 	"fmt"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"io"
 	"log/slog"
 	"net"
@@ -12,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // Database URLs from canonical sapics/ip-location-db release assets.
@@ -79,8 +79,8 @@ type GeoIPResult struct {
 	ASNOrg string `json:"asn_org,omitempty"`
 	// Private reports an RFC 1918 / RFC 4193 / loopback address, which is
 	// never geo-located per AI.md PART 19
-	Private bool `json:"private"`
-	Found   bool `json:"found"`
+	Private      bool `json:"private"`
+	Found        bool `json:"found"`
 	LookupFailed bool `json:"-"`
 }
 

@@ -10,12 +10,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,6 +230,82 @@ func TestBrowserServiceWorkerServesOfflineFallback(t *testing.T) {
 	}
 	if !strings.Contains(body, "Sie sind offline") || !strings.Contains(document, `lang="de" dir="ltr"`) {
 		t.Errorf("offline navigation was not rendered from stored German strings: body=%q html=%q", body, document)
+	}
+}
+
+func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *testing.T) {
+	sharedSite := newTestSite(t)
+	var retryRequests atomic.Int32
+	var unavailableRequests atomic.Int32
+	closeRequest := func(writer http.ResponseWriter) {
+		hijacker, ok := writer.(http.Hijacker)
+		if !ok {
+			t.Error("test server response writer does not support connection hijacking")
+			return
+		}
+		connection, _, err := hijacker.Hijack()
+		if err != nil {
+			t.Errorf("hijack failed navigation: %v", err)
+			return
+		}
+		_ = connection.Close()
+	}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/__e2e/retry-navigation":
+			if retryRequests.Add(1) == 1 {
+				closeRequest(writer)
+				return
+			}
+			writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(writer, `<!doctype html><html lang="en"><head><title>Retry succeeded</title></head><body><main><h1>Retry succeeded</h1></main></body></html>`)
+		case "/__e2e/unavailable-navigation":
+			unavailableRequests.Add(1)
+			closeRequest(writer)
+		default:
+			sharedSite.Config.Handler.ServeHTTP(writer, request)
+		}
+	})
+	site := httptest.NewServer(handler)
+	t.Cleanup(site.Close)
+	ctx := newBrowserContext(t)
+	var controlled bool
+	var title string
+	var body string
+	var document string
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/"),
+		chromedp.Poll(`navigator.serviceWorker.controller !== null`, &controlled,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Fatalf("service worker setup: %v", err)
+	}
+	if !controlled {
+		t.Fatal("page did not become controlled by the service worker")
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/__e2e/retry-navigation"),
+		chromedp.Title(&title),
+	); err != nil {
+		t.Fatalf("service worker did not recover on its navigation retry: %v", err)
+	}
+	if title != "Retry succeeded" || retryRequests.Load() < 2 {
+		t.Fatalf("navigation retries = %d and title = %q; want a retry followed by the page", retryRequests.Load(), title)
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/__e2e/unavailable-navigation"),
+		chromedp.Text("body", &body, chromedp.ByQuery),
+		chromedp.OuterHTML("html", &document, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("service worker unavailable fallback: %v", err)
+	}
+	if unavailableRequests.Load() < 2 {
+		t.Fatalf("failed navigation requests = %d, want initial attempt and one retry", unavailableRequests.Load())
+	}
+	for _, marker := range []string{"The site did not respond", `name="color-scheme" content="dark light"`, `http-equiv="refresh" content="10"`} {
+		if !strings.Contains(document, marker) && !strings.Contains(body, marker) {
+			t.Errorf("online failure fallback omitted %q", marker)
+		}
 	}
 }
 

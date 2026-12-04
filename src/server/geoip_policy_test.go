@@ -36,10 +36,10 @@ func TestGeoIPCountryPolicy(t *testing.T) {
 
 func TestGeoBlockUsesActiveTorHostBehaviorWithoutGeoIPDatabase(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		behavior   string
+		name        string
+		behavior    string
 		requestHost string
-		wantStatus int
+		wantStatus  int
 	}{
 		{name: "explicitly denied active onion host", behavior: "deny", requestHost: "active-example.onion", wantStatus: http.StatusForbidden},
 		{name: "allowed active onion host", behavior: "allow", requestHost: "active-example.onion", wantStatus: http.StatusNoContent},

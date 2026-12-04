@@ -51,22 +51,21 @@ func newBrowserContextWithConsent(t *testing.T, timeout time.Duration, grantEsse
 	t.Helper()
 
 	base := context.Background()
-	var cancelBrowser context.CancelFunc
-
 	var ctx context.Context
+	var cancelBrowser context.CancelFunc
+	var allocatorContext context.Context
+	var cancelAllocator context.CancelFunc
 	if ws := strings.TrimSpace(os.Getenv("CHROMEDP_WS")); ws != "" {
 		// Attach to the running headless-shell sidecar over CDP. A remote
 		// allocator is not runnable on its own — it only describes how to
 		// reach the browser — so it must still be wrapped in NewContext
 		// before Run. Skipping that wrap makes every action fail with
 		// "invalid context".
-		allocCtx, allocCancel := chromedp.NewRemoteAllocator(base, ws)
-		ctx, cancelBrowser = chromedp.NewContext(allocCtx, chromedp.WithNewBrowserContext())
-		t.Cleanup(allocCancel)
+		allocatorContext, cancelAllocator = chromedp.NewRemoteAllocator(base, ws)
 	} else {
 		// Exec a local Chromium; --no-sandbox because the E2E container has
 		// no user-namespace sandbox available.
-		allocCtx, allocCancel := chromedp.NewExecAllocator(base,
+		allocatorContext, cancelAllocator = chromedp.NewExecAllocator(base,
 			append(chromedp.DefaultExecAllocatorOptions[:],
 				chromedp.Flag("headless", true),
 				chromedp.Flag("no-sandbox", true),
@@ -74,14 +73,23 @@ func newBrowserContextWithConsent(t *testing.T, timeout time.Duration, grantEsse
 				chromedp.Flag("disable-dev-shm-usage", true),
 			)...,
 		)
-		ctx, cancelBrowser = chromedp.NewContext(allocCtx, chromedp.WithNewBrowserContext())
-		t.Cleanup(allocCancel)
 	}
 
-	if err := chromedp.Run(ctx); err != nil {
-		cancelBrowser()
+	rootContext, cancelRoot := chromedp.NewContext(allocatorContext)
+	if err := chromedp.Run(rootContext); err != nil {
+		cancelRoot()
+		cancelAllocator()
 		t.Fatalf("chromedp: connect Chromium: %v (no local Chromium? run tests/e2e.sh, which starts the headless-shell sidecar and sets CHROMEDP_WS)", err)
 	}
+	ctx, cancelBrowser = chromedp.NewContext(rootContext, chromedp.WithNewBrowserContext())
+	if err := chromedp.Run(ctx); err != nil {
+		cancelBrowser()
+		cancelRoot()
+		cancelAllocator()
+		t.Fatalf("chromedp: create isolated browser context: %v", err)
+	}
+	t.Cleanup(cancelAllocator)
+	t.Cleanup(cancelRoot)
 	if grantEssentialConsent {
 		if err := chromedp.Run(ctx, chromedp.Navigate("about:blank")); err != nil {
 			cancelBrowser()

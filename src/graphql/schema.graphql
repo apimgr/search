@@ -213,12 +213,17 @@ type HealthResultChecksItem {
 
 type HealthResultFeatures {
   cache: HealthResultFeaturesCache
+  database: HealthResultFeaturesDatabase
   geoip: String
   i2p: HealthResultFeaturesI2p
   tor: HealthResultFeaturesTor
 }
 
 type HealthResultFeaturesCache {
+  fallback: Boolean
+}
+
+type HealthResultFeaturesDatabase {
   fallback: Boolean
 }
 

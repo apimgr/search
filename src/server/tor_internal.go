@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/apimgr/search/src/service"
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/service"
 	"github.com/go-chi/chi/v5"
 )
 

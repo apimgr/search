@@ -1,9 +1,9 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"regexp"
@@ -13,8 +13,8 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // TechHandler detects technology stack of a website

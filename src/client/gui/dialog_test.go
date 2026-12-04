@@ -5,10 +5,10 @@ package gui
 import (
 	"testing"
 
+	"github.com/apimgr/search/src/client/surface"
 	"github.com/gogpu/ui/app"
 	"github.com/gogpu/ui/core/button"
 	"github.com/gogpu/ui/event"
-	"github.com/apimgr/search/src/client/surface"
 )
 
 func TestMessageDialogTakesAndRestoresFocus(t *testing.T) {

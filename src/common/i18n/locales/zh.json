@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006年January02日 15:04:05 MST",
+    "am": "上午",
+    "pm": "下午",
+    "digits": "0123456789",
+    "months": "一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "使用 {project_name} 私密地搜索网页。"
@@ -317,6 +326,7 @@
     "engines_order_help": "拖动引擎以更改其优先顺序。",
     "owner_tokens": {
       "heading": "所有者令牌",
+      "never": "永不过期",
       "primary_token": "主令牌",
       "linked_tokens": "关联令牌",
       "reveal_notice": "请立即复制此令牌。之后仍可通过显示操作查看。",
@@ -2433,6 +2443,10 @@
         "subject": "数据库连接问题 - {app_name}",
         "body": "数据库连接问题\n\n来自：{app_name} ({fqdn})\n时间：{timestamp}\n\n服务器遇到数据库连接问题。\n\n问题开始：{since}\n错误：{error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "数据库已恢复 - {app_name}",
+        "body": "远程数据库已恢复连接，本地镜像已同步。\n\n中断时长：{duration}\n重放的本地写入：{replayed_writes}\n以远程数据库为准的冲突：{conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "服务器已恢复 - {app_name}",
         "body": "服务器已恢复\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n服务器已从维护模式恢复。\n\n原因：{cause}\n持续时间：{duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "检查或安装客户端更新：检查|是",
       "check_server_status_and_health_fe2b7103191c": "检查服务器状态和健康状况",
       "cli_client_for_search_api_3d22116a5a64": "用于搜索 API 的 CLI 客户端",
-      "color_output_auto_yes_no_4a4ffc213b50": "颜色输出：自动、是、否",
       "commands_b269dc4e81a5": "命令",
       "config_file_path_e75bbf3deaf6": "配置文件路径",
       "description_9cc358405149": "描述",
@@ -3093,7 +3106,8 @@
       "binary_version_commit_98a97285f5ff": "{binary} {version} ({commit})",
       "built_date_4abe55261fa8": "构建时间：{date}",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "未配置服务器；请在 cli.yml 中设置 server.primary，或运行设置向导。",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "未配置服务器；请在 cli.yml 中设置 server.primary，或运行 {binary} 完成设置。"
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "未配置服务器；请在 cli.yml 中设置 server.primary，或运行 {binary} 完成设置。",
+      "color_output_auto_on_off_ef18fc3a0f59": "颜色输出: auto, on, off"
     },
     "surface": {
       "title": "Search CLI",
@@ -3256,6 +3270,9 @@
     "title": "离线",
     "heading": "您当前处于离线状态",
     "message": "无法加载此页面，也没有可用的缓存副本。请检查网络连接后重试。",
+    "unavailable_title": "网站暂不可用",
+    "unavailable_heading": "无法加载此页面",
+    "unavailable_message": "网站未响应，可能正在重启；此页面会自动重试。",
     "reload": "重新加载页面"
   },
   "mcp": {
@@ -3537,7 +3554,7 @@
       "scheduler_history_error": "错误={error}",
       "scheduler_ran": "计划任务{task}运行成功",
       "scheduler_required_task": "任务 {task} 是必需的且无法禁用",
-      "scheduler_task_changed": "yaml.d/maintenance.yml中的定时任务{task} {action}d",
+      "scheduler_task_changed": "configuration中的定时任务{task} {action}d",
       "scheduler_action_failed": "错误：调度程序 {action} 失败：{error}",
       "scheduler_status_unknown": "未知",
       "scheduler_status_success": "成功",
@@ -4244,28 +4261,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "搜索引擎抓取规则",
-      "api_heading": "API",
-      "base_url": "基础 URL",
-      "authentication": "身份验证",
-      "rest_open": "REST 端点允许匿名请求。",
-      "token_ownership": "令牌会将创建的资源关联到其所有者。",
-      "mcp_bearer": "MCP 需要 Bearer 令牌。",
-      "rate_limit_read": "读取限制",
-      "rate_limit_write": "写入限制",
-      "rate_per_minute": "每分钟 {count} 个请求",
-      "rate_per_window": "每 {seconds} 秒 {count} 个请求",
-      "mcp": "MCP",
-      "endpoints": "端点",
-      "capabilities": "功能",
-      "capability_metasearch": "跨多个引擎的隐私保护元搜索",
-      "capability_instant": "即时答案（计算、单位换算、定义）",
-      "capability_direct": "直接答案（wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "不跟踪、无广告，也无需用户帐户",
-      "contact": "联系",
-      "api_issues": "API 问题",
-      "security": "安全",
-      "owner_token_required": "需要所有者令牌",
-      "schemas": "架构"
+    "robots_comment": "搜索引擎抓取规则",
+    "api_heading": "API",
+    "base_url": "基础 URL",
+    "authentication": "身份验证",
+    "rest_open": "REST 端点允许匿名请求。",
+    "token_ownership": "令牌会将创建的资源关联到其所有者。",
+    "mcp_bearer": "MCP 需要 Bearer 令牌。",
+    "rate_limit_read": "读取限制",
+    "rate_limit_write": "写入限制",
+    "rate_per_minute": "每分钟 {count} 个请求",
+    "rate_per_window": "每 {seconds} 秒 {count} 个请求",
+    "mcp": "MCP",
+    "endpoints": "端点",
+    "capabilities": "功能",
+    "capability_metasearch": "跨多个引擎的隐私保护元搜索",
+    "capability_instant": "即时答案（计算、单位换算、定义）",
+    "capability_direct": "直接答案（wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "不跟踪、无广告，也无需用户帐户",
+    "contact": "联系",
+    "api_issues": "API 问题",
+    "security": "安全",
+    "owner_token_required": "需要所有者令牌",
+    "schemas": "架构"
   }
 }

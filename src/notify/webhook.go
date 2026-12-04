@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -12,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net/http"

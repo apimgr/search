@@ -188,7 +188,7 @@ func FinalizePGPRotation(configDir, expectedFingerprint string) error {
 	} {
 		staged := filepath.Join(dir, pair[0])
 		if _, err := os.Stat(staged); err == nil {
-		target := filepath.Join(dir, pair[1])
+			target := filepath.Join(dir, pair[1])
 			if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("remove prior PGP rotation file %s: %w", pair[1], err)
 			}

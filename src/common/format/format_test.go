@@ -1,8 +1,11 @@
 package format
 
 import (
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/apimgr/search/src/common/httputil"
 )
 
 func TestDuration(t *testing.T) {
@@ -67,5 +70,41 @@ func TestCount(t *testing.T) {
 	}
 	if got := Count(12847, "de"); got != "12.847" {
 		t.Errorf("Count() = %q, want %q", got, "12.847")
+	}
+}
+
+func TestFormatTimeInZoneUsesLocaleAndExplicitZone(t *testing.T) {
+	value := time.Date(2026, time.March, 4, 17, 6, 7, 0, time.UTC)
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := FormatTimeInZone(value, "en", newYork), "March 04, 2026 at 12:06:07 EST"; got != want {
+		t.Fatalf("English timestamp = %q, want %q", got, want)
+	}
+	if got, want := FormatTimeInZone(value, "de", time.UTC), "04.03.2026 17:06:07 UTC"; got != want {
+		t.Fatalf("German timestamp = %q, want %q", got, want)
+	}
+	if got, want := FormatDateInZone(value, "de", time.UTC), "04.03.2026"; got != want {
+		t.Fatalf("German date = %q, want %q", got, want)
+	}
+	if got, want := FormatClockInZone(value, "de", time.UTC), "17:06"; got != want {
+		t.Fatalf("German clock = %q, want %q", got, want)
+	}
+	if got := FormatTimeInZone(value, "ar", time.UTC); got == "March 04, 2026 at 17:06:07 UTC" {
+		t.Fatalf("Arabic timestamp was not localized: %q", got)
+	}
+}
+
+func TestFormatTimeUsesTorUTCAndConfiguredServerZone(t *testing.T) {
+	t.Setenv("TZ", "America/Los_Angeles")
+	value := time.Date(2026, time.March, 4, 17, 6, 7, 0, time.UTC)
+	request := httptest.NewRequest("GET", "http://search.example.test/", nil)
+	if got, want := FormatTime(request, value, "en"), "March 04, 2026 at 09:06:07 PST"; got != want {
+		t.Fatalf("server-zone timestamp = %q, want %q", got, want)
+	}
+	torRequest := httputil.WithOverlayURLContext(httptest.NewRequest("GET", "http://search.onion/", nil), "search.onion", "", false)
+	if got, want := FormatTime(torRequest, value, "en"), "March 04, 2026 at 17:06:07 UTC"; got != want {
+		t.Fatalf("Tor timestamp = %q, want %q", got, want)
 	}
 }

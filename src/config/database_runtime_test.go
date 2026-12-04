@@ -12,6 +12,9 @@ func TestDatabaseRuntimeConfig(t *testing.T) {
 		if got.Driver != "sqlite" || got.DataDir != "/var/lib/search/db" || got.DSN != "" {
 			t.Fatalf("DatabaseRuntimeConfig(default) = %#v", got)
 		}
+		if got.MirrorPath != "/var/lib/search/db/cache.db" || got.MirrorSyncInterval.String() != "30s" || got.MirrorMaxAge.String() != "1h0m0s" {
+			t.Fatalf("DatabaseRuntimeConfig(default mirror) = %#v", got)
+		}
 	})
 
 	t.Run("relative sqlite URL", func(t *testing.T) {
@@ -48,6 +51,20 @@ func TestDatabaseRuntimeConfig(t *testing.T) {
 		}
 		if parsed.Query().Get("authToken") != "url-token" {
 			t.Fatalf("authToken = %q, want URL token", parsed.Query().Get("authToken"))
+		}
+	})
+
+	t.Run("remote mirror configuration", func(t *testing.T) {
+		got := DatabaseRuntimeConfig(DatabaseDriverConfig{
+			URL: "libsql://db.example.test",
+			Cache: DatabaseMirrorConfig{
+				Path:         "mirror/cache.db",
+				SyncInterval: "45s",
+				MaxAge:       "2h",
+			},
+		}, "/var/lib/search/db")
+		if got.MirrorPath != filepath.Join("/var/lib/search/db", "mirror/cache.db") || got.MirrorSyncInterval.String() != "45s" || got.MirrorMaxAge.String() != "2h0m0s" {
+			t.Fatalf("DatabaseRuntimeConfig(remote mirror) = %#v", got)
 		}
 	})
 }

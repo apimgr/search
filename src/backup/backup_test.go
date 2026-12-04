@@ -2210,10 +2210,12 @@ func TestRestorePreservesTargetOperatorToken(t *testing.T) {
 		}
 	}
 	manager := &Manager{backupDir: backupDir, configDir: configDir, dataDir: dataDir}
+	archivedToken := "adm_" + strings.Repeat("a", 32)
+	targetToken := "adm_" + strings.Repeat("b", 32)
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  title: Before\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: archived-token\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: "+archivedToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	backupPath, err := manager.CreateBackup("")
@@ -2223,7 +2225,7 @@ func TestRestorePreservesTargetOperatorToken(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  title: After\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: target-token\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server:\n  token: "+targetToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := manager.Restore(backupPath); err != nil {
@@ -2233,7 +2235,7 @@ func TestRestorePreservesTargetOperatorToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(restored, []byte("target-token")) || bytes.Contains(restored, []byte("archived-token")) {
+	if !bytes.Contains(restored, []byte(targetToken)) || bytes.Contains(restored, []byte(archivedToken)) {
 		t.Fatal("restore did not retain the target operator token and discard the archived token")
 	}
 }

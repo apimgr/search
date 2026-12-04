@@ -24,8 +24,8 @@ type startupURLSettings struct {
 }
 
 var (
-	startupURLConfig atomic.Pointer[startupURLSettings]
-	invalidDomainWarnings sync.Map
+	startupURLConfig         atomic.Pointer[startupURLSettings]
+	invalidDomainWarnings    sync.Map
 	unresolvedStartupWarning sync.Once
 )
 

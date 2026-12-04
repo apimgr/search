@@ -41,8 +41,8 @@ func TestCollectPrivacyThirdPartyServicesPreservesOperatorRowsAndIncludesRedditW
 	registry := engine.DefaultRegistry()
 	applyEngineConfiguration(registry, map[string]config.EngineConfig{
 		"reddit": {
-			ClientID:       "client-id",
-			ClientSecret:   "client-secret",
+			ClientID:        "client-id",
+			ClientSecret:    "client-secret",
 			ContactUsername: "operator",
 		},
 	})

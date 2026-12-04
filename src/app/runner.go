@@ -30,6 +30,7 @@ import (
 	"github.com/apimgr/search/src/backup"
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/display"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
@@ -111,8 +112,8 @@ func init() {
 	flag.StringVar(&flagAddress, "address", "", "Set listen address")
 	flag.StringVar(&flagPort, "port", "", "Set listen port or HTTP,HTTPS ports")
 	flag.StringVar(&flagBaseURL, "baseurl", "", "Set URL path prefix for reverse proxy (default: /)")
-	// Per AI.md PART 8: --color {auto|yes|no}
-	flag.StringVar(&flagColor, "color", "auto", "Set color output mode (auto|yes|no)")
+	// Per AI.md PART 8: --color {auto|on|off}
+	flag.StringVar(&flagColor, "color", "auto", "Set color output mode (auto|on|off)")
 	// Per AI.md PART 8: --lang sets language for output (default: auto, from LANG env)
 	flag.StringVar(&flagLang, "lang", "", "Set language for output (default: auto)")
 }
@@ -226,7 +227,7 @@ func runProcess() {
 
 	// Initialize display output (colors and emojis) based on NO_COLOR, TERM, and --color flag
 	// Per AI.md PART 8: Must be called early, before any output
-	display.InitOutput(flagColor)
+	display.InitOutput(config.NormalizeOutputColorOrAuto("--color", flagColor))
 
 	// Handle commands
 	switch {
@@ -440,10 +441,8 @@ func validateCLIPathOverrides() error {
 }
 
 func applyI2PFlagOverride(explicit, enabled bool) error {
-	if !explicit {
-		return nil
-	}
-	return os.Setenv("I2P_ENABLED", strconv.FormatBool(enabled))
+	config.SetI2PFlagOverride(explicit, enabled)
+	return nil
 }
 
 func commandHelp(args []string, commands ...string) (string, bool) {
@@ -626,7 +625,7 @@ func bindPrivilegedListeners(cfg *config.ServerConfig) (map[int]net.Listener, ne
 
 func earlyPortConfig() (*config.ServerConfig, error) {
 	cfg := config.DefaultServerConfig()
-	env := config.LoadFromEnv()
+	env := config.LoadRuntimeFromEnv()
 	portValue := strings.TrimSpace(env.Port)
 	if flagPort != "" {
 		portValue = flagPort
@@ -763,7 +762,8 @@ func runServerServiceBody() {
 	// PART 8 step 7b: a root-started process applies service-user staged updates
 	// before creating users, changing ownership, binding ports, or dropping
 	// privileges. User-started and Windows processes never replace the binary.
-	if config.StartedElevated() {
+	updateCandidate := update.ConsumeUpdateAttemptMarker(config.Version)
+	if config.StartedElevated() && !updateCandidate {
 		applied, err := update.NewManager().ApplyStagedUpdate()
 		if err != nil {
 			slog.Error("staged update could not be applied; continuing with current binary", "err", err)
@@ -931,7 +931,11 @@ func runServerServiceBody() {
 	}
 	applyLoadedConfigMode(cfg)
 	loadedServerConfig = cfg
-	display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), cfg.Output.Color, cfg.Output.EmojiOverride())
+	environmentColor := ""
+	if os.Getenv("SEARCH_OUTPUT_COLOR") != "" {
+		environmentColor = config.NormalizeOutputColorOrAuto("SEARCH_OUTPUT_COLOR", os.Getenv("SEARCH_OUTPUT_COLOR"))
+	}
+	display.ApplyOutputConfig(environmentColor, cfg.Output.Color, config.OutputEmojiOverrideFromEnv(os.Getenv("SEARCH_OUTPUT_EMOJI"), cfg.Output.EmojiOverride()))
 
 	// Show the operator token once, at first creation, so it can be saved.
 	setupToken := setupTokenForBanner(cfg.Server.Token, cfg.ServerTokenRegenerated())
@@ -1385,7 +1389,7 @@ func updateStatusLines(state *database.UpdateCheckState, now time.Time) []string
 		return lines
 	}
 	if !state.CheckedAt.IsZero() {
-		lines = append(lines, serverCLIText("health.last_check")+": "+state.CheckedAt.Format(time.RFC3339))
+		lines = append(lines, serverCLIText("health.last_check")+": "+localizedformat.FormatTimeInZone(state.CheckedAt, serverCLILanguage(), localizedformat.ClientLocation()))
 	}
 	if state.TaskStatus == "failed" {
 		failure := serverCLIText("server_cli.maintenance.scheduler_status_failed")
@@ -2649,7 +2653,7 @@ func runUpdate(subCmd string) {
 			fmt.Println(display.Emoji("✅", "[OK]") + " " + serverCLIText("server_cli.update.latest"))
 		} else {
 			fmt.Println(serverCLITf("server_cli.update.new_version", "version", info.LatestVersion))
-			fmt.Println(serverCLITf("server_cli.update.published", "date", info.PublishedAt.Format("Jan 2, 2006")))
+			fmt.Println(serverCLITf("server_cli.update.published", "date", localizedformat.FormatDateInZone(info.PublishedAt, serverCLILanguage(), localizedformat.ClientLocation())))
 			if info.AssetSize > 0 {
 				fmt.Println(serverCLITf("server_cli.update.size", "size", fmt.Sprintf("%.1f", float64(info.AssetSize)/(1024*1024))))
 			}

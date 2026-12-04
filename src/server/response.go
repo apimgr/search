@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 )
 

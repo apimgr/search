@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // torCLIClient is a short-timeout HTTP client used only to reach the

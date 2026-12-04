@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	cmd "github.com/apimgr/search/src/client/command"
 	"github.com/apimgr/search/src/client/clicfg"
+	cmd "github.com/apimgr/search/src/client/command"
 	"github.com/apimgr/search/src/client/surface"
 )
 

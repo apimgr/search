@@ -17,7 +17,9 @@ func (h *Handler) strictOwnerAction(next http.HandlerFunc) http.HandlerFunc {
 		if check != nil {
 			if allowed, retry, debugValues := check(r); !allowed {
 				retryAfter := int(math.Ceil(retry.Seconds()))
-				if retryAfter < 1 { retryAfter = 1 }
+				if retryAfter < 1 {
+					retryAfter = 1
+				}
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 				h.errorResponseWithDebug(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many requests", r, debugValues)
 				return

@@ -129,6 +129,7 @@ type Server struct {
 	databaseFailureSince     time.Time
 	databaseFailureCount     int
 	databaseFailureNotified  time.Time
+	databaseMirrorSince      time.Time
 	contactSpamMu            sync.Mutex
 	contactSpamState         *contactSpamState
 	feedQueriesMu            sync.RWMutex
@@ -297,7 +298,7 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	registry := engine.DefaultRegistry()
 
 	// Apply any operator-configured engine credentials (API keys, OAuth
-	// client_id/client_secret, contact email) from yaml.d/app.yml and secrets.yml onto the
+	// client_id/client_secret, contact email) from server.yml, server.d/, and secrets.yml onto the
 	// matching registered engine's config so they take effect at runtime.
 	applyEngineConfiguration(registry, cfg.Engines)
 	applyOutboundProxyChains(cfg.Server.ProxyChains)
@@ -413,7 +414,11 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	lastSMTP := cfg.Server.Notifications.Email.SMTP
 	cfg.OnReload(func(c *config.ServerConfig) {
 		resetOperatorContentPreviewLog()
-		display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), c.Output.Color, c.Output.EmojiOverride())
+		environmentColor := ""
+		if os.Getenv("SEARCH_OUTPUT_COLOR") != "" {
+			environmentColor = config.NormalizeOutputColorOrAuto("SEARCH_OUTPUT_COLOR", os.Getenv("SEARCH_OUTPUT_COLOR"))
+		}
+		display.ApplyOutputConfig(environmentColor, c.Output.Color, config.OutputEmojiOverrideFromEnv(os.Getenv("SEARCH_OUTPUT_EMOJI"), c.Output.EmojiOverride()))
 		httputil.SetTrustedProxySettings(c.Server.TrustedProxies.Additional, c.Server.TrustedProxies.ClientIPHeader, c.Server.Address)
 		httputil.ConfigureStartupURLResolver(c)
 
@@ -1030,6 +1035,50 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 		cache: resultCache,
 		db:    serverDB,
 	}
+	if dbMgr != nil {
+		dbMgr.SetMirrorEventHandler(func(event string, cause error, replayedWrites, conflicts int) {
+			details := map[string]interface{}{"replayed_writes": replayedWrites, "conflicts": conflicts}
+			severity := logging.AuditSeverityInfo
+			outcome := "success"
+			var outageDuration time.Duration
+			switch event {
+			case "database.degraded":
+				severity = logging.AuditSeverityError
+				outcome = "failure"
+				s.databaseFailureMu.Lock()
+				s.databaseMirrorSince = time.Now().UTC()
+				s.databaseFailureMu.Unlock()
+				details["reason"] = "remote database unavailable"
+			case "database.recovered":
+				s.databaseFailureMu.Lock()
+				if !s.databaseMirrorSince.IsZero() {
+					outageDuration = time.Since(s.databaseMirrorSince)
+				}
+				s.databaseMirrorSince = time.Time{}
+				s.databaseFailureMu.Unlock()
+				details["outage_duration"] = outageDuration.Round(time.Second).String()
+			}
+			if s.logManager != nil {
+				if audit := s.logManager.Audit(); audit != nil {
+					audit.LogEvent(logging.AuditAction(event), logging.AuditCategorySystem, severity, logging.AuditActor{Type: "system", Username: "system"}, &logging.AuditTarget{Type: "database", Name: "primary"}, outcome, details, "")
+				}
+			}
+			if mailer := s.currentMailer(); mailer != nil {
+				switch event {
+				case "database.degraded":
+					if sendErr := mailer.SendDatabaseError(cause, time.Now().UTC()); sendErr != nil {
+						slog.Error("database outage notification failed", "err", sendErr)
+					}
+				case "database.recovered":
+					if sendErr := mailer.SendDatabaseRecovered(outageDuration, replayedWrites, conflicts); sendErr != nil {
+						slog.Error("database recovery notification failed", "err", sendErr)
+					}
+				}
+			}
+			s.refreshHealthResponseSnapshot()
+		})
+		dbMgr.StartMirrorSync(context.Background())
+	}
 	mw.SetI2PRelayResolver(func(r *http.Request) bool {
 		return s.i2pManager != nil && s.i2pManager.IsEepsiteConn(r.RemoteAddr)
 	})
@@ -1444,7 +1493,7 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 	// The scheduler is ALWAYS RUNNING - no enable/disable check needed
 
 	// Setup routes
-	mux := s.overlayURLContext(s.setupRoutes())
+	mux := s.databaseSyncMiddleware(s.overlayURLContext(s.setupRoutes()))
 
 	// Resolve HTTP port (0 means random port in 64xxx range)
 	httpPort := s.config.Server.GetHTTPPort()
@@ -1467,6 +1516,52 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 
 	// Single port mode
 	return s.startSinglePortMode(mux, httpPort, readyCh)
+}
+
+func (s *Server) databaseSyncMiddleware(next http.Handler) http.Handler {
+	return databaseSyncMiddlewareFor(s, next, func() bool {
+		return s != nil && s.dbManager != nil && s.dbManager.ServerDB() != nil && s.dbManager.ServerDB().IsMirrorSyncing()
+	})
+}
+
+func databaseSyncMiddlewareFor(server *Server, next http.Handler, mirrorSyncing func() bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mirrorSyncing == nil || !mirrorSyncing() || !shouldBlockDuringDatabaseSync(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Retry-After", "5")
+		if acceptsJSONError(r) {
+			respondJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"ok": false, "error": "MAINTENANCE",
+				"message": "The database is synchronizing. Please retry in a few seconds.",
+				"details": map[string]string{"reason": "database_sync"},
+			})
+			return
+		}
+		server.handleError(w, r, http.StatusServiceUnavailable, "Maintenance", "The database is synchronizing. Please retry in a few seconds.")
+	})
+}
+
+func shouldBlockDuringDatabaseSync(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	if r.Method != http.MethodPost {
+		return true
+	}
+	switch r.URL.Path {
+	case "/server/preferences", "/server/preferences/widgets", "/server/preferences/sync",
+		"/server/consent", "/server/ccpa", "/api/v1/server/preferences":
+		return false
+	default:
+		return true
+	}
 }
 
 func (s *Server) overlayURLContext(next http.Handler) http.Handler {

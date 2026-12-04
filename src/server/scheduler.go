@@ -15,6 +15,7 @@ import (
 
 	"github.com/apimgr/search/src/alert"
 	"github.com/apimgr/search/src/backup"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -365,7 +366,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			}
 
 			if after.NotAfter.After(before.NotAfter) {
-				slog.Info("SSL certificate renewed", "domain", after.Subject, "valid_until", after.NotAfter.Format("2006-01-02"))
+				slog.Info("SSL certificate renewed", "domain", after.Subject, "valid_until", after.NotAfter.UTC().Format(time.RFC3339))
 				s.sendSSLRenewedNotification(after.Subject, after.NotAfter)
 				return nil
 			}
@@ -1249,7 +1250,7 @@ func (s *Server) sendSSLRenewedNotification(domain string, validUntil time.Time)
 			slog.Error("failed to send SSL renewed notification email", "err", err)
 		}
 	}
-	s.dispatchNotification(notify.Event{Role: "admin", Name: "ssl.renewed", Subject: "TLS certificate renewed", Body: fmt.Sprintf("The TLS certificate for %s was renewed and is valid until %s.", domain, validUntil.Format("2006-01-02")), Severity: "info"})
+	s.dispatchNotification(notify.Event{Role: "admin", Name: "ssl.renewed", Subject: "TLS certificate renewed", Body: fmt.Sprintf("The TLS certificate for %s was renewed and is valid until %s.", domain, s.formatServerDate(validUntil)), Severity: "info"})
 }
 
 // sendSSLExpiringNotification warns admins that a managed SSL certificate is
@@ -1265,7 +1266,15 @@ func (s *Server) sendSSLExpiringNotification(domain string, daysLeft int, expiry
 			slog.Error("failed to send SSL expiring notification email", "err", err)
 		}
 	}
-	s.dispatchNotification(notify.Event{Role: "admin", Name: "ssl.expiring", Subject: "TLS certificate expiring", Body: fmt.Sprintf("The TLS certificate for %s expires in %s (%s).", domain, expiresIn, expiryDate.Format("2006-01-02")), Severity: "warning"})
+	s.dispatchNotification(notify.Event{Role: "admin", Name: "ssl.expiring", Subject: "TLS certificate expiring", Body: fmt.Sprintf("The TLS certificate for %s expires in %s (%s).", domain, expiresIn, s.formatServerDate(expiryDate)), Severity: "warning"})
+}
+
+func (s *Server) formatServerDate(value time.Time) string {
+	language := "en"
+	if s != nil && s.config != nil && strings.TrimSpace(s.config.Server.I18n.DefaultLanguage) != "" {
+		language = s.config.Server.I18n.DefaultLanguage
+	}
+	return localizedformat.FormatDateInZone(value, language, localizedformat.ServerLocation())
 }
 
 // sendSSLRenewalFailedNotification alerts admins that an SSL certificate

@@ -40,6 +40,25 @@ func newTestManager(t *testing.T, version string) *Manager {
 	}
 }
 
+func TestConsumeUpdateAttemptMarker(t *testing.T) {
+	name := updateAttemptEnvironmentName()
+	t.Setenv(name, "1.2.3")
+	if !ConsumeUpdateAttemptMarker("1.2.3") {
+		t.Fatal("matching update attempt marker was not consumed")
+	}
+	if got := os.Getenv(name); got != "" {
+		t.Fatalf("consumed marker remains set to %q", got)
+	}
+
+	t.Setenv(name, "1.2.4")
+	if ConsumeUpdateAttemptMarker("1.2.3") {
+		t.Fatal("mismatched update attempt marker was accepted")
+	}
+	if got := os.Getenv(name); got != "1.2.4" {
+		t.Fatalf("ignored marker changed to %q", got)
+	}
+}
+
 func TestStageUpdateVerifiesAndStoresRelease(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("scheduled staged updates are not supported on Windows services")

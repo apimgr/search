@@ -12,8 +12,8 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
-	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/owner"
 )

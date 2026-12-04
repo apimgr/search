@@ -297,8 +297,8 @@ func TestArtVariablesAreNotEmpty(t *testing.T) {
 func TestPrint(t *testing.T) {
 	// Test that Print doesn't panic with various configs
 	tests := []struct {
-		name string
-		bannerConfig  BannerConfig
+		name         string
+		bannerConfig BannerConfig
 	}{
 		{
 			name: "basic config",
@@ -322,8 +322,8 @@ func TestPrint(t *testing.T) {
 			},
 		},
 		{
-			name: "empty config",
-			bannerConfig:  BannerConfig{},
+			name:         "empty config",
+			bannerConfig: BannerConfig{},
 		},
 	}
 
@@ -337,8 +337,8 @@ func TestPrint(t *testing.T) {
 
 func TestPrintFull(t *testing.T) {
 	tests := []struct {
-		name string
-		bannerConfig  BannerConfig
+		name         string
+		bannerConfig BannerConfig
 	}{
 		{
 			name: "full config with all options",
@@ -436,8 +436,8 @@ func TestPrintFull(t *testing.T) {
 
 func TestPrintCompact(t *testing.T) {
 	tests := []struct {
-		name string
-		bannerConfig  BannerConfig
+		name         string
+		bannerConfig BannerConfig
 	}{
 		{
 			name: "production terminalSizeMode",
@@ -519,8 +519,8 @@ func TestPrintCompact(t *testing.T) {
 
 func TestPrintMinimal(t *testing.T) {
 	tests := []struct {
-		name string
-		bannerConfig  BannerConfig
+		name         string
+		bannerConfig BannerConfig
 	}{
 		{
 			name: "with URLs and setup",
@@ -585,8 +585,8 @@ func TestPrintMinimal(t *testing.T) {
 
 func TestPrintMicro(t *testing.T) {
 	tests := []struct {
-		name string
-		bannerConfig  BannerConfig
+		name         string
+		bannerConfig BannerConfig
 	}{
 		{
 			name: "with URLs",

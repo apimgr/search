@@ -1,9 +1,9 @@
 package direct
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // SlangHandler handles slang:{term} queries
@@ -113,7 +114,7 @@ func (h *SlangHandler) HandleDirectQuery(ctx context.Context, term string) (*Ans
 	topDefs := data.List[:maxDefs]
 
 	// Build HTML content
-	htmlContent := h.formatSlangHTML(term, topDefs)
+	htmlContent := h.formatSlangHTML(term, topDefs, lang)
 
 	// Prepare data for JSON response
 	definitions := make([]map[string]interface{}, len(topDefs))
@@ -146,7 +147,11 @@ func (h *SlangHandler) HandleDirectQuery(ctx context.Context, term string) (*Ans
 }
 
 // formatSlangHTML formats slang definitions as HTML
-func (h *SlangHandler) formatSlangHTML(term string, defs []urbanDictionaryEntry) string {
+func (h *SlangHandler) formatSlangHTML(term string, defs []urbanDictionaryEntry, languages ...string) string {
+	lang := "en"
+	if len(languages) > 0 && languages[0] != "" {
+		lang = languages[0]
+	}
 	var html strings.Builder
 
 	html.WriteString("<div class=\"slang-content\">")
@@ -182,7 +187,7 @@ func (h *SlangHandler) formatSlangHTML(term string, defs []urbanDictionaryEntry)
 		if def.WrittenOn != "" {
 			// Parse and format date
 			if t, err := time.Parse("2006-01-02T15:04:05.000Z", def.WrittenOn); err == nil {
-				fmt.Fprintf(&html, "<span class=\"date\">%s</span>", t.Format("Jan 2, 2006"))
+				fmt.Fprintf(&html, "<span class=\"date\">%s</span>", localizedformat.FormatDateInZone(t, lang, time.UTC))
 			}
 		}
 		html.WriteString("</div>")

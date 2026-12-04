@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	localizedformat "github.com/apimgr/search/src/common/format"
 )
 
 // CalendarHandler handles date calculations and queries
@@ -73,73 +75,73 @@ func (h *CalendarHandler) HandleInstantQuery(ctx context.Context, query string) 
 	// Handle "days until {date}" and "how many days until {date}"
 	daysUntilPattern := regexp.MustCompile(`(?i)^(?:days\s+until|how\s+many\s+days\s+until|days\s+from\s+now\s+to)\s+(.+?)\??$`)
 	if matches := daysUntilPattern.FindStringSubmatch(query); len(matches) > 1 {
-		return h.handleDaysUntil(query, matches[1])
+		return h.handleDaysUntil(ctx, query, matches[1])
 	}
 
 	// Handle "days since {date}"
 	daysSincePattern := regexp.MustCompile(`(?i)^days\s+since\s+(.+)$`)
 	if matches := daysSincePattern.FindStringSubmatch(query); len(matches) > 1 {
-		return h.handleDaysSince(query, matches[1])
+		return h.handleDaysSince(ctx, query, matches[1])
 	}
 
 	// Handle "days between {date1} and {date2}"
 	betweenPattern := regexp.MustCompile(`(?i)^days\s+between\s+(.+)\s+and\s+(.+)$`)
 	if matches := betweenPattern.FindStringSubmatch(query); len(matches) > 2 {
-		return h.handleDaysBetween(query, matches[1], matches[2])
+		return h.handleDaysBetween(ctx, query, matches[1], matches[2])
 	}
 
 	// Handle "{date} + {days}" or "{date} - {days}"
 	arithmeticPattern := regexp.MustCompile(`(?i)^(.+?)\s*([+-])\s*(\d+)\s*days?$`)
 	if matches := arithmeticPattern.FindStringSubmatch(query); len(matches) > 3 {
-		return h.handleDateArithmetic(query, matches[1], matches[2], matches[3])
+		return h.handleDateArithmetic(ctx, query, matches[1], matches[2], matches[3])
 	}
 
 	// Handle "what day is {date}"
 	whatDayPattern := regexp.MustCompile(`(?i)^what\s+day\s+(?:is|was|will\s+be)\s+(.+?)\??$`)
 	if matches := whatDayPattern.FindStringSubmatch(query); len(matches) > 1 {
-		return h.handleWhatDay(query, matches[1])
+		return h.handleWhatDay(ctx, query, matches[1])
 	}
 
 	// Handle "{number} days from now"
 	daysFromNowPattern := regexp.MustCompile(`(?i)^(\d+)\s+days?\s+from\s+(?:now|today)$`)
 	if matches := daysFromNowPattern.FindStringSubmatch(query); len(matches) > 1 {
 		days, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDate(query, days, "day")
+		return h.handleRelativeDate(ctx, query, days, "day")
 	}
 
 	// Handle "{number} days ago"
 	daysAgoPattern := regexp.MustCompile(`(?i)^(\d+)\s+days?\s+ago$`)
 	if matches := daysAgoPattern.FindStringSubmatch(query); len(matches) > 1 {
 		days, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDate(query, -days, "day")
+		return h.handleRelativeDate(ctx, query, -days, "day")
 	}
 
 	// Handle "{number} weeks from now"
 	weeksFromNowPattern := regexp.MustCompile(`(?i)^(\d+)\s+weeks?\s+from\s+(?:now|today)$`)
 	if matches := weeksFromNowPattern.FindStringSubmatch(query); len(matches) > 1 {
 		weeks, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDate(query, weeks*7, "day")
+		return h.handleRelativeDate(ctx, query, weeks*7, "day")
 	}
 
 	// Handle "{number} weeks ago"
 	weeksAgoPattern := regexp.MustCompile(`(?i)^(\d+)\s+weeks?\s+ago$`)
 	if matches := weeksAgoPattern.FindStringSubmatch(query); len(matches) > 1 {
 		weeks, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDate(query, -weeks*7, "day")
+		return h.handleRelativeDate(ctx, query, -weeks*7, "day")
 	}
 
 	// Handle "{number} months from now"
 	monthsFromNowPattern := regexp.MustCompile(`(?i)^(\d+)\s+months?\s+from\s+(?:now|today)$`)
 	if matches := monthsFromNowPattern.FindStringSubmatch(query); len(matches) > 1 {
 		months, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDateMonths(query, months)
+		return h.handleRelativeDateMonths(ctx, query, months)
 	}
 
 	// Handle "{number} months ago"
 	monthsAgoPattern := regexp.MustCompile(`(?i)^(\d+)\s+months?\s+ago$`)
 	if matches := monthsAgoPattern.FindStringSubmatch(query); len(matches) > 1 {
 		months, _ := strconv.Atoi(matches[1])
-		return h.handleRelativeDateMonths(query, -months)
+		return h.handleRelativeDateMonths(ctx, query, -months)
 	}
 
 	// If we couldn't match anything specific, check if lowerQuery at least seems date-related
@@ -147,7 +149,7 @@ func (h *CalendarHandler) HandleInstantQuery(ctx context.Context, query string) 
 	return nil, nil
 }
 
-func (h *CalendarHandler) handleDaysUntil(query, dateStr string) (*Answer, error) {
+func (h *CalendarHandler) handleDaysUntil(ctx context.Context, query, dateStr string) (*Answer, error) {
 	targetDate, err := h.dateParser.parse(dateStr)
 	if err != nil {
 		return &Answer{
@@ -158,7 +160,8 @@ func (h *CalendarHandler) handleDaysUntil(query, dateStr string) (*Answer, error
 		}, nil
 	}
 
-	now := time.Now()
+	now := time.Now().In(localizedformat.LocationInContext(ctx))
+	targetDate = dateInContext(targetDate, ctx)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	target := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 0, 0, 0, 0, now.Location())
 
@@ -166,18 +169,18 @@ func (h *CalendarHandler) handleDaysUntil(query, dateStr string) (*Answer, error
 
 	var message string
 	if days > 0 {
-		message = fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> until %s", days, target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> until %s", days, localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)))
 	} else if days < 0 {
-		message = fmt.Sprintf("%s was <strong class=\"instant-answer-emphasis\">%d days</strong> ago", target.Format("Monday, January 2, 2006"), -days)
+		message = fmt.Sprintf("%s was <strong class=\"instant-answer-emphasis\">%d days</strong> ago", localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)), -days)
 	} else {
-		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)))
 	}
 
 	return &Answer{
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Days Until",
-		Content: calendarAnswerContent(message, target),
+		Content: calendarAnswerContent(ctx, message, target),
 		Data: map[string]interface{}{
 			"days":       days,
 			"targetDate": target.Format("2006-01-02"),
@@ -185,7 +188,7 @@ func (h *CalendarHandler) handleDaysUntil(query, dateStr string) (*Answer, error
 	}, nil
 }
 
-func (h *CalendarHandler) handleDaysSince(query, dateStr string) (*Answer, error) {
+func (h *CalendarHandler) handleDaysSince(ctx context.Context, query, dateStr string) (*Answer, error) {
 	targetDate, err := h.dateParser.parse(dateStr)
 	if err != nil {
 		return &Answer{
@@ -196,7 +199,8 @@ func (h *CalendarHandler) handleDaysSince(query, dateStr string) (*Answer, error
 		}, nil
 	}
 
-	now := time.Now()
+	now := time.Now().In(localizedformat.LocationInContext(ctx))
+	targetDate = dateInContext(targetDate, ctx)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	target := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 0, 0, 0, 0, now.Location())
 
@@ -204,18 +208,18 @@ func (h *CalendarHandler) handleDaysSince(query, dateStr string) (*Answer, error
 
 	var message string
 	if days > 0 {
-		message = fmt.Sprintf("It has been <strong class=\"instant-answer-emphasis\">%d days</strong> since %s", days, target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("It has been <strong class=\"instant-answer-emphasis\">%d days</strong> since %s", days, localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)))
 	} else if days < 0 {
-		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">%d days</strong> in the future", target.Format("Monday, January 2, 2006"), -days)
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">%d days</strong> in the future", localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)), -days)
 	} else {
-		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", target.Format("Monday, January 2, 2006"))
+		message = fmt.Sprintf("%s is <strong class=\"instant-answer-emphasis\">today</strong>", localizedformat.FormatDateInContext(ctx, target, LangFromContext(ctx)))
 	}
 
 	return &Answer{
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Days Since",
-		Content: calendarAnswerContent(message, target),
+		Content: calendarAnswerContent(ctx, message, target),
 		Data: map[string]interface{}{
 			"days":       days,
 			"targetDate": target.Format("2006-01-02"),
@@ -223,7 +227,7 @@ func (h *CalendarHandler) handleDaysSince(query, dateStr string) (*Answer, error
 	}, nil
 }
 
-func (h *CalendarHandler) handleDaysBetween(query, dateStr1, dateStr2 string) (*Answer, error) {
+func (h *CalendarHandler) handleDaysBetween(ctx context.Context, query, dateStr1, dateStr2 string) (*Answer, error) {
 	date1, err := h.dateParser.parse(dateStr1)
 	if err != nil {
 		return &Answer{
@@ -244,8 +248,8 @@ func (h *CalendarHandler) handleDaysBetween(query, dateStr1, dateStr2 string) (*
 		}, nil
 	}
 
-	d1 := time.Date(date1.Year(), date1.Month(), date1.Day(), 0, 0, 0, 0, time.Local)
-	d2 := time.Date(date2.Year(), date2.Month(), date2.Day(), 0, 0, 0, 0, time.Local)
+	d1 := dateInContext(date1, ctx)
+	d2 := dateInContext(date2, ctx)
 
 	days := int(d2.Sub(d1).Hours() / 24)
 	absDays := days
@@ -257,7 +261,7 @@ func (h *CalendarHandler) handleDaysBetween(query, dateStr1, dateStr2 string) (*
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Days Between",
-		Content: calendarAnswerContent(fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> between %s and %s", absDays, d1.Format("Monday, January 2, 2006"), d2.Format("Monday, January 2, 2006")), d1, d2),
+		Content: calendarAnswerContent(ctx, fmt.Sprintf("There are <strong class=\"instant-answer-emphasis\">%d days</strong> between %s and %s", absDays, localizedformat.FormatDateInContext(ctx, d1, LangFromContext(ctx)), localizedformat.FormatDateInContext(ctx, d2, LangFromContext(ctx))), d1, d2),
 		Data: map[string]interface{}{
 			"days":  absDays,
 			"date1": d1.Format("2006-01-02"),
@@ -266,7 +270,7 @@ func (h *CalendarHandler) handleDaysBetween(query, dateStr1, dateStr2 string) (*
 	}, nil
 }
 
-func (h *CalendarHandler) handleDateArithmetic(query, dateStr, operator, daysStr string) (*Answer, error) {
+func (h *CalendarHandler) handleDateArithmetic(ctx context.Context, query, dateStr, operator, daysStr string) (*Answer, error) {
 	baseDate, err := h.dateParser.parse(dateStr)
 	if err != nil {
 		return &Answer{
@@ -277,6 +281,7 @@ func (h *CalendarHandler) handleDateArithmetic(query, dateStr, operator, daysStr
 		}, nil
 	}
 
+	baseDate = dateInContext(baseDate, ctx)
 	days, _ := strconv.Atoi(daysStr)
 	if operator == "-" {
 		days = -days
@@ -288,7 +293,7 @@ func (h *CalendarHandler) handleDateArithmetic(query, dateStr, operator, daysStr
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Arithmetic",
-		Content: calendarAnswerContent(fmt.Sprintf("%s %s %s days = <strong class=\"instant-answer-emphasis\">%s</strong>", baseDate.Format("January 2, 2006"), operator, daysStr, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(ctx, fmt.Sprintf("%s %s %s days = <strong class=\"instant-answer-emphasis\">%s</strong>", localizedformat.FormatDateInContext(ctx, baseDate, LangFromContext(ctx)), operator, daysStr, localizedformat.FormatDateInContext(ctx, resultDate, LangFromContext(ctx))), resultDate),
 		Data: map[string]interface{}{
 			"baseDate":   baseDate.Format("2006-01-02"),
 			"days":       days,
@@ -297,7 +302,7 @@ func (h *CalendarHandler) handleDateArithmetic(query, dateStr, operator, daysStr
 	}, nil
 }
 
-func (h *CalendarHandler) handleWhatDay(query, dateStr string) (*Answer, error) {
+func (h *CalendarHandler) handleWhatDay(ctx context.Context, query, dateStr string) (*Answer, error) {
 	targetDate, err := h.dateParser.parse(dateStr)
 	if err != nil {
 		return &Answer{
@@ -308,6 +313,7 @@ func (h *CalendarHandler) handleWhatDay(query, dateStr string) (*Answer, error) 
 		}, nil
 	}
 
+	targetDate = dateInContext(targetDate, ctx)
 	weekday := targetDate.Weekday().String()
 	_, week := targetDate.ISOWeek()
 
@@ -315,7 +321,7 @@ func (h *CalendarHandler) handleWhatDay(query, dateStr string) (*Answer, error) 
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Weekday Lookup",
-		Content: calendarAnswerContent(fmt.Sprintf("%s is a <strong class=\"instant-answer-emphasis\">%s</strong><br><small>Week %d of %d</small>", targetDate.Format("January 2, 2006"), weekday, week, targetDate.Year()), targetDate),
+		Content: calendarAnswerContent(ctx, fmt.Sprintf("%s is a <strong class=\"instant-answer-emphasis\">%s</strong><br><small>Week %d of %d</small>", localizedformat.FormatDateInContext(ctx, targetDate, LangFromContext(ctx)), weekday, week, targetDate.Year()), targetDate),
 		Data: map[string]interface{}{
 			"date":       targetDate.Format("2006-01-02"),
 			"weekday":    weekday,
@@ -324,8 +330,8 @@ func (h *CalendarHandler) handleWhatDay(query, dateStr string) (*Answer, error) 
 	}, nil
 }
 
-func (h *CalendarHandler) handleRelativeDate(query string, days int, unit string) (*Answer, error) {
-	now := time.Now()
+func (h *CalendarHandler) handleRelativeDate(ctx context.Context, query string, days int, unit string) (*Answer, error) {
+	now := time.Now().In(localizedformat.LocationInContext(ctx))
 	resultDate := now.AddDate(0, 0, days)
 
 	var description string
@@ -339,7 +345,7 @@ func (h *CalendarHandler) handleRelativeDate(query string, days int, unit string
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Calculator",
-		Content: calendarAnswerContent(fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(ctx, fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, localizedformat.FormatDateInContext(ctx, resultDate, LangFromContext(ctx))), resultDate),
 		Data: map[string]interface{}{
 			"days":       days,
 			"resultDate": resultDate.Format("2006-01-02"),
@@ -347,8 +353,8 @@ func (h *CalendarHandler) handleRelativeDate(query string, days int, unit string
 	}, nil
 }
 
-func (h *CalendarHandler) handleRelativeDateMonths(query string, months int) (*Answer, error) {
-	now := time.Now()
+func (h *CalendarHandler) handleRelativeDateMonths(ctx context.Context, query string, months int) (*Answer, error) {
+	now := time.Now().In(localizedformat.LocationInContext(ctx))
 	resultDate := now.AddDate(0, months, 0)
 
 	var description string
@@ -366,7 +372,7 @@ func (h *CalendarHandler) handleRelativeDateMonths(query string, months int) (*A
 		Type:    AnswerTypeDate,
 		Query:   query,
 		Title:   "Date Calculator",
-		Content: calendarAnswerContent(fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, resultDate.Format("Monday, January 2, 2006")), resultDate),
+		Content: calendarAnswerContent(ctx, fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong> is <strong class=\"instant-answer-emphasis\">%s</strong>", description, localizedformat.FormatDateInContext(ctx, resultDate, LangFromContext(ctx))), resultDate),
 		Data: map[string]interface{}{
 			"months":     months,
 			"resultDate": resultDate.Format("2006-01-02"),
@@ -374,7 +380,7 @@ func (h *CalendarHandler) handleRelativeDateMonths(query string, months int) (*A
 	}, nil
 }
 
-func calendarAnswerContent(message string, dates ...time.Time) string {
+func calendarAnswerContent(ctx context.Context, message string, dates ...time.Time) string {
 	var content strings.Builder
 	content.WriteString(`<div class="calendar-result"><p class="calendar-result-summary">`)
 	content.WriteString(message)
@@ -386,17 +392,23 @@ func calendarAnswerContent(message string, dates ...time.Time) string {
 			continue
 		}
 		seen[key] = struct{}{}
-		content.WriteString(renderCalendarMonth(date))
+		content.WriteString(renderCalendarMonthForContext(ctx, date))
 	}
 	content.WriteString(`</div></div>`)
 	return content.String()
 }
 
 func renderCalendarMonth(date time.Time) string {
+	return renderCalendarMonthForContext(context.Background(), date)
+}
+
+func renderCalendarMonthForContext(ctx context.Context, date time.Time) string {
+	date = dateInContext(date, ctx)
 	first := time.Date(date.Year(), date.Month(), 1, 0, 0, 0, 0, date.Location())
 	dayCount := time.Date(date.Year(), date.Month()+1, 0, 0, 0, 0, 0, date.Location()).Day()
 	var content strings.Builder
-	fmt.Fprintf(&content, `<table class="calendar-preview" aria-label="%s"><caption class="calendar-preview-caption">%s</caption><thead><tr>`, date.Format("January 2006"), date.Format("January 2006"))
+	caption := localizedformat.FormatMonthYearInZone(date, LangFromContext(ctx), date.Location())
+	fmt.Fprintf(&content, `<table class="calendar-preview" aria-label="%s"><caption class="calendar-preview-caption">%s</caption><thead><tr>`, caption, caption)
 	for _, day := range []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"} {
 		fmt.Fprintf(&content, `<th class="calendar-preview-head-cell" scope="col">%s</th>`, day)
 	}
@@ -420,6 +432,11 @@ func renderCalendarMonth(date time.Time) string {
 	}
 	content.WriteString(`</tr></tbody></table>`)
 	return content.String()
+}
+
+func dateInContext(value time.Time, ctx context.Context) time.Time {
+	zone := localizedformat.LocationInContext(ctx)
+	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, zone)
 }
 
 // dateParser handles parsing various date formats

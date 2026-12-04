@@ -60,7 +60,7 @@ func TestFormatCVEDate(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"2023-11-15T00:00:00Z", "November 15, 2023"},
+		{"2023-11-15T00:00:00Z", "11/15/2023"},
 		{"not-a-date", "not-a-date"},
 		{"", ""},
 	}

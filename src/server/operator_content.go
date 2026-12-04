@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/cache"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 	xhtml "golang.org/x/net/html"
 )
 

@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "01/02/2006",
+    "time": "3:04 PM",
+    "datetime": "January 02, 2006 at 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789",
+    "months": "January|February|March|April|May|June|July|August|September|October|November|December"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Search the web privately with {project_name}."
@@ -317,6 +326,7 @@
     "engines_order_help": "Drag engines to change their priority order.",
     "owner_tokens": {
       "heading": "Owner tokens",
+      "never": "Never",
       "primary_token": "Primary token",
       "linked_tokens": "Linked tokens",
       "reveal_notice": "Copy this token now. It remains available through the reveal action.",
@@ -2437,6 +2447,10 @@
         "subject": "Database Connection Problem - {app_name}",
         "body": "DATABASE CONNECTION PROBLEM\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe server encountered a database connection problem.\n\nProblem began: {since}\nError: {error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "Database Recovered - {app_name}",
+        "body": "The remote database is reachable again and the local mirror is synchronized.\n\nOutage duration: {duration}\nReplayed local writes: {replayed_writes}\nConflicts kept from the remote database: {conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "Server Recovered - {app_name}",
         "body": "SERVER RECOVERED\n\nFrom: {app_name} ({fqdn})\nTime: {timestamp}\n\nThe server recovered from maintenance mode.\n\nCause: {cause}\nDuration: {duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "check for or install a client update: check|yes",
       "check_server_status_and_health_fe2b7103191c": "Check server status and health",
       "cli_client_for_search_api_3d22116a5a64": "CLI client for Search API",
-      "color_output_auto_yes_no_4a4ffc213b50": "color output: auto, yes, no",
       "commands_b269dc4e81a5": "Commands",
       "config_file_path_e75bbf3deaf6": "config file path",
       "description_9cc358405149": "DESCRIPTION",
@@ -3093,7 +3106,8 @@
       "total_count_bangs_a747186e3659": "Total: {count} bangs",
       "total_count_widgets_3dd42c0ab66a": "Total: {count} widgets",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "No server is configured; set server.primary in cli.yml or run the setup wizard.",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "No server is configured; set server.primary in cli.yml or run {binary} to complete setup."
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "No server is configured; set server.primary in cli.yml or run {binary} to complete setup.",
+      "color_output_auto_on_off_ef18fc3a0f59": "color output: auto, on, off"
     },
     "surface": {
       "title": "Search CLI",
@@ -3285,6 +3299,9 @@
     "title": "Offline",
     "heading": "You are offline",
     "message": "This page could not be loaded and no cached copy is available. Check your connection and try again.",
+    "unavailable_title": "Site unavailable",
+    "unavailable_heading": "This page could not be loaded",
+    "unavailable_message": "The site did not respond. It may be restarting; this page tries again automatically.",
     "reload": "Reload page"
   },
   "mcp": {
@@ -3688,7 +3705,7 @@
       "scheduler_history_error": "  error={error}",
       "scheduler_ran": "Scheduled task {task} ran successfully",
       "scheduler_required_task": "task {task} is required and cannot be disabled",
-      "scheduler_task_changed": "Scheduled task {task} {action}d in yaml.d/maintenance.yml",
+      "scheduler_task_changed": "Scheduled task {task} {action}d in configuration",
       "scheduler_action_failed": "Error: scheduler {action} failed: {error}",
       "scheduler_status_unknown": "unknown",
       "scheduler_status_success": "success",
@@ -3894,7 +3911,7 @@
       "shell_help_auto_detect": "The shell is detected automatically when you omit it."
     },
     "help": {
-      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|yes|no)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without touching live data\n                           Without a file, tests the newest full backup; encrypted backups prompt for a password\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Set application mode\n    setup                  Initialize first-run state or provide privileged recovery guidance; never reset existing configuration\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             Server port and listen address, checked at every startup\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search\n"
+      "full": "{binary} - Privacy-Respecting Metasearch Engine\n\nUsage:\n  {binary} [options]             Start the server with optional flags\n  {binary} [command]             Execute a command\n\nRuntime Flags:\n  --mode <mode>            Set application mode (production|development|debug)\n  --data <dir>             Set data directory\n  --config <dir>           Set config directory\n  --cache <dir>            Set cache directory\n  --log <dir>              Set log directory\n  --backup <dir>           Set backup directory\n  --pid <file>             Set PID file path\n  --address <addr>         Set listen address\n  --port <port[,https]>   Set listen port(s)\n  --i2p                  Enable the I2P eepsite (default on in application containers)\n  --baseurl <path>         Set URL path prefix for reverse proxy (default: /)\n  --color <mode>           Set color output mode (auto|on|off)\n  --lang <code>            Set language for output (default: auto, from LANG env)\n  --daemon                 Daemonize (detach from terminal, Unix only)\n  --debug                  Enable debug mode (verbose logging, debug endpoints)\n\nInformation:\n  --help, -h               Show this help message\n  --version, -v            Show version information\n  --status                 Show server status and health\n\nShell Integration:\n  --shell completions [SHELL]  Print shell completions script\n  --shell init [SHELL]         Print shell init command for eval\n  --shell --help               Show shell help\n\nService Management:\n  --service <action>       Service management (requires privileges):\n    --install              Install, enable, and start system service\n    --uninstall            Stop, disable, and remove system service\n    start                  Start the service\n    stop                   Stop the service\n    restart                Restart the service\n    reload                 Reload configuration (SIGHUP)\n    --disable              Stop and disable service autostart\n    --help                 Show service commands and current status\n\nMaintenance:\n  --maintenance <action>   Maintenance commands:\n    backup [file]          Create backup archive\n    backup test [file]     Verify a backup without touching live data\n                           Without a file, tests the newest full backup; encrypted backups prompt for a password\n    restore <file>         Restore from backup\n                           Enter the password when prompted if encrypted\n    update                 Alias for --update yes\n    mode                   Set application mode\n    setup                  Initialize first-run state or provide privileged recovery guidance; never reset existing configuration\n    pgp <action>           PGP keypair management (generate/export/import)\n    secret rotate <name>   Rotate an installation or encryption secret\n    token list|revoke <prefix> Manage API tokens\n    data export --owner <prefix> [--output FILE]\n                             Export one owner's data (FILE may be - for stdout)\n    data delete --owner <prefix> [--yes]\n                             Delete one owner and its resources\n    compliance report     Print a compliance summary\n    email test [--to ADDRESS] [--dry-run]\n                           Send or preview email templates\n    scheduler list|show|run|enable|disable|history\n                           Inspect and control scheduled tasks\n    --help                 Show maintenance commands\n\nUpdates:\n  --update [subcommand]    Update management:\n    check                  Check for available updates\n    yes                    Download and install update (default)\n    branch <name>          Set update branch (stable|beta|devel; aliases: daily, rolling, dev, development)\n\nTor Hidden Service:\n  --maintenance tor <subcommand> Tor hidden service management (talks to a running\n                           server over its loopback control endpoint):\n    status                 View Tor hidden service status\n    validate               Validate Tor configuration\n    restart                Restart the Tor process\n    regenerate             Regenerate the .onion address\n    vanity start <prefix>  Start vanity address search\n    vanity apply           Apply the found vanity address\n    import-keys <path>     Import an existing Tor key file\n\nEnvironment Variables:\n  DOMAIN                   Public hostname override\n  MODE                     Application mode (production|development|debug)\n  DATABASE_DRIVER          Database driver\n  DATABASE_URL             Database connection string\n  SMTP_HOST, SMTP_PORT     SMTP server connection\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP authentication\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP sender identity and transport\n  I2P_ENABLED              Enable or disable the I2P eepsite\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuration, data, and log directories\n  DATABASE_DIR, BACKUP_DIR Database and backup directories\n  PORT, LISTEN             Server port and listen address, checked at every startup\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           First-run title and description\n  DEBUG                    Enable debug features\n  NO_COLOR, TERM           Standard terminal behavior\n\nExamples:\n  {binary}                                 Start server with defaults\n  {binary} --port 8080                     Start on port 8080\n  {binary} --mode development              Start in dev mode\n  {binary} --config /etc/search --data /var/lib/search  Custom directories\n  {binary} --service --install             Install as system service\n  {binary} --service reload                Reload configuration\n  {binary} --update check                  Check for updates\n\nFor more information: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4253,28 +4270,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "Search engine crawling rules",
-      "api_heading": "API",
-      "base_url": "Base URL",
-      "authentication": "Authentication",
-      "rest_open": "REST endpoints are open to anonymous requests.",
-      "token_ownership": "Tokens associate resources you create with their owner.",
-      "mcp_bearer": "MCP requires a Bearer token.",
-      "rate_limit_read": "Read limit",
-      "rate_limit_write": "Write limit",
-      "rate_per_minute": "{count} requests per minute",
-      "rate_per_window": "{count} requests per {seconds} seconds",
-      "mcp": "MCP",
-      "endpoints": "Endpoints",
-      "capabilities": "Capabilities",
-      "capability_metasearch": "Privacy-respecting metasearch across multiple engines",
-      "capability_instant": "Instant answers (calculator, unit conversion, definitions)",
-      "capability_direct": "Direct answers (wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "No tracking, no ads, no user accounts required",
-      "contact": "Contact",
-      "api_issues": "API issues",
-      "security": "Security",
-      "owner_token_required": "Owner token required",
-      "schemas": "Schemas"
+    "robots_comment": "Search engine crawling rules",
+    "api_heading": "API",
+    "base_url": "Base URL",
+    "authentication": "Authentication",
+    "rest_open": "REST endpoints are open to anonymous requests.",
+    "token_ownership": "Tokens associate resources you create with their owner.",
+    "mcp_bearer": "MCP requires a Bearer token.",
+    "rate_limit_read": "Read limit",
+    "rate_limit_write": "Write limit",
+    "rate_per_minute": "{count} requests per minute",
+    "rate_per_window": "{count} requests per {seconds} seconds",
+    "mcp": "MCP",
+    "endpoints": "Endpoints",
+    "capabilities": "Capabilities",
+    "capability_metasearch": "Privacy-respecting metasearch across multiple engines",
+    "capability_instant": "Instant answers (calculator, unit conversion, definitions)",
+    "capability_direct": "Direct answers (wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "No tracking, no ads, no user accounts required",
+    "contact": "Contact",
+    "api_issues": "API issues",
+    "security": "Security",
+    "owner_token_required": "Owner token required",
+    "schemas": "Schemas"
   }
 }

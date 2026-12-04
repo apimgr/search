@@ -1,9 +1,9 @@
 package direct
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"html"
 	"io"
 	"net/http"
@@ -14,10 +14,10 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
 	xhtml "golang.org/x/net/html"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // TLDRHandler handles tldr:{command} queries

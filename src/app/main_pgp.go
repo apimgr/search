@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/display"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -333,7 +334,7 @@ func runPGPGenerate() {
 
 	fmt.Println(display.Emoji("✅", "[OK]") + " " + serverCLIText("server_cli.pgp.keypair_generated"))
 	fmt.Println("   " + serverCLITf("server_cli.pgp.fingerprint", "fingerprint", security.FormatFingerprint(kp.Fingerprint)))
-	fmt.Println("   " + serverCLITf("server_cli.pgp.expires", "date", kp.ExpiresAt.Format("2006-01-02")))
+	fmt.Println("   " + serverCLITf("server_cli.pgp.expires", "date", localizedformat.FormatDateInZone(kp.ExpiresAt, serverCLILanguage(), localizedformat.ClientLocation())))
 	fmt.Println("   " + serverCLITf("server_cli.pgp.public_key_path", "path", filepath.Join(configDir, security.PGPDirName, security.PGPPublicKeyFilename)))
 	fmt.Println()
 

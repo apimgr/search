@@ -18,12 +18,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/cache"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/theme"
@@ -219,12 +221,19 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 			return formatLocalizedSize(size, resolvedLanguage, tr.i18nManager)
 		},
 		// Use a numeric date format so search results do not hardcode English month names.
-		"formatSearchDate": formatSearchDate,
+		"formatSearchDate": func(value time.Time) string {
+			if value.IsZero() {
+				return ""
+			}
+			return localizedformat.FormatDateInZone(value, resolvedLanguage, localizedformat.ServerLocation())
+		},
 		"healthDuration": func(value string) string {
 			return formatLocalizedHealthDuration(value, resolvedLanguage, tr.i18nManager)
 		},
-		"healthTimestamp": formatHealthTimestamp,
-		"healthTimeISO":   healthTimeISO,
+		"healthTimestamp": func(value string) string {
+			return formatHealthTimestamp(nil, value, resolvedLanguage)
+		},
+		"healthTimeISO": healthTimeISO,
 		"healthCount": func(value interface{}) string {
 			return formatLocalizedCount(value, resolvedLanguage)
 		},
@@ -314,90 +323,43 @@ func (tr *TemplateRenderer) loadTemplates() error {
 	defer tr.mu.Unlock()
 	tr.templates = make(map[string]map[string]*template.Template)
 
-	// Load layout template
-	layoutContent, err := fs.ReadFile(EmbeddedFS, "template/layout/public.tmpl")
-	if err != nil {
-		return err
+	layoutFiles := []string{"template/layout/base.tmpl", "template/layout/public.tmpl"}
+	partialFiles := make([]string, 0)
+	if err := fs.WalkDir(EmbeddedFS, "template/partial", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tmpl") {
+			partialFiles = append(partialFiles, path)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("walk template partials: %w", err)
 	}
-
-	// Load all partials (including subdirectories like partial/public/)
-	partials := make(map[string]string)
-	tr.loadPartialsRecursive("template/partial", partials)
+	if err := fs.WalkDir(EmbeddedFS, "template/component", func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tmpl") {
+			partialFiles = append(partialFiles, path)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("walk template components: %w", err)
+	}
+	sort.Strings(partialFiles)
 
 	for _, lang := range tr.supportedLanguages() {
 		tr.templates[lang] = make(map[string]*template.Template)
 		funcMap := tr.newFuncMap(tr.languageFuncMap(lang))
-
-		// Load page templates from template/page/ (index, healthz, error, etc.)
-		tr.loadPagesRecursive("template/page", "", string(layoutContent), partials, tr.templates[lang], funcMap)
-		tr.loadStandalonePages(lang, string(layoutContent), partials, funcMap)
+		tr.loadPagesRecursive("template/page", "", layoutFiles, partialFiles, tr.templates[lang], funcMap)
 	}
 
 	return nil
 }
 
-func (tr *TemplateRenderer) loadStandalonePages(lang, layoutContent string, partials map[string]string, funcMap template.FuncMap) {
-	for _, name := range []string{"nojs_home", "nojs_search"} {
-		path := "template/page/" + name + ".tmpl"
-		content, err := fs.ReadFile(EmbeddedFS, path)
-		if err != nil {
-			slog.Error("failed to read standalone page template", "path", path, "error", err)
-			continue
-		}
-		combined := layoutContent
-		for _, partialContent := range partials {
-			combined += "\n" + partialContent
-		}
-		combined += "\n" + string(content)
-		tmpl, err := template.New(name).Funcs(funcMap).Parse(combined)
-		if err != nil {
-			slog.Error("failed to parse standalone page template", "path", path, "error", err)
-			continue
-		}
-		tr.templates[lang][name] = tmpl
-	}
-}
-
-// loadPartialsRecursive recursively loads partials from a directory
-// baseDir is the root partials directory (e.g., "template/partial")
-func (tr *TemplateRenderer) loadPartialsRecursive(dir string, partials map[string]string) {
-	tr.loadPartialsRecursiveWithPrefix(dir, "", partials)
-}
-
-// loadPartialsRecursiveWithPrefix recursively loads partials with subdirectory prefix
-func (tr *TemplateRenderer) loadPartialsRecursiveWithPrefix(dir, prefix string, partials map[string]string) {
-	entries, err := fs.ReadDir(EmbeddedFS, dir)
-	if err != nil {
-		return
-	}
-
-	for _, entry := range entries {
-		path := dir + "/" + entry.Name()
-		if entry.IsDir() {
-			// Recurse into subdirectory with updated prefix
-			subPrefix := entry.Name()
-			if prefix != "" {
-				subPrefix = prefix + "/" + entry.Name()
-			}
-			tr.loadPartialsRecursiveWithPrefix(path, subPrefix, partials)
-		} else if strings.HasSuffix(entry.Name(), ".tmpl") {
-			content, err := fs.ReadFile(EmbeddedFS, path)
-			if err != nil {
-				continue
-			}
-			// Build partial name with prefix (e.g., "public/header" for partial/public/header.tmpl)
-			baseName := strings.TrimSuffix(entry.Name(), ".tmpl")
-			name := baseName
-			if prefix != "" {
-				name = prefix + "/" + baseName
-			}
-			partials[name] = string(content)
-		}
-	}
-}
-
 // loadPagesRecursive recursively loads page templates from a directory
-func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string, partials map[string]string, templateSet map[string]*template.Template, funcMap template.FuncMap) {
+func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix string, layoutFiles, partialFiles []string, templateSet map[string]*template.Template, funcMap template.FuncMap) {
 	entries, err := fs.ReadDir(EmbeddedFS, dir)
 	if err != nil {
 		return
@@ -411,16 +373,8 @@ func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string
 			if prefix != "" {
 				subPrefix = prefix + "/" + entry.Name()
 			}
-			tr.loadPagesRecursive(path, subPrefix, layoutContent, partials, templateSet, funcMap)
+			tr.loadPagesRecursive(path, subPrefix, layoutFiles, partialFiles, templateSet, funcMap)
 		} else if strings.HasSuffix(entry.Name(), ".tmpl") {
-			if entry.Name() == "nojs_home.tmpl" || entry.Name() == "nojs_search.tmpl" {
-				continue
-			}
-			pageContent, err := fs.ReadFile(EmbeddedFS, path)
-			if err != nil {
-				continue
-			}
-
 			// Build template name with path prefix (e.g., "auth/login")
 			baseName := strings.TrimSuffix(entry.Name(), ".tmpl")
 			name := baseName
@@ -428,14 +382,11 @@ func (tr *TemplateRenderer) loadPagesRecursive(dir, prefix, layoutContent string
 				name = prefix + "/" + baseName
 			}
 
-			// Combine layout + partials + page
-			combined := layoutContent
-			for _, partialContent := range partials {
-				combined += "\n" + partialContent
-			}
-			combined += "\n" + string(pageContent)
-
-			tmpl, err := template.New(name).Funcs(funcMap).Parse(combined)
+			sources := make([]string, 0, len(layoutFiles)+len(partialFiles)+1)
+			sources = append(sources, layoutFiles...)
+			sources = append(sources, partialFiles...)
+			sources = append(sources, path)
+			tmpl, err := template.New(name).Funcs(funcMap).ParseFS(EmbeddedFS, sources...)
 			if err != nil {
 				slog.Error("failed to parse embedded page template", "path", path, "error", err)
 				continue
@@ -474,9 +425,23 @@ func (tr *TemplateRenderer) RenderContext(ctx context.Context, w io.Writer, name
 	if !ok {
 		return &TemplateNotFoundError{Name: name}
 	}
+	if requestTemplate, cloneErr := tmpl.Clone(); cloneErr == nil {
+		lang := tr.resolveTemplateLanguage(data)
+		tmpl = requestTemplate.Funcs(template.FuncMap{
+			"formatSearchDate": func(value time.Time) string {
+				if value.IsZero() {
+					return ""
+				}
+				return localizedformat.FormatDateInContext(ctx, value, lang)
+			},
+			"healthTimestamp": func(value string) string {
+				return formatHealthTimestampContext(ctx, value, lang)
+			},
+		})
+	}
 
 	var rendered bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&rendered, "public", data); err != nil {
+	if err := tmpl.ExecuteTemplate(&rendered, "base", data); err != nil {
 		return err
 	}
 	_, err := io.WriteString(w, indentHTMLResponse(rendered.String()))
@@ -679,6 +644,7 @@ type PageData struct {
 	BrandingFaviconVariants []BrandingFaviconVariant
 	APIBasePath             string
 	Page                    string
+	NavigationLinks         []NavigationLink
 	// GalleryContexts contains the four explicit theme and direction samples on the debug gallery.
 	GalleryContexts    []ComponentGalleryContext
 	Theme              string
@@ -729,7 +695,7 @@ type PageData struct {
 	// TrackingNoscriptHTML is rendered after the toast region and dialogs and
 	// before the single closing script when consented Simple Analytics is enabled.
 	TrackingNoscriptHTML template.HTML
-	OfflineVariant      string
+	OfflineVariant       string
 	Extra                map[string]interface{}
 	SEO                  SEOPageData
 	ServerURL            string
@@ -738,6 +704,12 @@ type PageData struct {
 	RequestPath string
 	PrefsQuery  string
 	Prefs       GeneralPrefs
+}
+
+type NavigationLink struct {
+	URL            string
+	TranslationKey string
+	Current        bool
 }
 
 // ComponentGalleryContext describes one theme and direction sample in the debug gallery.
@@ -852,7 +824,12 @@ type SearchPageData struct {
 // HealthPageData extends PageData with health-specific fields
 type HealthPageData struct {
 	PageData
-	Health *HealthResponse
+	Health                        *HealthResponse
+	MaintenanceSinceDisplay       string
+	SelfHealingLastAttemptDisplay string
+	SelfHealingNextAttemptDisplay string
+	BuildDateDisplay              string
+	TimestampDisplay              string
 }
 
 // HealthResponse represents health check information per AI.md PART 13.
@@ -924,10 +901,15 @@ type BuildInfo struct {
 
 // FeaturesInfo represents PUBLIC feature status per AI.md PART 13.
 type FeaturesInfo struct {
-	Tor   TorInfo          `json:"tor"`
-	I2P   I2PInfo          `json:"i2p"`
-	GeoIP string           `json:"geoip"`
-	Cache CacheFeatureInfo `json:"cache"`
+	Tor      TorInfo             `json:"tor"`
+	I2P      I2PInfo             `json:"i2p"`
+	GeoIP    string              `json:"geoip"`
+	Cache    CacheFeatureInfo    `json:"cache"`
+	Database DatabaseFeatureInfo `json:"database"`
+}
+
+type DatabaseFeatureInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // CacheFeatureInfo reports that rate counters are using the local fallback.
@@ -1116,6 +1098,7 @@ func NewPageData(cfg *config.ServerConfig, title, page string) *PageData {
 		BrandingLogoMobile: assetURL("/static/images/logo.svg"),
 		APIBasePath:        api.APIBasePath(),
 		Page:               page,
+		NavigationLinks:    publicNavigationLinks(page),
 		Theme:              "dark",
 		Lang:               "en",
 		Dir:                "ltr",
@@ -1156,6 +1139,13 @@ func NewPageData(cfg *config.ServerConfig, title, page string) *PageData {
 	}
 
 	return pd
+}
+
+func publicNavigationLinks(page string) []NavigationLink {
+	if page == "home" {
+		return []NavigationLink{}
+	}
+	return []NavigationLink{{URL: "/", TranslationKey: "nav.home"}}
 }
 
 func formatSearchFileSize(size int64) string {

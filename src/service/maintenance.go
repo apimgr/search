@@ -303,7 +303,7 @@ func (m *MaintenanceService) evaluateSystemHealth() {
 	// Only a critical failure triggers MaintenanceModeEmergency; recovery clears it back to Normal
 	if criticalUnhealthy {
 		if currentMode != MaintenanceModeActive && currentMode != MaintenanceModeEmergency {
-		m.SetMaintenanceMode(MaintenanceModeEmergency, criticalReason)
+			m.SetMaintenanceMode(MaintenanceModeEmergency, criticalReason)
 		}
 		return
 	}

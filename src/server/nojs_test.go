@@ -282,7 +282,8 @@ func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 		`class="search-btn btn btn-primary"`,
 		`href="#main-content" class="skip-link"`,
 		`href="#navigation" class="skip-link"`,
-		`id="main-content" class="main-content page-search"`,
+		`<main id="main-content" class="site-main">`,
+		`<body class="page-search">`,
 		`class="result-item"`,
 		`class="result-title"`,
 		`href="/server/privacy"`,
@@ -406,7 +407,7 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 	}
 	body := rec.Body.String()
 	assertHTMLTagIndentation(t, body)
-	assertServerPageConformance(t, "no-JS home", body, false)
+	assertServerPageConformance(t, "/", body, false)
 	if !strings.Contains(body, "<!DOCTYPE html>") {
 		t.Error("expected DOCTYPE html in no-js home output")
 	}
@@ -427,7 +428,8 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 		`<footer class="site-footer">`,
 		`href="#main-content" class="skip-link"`,
 		`href="#navigation" class="skip-link"`,
-		`id="main-content" class="main-content page-home"`,
+		`<main id="main-content" class="site-main">`,
+		`<body class="page-home">`,
 		`id="navigation"`,
 	} {
 		if !strings.Contains(body, required) {

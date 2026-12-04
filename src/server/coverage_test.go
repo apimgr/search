@@ -37,6 +37,13 @@ var (
 func sharedServer() *Server {
 	sharedServerOnce.Do(func() {
 		cfg := config.DefaultServerConfig()
+		cfg.Server.Scheduler.CatchUpWindow = "1ns"
+		cfg.Server.Scheduler.Tasks.GeoIPUpdate.Enabled = false
+		cfg.Server.Scheduler.Tasks.BlocklistUpdate.Enabled = false
+		cfg.Server.Scheduler.Tasks.CVEUpdate.Enabled = false
+		cfg.Server.Scheduler.Tasks.UpdateCheck.Enabled = false
+		cfg.Server.Scheduler.Tasks.DatabaseCheck.Enabled = false
+		cfg.Server.Scheduler.Tasks.DiskCheck.Enabled = false
 		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		sharedServerInst = NewServer(cfg)
 	})
@@ -126,7 +133,7 @@ func TestGetTerminalWidth(t *testing.T) {
 // TestColorNoColor confirms color() returns plain text when color output is disabled.
 // color() delegates to display.IsColorOutputEnabled(), which reads the shared output state.
 func TestColorNoColor(t *testing.T) {
-	display.InitOutput("no")
+	display.InitOutput("off")
 	t.Cleanup(func() { display.InitOutput("auto") })
 	got := color("\033[32m", "hello")
 	if strings.Contains(got, "\033") {
@@ -139,7 +146,7 @@ func TestColorNoColor(t *testing.T) {
 
 // TestColorEnabled confirms color() includes the text when colors are forced on.
 func TestColorEnabled(t *testing.T) {
-	display.InitOutput("yes")
+	display.InitOutput("on")
 	t.Cleanup(func() { display.InitOutput("auto") })
 	got := color("\033[32m", "hello")
 	if !strings.Contains(got, "hello") {

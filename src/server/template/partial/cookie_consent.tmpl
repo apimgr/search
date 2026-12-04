@@ -21,16 +21,16 @@
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="decline">
-        <button type="submit" class="btn-decline">{{t "common.decline"}}</button>
+        <button type="submit" class="btn btn-secondary btn-sm">{{t "common.decline"}}</button>
       </form>
       <form class="cookie-consent-form" method="post" action="/server/consent">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="accept">
-        <button type="submit" class="btn-accept">{{t "common.accept"}}</button>
+        <button type="submit" class="btn btn-primary btn-sm">{{t "common.accept"}}</button>
       </form>
       {{if .CookieConsent.ShowPreferences}}
-      <button type="button" class="btn-secondary" data-action="cookie-preferences">{{default "Manage Preferences" .CookieConsent.PreferencesText}}</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cookie-preferences">{{default "Manage Preferences" .CookieConsent.PreferencesText}}</button>
       {{end}}
     </div>
   </div>
@@ -77,8 +77,8 @@
         </div>
       </div>
       <div class="dialog-actions modal-footer">
-        <button type="button" class="btn-secondary" data-action="cookie-preferences-close">{{t "common.cancel"}}</button>
-        <button type="submit" class="btn-primary">{{t "common.save"}}</button>
+        <button type="button" class="btn btn-secondary" data-action="cookie-preferences-close">{{t "common.cancel"}}</button>
+        <button type="submit" class="btn btn-primary">{{t "common.save"}}</button>
       </div>
     </form>
   </div>

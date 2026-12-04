@@ -1,18 +1,19 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/common/version"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
 )
 
 // AnswerTypeCVE is the answer type for CVE lookups
@@ -130,8 +131,9 @@ func (h *CVEHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	}
 
 	// Dates
-	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Published:</strong> %s<br>", formatCVEDate(cve.Published))
-	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last Modified:</strong> %s<br><br>", formatCVEDate(cve.LastModified))
+	lang := LangFromContext(ctx)
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Published:</strong> %s<br>", formatCVEDateForLanguage(cve.Published, lang))
+	fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Last Modified:</strong> %s<br><br>", formatCVEDateForLanguage(cve.LastModified, lang))
 
 	// References (first 5)
 	if len(cve.References) > 0 {
@@ -252,11 +254,15 @@ func getSeverityClass(severity string) string {
 }
 
 func formatCVEDate(dateStr string) string {
+	return formatCVEDateForLanguage(dateStr, "en")
+}
+
+func formatCVEDateForLanguage(dateStr, lang string) string {
 	t, err := time.Parse(time.RFC3339, dateStr)
 	if err != nil {
 		return dateStr
 	}
-	return t.Format("January 2, 2006")
+	return localizedformat.FormatDateInZone(t, lang, time.UTC)
 }
 
 func getEnglishDescription(descriptions []struct {

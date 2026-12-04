@@ -58,6 +58,36 @@ func ParseBool(s string, defaultVal bool) (bool, error) {
 	return false, fmt.Errorf("invalid boolean value: %q", s)
 }
 
+// NormalizeOutputColor resolves auto or a truthy/falsey color value to the
+// canonical output color setting used by the display package.
+func NormalizeOutputColor(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.EqualFold(value, "auto") {
+		return "auto", nil
+	}
+	enabled, err := ParseBool(value, false)
+	if err != nil {
+		return "", err
+	}
+	if enabled {
+		return "on", nil
+	}
+	return "off", nil
+}
+
+// NormalizeOutputColorOrAuto returns the canonical output color value and
+// warns once when a setting is invalid.
+func NormalizeOutputColorOrAuto(setting, value string) string {
+	normalized, err := NormalizeOutputColor(value)
+	if err == nil {
+		return normalized
+	}
+	if _, loaded := invalidBooleanWarnings.LoadOrStore(setting, struct{}{}); !loaded {
+		slog.Warn("invalid output color, using auto", "setting", setting)
+	}
+	return "auto"
+}
+
 // ParseBoolOrDefault parses configuration input without making startup fail.
 // Invalid values use the default and produce one warning per setting.
 func ParseBoolOrDefault(name, value string, defaultValue bool) bool {

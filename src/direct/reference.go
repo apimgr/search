@@ -1,10 +1,10 @@
 package direct
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,12 +15,12 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/qr"
 	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // UserAgentHandler handles useragent:{string} queries

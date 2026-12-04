@@ -46,9 +46,9 @@ type PreferenceSyncState struct {
 }
 
 type ImportResult struct {
-	PreferenceSyncState   PreferenceSyncState    `json:"-"`
-	Applied []string `json:"applied"`
-	Ignored []string `json:"ignored"`
+	PreferenceSyncState PreferenceSyncState `json:"-"`
+	Applied             []string            `json:"applied"`
+	Ignored             []string            `json:"ignored"`
 }
 
 func Current(r *http.Request, projectName, defaultLang string, supported []string) PreferenceSyncState {

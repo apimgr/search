@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "02-01-2006",
+    "time": "15:04",
+    "datetime": "02 January 2006 om 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789",
+    "months": "januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "Zoek privé op het web met {project_name}."
@@ -317,6 +326,7 @@
     "engines_order_help": "Sleep zoekmachines om hun prioriteitsvolgorde te wijzigen.",
     "owner_tokens": {
       "heading": "Owner-tokens",
+      "never": "Nooit",
       "primary_token": "Primair token",
       "linked_tokens": "Gekoppelde tokens",
       "reveal_notice": "Kopieer dit token nu. Het blijft beschikbaar via de weergaveactie.",
@@ -2433,6 +2443,10 @@
         "subject": "Probleem met databaseverbinding - {app_name}",
         "body": "PROBLEEM MET DATABASEVERBINDING\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nEr is een probleem met de databaseverbinding opgetreden op de server.\n\nHet probleem begon: {since}\nFout: {error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "Database hersteld - {app_name}",
+        "body": "De externe database is weer bereikbaar en de lokale spiegel is gesynchroniseerd.\n\nDuur van de storing: {duration}\nOpnieuw afgespeelde lokale schrijfacties: {replayed_writes}\nConflicten behouden uit de externe database: {conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "Server hersteld - {app_name}",
         "body": "SERVER HERSTELD\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nDe server is hersteld uit de onderhoudsmodus.\n\nOorzaak: {cause}\nDuur: {duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "controleer of er een clientupdate is of installeer deze: check|yes",
       "check_server_status_and_health_fe2b7103191c": "Controleer de serverstatus en -gezondheid",
       "cli_client_for_search_api_3d22116a5a64": "CLI-client voor zoek-API",
-      "color_output_auto_yes_no_4a4ffc213b50": "kleuruitvoer: automatisch, ja, nee",
       "commands_b269dc4e81a5": "Commando's",
       "config_file_path_e75bbf3deaf6": "config-bestandspad",
       "description_9cc358405149": "BESCHRIJVING",
@@ -3093,7 +3106,8 @@
       "binary_version_commit_98a97285f5ff": "{binary} {version} ({commit})",
       "built_date_4abe55261fa8": "Gebouwd: {date}",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "Er is geen server geconfigureerd; stel server.primary in cli.yml in of voer de installatiewizard uit.",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "Er is geen server geconfigureerd; stel server.primary in cli.yml in of voer {binary} uit om de installatie te voltooien."
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "Er is geen server geconfigureerd; stel server.primary in cli.yml in of voer {binary} uit om de installatie te voltooien.",
+      "color_output_auto_on_off_ef18fc3a0f59": "kleuruitvoer: auto, on, off"
     },
     "surface": {
       "title": "Search CLI",
@@ -3256,6 +3270,9 @@
     "title": "Offline",
     "heading": "Je bent offline",
     "message": "Deze pagina kon niet worden geladen en er is geen kopie in de cache beschikbaar. Controleer je verbinding en probeer het opnieuw.",
+    "unavailable_title": "Site niet beschikbaar",
+    "unavailable_heading": "Deze pagina kon niet worden geladen",
+    "unavailable_message": "De site reageerde niet. Mogelijk wordt deze opnieuw gestart; deze pagina probeert het automatisch opnieuw.",
     "reload": "Pagina opnieuw laden"
   },
   "mcp": {
@@ -3537,7 +3554,7 @@
       "scheduler_history_error": "fout={error}",
       "scheduler_ran": "Geplande taak {task} is succesvol uitgevoerd",
       "scheduler_required_task": "taak {task} is vereist en kan niet worden uitgeschakeld",
-      "scheduler_task_changed": "Geplande taak {task} {action}d in yaml.d/maintenance.yml",
+      "scheduler_task_changed": "Geplande taak {task} {action}d in configuration",
       "scheduler_action_failed": "Fout: planner {action} mislukt: {error}",
       "scheduler_status_unknown": "onbekend",
       "scheduler_status_success": "succes",
@@ -3753,7 +3770,7 @@
       "failed_create_system_user": "Het systeemserviceaccount maken is mislukt"
     },
     "help": {
-      "full": "{binary} - Privacy-respecterende metazoekmachine\n\nGebruik:\n  {binary} [opties] Start de server met optionele vlaggen\n  {binary} [opdracht] Voer een opdracht uit\n\nRuntime-vlaggen:\n  --mode <mode> Applicatiemodus instellen (productie|ontwikkeling|debuggen)\n  --data <dir> Gegevensmap instellen\n  --config <dir> Configuratiemap instellen\n  --cache <dir> Cachemap instellen\n  --log <dir> Logmap instellen\n  --backup <dir> Back-upmap instellen\n  --pid <file> Bestandspad PID instellen\n  --address <addr> Luisteradres instellen\n  --port <poort[,https]> Luisterpoort(en) instellen\n  --i2p Schakel de I2P eepsite in (standaard ingeschakeld in applicatiecontainers)\n  --baseurl <path> URL padvoorvoegsel instellen voor reverse proxy (standaard: /)\n  --color <mode> Kleuruitvoermodus instellen (auto|ja|nee)\n  --lang <code> Taal voor uitvoer instellen (standaard: automatisch, van LANG env)\n  --daemon Daemoniseren (loskoppelen van terminal, alleen Unix)\n  --debug Debug-modus inschakelen (uitgebreide logboekregistratie, foutopsporing van eindpunten)\n\nInformatie:\n  --help, -h Dit helpbericht weergeven\n  --version, -v Versie-informatie weergeven\n  --status Toon serverstatus en -status\n\nShell-integratie:\n  --shell-voltooiingen [SHELL] Shell-voltooiingsscript afdrukken\n  --shell init [SHELL] Print shell init-opdracht voor evaluatie\n  --shell --help Shell-help weergeven\n\nServicebeheer:\n  --service <action> Servicebeheer (vereist rechten):\n    --install Installeer, schakel in en start de systeemservice\n    --uninstall Systeemservice stoppen, uitschakelen en verwijderen\n    start Start de dienst\n    stop Stop de dienst\n    opnieuw opstarten Start de service opnieuw\n    herladen Configuratie herladen (SIGHUP)\n    --disable Autostart van service stoppen en uitschakelen\n    --help Toon serviceopdrachten en huidige status\n\nOnderhoud:--maintenance <action> Onderhoudsopdrachten:\n    backup [bestand] Back-uparchief maken\n    back-uptest [bestand] Controleer een back-up zonder deze te herstellen\n                           Configureer server.backup.encryption_password in secrets.yml voor codering\n    herstellen <file> Herstellen vanaf back-up\n                           Voer het wachtwoord in wanneer daarom wordt gevraagd, indien gecodeerd\n    update Alias voor --update ja\n    modus Onderhoudsmodus schakelen\n    setup Reset de configuratie naar de standaardwaarden\n    pgp <action> PGP sleutelpaarbeheer (genereren/exporteren/importeren)\n    geheim roteren <name> Een installatie- of coderingsgeheim roteren\n    tokenlijst|<prefix> intrekken API-tokens beheren\n    gegevensexport --owner <prefix> [--output FILE]\n                             Gegevens van één eigenaar exporteren (FILE kan zijn - voor stdout)\n    gegevens verwijderen --owner <prefix> [--yes]\n                             Verwijder één eigenaar en de bijbehorende bronnen\n    nalevingsrapport Druk een nalevingssamenvatting af\n    e-mailtest [--to ADDRESS] [--dry-run]\n                           E-mailsjablonen verzenden of bekijken\n    plannerlijst|toon|uitvoeren|inschakelen|uitschakelen|geschiedenis\n                           Geplande taken inspecteren en controleren\n    --help Onderhoudsopdrachten weergeven\n\nUpdates:\n  --update [subopdracht] Updatebeheer:\n    check Controleer op beschikbare updates\n    ja Update downloaden en installeren (standaard)\n    branch <name> Update branch instellen (stabiel|beta|devel; aliassen: dagelijks, rolling, dev, ontwikkeling)\n\nTor verborgen dienst:\n  --maintenance tor <subcommand> Tor verborgen servicebeheer (praat met een draaiende\n                           server via het loopback-controle-eindpunt):\n    status Bekijk de verborgen servicestatus van Tor\n    valideren Valideer Tor-configuratie\n    herstarten Start het Tor-proces opnieuw\n    regenerate Regenereer het .onion-adres\n    vanity start <prefix> Zoeken naar vanity-adres starten\n    vanity toepassen Pas het gevonden vanity-adres toeimport-keys <path> Importeer een bestaand Tor-sleutelbestand\n\nOmgevingsvariabelen:\n  DOMAIN Openbare hostnaam overschrijven\n  MODE Applicatiemodus (productie|ontwikkeling|debuggen)\n  DATABASE_DRIVER Databasestuurprogramma\n  DATABASE_URL Databaseverbindingsreeks\n  SMTP_HOST, SMTP_PORT SMTP serververbinding\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP-authenticatie\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identiteit en transport van de afzender\n  I2P_ENABLED De eepsite I2P in- of uitschakelen\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuratie-, gegevens- en logmappen\n  DATABASE_DIR, BACKUP_DIR Database- en back-upmappen\n  PORT, LISTEN Serverpoort en luisteradres, bij elke start gecontroleerd\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Titel en beschrijving van de eerste run\n  DEBUG Foutopsporingsfuncties inschakelen\n  NO_COLOR, TERM Standaard terminalgedrag\n\nVoorbeelden:\n  {binary} Start server met standaardinstellingen\n  {binary} --port 8080 Start op poort 8080\n  {binary} --mode ontwikkeling Start in dev-modus\n  {binary} --config /etc/search --data /var/lib/search Aangepaste mappen\n  {binary} --service --install Installeren als systeemservice\n  {binary} --service herladen Herlaadconfiguratie\n  {binary} --update controleren Controleer op updates\n\nVoor meer informatie: https://github.com/apimgr/search"
+      "full": "{binary} - Privacy-respecterende metazoekmachine\n\nGebruik:\n  {binary} [opties] Start de server met optionele vlaggen\n  {binary} [opdracht] Voer een opdracht uit\n\nRuntime-vlaggen:\n  --mode <mode> Applicatiemodus instellen (productie|ontwikkeling|debuggen)\n  --data <dir> Gegevensmap instellen\n  --config <dir> Configuratiemap instellen\n  --cache <dir> Cachemap instellen\n  --log <dir> Logmap instellen\n  --backup <dir> Back-upmap instellen\n  --pid <file> Bestandspad PID instellen\n  --address <addr> Luisteradres instellen\n  --port <poort[,https]> Luisterpoort(en) instellen\n  --i2p Schakel de I2P eepsite in (standaard ingeschakeld in applicatiecontainers)\n  --baseurl <path> URL padvoorvoegsel instellen voor reverse proxy (standaard: /)\n  --color <mode> Kleuruitvoermodus instellen (auto|on|off)\n  --lang <code> Taal voor uitvoer instellen (standaard: automatisch, van LANG env)\n  --daemon Daemoniseren (loskoppelen van terminal, alleen Unix)\n  --debug Debug-modus inschakelen (uitgebreide logboekregistratie, foutopsporing van eindpunten)\n\nInformatie:\n  --help, -h Dit helpbericht weergeven\n  --version, -v Versie-informatie weergeven\n  --status Toon serverstatus en -status\n\nShell-integratie:\n  --shell-voltooiingen [SHELL] Shell-voltooiingsscript afdrukken\n  --shell init [SHELL] Print shell init-opdracht voor evaluatie\n  --shell --help Shell-help weergeven\n\nServicebeheer:\n  --service <action> Servicebeheer (vereist rechten):\n    --install Installeer, schakel in en start de systeemservice\n    --uninstall Systeemservice stoppen, uitschakelen en verwijderen\n    start Start de dienst\n    stop Stop de dienst\n    opnieuw opstarten Start de service opnieuw\n    herladen Configuratie herladen (SIGHUP)\n    --disable Autostart van service stoppen en uitschakelen\n    --help Toon serviceopdrachten en huidige status\n\nOnderhoud:--maintenance <action> Onderhoudsopdrachten:\n    backup [bestand] Back-uparchief maken\n    back-uptest [bestand] Controleer een back-up zonder deze te herstellen\n                           Configureer server.backup.encryption_password in secrets.yml voor codering\n    herstellen <file> Herstellen vanaf back-up\n                           Voer het wachtwoord in wanneer daarom wordt gevraagd, indien gecodeerd\n    update Alias voor --update ja\n    modus Onderhoudsmodus schakelen\n    setup Reset de configuratie naar de standaardwaarden\n    pgp <action> PGP sleutelpaarbeheer (genereren/exporteren/importeren)\n    geheim roteren <name> Een installatie- of coderingsgeheim roteren\n    tokenlijst|<prefix> intrekken API-tokens beheren\n    gegevensexport --owner <prefix> [--output FILE]\n                             Gegevens van één eigenaar exporteren (FILE kan zijn - voor stdout)\n    gegevens verwijderen --owner <prefix> [--yes]\n                             Verwijder één eigenaar en de bijbehorende bronnen\n    nalevingsrapport Druk een nalevingssamenvatting af\n    e-mailtest [--to ADDRESS] [--dry-run]\n                           E-mailsjablonen verzenden of bekijken\n    plannerlijst|toon|uitvoeren|inschakelen|uitschakelen|geschiedenis\n                           Geplande taken inspecteren en controleren\n    --help Onderhoudsopdrachten weergeven\n\nUpdates:\n  --update [subopdracht] Updatebeheer:\n    check Controleer op beschikbare updates\n    ja Update downloaden en installeren (standaard)\n    branch <name> Update branch instellen (stabiel|beta|devel; aliassen: dagelijks, rolling, dev, ontwikkeling)\n\nTor verborgen dienst:\n  --maintenance tor <subcommand> Tor verborgen servicebeheer (praat met een draaiende\n                           server via het loopback-controle-eindpunt):\n    status Bekijk de verborgen servicestatus van Tor\n    valideren Valideer Tor-configuratie\n    herstarten Start het Tor-proces opnieuw\n    regenerate Regenereer het .onion-adres\n    vanity start <prefix> Zoeken naar vanity-adres starten\n    vanity toepassen Pas het gevonden vanity-adres toeimport-keys <path> Importeer een bestaand Tor-sleutelbestand\n\nOmgevingsvariabelen:\n  DOMAIN Openbare hostnaam overschrijven\n  MODE Applicatiemodus (productie|ontwikkeling|debuggen)\n  DATABASE_DRIVER Databasestuurprogramma\n  DATABASE_URL Databaseverbindingsreeks\n  SMTP_HOST, SMTP_PORT SMTP serververbinding\n  SMTP_USERNAME, SMTP_PASSWORD\n                           SMTP-authenticatie\n  SMTP_FROM_NAME, SMTP_FROM_EMAIL, SMTP_TLS\n                           SMTP identiteit en transport van de afzender\n  I2P_ENABLED De eepsite I2P in- of uitschakelen\n  CONFIG_DIR, DATA_DIR, LOG_DIR\n                           Configuratie-, gegevens- en logmappen\n  DATABASE_DIR, BACKUP_DIR Database- en back-upmappen\n  PORT, LISTEN Serverpoort en luisteradres, bij elke start gecontroleerd\n  APPLICATION_NAME, APPLICATION_TAGLINE\n                           Titel en beschrijving van de eerste run\n  DEBUG Foutopsporingsfuncties inschakelen\n  NO_COLOR, TERM Standaard terminalgedrag\n\nVoorbeelden:\n  {binary} Start server met standaardinstellingen\n  {binary} --port 8080 Start op poort 8080\n  {binary} --mode ontwikkeling Start in dev-modus\n  {binary} --config /etc/search --data /var/lib/search Aangepaste mappen\n  {binary} --service --install Installeren als systeemservice\n  {binary} --service herladen Herlaadconfiguratie\n  {binary} --update controleren Controleer op updates\n\nVoor meer informatie: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4253,28 +4270,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "Regels voor crawlen door zoekmachines",
-      "api_heading": "API",
-      "base_url": "Basis-URL",
-      "authentication": "Verificatie",
-      "rest_open": "REST-eindpunten staan anonieme verzoeken toe.",
-      "token_ownership": "Tokens koppelen aangemaakte bronnen aan hun eigenaar.",
-      "mcp_bearer": "MCP vereist een Bearer-token.",
-      "rate_limit_read": "Leeslimiet",
-      "rate_limit_write": "Schrijflimiet",
-      "rate_per_minute": "{count} verzoeken per minuut",
-      "rate_per_window": "{count} verzoeken per {seconds} seconden",
-      "mcp": "MCP",
-      "endpoints": "Eindpunten",
-      "capabilities": "Mogelijkheden",
-      "capability_metasearch": "Privacyvriendelijke metazoekopdracht via meerdere engines",
-      "capability_instant": "Directe antwoorden (rekenmachine, eenheden omrekenen, definities)",
-      "capability_direct": "Directe antwoorden (wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "Geen tracking, advertenties of gebruikersaccounts nodig",
-      "contact": "Contact",
-      "api_issues": "API-problemen",
-      "security": "Beveiliging",
-      "owner_token_required": "Eigenaarstoken vereist",
-      "schemas": "Schema’s"
+    "robots_comment": "Regels voor crawlen door zoekmachines",
+    "api_heading": "API",
+    "base_url": "Basis-URL",
+    "authentication": "Verificatie",
+    "rest_open": "REST-eindpunten staan anonieme verzoeken toe.",
+    "token_ownership": "Tokens koppelen aangemaakte bronnen aan hun eigenaar.",
+    "mcp_bearer": "MCP vereist een Bearer-token.",
+    "rate_limit_read": "Leeslimiet",
+    "rate_limit_write": "Schrijflimiet",
+    "rate_per_minute": "{count} verzoeken per minuut",
+    "rate_per_window": "{count} verzoeken per {seconds} seconden",
+    "mcp": "MCP",
+    "endpoints": "Eindpunten",
+    "capabilities": "Mogelijkheden",
+    "capability_metasearch": "Privacyvriendelijke metazoekopdracht via meerdere engines",
+    "capability_instant": "Directe antwoorden (rekenmachine, eenheden omrekenen, definities)",
+    "capability_direct": "Directe antwoorden (wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "Geen tracking, advertenties of gebruikersaccounts nodig",
+    "contact": "Contact",
+    "api_issues": "API-problemen",
+    "security": "Beveiliging",
+    "owner_token_required": "Eigenaarstoken vereist",
+    "schemas": "Schema’s"
   }
 }

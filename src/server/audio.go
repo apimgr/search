@@ -11,8 +11,8 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/direct"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/direct"
 )
 
 const maxDictionaryAudioBytes = 5 << 20

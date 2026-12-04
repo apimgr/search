@@ -2,14 +2,14 @@
 package update
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/requestid"
 	"hash"
 	"io"
 	"net/http"
@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // ErrRestartStarted indicates that a replacement process was started on

@@ -52,11 +52,11 @@ type debugMemoryData struct {
 }
 
 type debugCacheData struct {
-	Enabled   *bool   `json:"enabled,omitempty"`
-	Hits      *int64  `json:"hits,omitempty"`
-	Misses    *int64  `json:"misses,omitempty"`
-	Evictions *int64  `json:"evictions,omitempty"`
-	Keys      *int64  `json:"keys,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Hits       *int64  `json:"hits,omitempty"`
+	Misses     *int64  `json:"misses,omitempty"`
+	Evictions  *int64  `json:"evictions,omitempty"`
+	Keys       *int64  `json:"keys,omitempty"`
 	MemoryUsed *int64  `json:"memory_used,omitempty"`
 	Connected  *bool   `json:"connected,omitempty"`
 	Backend    *string `json:"backend,omitempty"`
@@ -84,9 +84,9 @@ type torVanityStatusResponse struct {
 }
 
 type torStatusData struct {
-	Running           bool                    `json:"running"`
-	Version           string                  `json:"version"`
-	BootstrapPercent  int                     `json:"bootstrap_percent"`
+	Running            bool                    `json:"running"`
+	Version            string                  `json:"version"`
+	BootstrapPercent   int                     `json:"bootstrap_percent"`
 	CircuitEstablished bool                    `json:"circuit_established"`
 	Vanity             torVanityStatusResponse `json:"vanity"`
 	PID                *int                    `json:"pid,omitempty"`
@@ -99,7 +99,7 @@ type torValidationErrorResponse struct {
 }
 
 type torValidationData struct {
-	Valid  bool                       `json:"valid"`
+	Valid  bool                         `json:"valid"`
 	Errors []torValidationErrorResponse `json:"errors"`
 }
 
@@ -109,7 +109,7 @@ type torRestartData struct {
 }
 
 type torRegenerateData struct {
-	OnionAddress     string `json:"onion_address"`
+	OnionAddress    string `json:"onion_address"`
 	PreviousAddress string `json:"previous_address"`
 }
 

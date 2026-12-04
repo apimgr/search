@@ -13,9 +13,9 @@ type sanitizeFixture struct {
 	TargetURL  string `json:"target_url"`
 	Stack      string `json:"stack"`
 	Hidden     string
-	Secret     string `json:"secret,omitempty" sensitive:"true"`
-	InternalID string `json:"internal_id,omitempty" internal:"true"`
-	Debug      string `json:"_debug,omitempty" dev_only:"true"`
+	Secret     string         `json:"secret,omitempty" sensitive:"true"`
+	InternalID string         `json:"internal_id,omitempty" internal:"true"`
+	Debug      string         `json:"_debug,omitempty" dev_only:"true"`
 	Details    map[string]any `json:"details,omitempty"`
 }
 
@@ -51,14 +51,14 @@ func TestSanitizeStringRedactsSensitiveURLQuery(t *testing.T) {
 
 func TestSanitizeJSONAllowlistRedactsSensitiveValuesAndStripsProductionFields(t *testing.T) {
 	fixture := sanitizeFixture{
-		Name: "host 192.168.2.4 at /root/private/file",
-		TargetURL: "https://search.example/path?token=secret&keep=1&API_KEY=secret",
-		Message: strings.Repeat("m", 220),
-		Stack: strings.Repeat("s", 2100),
-		Hidden: "must not be serialized",
-		Secret: "must not be serialized",
+		Name:       "host 192.168.2.4 at /root/private/file",
+		TargetURL:  "https://search.example/path?token=secret&keep=1&API_KEY=secret",
+		Message:    strings.Repeat("m", 220),
+		Stack:      strings.Repeat("s", 2100),
+		Hidden:     "must not be serialized",
+		Secret:     "must not be serialized",
 		InternalID: "must not be serialized",
-		Debug: "production must omit",
+		Debug:      "production must omit",
 	}
 	encoded, err := json.Marshal(SanitizeJSON(fixture, true))
 	if err != nil {

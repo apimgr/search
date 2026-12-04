@@ -382,6 +382,7 @@ func forbiddenBareDescendant(selector string) string {
 		owned := map[string]map[string]bool{
 			"info-list":    {"dt": true, "dd": true},
 			"data-table":   {"th": true, "td": true},
+			"node-list":    {"li": true},
 			"toggle":       {"input": true, "label": true},
 			"section-card": {"pre": true},
 		}

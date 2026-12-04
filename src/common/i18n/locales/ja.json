@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006年01月02日 15:04:05 MST",
+    "am": "午前",
+    "pm": "午後",
+    "digits": "0123456789",
+    "months": "1月|2月|3月|4月|5月|6月|7月|8月|9月|10月|11月|12月"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "{project_name} でウェブをプライベートに検索。"
@@ -317,6 +326,7 @@
     "engines_order_help": "エンジンをドラッグして優先順位を変更します。",
     "owner_tokens": {
       "heading": "オーナートークン",
+      "never": "期限なし",
       "primary_token": "プライマリトークン",
       "linked_tokens": "リンク済みトークン",
       "reveal_notice": "このトークンを今すぐコピーしてください。表示操作から引き続き確認できます。",
@@ -2433,6 +2443,10 @@
         "subject": "データベース接続の問題 - {app_name}",
         "body": "データベース接続の問題\n\n送信者: {app_name} ({fqdn})\n時間: {timestamp}\n\nサーバーでデータベース接続の問題が発生しました。\n\n問題が発生しました: {since}\nエラー: {error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "データベース復旧 - {app_name}",
+        "body": "リモートデータベースに再接続し、ローカルミラーを同期しました。\n\n停止時間: {duration}\n再適用したローカル書き込み: {replayed_writes}\nリモート側を保持した競合: {conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "サーバーが復旧しました - {app_name}",
         "body": "サーバーが復旧しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nサーバーはメンテナンスモードから復旧しました。\n\n原因: {cause}\n時間: {duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "クライアントのアップデートを確認またはインストールします: check|yes",
       "check_server_status_and_health_fe2b7103191c": "サーバーのステータスと健全性を確認する",
       "cli_client_for_search_api_3d22116a5a64": "検索 API 用の CLI クライアント",
-      "color_output_auto_yes_no_4a4ffc213b50": "カラー出力: 自動、はい、いいえ",
       "commands_b269dc4e81a5": "コマンド",
       "config_file_path_e75bbf3deaf6": "設定ファイルのパス",
       "description_9cc358405149": "説明",
@@ -3093,7 +3106,8 @@
       "binary_version_commit_98a97285f5ff": "{binary} {version} ({commit})",
       "built_date_4abe55261fa8": "ビルド日: {date}",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "サーバーが設定されていません。cli.yml で server.primary を設定するか、セットアップウィザードを実行してください。",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "サーバーが設定されていません。cli.yml で server.primary を設定するか、{binary} を実行してセットアップを完了してください。"
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "サーバーが設定されていません。cli.yml で server.primary を設定するか、{binary} を実行してセットアップを完了してください。",
+      "color_output_auto_on_off_ef18fc3a0f59": "カラー出力: auto, on, off"
     },
     "surface": {
       "title": "Search CLI",
@@ -3256,6 +3270,9 @@
     "title": "オフライン",
     "heading": "オフラインです",
     "message": "このページを読み込めず、キャッシュされたコピーもありません。接続を確認して、もう一度お試しください。",
+    "unavailable_title": "サイトを利用できません",
+    "unavailable_heading": "このページを読み込めませんでした",
+    "unavailable_message": "サイトから応答がありません。再起動中の可能性があります。このページは自動的に再試行します。",
     "reload": "ページを再読み込み"
   },
   "mcp": {
@@ -3537,7 +3554,7 @@
       "scheduler_history_error": "エラー={error}",
       "scheduler_ran": "スケジュールされたタスク {task} が正常に実行されました",
       "scheduler_required_task": "タスク {task} は必須であり、無効にすることはできません",
-      "scheduler_task_changed": "yaml.d/maintenance.yml のスケジュールされたタスク {task} {action}d",
+      "scheduler_task_changed": "configuration のスケジュールされたタスク {task} {action}d",
       "scheduler_action_failed": "エラー: スケジューラ {action} が失敗しました: {error}",
       "scheduler_status_unknown": "不明",
       "scheduler_status_success": "成功",
@@ -3753,7 +3770,7 @@
       "failed_create_system_user": "システムサービスアカウントの作成に失敗しました"
     },
     "help": {
-      "full": "{binary} - プライバシーを尊重したメタ検索エンジン\n\n使用法:\n  {binary} [オプション] オプションのフラグを使用してサーバーを起動します\n  {binary} [コマンド] コマンドを実行します\n\n実行時フラグ:\n  --mode <mode> アプリケーション モードの設定 (本番|開発|デバッグ)\n  --data <dir> データディレクトリの設定\n  --config <dir> 設定ディレクトリを設定します\n  --cache <dir> キャッシュ ディレクトリの設定\n  --log <dir> ログディレクトリの設定\n  --backup <dir> バックアップディレクトリの設定\n  --pid <file> PID ファイル パスを設定します\n  --address <addr> リッスンアドレスの設定\n  --port <port[,https]> リッスン ポートを設定します\n  --i2p I2P Eepsite を有効化します (アプリケーション コンテナーのデフォルト)\n  --baseurl <path> リバース プロキシの URL パス プレフィックスを設定します (デフォルト: /)\n  --color <mode> カラー出力モードの設定 (auto|yes|no)\n  --lang <code> 出力の言語を設定します (デフォルト: auto、LANG env から)\n  --daemon デーモン化 (端末から切り離す、Unix のみ)\n  --debug デバッグ モードを有効にする (詳細ログ、デバッグ エンドポイント)\n\n情報:\n  --help, -h このヘルプ メッセージを表示します\n  --version, -v バージョン情報を表示\n  --status サーバーのステータスと正常性を表示します\n\nシェルの統合:\n  --shell 補完 [SHELL] 印刷シェル補完スクリプト\n  --shell init [SHELL] 評価用の出力シェル初期化コマンド\n  --shell --help シェルのヘルプを表示\n\nサービス管理:\n  --service <action> サービス管理 (権限が必要):\n    --install システム サービスのインストール、有効化、および開始\n    --uninstall システム サービスの停止、無効化、および削除\n    start サービスを開始します\n    stop サービスを停止します\n    再起動 サービスを再起動します\n    reload 構成のリロード (SIGHUP)\n    --disable サービスの自動起動を停止して無効にする\n    --help サービス コマンドと現在のステータスを表示します\n\nメンテナンス:--maintenance <action> メンテナンス コマンド:\n    バックアップ [ファイル] バックアップ アーカイブを作成する\n    バックアップ テスト [ファイル] バックアップを復元せずに検証します。\n                           暗号化用に secrets.yml の server.backup.encryption_password を構成します\n    復元 <file> バックアップから復元\n                           暗号化されている場合は、プロンプトが表示されたらパスワードを入力します\n    --update のエイリアスを更新します はい\n    モード メンテナンスモードの切り替え\n    setup 設定をデフォルトにリセットする\n    pgp <action> PGP キーペア管理 (生成/エクスポート/インポート)\n    シークレットの回転 <name> インストールまたは暗号化のシークレットをローテーションします\n    トークン リスト|<prefix> の取り消し API トークンの管理\n    データ エクスポート --owner <prefix> [--output FILE]\n                             1 人の所有者のデータをエクスポートします (FILE は標準出力の場合があります)\n    データ削除 --owner <prefix> [--yes]\n                             1 人の所有者とそのリソースを削除する\n    コンプライアンスレポート コンプライアンスの概要を印刷する\n    メール テスト [--to ADDRESS] [--dry-run]\n                           電子メールテンプレートの送信またはプレビュー\n    スケジューラ リスト|表示|実行|有効|無効|履歴\n                           スケジュールされたタスクを検査および制御する\n    --help メンテナンス コマンドの表示\n\n更新情報:\n  --update [サブコマンド] アップデート管理:\n    check 利用可能なアップデートを確認する\n    はい アップデートをダウンロードしてインストールします (デフォルト)\n    ブランチ <name> 更新ブランチを設定します (stable|beta|devel; エイリアス: daily、rolling、dev、development)\n\nTor 隠しサービス:\n  --maintenance Tor <subcommand> Tor 隠蔽サービス管理 (実行中のサービスと通信)\n                           ループバック制御エンドポイント上のサーバー):\n    ステータス Tor の非表示サービスのステータスを表示する\n    validate Tor 構成を検証する\n    再起動 Tor プロセスを再起動します\n    regenerate .onion アドレスを再生成します\n    バニティスタート <prefix> バニティアドレス検索の開始\n    vanity apply 見つかったバニティ アドレスを適用しますimport-keys <path> 既存の Tor キー ファイルをインポートします\n\n環境変数:\n  DOMAIN パブリック ホスト名の上書き\n  MODE アプリケーション モード (本番|開発|デバッグ)\n  DATABASE_DRIVER データベースドライバー\n  DATABASE_URL データベース接続文字列\n  SMTP_HOST、SMTP_PORT SMTP サーバー接続\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP 認証\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 送信者の ID とトランスポート\n  I2P_ENABLED I2P eepsite を有効または無効にします\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           構成、データ、およびログのディレクトリ\n  DATABASE_DIR、BACKUP_DIR データベースとバックアップ ディレクトリ\n  PORT、LISTEN サーバー ポートとリッスン アドレス (毎回の起動時に確認)\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           初回版のタイトルと説明\n  DEBUG デバッグ機能を有効にする\n  NO_COLOR、TERM 標準端末動作\n\n例:\n  {binary} デフォルトでサーバーを起動します\n  {binary} --port 8080 ポート 8080 で開始します\n  {binary} --mode 開発 開発モードで開始\n  {binary} --config /etc/search --data /var/lib/search カスタム ディレクトリ\n  {binary} --service --install システムサービスとしてインストール\n  {binary} --service リロード 設定をリロード\n  {binary} --update チェック アップデートをチェック\n\n詳細については: https://github.com/apimgr/search"
+      "full": "{binary} - プライバシーを尊重したメタ検索エンジン\n\n使用法:\n  {binary} [オプション] オプションのフラグを使用してサーバーを起動します\n  {binary} [コマンド] コマンドを実行します\n\n実行時フラグ:\n  --mode <mode> アプリケーション モードの設定 (本番|開発|デバッグ)\n  --data <dir> データディレクトリの設定\n  --config <dir> 設定ディレクトリを設定します\n  --cache <dir> キャッシュ ディレクトリの設定\n  --log <dir> ログディレクトリの設定\n  --backup <dir> バックアップディレクトリの設定\n  --pid <file> PID ファイル パスを設定します\n  --address <addr> リッスンアドレスの設定\n  --port <port[,https]> リッスン ポートを設定します\n  --i2p I2P Eepsite を有効化します (アプリケーション コンテナーのデフォルト)\n  --baseurl <path> リバース プロキシの URL パス プレフィックスを設定します (デフォルト: /)\n  --color <mode> カラー出力モードの設定 (auto|on|off)\n  --lang <code> 出力の言語を設定します (デフォルト: auto、LANG env から)\n  --daemon デーモン化 (端末から切り離す、Unix のみ)\n  --debug デバッグ モードを有効にする (詳細ログ、デバッグ エンドポイント)\n\n情報:\n  --help, -h このヘルプ メッセージを表示します\n  --version, -v バージョン情報を表示\n  --status サーバーのステータスと正常性を表示します\n\nシェルの統合:\n  --shell 補完 [SHELL] 印刷シェル補完スクリプト\n  --shell init [SHELL] 評価用の出力シェル初期化コマンド\n  --shell --help シェルのヘルプを表示\n\nサービス管理:\n  --service <action> サービス管理 (権限が必要):\n    --install システム サービスのインストール、有効化、および開始\n    --uninstall システム サービスの停止、無効化、および削除\n    start サービスを開始します\n    stop サービスを停止します\n    再起動 サービスを再起動します\n    reload 構成のリロード (SIGHUP)\n    --disable サービスの自動起動を停止して無効にする\n    --help サービス コマンドと現在のステータスを表示します\n\nメンテナンス:--maintenance <action> メンテナンス コマンド:\n    バックアップ [ファイル] バックアップ アーカイブを作成する\n    バックアップ テスト [ファイル] バックアップを復元せずに検証します。\n                           暗号化用に secrets.yml の server.backup.encryption_password を構成します\n    復元 <file> バックアップから復元\n                           暗号化されている場合は、プロンプトが表示されたらパスワードを入力します\n    --update のエイリアスを更新します はい\n    モード メンテナンスモードの切り替え\n    setup 設定をデフォルトにリセットする\n    pgp <action> PGP キーペア管理 (生成/エクスポート/インポート)\n    シークレットの回転 <name> インストールまたは暗号化のシークレットをローテーションします\n    トークン リスト|<prefix> の取り消し API トークンの管理\n    データ エクスポート --owner <prefix> [--output FILE]\n                             1 人の所有者のデータをエクスポートします (FILE は標準出力の場合があります)\n    データ削除 --owner <prefix> [--yes]\n                             1 人の所有者とそのリソースを削除する\n    コンプライアンスレポート コンプライアンスの概要を印刷する\n    メール テスト [--to ADDRESS] [--dry-run]\n                           電子メールテンプレートの送信またはプレビュー\n    スケジューラ リスト|表示|実行|有効|無効|履歴\n                           スケジュールされたタスクを検査および制御する\n    --help メンテナンス コマンドの表示\n\n更新情報:\n  --update [サブコマンド] アップデート管理:\n    check 利用可能なアップデートを確認する\n    はい アップデートをダウンロードしてインストールします (デフォルト)\n    ブランチ <name> 更新ブランチを設定します (stable|beta|devel; エイリアス: daily、rolling、dev、development)\n\nTor 隠しサービス:\n  --maintenance Tor <subcommand> Tor 隠蔽サービス管理 (実行中のサービスと通信)\n                           ループバック制御エンドポイント上のサーバー):\n    ステータス Tor の非表示サービスのステータスを表示する\n    validate Tor 構成を検証する\n    再起動 Tor プロセスを再起動します\n    regenerate .onion アドレスを再生成します\n    バニティスタート <prefix> バニティアドレス検索の開始\n    vanity apply 見つかったバニティ アドレスを適用しますimport-keys <path> 既存の Tor キー ファイルをインポートします\n\n環境変数:\n  DOMAIN パブリック ホスト名の上書き\n  MODE アプリケーション モード (本番|開発|デバッグ)\n  DATABASE_DRIVER データベースドライバー\n  DATABASE_URL データベース接続文字列\n  SMTP_HOST、SMTP_PORT SMTP サーバー接続\n  SMTP_USERNAME、SMTP_PASSWORD\n                           SMTP 認証\n  SMTP_FROM_NAME、SMTP_FROM_EMAIL、SMTP_TLS\n                           SMTP 送信者の ID とトランスポート\n  I2P_ENABLED I2P eepsite を有効または無効にします\n  CONFIG_DIR、DATA_DIR、LOG_DIR\n                           構成、データ、およびログのディレクトリ\n  DATABASE_DIR、BACKUP_DIR データベースとバックアップ ディレクトリ\n  PORT、LISTEN サーバー ポートとリッスン アドレス (毎回の起動時に確認)\n  APPLICATION_NAME、APPLICATION_TAGLINE\n                           初回版のタイトルと説明\n  DEBUG デバッグ機能を有効にする\n  NO_COLOR、TERM 標準端末動作\n\n例:\n  {binary} デフォルトでサーバーを起動します\n  {binary} --port 8080 ポート 8080 で開始します\n  {binary} --mode 開発 開発モードで開始\n  {binary} --config /etc/search --data /var/lib/search カスタム ディレクトリ\n  {binary} --service --install システムサービスとしてインストール\n  {binary} --service リロード 設定をリロード\n  {binary} --update チェック アップデートをチェック\n\n詳細については: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4244,28 +4261,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "検索エンジンのクロール規則",
-      "api_heading": "API",
-      "base_url": "ベース URL",
-      "authentication": "認証",
-      "rest_open": "REST エンドポイントは匿名リクエストを受け付けます。",
-      "token_ownership": "トークンは作成したリソースを所有者に関連付けます。",
-      "mcp_bearer": "MCP には Bearer トークンが必要です。",
-      "rate_limit_read": "読み取り制限",
-      "rate_limit_write": "書き込み制限",
-      "rate_per_minute": "1 分あたり {count} 件のリクエスト",
-      "rate_per_window": "{seconds} 秒あたり {count} 件のリクエスト",
-      "mcp": "MCP",
-      "endpoints": "エンドポイント",
-      "capabilities": "機能",
-      "capability_metasearch": "複数エンジンを使ったプライバシー重視のメタ検索",
-      "capability_instant": "即時回答（計算、単位変換、定義）",
-      "capability_direct": "直接回答（wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "追跡や広告はなく、ユーザーアカウントも不要",
-      "contact": "連絡先",
-      "api_issues": "API に関する問題",
-      "security": "セキュリティ",
-      "owner_token_required": "所有者トークンが必要",
-      "schemas": "スキーマ"
+    "robots_comment": "検索エンジンのクロール規則",
+    "api_heading": "API",
+    "base_url": "ベース URL",
+    "authentication": "認証",
+    "rest_open": "REST エンドポイントは匿名リクエストを受け付けます。",
+    "token_ownership": "トークンは作成したリソースを所有者に関連付けます。",
+    "mcp_bearer": "MCP には Bearer トークンが必要です。",
+    "rate_limit_read": "読み取り制限",
+    "rate_limit_write": "書き込み制限",
+    "rate_per_minute": "1 分あたり {count} 件のリクエスト",
+    "rate_per_window": "{seconds} 秒あたり {count} 件のリクエスト",
+    "mcp": "MCP",
+    "endpoints": "エンドポイント",
+    "capabilities": "機能",
+    "capability_metasearch": "複数エンジンを使ったプライバシー重視のメタ検索",
+    "capability_instant": "即時回答（計算、単位変換、定義）",
+    "capability_direct": "直接回答（wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "追跡や広告はなく、ユーザーアカウントも不要",
+    "contact": "連絡先",
+    "api_issues": "API に関する問題",
+    "security": "セキュリティ",
+    "owner_token_required": "所有者トークンが必要",
+    "schemas": "スキーマ"
   }
 }

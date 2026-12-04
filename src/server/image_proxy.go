@@ -1,13 +1,13 @@
 package server
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"html"
 	"image"
 	_ "image/gif"
@@ -25,9 +25,9 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	"golang.org/x/image/webp"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/instant"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const maxImageProxyDimension = 8192

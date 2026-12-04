@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 )
 
@@ -270,7 +270,7 @@ func TestAutoDetectSMTPKeepsDetectedRelayInMemory(t *testing.T) {
 	if got := cfg.GetServerSettingsSnapshot().Notifications.Email.SMTP; got.Host != "127.0.0.1" || got.Port != 25 || got.TLS != "auto" {
 		t.Fatalf("in-memory SMTP config = %+v, want detected host, port, and auto TLS", got)
 	}
-	if persisted, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "notifications.yml")); err == nil && strings.Contains(string(persisted), "host: 127.0.0.1") {
+	if persisted, err := os.ReadFile(path); err == nil && strings.Contains(string(persisted), "host: 127.0.0.1") {
 		t.Fatalf("autodetected SMTP relay was persisted: %s", persisted)
 	}
 }
@@ -1171,8 +1171,8 @@ func TestSecurityReportAckTemplateContractAndLocalization(t *testing.T) {
 	et := NewEmailTemplate()
 	vars := map[string]string{
 		"app_name":    "Search Test",
-		"tracking_id":  "sec_0123456789abcdef",
-		"status_url":   "https://search.example.test/server/security/report/sec_0123456789abcdef?token=one-shot-token",
+		"tracking_id": "sec_0123456789abcdef",
+		"status_url":  "https://search.example.test/server/security/report/sec_0123456789abcdef?token=one-shot-token",
 	}
 	subject, body, err := et.RenderLocalized(TemplateSecurityReportAck, "en", vars)
 	if err != nil {
@@ -1218,9 +1218,9 @@ func TestSecurityReportAckTemplateCanBeCustomized(t *testing.T) {
 		t.Fatalf("write custom template: %v", err)
 	}
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSecurityReportAck, "en", map[string]string{
-		"app_name": "Search",
+		"app_name":    "Search",
 		"tracking_id": "sec_custom",
-		"status_url": "https://search.example.test/status?token=one-shot",
+		"status_url":  "https://search.example.test/status?token=one-shot",
 	})
 	if err != nil {
 		t.Fatalf("render custom ACK: %v", err)

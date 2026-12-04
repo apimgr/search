@@ -15,8 +15,8 @@ import (
 
 	searchapi "github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/common/i18n"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/i18n"
 )
 
 // Sentinel errors used by callers (see cmd.ExitCodeForError) to select the
@@ -180,7 +180,7 @@ type apiResponse struct {
 
 // HealthResponse represents health check response
 type HealthResponse struct {
-	Project        HealthProject         `json:"project,omitempty"`
+	Project        HealthProject          `json:"project,omitempty"`
 	Status         string                 `json:"status"`
 	Version        string                 `json:"version,omitempty"`
 	GoVersion      string                 `json:"go_version,omitempty"`

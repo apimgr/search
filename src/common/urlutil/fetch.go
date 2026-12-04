@@ -42,9 +42,9 @@ func newPublicHTTPSClient(timeout time.Duration, lookup lookupFunc) *http.Client
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	roundTripper := &publicRoundTripper{lookup: lookup, dial: dialer.DialContext}
 	roundTripper.transport = &http.Transport{
-		Proxy:                 nil,
-		DialContext:           roundTripper.dialContext,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+		Proxy:                  nil,
+		DialContext:            roundTripper.dialContext,
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 		MaxResponseHeaderBytes: 1 << 20,
 	}
 	return &http.Client{

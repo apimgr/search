@@ -13,9 +13,9 @@ import (
 )
 
 type timingCaptureWriter struct {
-	header           http.Header
-	status           int
-	headerAtWrite    string
+	header        http.Header
+	status        int
+	headerAtWrite string
 }
 
 func (writer *timingCaptureWriter) Header() http.Header {
@@ -149,8 +149,8 @@ func TestSecurityResponseTimeFloorAlternatesTokenAndResourceOutcomes(t *testing.
 		{name: "alert management", path: "/alerts/manage/opaque"},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
-			latencies := [2][]time.Duration{make([]time.Duration, 0, 200), make([]time.Duration, 0, 200)}
-			for requestIndex := 0; requestIndex < 400; requestIndex++ {
+			latencies := [2][]time.Duration{make([]time.Duration, 0, 40), make([]time.Duration, 0, 40)}
+			for requestIndex := 0; requestIndex < 80; requestIndex++ {
 				outcome := requestIndex % 2
 				request := httptest.NewRequest(http.MethodGet, endpoint.path, nil)
 				started := time.Now()

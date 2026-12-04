@@ -12,7 +12,7 @@ func TestOutputConfigAppliesDefaultsAndValidatesOverrides(t *testing.T) {
 		wantWarns int
 	}{
 		{name: "unset uses automatic defaults", wantWarns: 1},
-		{name: "valid overrides", color: "yes", emoji: true, wantColor: "yes", wantEmoji: true, wantWarns: 1},
+		{name: "valid overrides", color: "yes", emoji: true, wantColor: "on", wantEmoji: true, wantWarns: 1},
 		{name: "invalid color falls back", color: "purple", wantWarns: 2},
 		{name: "invalid emoji is ignored", emoji: "yes", wantWarns: 2},
 	}

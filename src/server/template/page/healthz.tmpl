@@ -42,12 +42,12 @@
     <dl class="info-list">
       <dt>{{t "health.maintenance_reason"}}</dt><dd>{{.Health.Maintenance.Reason}}</dd>
       <dt>{{t "health.maintenance_message"}}</dt><dd>{{.Health.Maintenance.Message}}</dd>
-      <dt>{{t "health.maintenance_since"}}</dt><dd><time datetime="{{.Health.Maintenance.Since}}">{{healthTimestamp .Health.Maintenance.Since}}</time></dd>
+      <dt>{{t "health.maintenance_since"}}</dt><dd><time datetime="{{.Health.Maintenance.Since}}">{{.MaintenanceSinceDisplay}}</time></dd>
       <dt>{{t "health.self_healing_enabled"}}</dt><dd>{{.Health.Maintenance.SelfHealing.Enabled}}</dd>
       <dt>{{t "health.self_healing_exhausted"}}</dt><dd>{{.Health.Maintenance.SelfHealing.Exhausted}}</dd>
       <dt>{{t "health.self_healing_attempts"}}</dt><dd>{{healthCount .Health.Maintenance.SelfHealing.Attempts}}</dd>
-      <dt>{{t "health.last_attempt"}}</dt><dd>{{if .Health.Maintenance.SelfHealing.LastAttempt}}<time datetime="{{healthTimeISO .Health.Maintenance.SelfHealing.LastAttempt}}">{{healthTimestamp (healthTimeISO .Health.Maintenance.SelfHealing.LastAttempt)}}</time>{{else}}null{{end}}</dd>
-      <dt>{{t "health.next_attempt"}}</dt><dd>{{if .Health.Maintenance.SelfHealing.NextAttempt}}<time datetime="{{healthTimeISO .Health.Maintenance.SelfHealing.NextAttempt}}">{{healthTimestamp (healthTimeISO .Health.Maintenance.SelfHealing.NextAttempt)}}</time>{{else}}null{{end}}</dd>
+      <dt>{{t "health.last_attempt"}}</dt><dd>{{if .Health.Maintenance.SelfHealing.LastAttempt}}<time datetime="{{healthTimeISO .Health.Maintenance.SelfHealing.LastAttempt}}">{{.SelfHealingLastAttemptDisplay}}</time>{{else}}null{{end}}</dd>
+      <dt>{{t "health.next_attempt"}}</dt><dd>{{if .Health.Maintenance.SelfHealing.NextAttempt}}<time datetime="{{healthTimeISO .Health.Maintenance.SelfHealing.NextAttempt}}">{{.SelfHealingNextAttemptDisplay}}</time>{{else}}null{{end}}</dd>
     </dl>
   </section>
   {{end}}
@@ -63,7 +63,7 @@
       <dt>{{t "health.commit"}}</dt>
       <dd><code>{{if .Health.Build.Commit}}{{.Health.Build.Commit}}{{else}}{{t "health.dev_build"}}{{end}}</code></dd>
       <dt>{{t "health.build_date"}}</dt>
-      <dd>{{if .Health.Build.Date}}{{healthTimestamp .Health.Build.Date}}{{else}}{{t "health.local_build"}}{{end}}</dd>
+      <dd>{{if .Health.Build.Date}}{{.BuildDateDisplay}}{{else}}{{t "health.local_build"}}{{end}}</dd>
     </dl>
   </section>
 
@@ -86,7 +86,7 @@
       <dt>{{t "health.components.database"}}</dt>
       <dd>{{if eq .Health.DBType "sqlite"}}SQLite{{else if eq .Health.DBType "libsql"}}libSQL{{else}}{{t "health.unknown"}}{{end}} ({{.Health.DBLocality}})</dd>
       <dt>{{t "health.last_check"}}</dt>
-      <dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{healthTimestamp (.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00")}}</time></dd>
+      <dd><time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{.TimestampDisplay}}</time></dd>
     </dl>
   </section>
 
@@ -201,7 +201,7 @@
 
   {{/* Footer */}}
   <footer class="health-footer">
-    <p>{{t "health.last_updated"}} <time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{healthTimestamp (.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00")}}</time></p>
+    <p>{{t "health.last_updated"}} <time datetime="{{.Health.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{.TimestampDisplay}}</time></p>
     <p class="auto-refresh">
       {{t "health.auto_refresh_in"}}
       <span data-js-health-countdown>30</span>s

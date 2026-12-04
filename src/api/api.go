@@ -631,8 +631,13 @@ type FeaturesInfo struct {
 	// PART 31.2: I2P eepsite
 	I2P I2PInfo `json:"i2p"`
 	// GeoIP is always active; dataset availability is reported by checks.geoip_*.
-	GeoIP string           `json:"geoip"`
-	Cache CacheFeatureInfo `json:"cache"`
+	GeoIP    string              `json:"geoip"`
+	Cache    CacheFeatureInfo    `json:"cache"`
+	Database DatabaseFeatureInfo `json:"database"`
+}
+
+type DatabaseFeatureInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // CacheFeatureInfo reports non-critical cache fallback state.

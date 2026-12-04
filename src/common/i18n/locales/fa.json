@@ -7,6 +7,15 @@
     "version": "1.0.0",
     "translators": []
   },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "02 January 2006، 15:04:05 MST",
+    "am": "ق.ظ",
+    "pm": "ب.ظ",
+    "digits": "۰۱۲۳۴۵۶۷۸۹",
+    "months": "ژانویه|فوریه|مارس|آوریل|مه|ژوئن|ژوئیه|اوت|سپتامبر|اکتبر|نوامبر|دسامبر"
+  },
   "homepage": {
     "title": "{project_name}",
     "description": "با {project_name} وب را به‌صورت خصوصی جست‌وجو کنید."
@@ -317,6 +326,7 @@
     "engines_order_help": "برای تغییر ترتیب اولویت، موتورهای جست‌وجو را بکشید.",
     "owner_tokens": {
       "heading": "توکن‌های مالک",
+      "never": "هرگز",
       "primary_token": "توکن اصلی",
       "linked_tokens": "توکن‌های پیوندشده",
       "reveal_notice": "این توکن را اکنون کپی کنید. از طریق گزینهٔ نمایش همچنان در دسترس خواهد بود.",
@@ -2433,6 +2443,10 @@
         "subject": "مشکل اتصال پایگاه داده - {app_name}",
         "body": "مشکل اتصال پایگاه داده\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nسرور با مشکل اتصال پایگاه داده مواجه شد.\n\nمشکل شروع شد: {since}\nخطا: {error}\n\n--\n{app_name}\n{app_url}"
       },
+      "database_recovered": {
+        "subject": "بازیابی پایگاه داده - {app_name}",
+        "body": "اتصال به پایگاه داده راه دور برقرار شد و نسخه محلی همگام‌سازی شده است.\n\nمدت قطعی: {duration}\nنوشتن‌های محلی بازپخش‌شده: {replayed_writes}\nتعارض‌های حفظ‌شده از پایگاه داده راه دور: {conflicts}\n\n{app_name}\n{app_url}"
+      },
       "maintenance_recovered": {
         "subject": "بازیابی سرور - {app_name}",
         "body": "سرور بازیابی شد\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nسرور از حالت نگهداری بازیابی شد.\n\nعلت: {cause}\nمدت: {duration}\n\n--\n{app_name}\n{app_url}"
@@ -2954,7 +2968,6 @@
       "check_for_or_install_a_client_update_check_yes_eb5478269f32": "بررسی یا نصب به‌روزرسانی مشتری: بررسی کنید|بله",
       "check_server_status_and_health_fe2b7103191c": "وضعیت و سلامت سرور را بررسی کنید",
       "cli_client_for_search_api_3d22116a5a64": "کلاینت CLI برای Search API",
-      "color_output_auto_yes_no_4a4ffc213b50": "خروجی رنگ: خودکار، بله، خیر",
       "commands_b269dc4e81a5": "دستورات",
       "config_file_path_e75bbf3deaf6": "مسیر فایل پیکربندی",
       "description_9cc358405149": "توضیحات",
@@ -3093,7 +3106,8 @@
       "binary_version_commit_98a97285f5ff": "{binary} {version} ({commit})",
       "built_date_4abe55261fa8": "ساخته‌شده: {date}",
       "no_server_configured_set_server_primary_in_cli_y_1fcabbd0de38": "سروری پیکربندی نشده است؛ server.primary را در cli.yml تنظیم کنید یا راه‌انداز را اجرا کنید.",
-      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "سروری پیکربندی نشده است؛ server.primary را در cli.yml تنظیم کنید یا برای تکمیل راه‌اندازی {binary} را اجرا کنید."
+      "no_server_configured_set_server_primary_in_cli_y_414fc8b7ee3c": "سروری پیکربندی نشده است؛ server.primary را در cli.yml تنظیم کنید یا برای تکمیل راه‌اندازی {binary} را اجرا کنید.",
+      "color_output_auto_on_off_ef18fc3a0f59": "خروجی رنگ: auto, on, off"
     },
     "surface": {
       "title": "رابط Search CLI",
@@ -3256,6 +3270,9 @@
     "title": "آفلاین",
     "heading": "شما آفلاین هستید",
     "message": "این صفحه بارگیری نشد و نسخه ذخیره‌شده‌ای در دسترس نیست. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
+    "unavailable_title": "سایت در دسترس نیست",
+    "unavailable_heading": "این صفحه بارگیری نشد",
+    "unavailable_message": "سایت پاسخ نداد. ممکن است در حال راه‌اندازی دوباره باشد؛ این صفحه به‌طور خودکار دوباره تلاش می‌کند.",
     "reload": "بارگذاری دوباره صفحه"
   },
   "mcp": {
@@ -3537,7 +3554,7 @@
       "scheduler_history_error": "خطا={error}",
       "scheduler_ran": "کار برنامه ریزی شده {task} با موفقیت اجرا شد",
       "scheduler_required_task": "وظیفه {task} مورد نیاز است و نمی توان آن را غیرفعال کرد",
-      "scheduler_task_changed": "کار برنامه ریزی شده {task} {action}d در yaml.d/maintenance.yml",
+      "scheduler_task_changed": "کار برنامه ریزی شده {task} {action}d در configuration",
       "scheduler_action_failed": "خطا: زمانبندی {action} ناموفق بود: {error}",
       "scheduler_status_unknown": "ناشناخته",
       "scheduler_status_success": "موفقیت",
@@ -3753,7 +3770,7 @@
       "failed_create_system_user": "ایجاد حساب سرویس سیستم ناموفق بود"
     },
     "help": {
-      "full": "{binary} - موتور متاجستجو با احترام به حریم خصوصی\n\nاستفاده:\n  {binary} [گزینه‌ها] سرور را با پرچم‌های اختیاری راه‌اندازی کنید\n  {binary} [فرمان] یک فرمان را اجرا کنید\n\nپرچم های زمان اجرا:\n  --mode <mode> تنظیم حالت برنامه (تولید | توسعه | اشکال زدایی)\n  --data <dir> فهرست راهنمای داده را تنظیم کنید\n  --config <dir> دایرکتوری پیکربندی را تنظیم کنید\n  --cache <dir> فهرست راهنما را تنظیم کنید\n  --log <dir> فهرست فهرست را تنظیم کنید\n  --backup <dir> دایرکتوری پشتیبان را تنظیم کنید\n  --pid <file> مسیر فایل PID را تنظیم کنید\n  --address <addr> آدرس گوش دادن را تنظیم کنید\n  --port <پورت[,https]> تنظیم پورت(های) گوش دادن\n  --i2p eepsite I2P را فعال کنید (پیش‌فرض در کانتینرهای برنامه روشن است)\n  --baseurl <path> پیشوند مسیر URL را برای پراکسی معکوس تنظیم کنید (پیش‌فرض: /)\n  --color <mode> تنظیم حالت خروجی رنگ (خودکار|بله|نه)\n  --lang <code> تنظیم زبان برای خروجی (پیش‌فرض: خودکار، از LANG env)\n  --daemon Daemonize (جدا کردن از ترمینال، فقط Unix)\n  --debug حالت اشکال زدایی را فعال کنید (گزارش دقیق، نقاط پایانی اشکال زدایی)\n\nاطلاعات:\n  --help، -h این پیام راهنما را نمایش دهید\n  --version، -v نمایش اطلاعات نسخه\n  --status وضعیت و سلامت سرور را نمایش دهید\n\nادغام پوسته:\n  تکمیل‌های --shell [SHELL] چاپ اسکریپت تکمیل پوسته\n  --shell init [SHELL] دستور چاپ پوسته init برای eval\n  --shell --help نمایش کمک پوسته\n\nمدیریت خدمات:\n  --service <action> مدیریت خدمات (نیاز به امتیازات):\n    --install سرویس سیستم را نصب، فعال و شروع کنید\n    --uninstall سرویس سیستم را متوقف، غیرفعال و حذف کنید\n    شروع سرویس را شروع کنید\n    توقف سرویس را متوقف کنید\n    راه اندازی مجدد سرویس را مجددا راه اندازی کنید\n    بارگذاری مجدد پیکربندی بارگیری مجدد (SIGHUP)\n    --disable شروع خودکار سرویس را متوقف و غیرفعال کنید\n    --help دستورات سرویس و وضعیت فعلی را نمایش دهید\n\nتعمیر و نگهداری:دستورات نگهداری --maintenance <action>:\n    پشتیبان گیری [فایل] ایجاد آرشیو پشتیبان\n    تست پشتیبان [فایل] یک نسخه پشتیبان را بدون بازیابی آن تأیید کنید\n                           پیکربندی server.backup.encryption_password در secrets.yml برای رمزگذاری\n    بازیابی <file> بازیابی از پشتیبان\n                           در صورت رمزگذاری رمز عبور را وارد کنید\n    به روز رسانی نام مستعار برای --update بله\n    حالت تغییر حالت نگهداری\n    تنظیم تنظیمات را به حالت پیش فرض بازنشانی کنید\n    pgp مدیریت جفت کلید <action> PGP (تولید/صادرات/وارد کردن)\n    مخفی چرخش <name> راز نصب یا رمزگذاری را بچرخانید\n    لیست توکن|لغو <prefix> مدیریت توکن های API\n    صادرات داده --owner <prefix> [--output FILE]\n                             صادر کردن داده های یک مالک (FILE ممکن است - برای stdout)\n    حذف داده ها --owner <prefix> [--yes]\n                             یک مالک و منابع آن را حذف کنید\n    گزارش انطباق چاپ خلاصه انطباق\n    تست ایمیل [--to ADDRESS] [--dry-run]\n                           ارسال یا پیش نمایش الگوهای ایمیل\n    لیست زمانبندی|نمایش|اجرا|فعال|غیرفعال کردن|تاریخچه\n                           وظایف برنامه ریزی شده را بازرسی و کنترل کنید\n    --help نمایش دستورات تعمیر و نگهداری\n\nبه روز رسانی ها:\n  --update [فرمان فرعی] مدیریت به روز رسانی:\n    بررسی به روز رسانی های موجود را بررسی کنید\n    بله آپدیت را دانلود و نصب کنید (پیش فرض)\n    شاخه <name> تنظیم شاخه به روز رسانی (پایدار|بتا|توسعه؛ نام مستعار: روزانه، رول، توسعه، توسعه)\n\nسرویس مخفی Tor:\n  --maintenance tor <subcommand> مدیریت سرویس مخفی Tor (با یک در حال اجرا صحبت می کند\n                           سرور روی نقطه پایانی کنترل حلقه بک خود):\n    وضعیت وضعیت سرویس مخفی Tor را مشاهده کنید\n    اعتبار سنجی پیکربندی Tor\n    راه اندازی مجدد فرآیند Tor را مجدداً راه اندازی کنید\n    regenerate آدرس .onion را بازسازی کنید\n    شروع جستجوی آدرس روشویی <prefix>\n    vanity application آدرس vanity پیدا شده را اعمال کنیدکلیدهای import <path> یک فایل کلید Tor موجود را وارد کنید\n\nمتغیرهای محیطی:\n  DOMAIN لغو نام میزبان عمومی\n  حالت برنامه MODE (تولید | توسعه | اشکال زدایی)\n  درایور پایگاه داده DATABASE_DRIVER\n  رشته اتصال پایگاه داده DATABASE_URL\n  اتصال سرور SMTP_HOST، SMTP_PORT SMTP\n  SMTP_USERNAME، SMTP_PASSWORD\n                           احراز هویت SMTP\n  SMTP_FROM_NAME، SMTP_FROM_EMAIL، SMTP_TLS\n                           هویت فرستنده و حمل و نقل SMTP\n  I2P_ENABLED eepsite I2P را فعال یا غیرفعال کنید\n  CONFIG_DIR، DATA_DIR، LOG_DIR\n                           دایرکتوری های پیکربندی، داده و گزارش\n  DATABASE_DIR، BACKUP_DIR پایگاه داده و فهرست های پشتیبان\n  PORT، LISTEN درگاه سرور و نشانی گوش‌دادن، در هر راه‌اندازی بررسی می‌شوند\n  APPLICATION_NAME، APPLICATION_TAGLINE\n                           عنوان و توضیحات اولین اجرا\n  DEBUG ویژگی های اشکال زدایی را فعال کنید\n  رفتار ترمینال استاندارد NO_COLOR، TERM\n\nمثال ها:\n  {binary} سرور را با پیش‌فرض شروع کنید\n  {binary} --port 8080 شروع به کار در پورت 8080\n  توسعه {binary} --mode شروع در حالت توسعه\n  {binary} --config /etc/search --data /var/lib/search فهرست های سفارشی\n  {binary} --service --install نصب به عنوان سرویس سیستم\n  {binary} --service بارگذاری مجدد پیکربندی بارگذاری مجدد\n  {binary} --update بررسی به روز رسانی را بررسی کنید\n\nبرای اطلاعات بیشتر: https://github.com/apimgr/search"
+      "full": "{binary} - موتور متاجستجو با احترام به حریم خصوصی\n\nاستفاده:\n  {binary} [گزینه‌ها] سرور را با پرچم‌های اختیاری راه‌اندازی کنید\n  {binary} [فرمان] یک فرمان را اجرا کنید\n\nپرچم های زمان اجرا:\n  --mode <mode> تنظیم حالت برنامه (تولید | توسعه | اشکال زدایی)\n  --data <dir> فهرست راهنمای داده را تنظیم کنید\n  --config <dir> دایرکتوری پیکربندی را تنظیم کنید\n  --cache <dir> فهرست راهنما را تنظیم کنید\n  --log <dir> فهرست فهرست را تنظیم کنید\n  --backup <dir> دایرکتوری پشتیبان را تنظیم کنید\n  --pid <file> مسیر فایل PID را تنظیم کنید\n  --address <addr> آدرس گوش دادن را تنظیم کنید\n  --port <پورت[,https]> تنظیم پورت(های) گوش دادن\n  --i2p eepsite I2P را فعال کنید (پیش‌فرض در کانتینرهای برنامه روشن است)\n  --baseurl <path> پیشوند مسیر URL را برای پراکسی معکوس تنظیم کنید (پیش‌فرض: /)\n  --color <mode> تنظیم حالت خروجی رنگ (auto|on|off)\n  --lang <code> تنظیم زبان برای خروجی (پیش‌فرض: خودکار، از LANG env)\n  --daemon Daemonize (جدا کردن از ترمینال، فقط Unix)\n  --debug حالت اشکال زدایی را فعال کنید (گزارش دقیق، نقاط پایانی اشکال زدایی)\n\nاطلاعات:\n  --help، -h این پیام راهنما را نمایش دهید\n  --version، -v نمایش اطلاعات نسخه\n  --status وضعیت و سلامت سرور را نمایش دهید\n\nادغام پوسته:\n  تکمیل‌های --shell [SHELL] چاپ اسکریپت تکمیل پوسته\n  --shell init [SHELL] دستور چاپ پوسته init برای eval\n  --shell --help نمایش کمک پوسته\n\nمدیریت خدمات:\n  --service <action> مدیریت خدمات (نیاز به امتیازات):\n    --install سرویس سیستم را نصب، فعال و شروع کنید\n    --uninstall سرویس سیستم را متوقف، غیرفعال و حذف کنید\n    شروع سرویس را شروع کنید\n    توقف سرویس را متوقف کنید\n    راه اندازی مجدد سرویس را مجددا راه اندازی کنید\n    بارگذاری مجدد پیکربندی بارگیری مجدد (SIGHUP)\n    --disable شروع خودکار سرویس را متوقف و غیرفعال کنید\n    --help دستورات سرویس و وضعیت فعلی را نمایش دهید\n\nتعمیر و نگهداری:دستورات نگهداری --maintenance <action>:\n    پشتیبان گیری [فایل] ایجاد آرشیو پشتیبان\n    تست پشتیبان [فایل] یک نسخه پشتیبان را بدون بازیابی آن تأیید کنید\n                           پیکربندی server.backup.encryption_password در secrets.yml برای رمزگذاری\n    بازیابی <file> بازیابی از پشتیبان\n                           در صورت رمزگذاری رمز عبور را وارد کنید\n    به روز رسانی نام مستعار برای --update بله\n    حالت تغییر حالت نگهداری\n    تنظیم تنظیمات را به حالت پیش فرض بازنشانی کنید\n    pgp مدیریت جفت کلید <action> PGP (تولید/صادرات/وارد کردن)\n    مخفی چرخش <name> راز نصب یا رمزگذاری را بچرخانید\n    لیست توکن|لغو <prefix> مدیریت توکن های API\n    صادرات داده --owner <prefix> [--output FILE]\n                             صادر کردن داده های یک مالک (FILE ممکن است - برای stdout)\n    حذف داده ها --owner <prefix> [--yes]\n                             یک مالک و منابع آن را حذف کنید\n    گزارش انطباق چاپ خلاصه انطباق\n    تست ایمیل [--to ADDRESS] [--dry-run]\n                           ارسال یا پیش نمایش الگوهای ایمیل\n    لیست زمانبندی|نمایش|اجرا|فعال|غیرفعال کردن|تاریخچه\n                           وظایف برنامه ریزی شده را بازرسی و کنترل کنید\n    --help نمایش دستورات تعمیر و نگهداری\n\nبه روز رسانی ها:\n  --update [فرمان فرعی] مدیریت به روز رسانی:\n    بررسی به روز رسانی های موجود را بررسی کنید\n    بله آپدیت را دانلود و نصب کنید (پیش فرض)\n    شاخه <name> تنظیم شاخه به روز رسانی (پایدار|بتا|توسعه؛ نام مستعار: روزانه، رول، توسعه، توسعه)\n\nسرویس مخفی Tor:\n  --maintenance tor <subcommand> مدیریت سرویس مخفی Tor (با یک در حال اجرا صحبت می کند\n                           سرور روی نقطه پایانی کنترل حلقه بک خود):\n    وضعیت وضعیت سرویس مخفی Tor را مشاهده کنید\n    اعتبار سنجی پیکربندی Tor\n    راه اندازی مجدد فرآیند Tor را مجدداً راه اندازی کنید\n    regenerate آدرس .onion را بازسازی کنید\n    شروع جستجوی آدرس روشویی <prefix>\n    vanity application آدرس vanity پیدا شده را اعمال کنیدکلیدهای import <path> یک فایل کلید Tor موجود را وارد کنید\n\nمتغیرهای محیطی:\n  DOMAIN لغو نام میزبان عمومی\n  حالت برنامه MODE (تولید | توسعه | اشکال زدایی)\n  درایور پایگاه داده DATABASE_DRIVER\n  رشته اتصال پایگاه داده DATABASE_URL\n  اتصال سرور SMTP_HOST، SMTP_PORT SMTP\n  SMTP_USERNAME، SMTP_PASSWORD\n                           احراز هویت SMTP\n  SMTP_FROM_NAME، SMTP_FROM_EMAIL، SMTP_TLS\n                           هویت فرستنده و حمل و نقل SMTP\n  I2P_ENABLED eepsite I2P را فعال یا غیرفعال کنید\n  CONFIG_DIR، DATA_DIR، LOG_DIR\n                           دایرکتوری های پیکربندی، داده و گزارش\n  DATABASE_DIR، BACKUP_DIR پایگاه داده و فهرست های پشتیبان\n  PORT، LISTEN درگاه سرور و نشانی گوش‌دادن، در هر راه‌اندازی بررسی می‌شوند\n  APPLICATION_NAME، APPLICATION_TAGLINE\n                           عنوان و توضیحات اولین اجرا\n  DEBUG ویژگی های اشکال زدایی را فعال کنید\n  رفتار ترمینال استاندارد NO_COLOR، TERM\n\nمثال ها:\n  {binary} سرور را با پیش‌فرض شروع کنید\n  {binary} --port 8080 شروع به کار در پورت 8080\n  توسعه {binary} --mode شروع در حالت توسعه\n  {binary} --config /etc/search --data /var/lib/search فهرست های سفارشی\n  {binary} --service --install نصب به عنوان سرویس سیستم\n  {binary} --service بارگذاری مجدد پیکربندی بارگذاری مجدد\n  {binary} --update بررسی به روز رسانی را بررسی کنید\n\nبرای اطلاعات بیشتر: https://github.com/apimgr/search"
     },
     "version": {
       "binary": "{binary} {version}",
@@ -4253,28 +4270,28 @@
     }
   },
   "wellknown": {
-      "robots_comment": "قوانین خزیدن موتور جستجو",
-      "api_heading": "API",
-      "base_url": "نشانی پایه",
-      "authentication": "احراز هویت",
-      "rest_open": "نقطه‌های پایانی REST درخواست ناشناس را می‌پذیرند.",
-      "token_ownership": "توکن‌ها منابعی را که ایجاد می‌کنید به مالکشان پیوند می‌دهند.",
-      "mcp_bearer": "MCP به توکن Bearer نیاز دارد.",
-      "rate_limit_read": "محدودیت خواندن",
-      "rate_limit_write": "محدودیت نوشتن",
-      "rate_per_minute": "{count} درخواست در دقیقه",
-      "rate_per_window": "{count} درخواست در {seconds} ثانیه",
-      "mcp": "MCP",
-      "endpoints": "نقطه‌های پایانی",
-      "capabilities": "قابلیت‌ها",
-      "capability_metasearch": "فرا‌جستجوی خصوصی در چند موتور",
-      "capability_instant": "پاسخ فوری (ماشین‌حساب، تبدیل واحد و تعریف‌ها)",
-      "capability_direct": "پاسخ مستقیم (wiki:, dns:, http:, tldr:, port:)",
-      "capability_privacy": "بدون ردیابی، تبلیغ یا نیاز به حساب کاربری",
-      "contact": "تماس",
-      "api_issues": "مشکلات API",
-      "security": "امنیت",
-      "owner_token_required": "توکن مالک لازم است",
-      "schemas": "طرح‌واره‌ها"
+    "robots_comment": "قوانین خزیدن موتور جستجو",
+    "api_heading": "API",
+    "base_url": "نشانی پایه",
+    "authentication": "احراز هویت",
+    "rest_open": "نقطه‌های پایانی REST درخواست ناشناس را می‌پذیرند.",
+    "token_ownership": "توکن‌ها منابعی را که ایجاد می‌کنید به مالکشان پیوند می‌دهند.",
+    "mcp_bearer": "MCP به توکن Bearer نیاز دارد.",
+    "rate_limit_read": "محدودیت خواندن",
+    "rate_limit_write": "محدودیت نوشتن",
+    "rate_per_minute": "{count} درخواست در دقیقه",
+    "rate_per_window": "{count} درخواست در {seconds} ثانیه",
+    "mcp": "MCP",
+    "endpoints": "نقطه‌های پایانی",
+    "capabilities": "قابلیت‌ها",
+    "capability_metasearch": "فرا‌جستجوی خصوصی در چند موتور",
+    "capability_instant": "پاسخ فوری (ماشین‌حساب، تبدیل واحد و تعریف‌ها)",
+    "capability_direct": "پاسخ مستقیم (wiki:, dns:, http:, tldr:, port:)",
+    "capability_privacy": "بدون ردیابی، تبلیغ یا نیاز به حساب کاربری",
+    "contact": "تماس",
+    "api_issues": "مشکلات API",
+    "security": "امنیت",
+    "owner_token_required": "توکن مالک لازم است",
+    "schemas": "طرح‌واره‌ها"
   }
 }

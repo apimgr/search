@@ -14,9 +14,9 @@ import (
 	"net"
 	"net/mail"
 	"net/netip"
-	"net/url"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
@@ -125,7 +126,7 @@ func DefaultEmailConfig() *EmailConfig {
 
 // Mailer handles email sending
 type Mailer struct {
-	config *EmailConfig
+	config    *EmailConfig
 	overlayMu sync.RWMutex
 	// queueMu guards queue, which is nil until StartQueue is called.
 	queueMu sync.RWMutex
@@ -756,11 +757,28 @@ func (ml *Mailer) baseVars() map[string]string {
 		"i2p_url":               i2pURL,
 		"i2p_address":           i2pAddress,
 		"notification_reply_to": ml.config.ReplyTo,
-		"timestamp":             now.Format("2006-01-02 15:04:05 UTC"),
+		"timestamp":             localizedformat.FormatTimeInZone(now, lang, localizedformat.ServerLocation()),
 		"year":                  fmt.Sprintf("%d", now.Year()),
 		"label_from":            i18n.T(lang, "email.common.label_from"),
 		"label_time":            i18n.T(lang, "email.common.label_time"),
 	}
+}
+
+func localizeEmailTimestamp(value, lang string) string {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02 15:04:05 MST", "2006-01-02 15:04:05 UTC"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return localizedformat.FormatTimeInZone(parsed, lang, localizedformat.ServerLocation())
+		}
+	}
+	return value
+}
+
+func localizeEmailDate(value, lang string) string {
+	parsed, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return value
+	}
+	return localizedformat.FormatDateInZone(parsed, lang, localizedformat.ServerLocation())
 }
 
 // SendSecurityAlert sends a security alert email.
@@ -800,7 +818,7 @@ func (ml *Mailer) SendUpdateAvailable(currentVersion, newVersion, releaseDate, r
 	vars := ml.baseVars()
 	vars["current_version"] = currentVersion
 	vars["new_version"] = newVersion
-	vars["release_date"] = releaseDate
+	vars["release_date"] = localizeEmailDate(releaseDate, lang)
 	vars["release_notes"] = releaseNotes
 	vars["update_url"] = updateURL
 	vars["channel"] = channel
@@ -936,8 +954,24 @@ func (ml *Mailer) SendDatabaseError(problem error, since time.Time) error {
 	}
 	vars := ml.baseVars()
 	vars["error"] = sanitizeDatabaseError(problem.Error())
-	vars["since"] = since.UTC().Format("2006-01-02 15:04:05 UTC")
+	vars["since"] = localizedformat.FormatTimeInZone(since, ml.lang(), localizedformat.ServerLocation())
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateDatabaseError, ml.lang(), vars)
+	if err != nil {
+		return err
+	}
+	return ml.SendToAdmins(subject, body)
+}
+
+// SendDatabaseRecovered reports successful mirror replay and conflict counts.
+func (ml *Mailer) SendDatabaseRecovered(duration time.Duration, replayedWrites, conflicts int) error {
+	if !ml.CanSend() || !ml.config.Events.DatabaseError {
+		return nil
+	}
+	vars := ml.baseVars()
+	vars["duration"] = duration.Round(time.Second).String()
+	vars["replayed_writes"] = fmt.Sprintf("%d", replayedWrites)
+	vars["conflicts"] = fmt.Sprintf("%d", conflicts)
+	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateDatabaseRecovered, ml.lang(), vars)
 	if err != nil {
 		return err
 	}
@@ -1042,7 +1076,7 @@ func (ml *Mailer) SendSSLExpiring(domain, expiresIn, expiryDate string) error {
 	vars["fqdn"] = domain
 	vars["domain"] = domain
 	vars["expires_in"] = expiresIn
-	vars["expiry_date"] = expiryDate
+	vars["expiry_date"] = localizeEmailDate(expiryDate, ml.lang())
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSSLExpiring, ml.lang(), vars)
 	if err != nil {
 		return err
@@ -1062,7 +1096,7 @@ func (ml *Mailer) SendSSLRenewed(domain, validUntil string) error {
 	// SSL template is the domain name on the certificate.
 	vars["fqdn"] = domain
 	vars["domain"] = domain
-	vars["valid_until"] = validUntil
+	vars["valid_until"] = localizeEmailDate(validUntil, ml.lang())
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSSLRenewed, ml.lang(), vars)
 	if err != nil {
 		return err
@@ -1090,8 +1124,8 @@ func (ml *Mailer) SendSSLRenewalFailed(domain, errMsg string, daysLeft int, next
 	vars["error"] = errMsg
 	vars["days_left"] = fmt.Sprintf("%d", daysLeft)
 	vars["expires_in"] = fmt.Sprintf("%d days", daysLeft)
-	vars["expiry_date"] = time.Now().AddDate(0, 0, daysLeft).Format("2006-01-02")
-	vars["next_retry"] = nextRetry
+	vars["expiry_date"] = localizedformat.FormatDateInZone(time.Now().AddDate(0, 0, daysLeft), ml.lang(), localizedformat.ServerLocation())
+	vars["next_retry"] = localizeEmailTimestamp(nextRetry, ml.lang())
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateSSLRenewalFailed, ml.lang(), vars)
 	if err != nil {
 		return err

@@ -58,11 +58,16 @@ func Load(arguments []string) (*ServerConfig, error) {
 		}
 	}
 	options.BinaryName = filepath.Base(os.Args[0])
+	options.Color = NormalizeOutputColorOrAuto("--color", options.Color)
 	if err := applyProcessOptions(options); err != nil {
 		return nil, &processLoadError{message: i18n.Tf(cliErrorLanguage(arguments), "server_cli.main.path_override_failed", "error", err), cause: err}
 	}
 	display.InitOutput(options.Color)
-	display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), "", nil)
+	environmentColor := ""
+	if os.Getenv("SEARCH_OUTPUT_COLOR") != "" {
+		environmentColor = NormalizeOutputColorOrAuto("SEARCH_OUTPUT_COLOR", os.Getenv("SEARCH_OUTPUT_COLOR"))
+	}
+	display.ApplyOutputConfig(environmentColor, "", OutputEmojiOverrideFromEnv(os.Getenv("SEARCH_OUTPUT_EMOJI"), nil))
 
 	serverConfig := DefaultServerConfig()
 	serverConfig.Version = Version
@@ -210,9 +215,9 @@ func applyProcessOptions(options ProcessOptions) error {
 		SetBaseURLOverride(options.BaseURL)
 	}
 	if options.I2PSet {
-		if err := os.Setenv("I2P_ENABLED", strconv.FormatBool(options.I2P)); err != nil {
-			return err
-		}
+		SetI2PFlagOverride(true, options.I2P)
+	} else {
+		SetI2PFlagOverride(false, false)
 	}
 	if options.Lang != "" {
 		if err := os.Setenv("SEARCH_LANG", options.Lang); err != nil {

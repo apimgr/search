@@ -1,6 +1,9 @@
 package server
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"mime"
@@ -8,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/apimgr/search/src/swagger"
 )
@@ -28,7 +32,8 @@ const maxReportDirectiveLen = 200
 //   - responds 204 No Content to keep the browser happy
 //   - NEVER returns user-controlled fields back in the response body
 //
-// Privacy is the product (PART 11): the client IP is never persisted — "-" is logged.
+// PART 12 hashes client IPs in browser-report logs by default, using a daily
+// salt derived from installation_secret so addresses correlate for one day.
 func (s *Server) handleBrowserReport(w http.ResponseWriter, r *http.Request) {
 	reportType := reportGroupFromPath(r.URL.Path)
 	if name := swagger.BoundPathParam(r, "name"); name != "" {
@@ -53,20 +58,43 @@ func (s *Server) handleBrowserReport(w http.ResponseWriter, r *http.Request) {
 	parsedReport := parseBrowserReport(mediaType, body)
 	if s.logManager != nil && parsedReport.valid {
 		if parsedReport.cspCount > 0 {
-			// CSP reports never persist client addresses or report URLs beyond origin/category.
-			s.logManager.Security().LogCSPViolation("-", safeReportType(reportType), parsedReport.directive, parsedReport.blockedURI)
+			s.logManager.Security().LogCSPViolation(s.browserReportIP(r, time.Now()), safeReportType(reportType), parsedReport.directive, parsedReport.blockedURI)
 		}
 		if parsedReport.otherCount > 0 {
-			trustedProxies := []string(nil)
-			if s.config != nil {
-				trustedProxies = s.config.Server.TrustedProxies.Additional
-			}
-			s.logManager.Security().LogBrowserReport(getClientIP(r, trustedProxies), safeReportType(reportType), mediaType, parsedReport.otherCount)
+			s.logManager.Security().LogBrowserReport(s.browserReportIP(r, time.Now()), safeReportType(reportType), mediaType, parsedReport.otherCount)
 		}
 	}
 
 	// 204 with no body — user-controlled report fields are never echoed back.
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) browserReportIP(r *http.Request, at time.Time) string {
+	if s == nil || s.config == nil || r == nil {
+		return "-"
+	}
+	settings := s.config.GetServerSettingsSnapshot()
+	ip := getClientIP(r, settings.TrustedProxies.Additional)
+	if ip == "" {
+		return "-"
+	}
+	if !settings.Privacy.HashReportIPs {
+		return ip
+	}
+	if settings.Security.InstallationSecret == "" {
+		return "-"
+	}
+	return hashBrowserReportIP(ip, settings.Security.InstallationSecret, at)
+}
+
+func hashBrowserReportIP(ip, installationSecret string, at time.Time) string {
+	day := at.UTC().Format("2006-01-02")
+	saltMAC := hmac.New(sha256.New, []byte(installationSecret))
+	_, _ = saltMAC.Write([]byte("browser-report-ip:" + day))
+	dailySalt := saltMAC.Sum(nil)
+	ipMAC := hmac.New(sha256.New, dailySalt)
+	_, _ = ipMAC.Write([]byte(ip))
+	return hex.EncodeToString(ipMAC.Sum(nil))
 }
 
 type parsedBrowserReport struct {

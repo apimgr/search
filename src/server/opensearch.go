@@ -1,9 +1,9 @@
 package server
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"encoding/xml"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/closeutil"
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/prefsync"
@@ -291,11 +292,11 @@ func (s *Server) renderPreferencesSync(w http.ResponseWriter, r *http.Request, v
 	}
 }
 
-func formatOwnerTime(value *time.Time) string {
+func formatOwnerTime(request *http.Request, value *time.Time, lang string) string {
 	if value == nil {
-		return "Never"
+		return i18n.T(lang, "preferences.owner_tokens.never")
 	}
-	return value.UTC().Format(time.RFC3339)
+	return localizedformat.FormatTime(request, *value, lang)
 }
 
 // handlePreferencesSave handles saving non-widget user preferences (acknowledged client-side).

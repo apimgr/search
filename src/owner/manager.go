@@ -123,7 +123,7 @@ func (m *Manager) withWrite(ctx context.Context, fn func(database.Tx) error) err
 
 func (m *Manager) execWrite(ctx context.Context, query string, args ...interface{}) (sql.Result, error) {
 	var result sql.Result
-		err := m.withWrite(ctx, func(tx database.Tx) error {
+	err := m.withWrite(ctx, func(tx database.Tx) error {
 		var err error
 		result, err = database.ExecContext(ctx, tx, query, args...)
 		return err
@@ -153,7 +153,7 @@ func (m *Manager) IssueWithSource(ctx context.Context, source string) (identity 
 	if err != nil {
 		return Identity{}, "", err
 	}
-		err = m.withWrite(ctx, func(tx database.Tx) error {
+	err = m.withWrite(ctx, func(tx database.Tx) error {
 		if _, err := database.ExecContext(ctx, tx, `INSERT INTO `+m.owners+` (id, created_at, last_seen_at) VALUES (?, ?, ?)`, ownerID, now, now); err != nil {
 			return err
 		}
@@ -562,7 +562,7 @@ func (m *Manager) RevokeOwner(ctx context.Context, identity Identity, confirmati
 	if !ScopeAllows(identity.Scope, ScopeGlobal) {
 		return counts, ErrInsufficientScope
 	}
-		err := m.withWrite(ctx, func(tx database.Tx) error {
+	err := m.withWrite(ctx, func(tx database.Tx) error {
 		var last4 string
 		if err := database.QueryRowContext(ctx, tx, database.TimeoutSimpleQuery, `SELECT token_last4 FROM `+m.table+` WHERE id = ? AND owner_id = ? AND kind = 'primary' AND revoked_at IS NULL`, identity.TokenID, identity.OwnerID).Scan(&last4); errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound

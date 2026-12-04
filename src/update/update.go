@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
-	"github.com/apimgr/search/src/config"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/config"
 )
 
 // ReleasesURL is the URL to check for releases
@@ -68,6 +68,19 @@ type Manager struct {
 	backupDir  string
 	tempDir    string
 	dataDir    string
+}
+
+func updateAttemptEnvironmentName() string {
+	return strings.ToUpper(config.ProjectName) + "_UPDATE_ATTEMPT"
+}
+
+// ConsumeUpdateAttemptMarker consumes the updater marker only when it names
+// this exact candidate version. Other values remain ignored and untouched.
+func ConsumeUpdateAttemptMarker(version string) bool {
+	if version == "" || os.Getenv(updateAttemptEnvironmentName()) != version {
+		return false
+	}
+	return os.Unsetenv(updateAttemptEnvironmentName()) == nil
 }
 
 // Release represents a GitHub release
@@ -834,9 +847,16 @@ func (m *Manager) ApplyStagedUpdate() (bool, error) {
 		rollbackErr := m.replaceBinary(filepath.Join(m.backupDir, fmt.Sprintf("search-%s.backup", m.currentVersion)))
 		return failUpdate(errors.Join(fmt.Errorf("record new version for update restart: %w", err), rollbackErr))
 	}
+	if err := os.Setenv(updateAttemptEnvironmentName(), metadata.Version); err != nil {
+		_ = os.Unsetenv("_SEARCH_UPDATE_PREVIOUS_VERSION")
+		_ = os.Unsetenv("_SEARCH_UPDATE_NEW_VERSION")
+		rollbackErr := m.replaceBinary(filepath.Join(m.backupDir, fmt.Sprintf("search-%s.backup", m.currentVersion)))
+		return failUpdate(errors.Join(fmt.Errorf("record update attempt version: %w", err), rollbackErr))
+	}
 	if err := RestartSelf(); err != nil {
 		_ = os.Unsetenv("_SEARCH_UPDATE_PREVIOUS_VERSION")
 		_ = os.Unsetenv("_SEARCH_UPDATE_NEW_VERSION")
+		_ = os.Unsetenv(updateAttemptEnvironmentName())
 		backupPath := filepath.Join(m.backupDir, fmt.Sprintf("search-%s.backup", m.currentVersion))
 		rollbackErr := m.replaceBinary(backupPath)
 		return failUpdate(errors.Join(fmt.Errorf("restart after staged update: %w", err), rollbackErr))

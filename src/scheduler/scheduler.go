@@ -1637,8 +1637,8 @@ func (s *Scheduler) migrateSchedulerHistory(ctx context.Context) error {
 	s.historyTextID = !strings.Contains(strings.ToUpper(columns["id"]), "INT")
 	s.historySuccessColumn = columns["success"] != ""
 	for _, index := range []string{
-		"CREATE INDEX IF NOT EXISTS "+s.tableName("idx_scheduler_history_task")+" ON "+historyTable+"(task_id)",
-		"CREATE INDEX IF NOT EXISTS "+s.tableName("idx_scheduler_history_started")+" ON "+historyTable+"(started_at)",
+		"CREATE INDEX IF NOT EXISTS " + s.tableName("idx_scheduler_history_task") + " ON " + historyTable + "(task_id)",
+		"CREATE INDEX IF NOT EXISTS " + s.tableName("idx_scheduler_history_started") + " ON " + historyTable + "(started_at)",
 	} {
 		if _, err := s.execSchemaWrite(ctx, index); err != nil {
 			return fmt.Errorf("create scheduler history index: %w", err)

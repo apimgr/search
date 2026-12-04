@@ -67,7 +67,7 @@ func TestLocalizedClientUpdateFailureKeepsExitClassAndHidesSystemDetails(t *test
 
 // TestExitCodeForErrorPriorityOrder verifies that when an error could
 // plausibly match more than one sentinel, the switch's declared order wins.
-	// ErrUsage is checked before ErrConfiguration, so a hypothetical error
+// ErrUsage is checked before ErrConfiguration, so a hypothetical error
 // wrapping both would resolve to the usage exit code.
 func TestExitCodeForErrorPriorityOrder(t *testing.T) {
 	wrapped := fmt.Errorf("%w: %w", ErrUsage, ErrConfiguration)

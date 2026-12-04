@@ -1,11 +1,11 @@
 package widget
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"sort"
 	"strings"
@@ -13,9 +13,9 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/common/version"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/version"
+	"github.com/apimgr/search/src/config"
 )
 
 // NewsFetcher fetches news from RSS feeds

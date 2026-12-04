@@ -52,14 +52,23 @@ func DatabaseRuntimeConfig(settings DatabaseDriverConfig, defaultDir string) *da
 		}
 	}
 	pool := settings.Pool
+	mirrorPath := strings.TrimSpace(settings.Cache.Path)
+	if mirrorPath == "" {
+		mirrorPath = filepath.Join(defaultDir, "cache.db")
+	} else if !filepath.IsAbs(mirrorPath) {
+		mirrorPath = filepath.Join(defaultDir, mirrorPath)
+	}
 	return &database.DatabaseConfig{
-		Driver:   driver,
-		DSN:      dsn,
-		DataDir:  dataDir,
-		MaxOpen:  pool.MaxOpen,
-		MaxIdle:  pool.MaxIdle,
-		Lifetime: int(parseDatabasePoolDuration(pool.MaxLifetime, 5*time.Minute) / time.Second),
-		IdleTime: int(parseDatabasePoolDuration(pool.MaxIdleTime, time.Minute) / time.Second),
+		Driver:             driver,
+		DSN:                dsn,
+		DataDir:            dataDir,
+		MaxOpen:            pool.MaxOpen,
+		MaxIdle:            pool.MaxIdle,
+		Lifetime:           int(parseDatabasePoolDuration(pool.MaxLifetime, 5*time.Minute) / time.Second),
+		IdleTime:           int(parseDatabasePoolDuration(pool.MaxIdleTime, time.Minute) / time.Second),
+		MirrorPath:         mirrorPath,
+		MirrorSyncInterval: parseDatabasePoolDuration(settings.Cache.SyncInterval, 30*time.Second),
+		MirrorMaxAge:       parseDatabasePoolDuration(settings.Cache.MaxAge, time.Hour),
 	}
 }
 

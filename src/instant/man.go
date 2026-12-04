@@ -1,9 +1,9 @@
 package instant
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/version"
 	"golang.org/x/net/html"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // AnswerTypeMan is the answer type for man page lookups

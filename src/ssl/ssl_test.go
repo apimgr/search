@@ -1917,9 +1917,9 @@ func TestRFC2136RejectsBadSignatureWithoutLeakingSecrets(t *testing.T) {
 	responseWritten := make(chan error, 1)
 	serverStarted := make(chan struct{})
 	server := &dns.Server{
-		PacketConn: packetConn,
+		PacketConn:        packetConn,
 		NotifyStartedFunc: func() { close(serverStarted) },
-		TsigSecret: map[string]string{keyName: correctSecret},
+		TsigSecret:        map[string]string{keyName: correctSecret},
 		MsgAcceptFunc: func(header dns.Header) dns.MsgAcceptAction {
 			if int(header.Bits>>11)&0xf == dns.OpcodeUpdate {
 				return dns.MsgAccept

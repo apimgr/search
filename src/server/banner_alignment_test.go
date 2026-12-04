@@ -170,7 +170,7 @@ func TestCompactBannerIncludesI2PAddress(t *testing.T) {
 }
 
 func TestPlainBannerOmitsOverlayAndSMTPExtras(t *testing.T) {
-	display.InitOutput("no")
+	display.InitOutput("off")
 	t.Cleanup(func() { display.InitOutput("auto") })
 	previous := os.Stdout
 	reader, writer, err := os.Pipe()

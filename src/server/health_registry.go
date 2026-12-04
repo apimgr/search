@@ -15,10 +15,10 @@ import (
 
 	"github.com/apimgr/search/src/backup"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/health"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/ssl"
-	"github.com/apimgr/search/src/config"
 )
 
 var healthKeySeparators = regexp.MustCompile(`[^a-z0-9]+`)

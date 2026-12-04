@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -19,150 +20,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const serverConfigHeader = "This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml."
+const serverConfigHeader = "Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md."
 
-var areaFiles = map[string]string{
-	"branding":      "branding.yml",
-	"web":           "web.yml",
-	"pages":         "pages.yml",
-	"contact":       "contact.yml",
-	"privacy":       "privacy.yml",
-	"security":      "security.yml",
-	"logs":          "logs.yml",
-	"metrics":       "metrics.yml",
-	"notifications": "notifications.yml",
-	"tor":           "tor.yml",
-	"i2p":           "i2p.yml",
-	"maintenance":   "maintenance.yml",
-	"app":           "app.yml",
-}
-
-var areaFileOrder = []string{
-	"branding", "web", "pages", "contact", "privacy", "security", "logs", "metrics",
-	"notifications", "tor", "i2p", "maintenance", "app",
-}
-
-var serverNodeKeys = map[string]bool{
-	"port": true, "address": true, "fqdn": true, "mode": true,
-	"api_version": true, "baseurl": true, "user": true, "group": true,
-	"pidfile": true, "daemonize": true, "debug": true, "database": true,
-	"cache": true, "ssl": true, "trusted_proxies": true,
-}
-
-func partitionConfigNode(document *yaml.Node) (map[string]*yaml.Node, *yaml.Node) {
-	return partitionConfigNodePreserving(document, nil)
-}
-
-func partitionConfigNodePreserving(document *yaml.Node, preserved map[string]struct{}) (map[string]*yaml.Node, *yaml.Node) {
-	areas := make(map[string]*yaml.Node, len(areaFiles))
-	for area := range areaFiles {
-		areas[area] = emptyYAMLDocument()
-	}
-	root := configYAMLRoot(document)
-	if root == nil || root.Kind != yaml.MappingNode {
-		return areas, document
-	}
-	server := mappingValue(root, "server")
-	if server != nil && server.Kind == yaml.MappingNode {
-		for index := 0; index+1 < len(server.Content); {
-			key, value := server.Content[index], server.Content[index+1]
-			if serverNodeKeys[key.Value] || hasHigherPrecedenceConfigPath(preserved, "server."+key.Value) {
-				index += 2
-				continue
-			}
-			area := serverArea(key.Value)
-			target := areas[area]
-			appendConfigChild(target, []string{"server", key.Value}, value)
-			server.Content = append(server.Content[:index], server.Content[index+2:]...)
-		}
-	}
-	for index := 0; index+1 < len(root.Content); {
-		key, value := root.Content[index], root.Content[index+1]
-		switch key.Value {
-		case "server":
-			index += 2
-		case "web":
-			if hasHigherPrecedenceConfigPath(preserved, "web") {
-				index += 2
-				continue
-			}
-			if value.Kind == yaml.MappingNode {
-				for webIndex := 0; webIndex+1 < len(value.Content); {
-					webKey, webValue := value.Content[webIndex], value.Content[webIndex+1]
-					area := "web"
-					if webKey.Value == "ui" {
-						area = "branding"
-					}
-					appendConfigChild(areas[area], []string{"web", webKey.Value}, webValue)
-					value.Content = append(value.Content[:webIndex], value.Content[webIndex+2:]...)
-				}
-			}
-			root.Content = append(root.Content[:index], root.Content[index+2:]...)
-		case "tor":
-			if hasHigherPrecedenceConfigPath(preserved, "tor") {
-				index += 2
-				continue
-			}
-			appendConfigChild(areas["tor"], []string{"tor"}, value)
-			root.Content = append(root.Content[:index], root.Content[index+2:]...)
-		case "data":
-			if hasHigherPrecedenceConfigPath(preserved, "data") {
-				index += 2
-				continue
-			}
-			appendConfigChild(areas["security"], []string{"data"}, value)
-			root.Content = append(root.Content[:index], root.Content[index+2:]...)
-		case "cli":
-			if hasHigherPrecedenceConfigPath(preserved, "cli") {
-				index += 2
-				continue
-			}
-			appendConfigChild(areas["maintenance"], []string{"cli"}, value)
-			root.Content = append(root.Content[:index], root.Content[index+2:]...)
-		default:
-			if hasHigherPrecedenceConfigPath(preserved, key.Value) {
-				index += 2
-				continue
-			}
-			appendConfigChild(areas["app"], []string{key.Value}, value)
-			root.Content = append(root.Content[:index], root.Content[index+2:]...)
-		}
-	}
-	return areas, document
-}
-
-func serverArea(key string) string {
-	switch key {
-	case "branding", "seo":
-		return "branding"
-	case "cors", "csrf", "url_detection", "compression", "healthz", "i18n":
-		return "web"
-	case "pages":
-		return "pages"
-	case "contact":
-		return "contact"
-	case "privacy", "compliance", "tracking":
-		return "privacy"
-	case "security", "rate_limit", "geoip", "limits", "tokens":
-		return "security"
-	case "logs":
-		return "logs"
-	case "metrics":
-		return "metrics"
-	case "notifications":
-		return "notifications"
-	case "tor":
-		return "tor"
-	case "i2p":
-		return "i2p"
-	case "maintenance", "scheduler", "update", "auto_update", "backup", "restore":
-		return "maintenance"
-	default:
-		return "app"
-	}
-}
-
-func migrateConfigAreas(path string) (bool, error) {
+func migrateLegacyConfiguration(path string) (bool, error) {
 	document, err := yamlNodeFromConfig(path)
 	if err != nil {
 		return false, err
@@ -183,7 +43,7 @@ func migrateConfigAreas(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	changed, err := migrateLegacyKeysWithHigherPaths(document, encryptionKey, &dnsContext, higherPaths)
+	_, err = migrateLegacyKeysWithHigherPaths(document, encryptionKey, &dnsContext, higherPaths)
 	if err != nil {
 		if backupErr := backupConfig(path); backupErr != nil {
 			return false, errors.Join(err, fmt.Errorf("preserve original configuration backup: %w", backupErr))
@@ -191,10 +51,10 @@ func migrateConfigAreas(path string) (bool, error) {
 		slog.Error("legacy DNS credential migration failed; source configuration was preserved", "path", path, "err", err)
 		return false, err
 	}
-	changed = migrateLegacyHTTPSPortWithHigherPaths(document, higherPaths) || changed
-	changed = migrateSchedulerTaskKeys(document) || changed
+	migrateLegacyHTTPSPortWithHigherPaths(document, higherPaths)
+	migrateSchedulerTaskKeys(document)
 	secrets := emptyYAMLDocument()
-	modifiedDropIns, movedSecrets, err := extractSecretsFromFiles(filepath.Dir(path), document, secrets, encryptionKey, &dnsContext)
+	modifiedDropIns, err := extractSecretsFromFiles(filepath.Dir(path), document, secrets, encryptionKey, &dnsContext)
 	if err != nil {
 		if backupErr := backupConfig(path); backupErr != nil {
 			return false, errors.Join(err, fmt.Errorf("preserve original configuration backup: %w", backupErr))
@@ -202,48 +62,28 @@ func migrateConfigAreas(path string) (bool, error) {
 		slog.Error("legacy DNS credential migration failed; source configuration was preserved", "path", path, "err", err)
 		return false, err
 	}
-	changed = changed || movedSecrets
-	preservedLegacy := legacySourcePathsToPreserve(document, higherPaths)
-	areas, _ := partitionConfigNodePreserving(document, preservedLegacy)
-	for _, area := range areas {
-		if root := configYAMLRoot(area); root != nil && len(root.Content) > 0 {
-			changed = true
-		}
-	}
-	if changed {
-		document.HeadComment = serverConfigHeader
-	}
-	serverBytes, err := yaml.Marshal(document)
+	modifiedMain, err := yaml.Marshal(document)
 	if err != nil {
 		return false, err
 	}
-	if bytes.Equal(original, serverBytes) && !changed {
+	changedFiles := make(map[string]*yaml.Node)
+	if !bytes.Equal(original, modifiedMain) {
+		changedFiles[path] = document
+	}
+	for dropInPath, dropInNode := range modifiedDropIns {
+		changedFiles[dropInPath] = dropInNode
+	}
+	if len(changedFiles) == 0 && !hasConfigSecrets(secrets) {
 		return false, nil
 	}
-	if !changed && strings.TrimSpace(document.HeadComment) == strings.TrimSpace(serverConfigHeader) {
-		return false, nil
+	changedPaths := make([]string, 0, len(changedFiles))
+	for filePath := range changedFiles {
+		changedPaths = append(changedPaths, filePath)
 	}
-	if err := backupConfig(path); err != nil {
-		slog.Warn("configuration area migration skipped; backup could not be written", "path", path, "err", err)
-		return false, nil
-	}
-	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")
-	for _, area := range areaFileOrder {
-		filename := areaFiles[area]
-		migrated := areas[area]
-		root := configYAMLRoot(migrated)
-		if root == nil || len(root.Content) == 0 {
-			continue
-		}
-		areaPath := filepath.Join(dropInDir, filename)
-		if existing, readErr := yamlNodeFromConfig(areaPath); readErr == nil {
-			mergeConfigNodes(migrated, existing, "", areaPath, make(map[string]string))
-		} else if !errors.Is(readErr, os.ErrNotExist) {
-			slog.Warn("configuration area migration skipped; existing area file could not be read", "path", areaPath, "err", readErr)
-			return false, nil
-		}
-		if err := writeYAMLAtomic(areaPath, migrated, ".area.yml-*"); err != nil {
-			slog.Warn("configuration area migration skipped; area file could not be written", "path", areaPath, "err", err)
+	sort.Strings(changedPaths)
+	for _, filePath := range changedPaths {
+		if err := backupConfig(filePath); err != nil {
+			slog.Warn("configuration key migration skipped; backup could not be written", "path", filePath, "err", err)
 			return false, nil
 		}
 	}
@@ -252,76 +92,68 @@ func migrateConfigAreas(path string) (bool, error) {
 		if existing, readErr := yamlNodeFromConfig(secretPath); readErr == nil {
 			mergeConfigNodes(secrets, existing, "", secretPath, make(map[string]string))
 		} else if !errors.Is(readErr, os.ErrNotExist) {
-			slog.Warn("configuration area migration skipped; secrets file could not be read", "path", secretPath, "err", readErr)
+			slog.Warn("legacy configuration migration skipped; secrets file could not be read", "path", secretPath, "err", readErr)
 			return false, nil
 		}
 		if err := writeYAMLAtomic(secretPath, secrets, ".secrets.yml-*"); err != nil {
-			slog.Warn("configuration area migration skipped; secrets file could not be written", "path", secretPath, "err", err)
+			slog.Warn("legacy configuration migration skipped; secrets file could not be written", "path", secretPath, "err", err)
 			return false, nil
 		}
 	}
-	for dropInPath, dropInNode := range modifiedDropIns {
-		if err := writeYAMLAtomic(dropInPath, dropInNode, ".drop-in.yml-*"); err != nil {
-			slog.Warn("configuration area migration skipped; drop-in could not be rewritten", "path", dropInPath, "err", err)
+	for _, filePath := range changedPaths {
+		if err := writeYAMLAtomic(filePath, changedFiles[filePath], ".server-config.yml-*"); err != nil {
+			slog.Warn("configuration key migration skipped; file could not be rewritten", "path", filePath, "err", err)
 			return false, nil
 		}
-	}
-	document.HeadComment = serverConfigHeader
-	if err := writeYAMLAtomic(path, document, ".server.yml-*"); err != nil {
-		slog.Warn("configuration area migration skipped; server.yml could not be rewritten", "path", path, "err", err)
-		return false, nil
 	}
 	return true, nil
 }
 
-func extractSecretsFromFiles(configDir string, serverDocument, secrets *yaml.Node, encryptionKey string, dnsContext *legacyDNSMigrationContext) (map[string]*yaml.Node, bool, error) {
+func extractSecretsFromFiles(configDir string, serverDocument, secrets *yaml.Node, encryptionKey string, dnsContext *legacyDNSMigrationContext) (map[string]*yaml.Node, error) {
 	modified := make(map[string]*yaml.Node)
-	changed := false
 	serverSecrets := emptyYAMLDocument()
 	extractConfigSecrets(serverDocument, serverSecrets)
 	if hasConfigSecrets(serverSecrets) {
 		mergeConfigNodes(secrets, serverSecrets, "", "server.yml", make(map[string]string))
-		changed = true
 	}
 	dropInPaths, err := configDropInPaths(filepath.Join(configDir, "server.yml"))
 	if err != nil {
-		return nil, false, fmt.Errorf("read config drop-in directory: %w", err)
+		return nil, fmt.Errorf("read config drop-in directory: %w", err)
 	}
 	for index, filePath := range dropInPaths {
-		document, readErr := yamlNodeFromConfig(filePath)
+		document, _, readErr := loadConfigSource(filePath, configSourceDropIn)
+		if errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
 		if readErr != nil {
-			if errors.Is(readErr, os.ErrNotExist) {
-				continue
-			}
-			return nil, false, fmt.Errorf("read drop-in %s: %w", filePath, readErr)
+			return nil, fmt.Errorf("read drop-in %s: %w", filePath, readErr)
+		}
+		if document == nil {
+			continue
 		}
 		before, _ := yaml.Marshal(document)
 		higherFiles := append(append([]string(nil), dropInPaths[index+1:]...), filepath.Join(configDir, "secrets.yml"))
 		higherPaths, err := higherPrecedenceConfigPaths(higherFiles)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		legacyChanged, err := migrateLegacyKeysWithHigherPaths(document, encryptionKey, dnsContext, higherPaths)
+		_, err = migrateLegacyKeysWithHigherPaths(document, encryptionKey, dnsContext, higherPaths)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		legacyChanged = migrateLegacyHTTPSPortWithHigherPaths(document, higherPaths) || legacyChanged
-		legacyChanged = migrateSchedulerTaskKeys(document) || legacyChanged
-		if legacyChanged {
-			changed = true
-		}
+		migrateLegacyHTTPSPortWithHigherPaths(document, higherPaths)
+		migrateSchedulerTaskKeys(document)
 		moved := emptyYAMLDocument()
 		extractConfigSecrets(document, moved)
 		if hasConfigSecrets(moved) {
 			mergeConfigNodes(secrets, moved, "", filePath, make(map[string]string))
-			changed = true
 		}
 		after, _ := yaml.Marshal(document)
 		if !bytes.Equal(before, after) {
 			modified[filePath] = document
 		}
 	}
-	return modified, changed, nil
+	return modified, nil
 }
 
 type legacyDNSMigrationContext struct {
@@ -336,20 +168,23 @@ func migrationContext(path string, serverDocument *yaml.Node) (string, legacyDNS
 		return "", legacyDNSMigrationContext{}, fmt.Errorf("read drop-ins while locating DNS encryption key: %w", err)
 	}
 	for _, dropInPath := range dropIns {
-		document, readErr := yamlNodeFromConfig(dropInPath)
+		document, _, readErr := loadConfigSource(dropInPath, configSourceDropIn)
 		if errors.Is(readErr, os.ErrNotExist) {
 			continue
 		}
 		if readErr != nil {
 			return "", legacyDNSMigrationContext{}, fmt.Errorf("read drop-in while locating DNS encryption key: %w", readErr)
 		}
+		if document == nil {
+			continue
+		}
 		mergeConfigNodes(aggregate, document, "", dropInPath, make(map[string]string))
 	}
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
-	secrets, readErr := yamlNodeFromConfig(secretsPath)
-	if readErr == nil {
+	secrets, _, readErr := loadConfigSource(secretsPath, configSourceSecrets)
+	if readErr == nil && secrets != nil {
 		mergeConfigNodes(aggregate, secrets, "", secretsPath, make(map[string]string))
-	} else if !errors.Is(readErr, os.ErrNotExist) {
+	} else if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return "", legacyDNSMigrationContext{}, fmt.Errorf("read secrets while locating DNS encryption key: %w", readErr)
 	}
 	context := legacyDNSMigrationContext{provider: configScalarValue(aggregate, "server.ssl.letsencrypt.dns_provider"), names: make(map[string]struct{})}
@@ -559,12 +394,19 @@ func migrateLegacyKeysWithHigherPaths(document *yaml.Node, encryptionKey string,
 func higherPrecedenceConfigPaths(paths []string) (map[string]struct{}, error) {
 	result := make(map[string]struct{})
 	for _, path := range paths {
-		document, err := yamlNodeFromConfig(path)
+		fallback := configSourceDropIn
+		if filepath.Base(path) == "secrets.yml" {
+			fallback = configSourceSecrets
+		}
+		document, _, err := loadConfigSource(path, fallback)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read higher-precedence config %s: %w", path, err)
+		}
+		if document == nil {
+			continue
 		}
 		collectConfigPaths(configYAMLRoot(document), "", result)
 	}
@@ -788,31 +630,6 @@ func appendConfigChild(document *yaml.Node, path []string, value *yaml.Node) {
 	}
 }
 
-func diffYAMLNode(value, defaults *yaml.Node) *yaml.Node {
-	if value == nil {
-		return nil
-	}
-	if value.Kind != yaml.MappingNode {
-		if yamlNodesEqual(value, defaults) {
-			return nil
-		}
-		return cloneYAMLNode(value)
-	}
-	result := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	for index := 0; index+1 < len(value.Content); index += 2 {
-		key, child := value.Content[index], value.Content[index+1]
-		defaultChild := mappingValue(defaults, key.Value)
-		changed := diffYAMLNode(child, defaultChild)
-		if changed != nil {
-			result.Content = append(result.Content, cloneYAMLNode(key), changed)
-		}
-	}
-	if len(result.Content) == 0 {
-		return nil
-	}
-	return result
-}
-
 func yamlNodesEqual(left, right *yaml.Node) bool {
 	if left == nil || right == nil {
 		return left == right
@@ -826,51 +643,6 @@ func yamlNodesEqual(left, right *yaml.Node) bool {
 		}
 	}
 	return true
-}
-
-func saveAreaConfig(path string, current *yaml.Node) error {
-	defaults := &yaml.Node{}
-	if err := defaults.Encode(DefaultServerConfig()); err != nil {
-		return err
-	}
-	defaultSecrets := emptyYAMLDocument()
-	extractConfigSecrets(defaults, defaultSecrets)
-	areas, _ := partitionConfigNode(current)
-	defaultAreas, _ := partitionConfigNode(defaults)
-	dropInDir := filepath.Join(filepath.Dir(path), "yaml.d")
-	for _, area := range areaFileOrder {
-		filename := areaFiles[area]
-		areaNode := areas[area]
-		root := configYAMLRoot(areaNode)
-		if root == nil || len(root.Content) == 0 {
-			continue
-		}
-		changed := diffYAMLNode(root, configYAMLRoot(defaultAreas[area]))
-		areaPath := filepath.Join(dropInDir, filename)
-		if info, err := os.Stat(areaPath); err == nil && info.Mode().IsRegular() {
-			existing, readErr := yamlNodeFromConfig(areaPath)
-			if readErr != nil {
-				return fmt.Errorf("read area config %s: %w", areaPath, readErr)
-			}
-			if changed == nil {
-				changed = existing
-			} else {
-				delta := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{changed}}
-				mergeConfigNodes(existing, delta, "", areaPath, make(map[string]string))
-				changed = existing
-			}
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("stat area config %s: %w", areaPath, err)
-		}
-		changedRoot := configYAMLRoot(changed)
-		if changed == nil || changedRoot == nil || len(changedRoot.Content) == 0 {
-			continue
-		}
-		if err := writeYAMLAtomic(areaPath, changed, ".area.yml-*"); err != nil {
-			return fmt.Errorf("write area config %s: %w", areaPath, err)
-		}
-	}
-	return nil
 }
 
 func migrationBackupPath(path string) string { return path + ".bak" }

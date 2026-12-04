@@ -47,23 +47,23 @@ var (
 	// Per AI.md PART 32: --user flag for user/org context
 	userCtx string
 	output  string
-	// Per AI.md PART 8: --color {auto|yes|no} (not --no-color bool)
+	// Per AI.md PART 8: --color {auto|on|off} (not --no-color bool)
 	colorMode string
 	// Per AI.md PART 8: --shell flag for shell completions
 	shellFlag string
 	// Per AI.md PART 8: --lang flag for output language
-	langFlag   string
-	updateFlag string
-	timeout    int
-	debugMode  bool
-	showHelp   bool
+	langFlag    string
+	updateFlag  string
+	timeout     int
+	debugMode   bool
+	showHelp    bool
 	showVersion bool
-	page       int
-	limit      int
+	page        int
+	limit       int
 
-	apiClient *api.Client
+	apiClient          *api.Client
 	runtimeInitializer func() error
-	auditRecorder func(string, map[string]string) error
+	auditRecorder      func(string, map[string]string) error
 )
 
 // SetRuntimeInitializer installs the main package's logger/cache initializer.
@@ -154,8 +154,8 @@ func newRootCommand() *command {
 	fs.StringVar(&tokenFile, "token-file", "", "read token from file")
 	fs.StringVar(&userCtx, "user", "", "user or org context (@user, +org, or auto-detect)")
 	fs.StringVar(&output, "output", "", "output format: table, json, plain")
-	// Per AI.md PART 8: --color {auto|yes|no} (not --no-color bool); NO_COLOR env is also respected
-	fs.StringVar(&colorMode, "color", "auto", "color output: auto, yes, no")
+	// Per AI.md PART 8: --color {auto|on|off} (not --no-color bool).
+	fs.StringVar(&colorMode, "color", "auto", "color output: auto, on, off")
 	// Per AI.md PART 8: --shell flag for shell completions (mirrors server binary)
 	fs.StringVar(&shellFlag, "shell", "", "shell integration: completions|init|--help")
 	// Per AI.md PART 8: --lang flag for output language
@@ -450,7 +450,7 @@ func runClientUpdate(action string) error {
 	}
 	info, err := apiClient.Autodiscover()
 	if err != nil {
-			return fmt.Errorf("%s: %w", localizedCLIText("check client update"), err)
+		return fmt.Errorf("%s: %w", localizedCLIText("check client update"), err)
 	}
 	latest, ok := info.CLIVersions[api.CurrentPlatform()]
 	if !ok || latest.Version == "" {
@@ -1102,45 +1102,18 @@ func supportedOutputFormat(format string) bool {
 	}
 }
 
-// applyColorMode applies the NO_COLOR/--color priority chain per AI.md PART 8.
-// Priority: --color flag → config output.color → NO_COLOR env var → TTY auto-detect.
-// Sets SEARCH_COLOR env so downstream packages (TUI, formatters) pick it up.
+// applyColorMode applies the output policy to the shared display package.
 func applyColorMode() {
-	resolved := colorMode
 	configColor := clicfg.GetString("output.color")
 	environmentColor := os.Getenv("SEARCH_OUTPUT_COLOR")
-
-	// 1. --color flag (already in colorMode from flags).
-	// Only override from config/env if flag is at its default "auto".
-	if resolved == "auto" || resolved == "" {
-		if environmentColor != "" {
-			resolved = environmentColor
-		} else if configColor != "" && configColor != "auto" {
-			resolved = configColor
-		}
+	display.InitOutput(config.NormalizeOutputColorOrAuto("--color", colorMode))
+	if environmentColor != "" {
+		environmentColor = config.NormalizeOutputColorOrAuto("SEARCH_OUTPUT_COLOR", environmentColor)
 	}
-
-	if resolved == "auto" || resolved == "" {
-		// 3. NO_COLOR env var: non-empty = disable colors.
-		if os.Getenv("NO_COLOR") != "" {
-			resolved = "no"
-		}
+	if configColor != "" {
+		configColor = config.NormalizeOutputColorOrAuto("output.color", configColor)
 	}
-
-	if resolved == "auto" || resolved == "" {
-		// 4. TTY auto-detect.
-		if !term.IsTerminal(int(os.Stdout.Fd())) || os.Getenv("TERM") == "dumb" {
-			resolved = "no"
-		} else {
-			resolved = "yes"
-		}
-	}
-
-	if err := os.Setenv("SEARCH_COLOR", resolved); err != nil {
-		slog.Warn("failed to set SEARCH_COLOR", "error", err)
-	}
-	display.InitOutput(colorMode)
-	display.ApplyOutputConfig(environmentColor, configColor, outputEmojiOverride())
+	display.ApplyOutputConfig(environmentColor, configColor, config.OutputEmojiOverrideFromEnv(os.Getenv("SEARCH_OUTPUT_EMOJI"), outputEmojiOverride()))
 }
 
 func outputEmojiOverride() *bool {

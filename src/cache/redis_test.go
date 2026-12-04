@@ -43,6 +43,42 @@ func TestParseRedisConnectionURLTLSModes(t *testing.T) {
 	}
 }
 
+func TestParseRedisUnixSocketURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		path     string
+		password string
+		database int
+		wantErr  bool
+	}{
+		{name: "socket and database", input: "unix:///run/valkey/valkey.sock?db=2", path: "/run/valkey/valkey.sock", database: 2},
+		{name: "password without username", input: "unix://:secret@/run/valkey/valkey.sock", path: "/run/valkey/valkey.sock", password: "secret"},
+		{name: "reserved password characters", input: "unix://:pa/ss?word#%40%20@/run/valkey.sock?db=1", path: "/run/valkey.sock", password: "pa/ss?word#@ ", database: 1},
+		{name: "relative path", input: "unix://socket.sock", wantErr: true},
+		{name: "username", input: "unix://user:secret@/run/valkey.sock", wantErr: true},
+		{name: "negative database", input: "unix:///run/valkey.sock?db=-1", wantErr: true},
+		{name: "unknown option", input: "unix:///run/valkey.sock?tls=true", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			options, err := parseRedisUnixSocketURL(tt.input, time.Second)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("parseRedisUnixSocketURL() error = nil, want error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseRedisUnixSocketURL() error = %v", err)
+			}
+			if options.Network != "unix" || options.Addr != tt.path || options.Password != tt.password || options.DB != tt.database {
+				t.Fatalf("options = %#v", options)
+			}
+		})
+	}
+}
+
 // TestRedisCachePrefixKeyMethod tests the prefixKey method directly
 func TestRedisCachePrefixKeyMethod(t *testing.T) {
 	tests := []struct {

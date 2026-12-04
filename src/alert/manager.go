@@ -1,7 +1,6 @@
 package alert
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -12,18 +11,19 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
 	"github.com/apimgr/search/src/ssl"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 type Frequency string
@@ -58,8 +58,8 @@ type Manager struct {
 }
 
 type Alert struct {
-	ID             string `json:"id"`
-	OwnerID        string `json:"-"`
+	ID             string     `json:"id"`
+	OwnerID        string     `json:"-"`
 	Email          string     `json:"email,omitempty"`
 	Query          string     `json:"query"`
 	Category       string     `json:"category"`

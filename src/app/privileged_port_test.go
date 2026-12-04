@@ -7,12 +7,12 @@ import (
 
 func TestPrivilegedPortPromptRequired(t *testing.T) {
 	tests := []struct {
-		name       string
-		port       int
-		elevated   bool
-		available  bool
+		name        string
+		port        int
+		elevated    bool
+		available   bool
 		interactive bool
-		want       bool
+		want        bool
 	}{
 		{name: "low port asks when escalation is interactive", port: 80, available: true, interactive: true, want: true},
 		{name: "https port asks when escalation is interactive", port: 443, available: true, interactive: true, want: true},

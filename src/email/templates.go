@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	localizedformat "github.com/apimgr/search/src/common/format"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
 	emailtemplates "github.com/apimgr/search/src/server/template/email"
@@ -34,7 +35,7 @@ type TemplateType string
 
 const (
 	TemplateSecurityAlert        TemplateType = "security_alert"
-	TemplateSecurityReportAck     TemplateType = "security_report_ack"
+	TemplateSecurityReportAck    TemplateType = "security_report_ack"
 	TemplateSecurityReportStatus TemplateType = "security_report_status"
 	TemplateBackupCompleted      TemplateType = "backup_complete"
 	TemplateBackupFailed         TemplateType = "backup_failed"
@@ -46,6 +47,7 @@ const (
 	TemplateShutdown             TemplateType = "shutdown"
 	TemplateDiskLow              TemplateType = "disk_low"
 	TemplateDatabaseError        TemplateType = "database_error"
+	TemplateDatabaseRecovered    TemplateType = "database_recovered"
 	TemplateMaintenanceRecovered TemplateType = "maintenance_recovered"
 	TemplateUpdateAvailable      TemplateType = "update_available"
 	TemplateUpdateInstalled      TemplateType = "update_installed"
@@ -69,6 +71,7 @@ var AllTemplateTypes = []TemplateType{
 	TemplateShutdown,
 	TemplateDiskLow,
 	TemplateDatabaseError,
+	TemplateDatabaseRecovered,
 	TemplateMaintenanceRecovered,
 	TemplateUpdateAvailable,
 	TemplateUpdateInstalled,
@@ -114,7 +117,7 @@ func (td *TemplateData) VarsMap() map[string]string {
 		"fqdn":                  templateURLHostname(td.SiteURL),
 		"notification_reply_to": td.SupportEmail,
 		"year":                  fmt.Sprintf("%d", td.Year),
-		"timestamp":             time.Now().Format("2006-01-02 15:04:05 UTC"),
+		"timestamp":             localizedformat.FormatTimeInZone(time.Now(), "en", localizedformat.ServerLocation()),
 	}
 }
 
@@ -301,7 +304,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"app_name":              siteName,
 		"app_url":               siteURL,
 		"fqdn":                  templateURLHostname(siteURL),
-		"timestamp":             time.Now().Format("2006-01-02 15:04:05 UTC"),
+		"timestamp":             localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation()),
 		"year":                  fmt.Sprintf("%d", time.Now().Year()),
 		"event":                 previewText("event"),
 		"ip":                    "192.168.1.100",
@@ -348,7 +351,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"breach_description":    previewText("breach_description"),
 		"affected_users":        "0",
 		"ip_addresses":          "10.0.0.1, 10.0.0.2",
-		"sent_at":               time.Now().Format("2006-01-02 15:04:05 UTC"),
+		"sent_at":               localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation()),
 		"notification_reply_to": "",
 		"onion_url":             "",
 		"onion_address":         "",
@@ -489,35 +492,36 @@ func previewVariableNamesForLocale(lang, siteName, siteURL string) map[string]st
 	}
 	return map[string]string{
 		"app_name": siteName, "app_url": siteURL, "fqdn": templateURLHostname(siteURL), "version": "1.0.0",
-		"timestamp": time.Now().Format("2006-01-02 15:04:05 UTC"), "year": fmt.Sprint(time.Now().Year()),
+		"timestamp": localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation()), "year": fmt.Sprint(time.Now().Year()),
 		"event": previewText("event"), "ip": "192.168.1.100", "details": previewText("details"),
 		"severity": "warning", "action_required": previewText("action_required"), "filename": "sample.tar.gz",
 		"heading": previewText("heading"), "intro": previewText("intro"),
-		"label_details": i18n.T(lang, "email.security_alert.label_details"),
-		"label_from": i18n.T(lang, "email.common.label_from"),
-		"label_source_ip": i18n.T(lang, "email.security_alert.label_source_ip"),
-		"label_time": i18n.T(lang, "email.common.label_time"),
+		"label_details":         i18n.T(lang, "email.security_alert.label_details"),
+		"label_from":            i18n.T(lang, "email.common.label_from"),
+		"label_source_ip":       i18n.T(lang, "email.security_alert.label_source_ip"),
+		"label_time":            i18n.T(lang, "email.common.label_time"),
 		"label_current_version": i18n.T(lang, "email.update_available.label_current_version"),
-		"label_new_version": i18n.T(lang, "email.update_available.label_new_version"),
-		"label_release_date": i18n.T(lang, "email.update_available.label_release_date"),
-		"label_channel": i18n.T(lang, "email.update_available.label_channel"),
-		"label_release_notes": i18n.T(lang, "email.update_available.label_release_notes"),
-		"label_view_update": i18n.T(lang, "email.update_available.label_view_update"),
+		"label_new_version":     i18n.T(lang, "email.update_available.label_new_version"),
+		"label_release_date":    i18n.T(lang, "email.update_available.label_release_date"),
+		"label_channel":         i18n.T(lang, "email.update_available.label_channel"),
+		"label_release_notes":   i18n.T(lang, "email.update_available.label_release_notes"),
+		"label_view_update":     i18n.T(lang, "email.update_available.label_view_update"),
 		"manual_update_command": "search --update yes", "subject_prefix": "[Search]",
-		"size": "12.5 MB", "error": previewText("error"), "since": "2026-06-14 02:00:00 UTC",
-		"expires_in": "14 days", "expiry_date": "2026-07-01", "valid_until": "2027-07-01",
-		"days_left": "3", "next_retry": "2026-06-14 03:00:00 UTC", "previous_version": "1.0.0",
+		"size": "12.5 MB", "error": previewText("error"), "since": localizeEmailTimestamp("2026-06-14 02:00:00 UTC", lang),
+		"replayed_writes": "12", "conflicts": "1",
+		"expires_in": "14 days", "expiry_date": localizeEmailDate("2026-07-01", lang), "valid_until": localizeEmailDate("2027-07-01", lang),
+		"days_left": "3", "next_retry": localizeEmailTimestamp("2026-06-14 03:00:00 UTC", lang), "previous_version": "1.0.0",
 		"domain": templateURLHostname(siteURL), "task_name": "geoip_update", "hostname": "search.example.com",
 		"mode": "production", "path": "/var/lib/search", "used_percent": "91.4",
-		"free": "4.2 GB", "threshold_percent": "85", "next_run": "2026-06-14 03:00:00 UTC",
+		"free": "4.2 GB", "threshold_percent": "85", "next_run": localizeEmailTimestamp("2026-06-14 03:00:00 UTC", lang),
 		"alert_type": previewText("alert_type"), "alert_level": "warning", "message": previewText("message"),
 		"period_start": "2026-06-06", "period_end": "2026-06-13", "total_searches": "15000",
 		"error_count": "12", "current_version": "1.0.0", "new_version": "1.1.0",
-		"release_date": "2026-06-13", "release_notes": previewText("release_notes"),
-		"update_url": siteURL + "/update", "scheduled_at": "2026-06-14 02:00:00 UTC",
+		"release_date": localizeEmailDate("2026-06-13", lang), "release_notes": previewText("release_notes"),
+		"update_url": siteURL + "/update", "scheduled_at": localizeEmailTimestamp("2026-06-14 02:00:00 UTC", lang),
 		"duration": "30 minutes", "reason": previewText("reason"), "cause": previewText("cause"), "affected_services": "search",
 		"breach_description": previewText("breach_description"), "affected_users": "0", "ip_addresses": "192.168.1.100",
-		"sent_at": time.Now().Format("2006-01-02 15:04:05 UTC"), "notification_reply_to": "",
+		"sent_at": localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation()), "notification_reply_to": "",
 		"onion_url": "", "onion_address": "", "i2p_url": "", "i2p_address": "",
 		"tracking_id": "sec_0123456789abcdef", "status": "Triaged",
 	}
@@ -547,6 +551,7 @@ func GetAllTemplateTypes() []TemplateInfo {
 		{TemplateShutdown, "Server Stopped", "Server shutdown notification", false},
 		{TemplateDiskLow, "Disk Space Low", "Low disk space notification", false},
 		{TemplateDatabaseError, "Database Connection Problem", "Database connection failure notification", false},
+		{TemplateDatabaseRecovered, "Database Recovered", "Remote database recovery and mirror replay summary", false},
 		{TemplateMaintenanceRecovered, "Server Recovered", "Maintenance recovery notification", false},
 		{TemplateUpdateAvailable, "Update Available", "New version available notification", false},
 		{TemplateUpdateInstalled, "Update Installed", "Self-update completion notification", false},

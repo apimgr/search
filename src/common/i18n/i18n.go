@@ -409,11 +409,11 @@ func (t *Translator) Languages() []Language {
 }
 
 var pluralCategory = map[plural.Form]string{
-	plural.Zero: "zero",
-	plural.One:  "one",
-	plural.Two:  "two",
-	plural.Few:  "few",
-	plural.Many: "many",
+	plural.Zero:  "zero",
+	plural.One:   "one",
+	plural.Two:   "two",
+	plural.Few:   "few",
+	plural.Many:  "many",
 	plural.Other: "other",
 }
 
