@@ -1,13 +1,34 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/apimgr/search/src/config"
 )
+
+// ownExeName returns the running binary's installed name, including user renames.
+func ownExeName() string {
+	executable, err := os.Executable()
+	if err != nil {
+		return filepath.Base(os.Args[0])
+	}
+	return filepath.Base(executable)
+}
+
+// sameExecutableName rejects similarly named binaries such as the CLI variant.
+func sameExecutableName(path string) bool {
+	name := filepath.Base(strings.TrimSuffix(path, " (deleted)"))
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(name, ownExeName())
+	}
+	return name == ownExeName()
+}
 
 // CheckPIDFile checks if PID file exists and if the process is still running.
 // Returns (isRunning bool, pid int, err error).
@@ -49,6 +70,26 @@ func CheckPIDFile(pidPath string) (bool, int, error) {
 		return false, 0, nil
 	}
 
+	return true, pid, nil
+}
+
+// ReadPIDFileStatus checks PID-file state without removing or changing the file.
+func ReadPIDFileStatus(pidPath string) (bool, int, error) {
+	data, err := os.ReadFile(pidPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, 0, nil
+	}
+	if err != nil {
+		return false, 0, fmt.Errorf("reading pid file: %w", err)
+	}
+
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid < 1 {
+		return false, 0, nil
+	}
+	if !isProcessRunning(pid) || !isOurProcess(pid) {
+		return false, pid, nil
+	}
 	return true, pid, nil
 }
 

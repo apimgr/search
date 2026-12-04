@@ -150,8 +150,8 @@ func (f *RSSFetcher) Fetch(ctx context.Context, params map[string]string) (*Widg
 // fetchSingleFeed fetches and parses a single RSS/Atom feed
 func (f *RSSFetcher) fetchSingleFeed(ctx context.Context, feedURL string) ([]RSSItemData, error) {
 	parsedURL, err := url.Parse(feedURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Hostname() == "" || parsedURL.User != nil {
-		return nil, fmt.Errorf("feed URL must use HTTP or HTTPS and must not contain user information")
+	if err != nil || parsedURL.Scheme != "https" || parsedURL.Hostname() == "" || parsedURL.User != nil || parsedURL.Fragment != "" {
+		return nil, fmt.Errorf("feed URL must use credential-free HTTPS without a fragment")
 	}
 	req, err := requestid.NewRequestWithContext(ctx, "GET", feedURL, nil)
 	if err != nil {

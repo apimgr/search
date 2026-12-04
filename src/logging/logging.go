@@ -58,8 +58,17 @@ type Manager struct {
 
 // NewManager creates a new logging manager
 func NewManager(logDir string) *Manager {
+	return NewManagerWithAuditFilename(logDir, "audit.log")
+}
+
+// NewManagerWithAuditFilename creates a logging manager with the configured
+// audit filename while keeping every other log filename fixed.
+func NewManagerWithAuditFilename(logDir, auditFilename string) *Manager {
 	if logDir == "" {
 		logDir = "/data/logs/search"
+	}
+	if auditFilename == "" {
+		auditFilename = "audit.log"
 	}
 
 	// Ensure log directory exists
@@ -77,7 +86,7 @@ func NewManager(logDir string) *Manager {
 	m.app = NewAppLogger(filepath.Join(logDir, "app.log"))
 	m.auth = NewAuthLogger(filepath.Join(logDir, "auth.log"))
 	m.security = NewSecurityLogger(filepath.Join(logDir, "security.log"))
-	m.audit = NewAuditLogger(filepath.Join(logDir, "audit.log"))
+	m.audit = NewAuditLogger(filepath.Join(logDir, auditFilename))
 	m.debug = NewDebugLogger(filepath.Join(logDir, "debug.log"))
 
 	return m
@@ -1992,9 +2001,10 @@ func (entry AuditEntry) MarshalJSON() ([]byte, error) {
 
 // NewAuditLogger creates a new audit logger
 func NewAuditLogger(path string) *AuditLogger {
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	l := &AuditLogger{
 		path:       path,
-		anchorPath: filepath.Join(filepath.Dir(path), "audit.anchor"),
+		anchorPath: filepath.Join(filepath.Dir(path), stem+".anchor"),
 		lastHash:   strings.Repeat("0", sha256.Size*2),
 		entropy:    rand.Reader,
 		retention:  DefaultAuditRetentionPolicy(),
@@ -2014,20 +2024,10 @@ func (l *AuditLogger) openFile() error {
 		return fmt.Errorf("create audit log directory: %w", err)
 	}
 
-	// Per AI.md PART 11 line 15371 the audit log is 0640 (rw-r-----) - it is
-	// the only log with a mandated mode because it records who did what and
-	// must not be world-readable. O_APPEND (never O_TRUNC) keeps it append-only
-	// per AI.md PART 11 lines 15360-15366.
-	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	// Startup assigns the system-mode group permissions before privilege drop;
+	// new files default to 0600, and O_APPEND never truncates the audit chain.
+	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
-	}
-	// OpenFile only applies the mode when creating the file; an audit log that
-	// already exists with looser permissions is tightened here.
-	if err := os.Chmod(l.path, 0o640); err != nil {
-		if closeErr := file.Close(); closeErr != nil {
-			return errors.Join(err, fmt.Errorf("close audit log: %w", closeErr))
-		}
 		return err
 	}
 	l.file = file
@@ -2264,7 +2264,8 @@ type AuditIntegrityIssue struct {
 
 // VerifyAuditLog verifies the current audit file against its rotation anchor.
 func VerifyAuditLog(path string) (int, *AuditIntegrityIssue, error) {
-	_, issue, err := verifyAuditFile(path, filepath.Join(filepath.Dir(path), "audit.anchor"))
+	stem := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	_, issue, err := verifyAuditFile(path, filepath.Join(filepath.Dir(path), stem+".anchor"))
 	if err != nil {
 		return 0, nil, err
 	}

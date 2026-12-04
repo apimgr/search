@@ -1,0 +1,632 @@
+schema {
+  query: Query
+}
+
+type AboutPageResult {
+  content: String
+  description: String
+  format: String
+  metadata: [AboutPageResultMetadataEntry]
+  pages: [AboutPageResultPagesItem]
+  sections: [AboutPageResultSectionsItem]
+  title: String
+}
+
+type AboutPageResultMetadataEntry {
+  key: String!
+  value: String!
+}
+
+type AboutPageResultPagesItem {
+  path: String
+  title: String
+}
+
+type AboutPageResultSectionsItem {
+  content: String
+  id: String
+  title: String
+}
+
+type ApiV1RootResult {
+  api: ApiV1RootResultApi
+  cliMinVersion: String
+  cliVersions: [ApiV1RootResultCliVersionsEntry]
+  i2p: String
+  name: String
+  onion: String
+  urls: [String]
+  version: String
+}
+
+type ApiV1RootResultApi {
+  currentVersion: String
+}
+
+type ApiV1RootResultCliVersionsEntry {
+  key: String!
+  value: ApiV1RootResultCliVersionsEntryValue!
+}
+
+type ApiV1RootResultCliVersionsEntryValue {
+  sha256: String
+  version: String
+}
+
+type AuthCheckResult {
+  kind: String
+}
+
+type AutodiscoverResult {
+  api: AutodiscoverResultApi
+  cliMinVersion: String
+  cliVersions: [AutodiscoverResultCliVersionsEntry]
+  i2p: String
+  name: String
+  onion: String
+  urls: [String]
+  version: String
+}
+
+type AutodiscoverResultApi {
+  currentVersion: String
+}
+
+type AutodiscoverResultCliVersionsEntry {
+  key: String!
+  value: AutodiscoverResultCliVersionsEntryValue!
+}
+
+type AutodiscoverResultCliVersionsEntryValue {
+  sha256: String
+  version: String
+}
+
+type BangsResult {
+  bangs: [BangsResultBangsItem]
+  categories: [String]
+  total: Int
+}
+
+type BangsResultBangsItem {
+  aliases: [String]
+  category: String
+  description: String
+  engine: String
+  icon: String
+  name: String
+  shortcut: String
+  url: String
+}
+
+type CategoriesResultItem {
+  description: String
+  icon: String
+  id: String
+  name: String
+}
+
+type DirectAnswerResult {
+  cacheTtlSeconds: Int
+  content: String
+  data: [DirectAnswerResultDataEntry]
+  description: String
+  error: String
+  found: Boolean
+  source: String
+  sourceUrl: String
+  term: String
+  title: String
+  type: String
+}
+
+type DirectAnswerResultDataEntry {
+  key: String!
+  value: JSON!
+}
+
+type DpoContactResult {
+  email: String
+  name: String
+  privacyUrl: String
+}
+
+type EngineResult {
+  categories: [String]
+  description: String
+  enabled: Boolean
+  health: EngineResultHealth
+  homepage: String
+  id: String
+  name: String
+  priority: Int
+}
+
+type EngineResultHealth {
+  consecutiveFailures: Int
+  cooldownUntil: JSON
+  failureCount: Int
+  healthy: Boolean
+  lastChecked: JSON
+  lastError: String
+  lastFailure: JSON
+  lastResponseTimeMs: Int
+  lastSuccess: JSON
+  status: String
+  successCount: Int
+}
+
+type EnginesResultItem {
+  categories: [String]
+  description: String
+  enabled: Boolean
+  health: EnginesResultItemHealth
+  homepage: String
+  id: String
+  name: String
+  priority: Int
+}
+
+type EnginesResultItemHealth {
+  consecutiveFailures: Int
+  cooldownUntil: JSON
+  failureCount: Int
+  healthy: Boolean
+  lastChecked: JSON
+  lastError: String
+  lastFailure: JSON
+  lastResponseTimeMs: Int
+  lastSuccess: JSON
+  status: String
+  successCount: Int
+}
+
+type HealthResult {
+  build: HealthResultBuild
+  checks: [HealthResultChecksItem]
+  dbLocality: String
+  dbType: String
+  features: HealthResultFeatures
+  goVersion: String
+  maintenance: HealthResultMaintenance
+  mode: String
+  pendingRestart: Boolean
+  project: HealthResultProject
+  restartReason: [String]
+  stats: [HealthResultStatsItem]
+  status: String
+  timestamp: JSON
+  uptime: String
+  version: String
+}
+
+type HealthResultBuild {
+  commit: String
+  date: String
+}
+
+type HealthResultChecksItem {
+  message: String
+  name: String!
+  status: String!
+}
+
+type HealthResultFeatures {
+  cache: HealthResultFeaturesCache
+  geoip: String
+  i2p: HealthResultFeaturesI2p
+  tor: HealthResultFeaturesTor
+}
+
+type HealthResultFeaturesCache {
+  fallback: Boolean
+}
+
+type HealthResultFeaturesI2p {
+  enabled: Boolean
+  hostname: String
+  provider: String
+  running: Boolean
+  state: String
+  status: String
+}
+
+type HealthResultFeaturesTor {
+  enabled: Boolean
+  hostname: String
+  running: Boolean
+  state: String
+  status: String
+}
+
+type HealthResultMaintenance {
+  message: String
+  reason: String
+  selfHealing: HealthResultMaintenanceSelfHealing
+  since: String
+}
+
+type HealthResultMaintenanceSelfHealing {
+  attempts: Int
+  enabled: Boolean
+  exhausted: Boolean
+  lastAttempt: String
+  nextAttempt: String
+}
+
+type HealthResultProject {
+  description: String
+  name: String
+  tagline: String
+}
+
+type HealthResultStatsItem {
+  name: String!
+  value: Float!
+}
+
+type HelpPageResult {
+  content: String
+  description: String
+  format: String
+  metadata: [HelpPageResultMetadataEntry]
+  pages: [HelpPageResultPagesItem]
+  sections: [HelpPageResultSectionsItem]
+  title: String
+}
+
+type HelpPageResultMetadataEntry {
+  key: String!
+  value: String!
+}
+
+type HelpPageResultPagesItem {
+  path: String
+  title: String
+}
+
+type HelpPageResultSectionsItem {
+  content: String
+  id: String
+  title: String
+}
+
+type HomepageResult {
+  description: String
+  sections: [HomepageResultSectionsItem]
+  title: String
+}
+
+type HomepageResultSectionsItem {
+  description: String
+  id: String
+  items: [HomepageResultSectionsItemItemsItem]
+  title: String
+}
+
+type HomepageResultSectionsItemItemsItem {
+  description: String
+  id: String
+  label: String
+  url: String
+}
+
+type InstantResult {
+  content: String
+  data: [InstantResultDataEntry]
+  found: Boolean
+  query: String
+  source: String
+  title: String
+  type: String
+}
+
+type InstantResultDataEntry {
+  key: String!
+  value: JSON!
+}
+
+"Arbitrary JSON object returned by the REST API"
+scalar JSON
+
+type McpHelpResult {
+  aliases: [String]
+  auth: McpHelpResultAuth
+  enabled: Boolean
+  project: String
+  tools: [McpHelpResultToolsItem]
+  url: String
+}
+
+type McpHelpResultAuth {
+  scheme: String
+}
+
+type McpHelpResultToolsItem {
+  description: String
+  name: String
+}
+
+type PreferenceToolsResult {
+  bangs: [PreferenceToolsResultBangsItem]
+  categories: [String]
+  localTools: [PreferenceToolsResultLocalToolsEntry]
+}
+
+type PreferenceToolsResultBangsItem {
+  aliases: [String]
+  category: String
+  description: String
+  engine: String
+  icon: String
+  name: String
+  shortcut: String
+  url: String
+}
+
+type PreferenceToolsResultLocalToolsEntry {
+  key: String!
+  value: String!
+}
+
+type PrivacyPolicyResult {
+  ccpa: PrivacyPolicyResultCcpa
+  content: PrivacyPolicyResultContent
+  cookies: PrivacyPolicyResultCookies
+  data: PrivacyPolicyResultData
+  retention: PrivacyPolicyResultRetention
+  summary: PrivacyPolicyResultSummary
+  thirdParty: PrivacyPolicyResultThirdParty
+  tracking: PrivacyPolicyResultTracking
+}
+
+type PrivacyPolicyResultCcpa {
+  applicable: Boolean
+  optOutUrl: String
+  userOptedOut: Boolean
+}
+
+type PrivacyPolicyResultContent {
+  consentMessage: String
+  dataUsage: String
+}
+
+type PrivacyPolicyResultCookies {
+  analytics: PrivacyPolicyResultCookiesAnalytics
+  essential: PrivacyPolicyResultCookiesEssential
+  preferences: PrivacyPolicyResultCookiesPreferences
+}
+
+type PrivacyPolicyResultCookiesAnalytics {
+  description: String
+  enabled: Boolean
+}
+
+type PrivacyPolicyResultCookiesEssential {
+  description: String
+  enabled: Boolean
+}
+
+type PrivacyPolicyResultCookiesPreferences {
+  description: String
+  enabled: Boolean
+}
+
+type PrivacyPolicyResultData {
+  sharing: [PrivacyPolicyResultDataSharingItem]
+  sold: Boolean
+  storedOnServer: Boolean
+}
+
+type PrivacyPolicyResultDataSharingItem {
+  condition: String
+  data: String
+  when: String
+}
+
+type PrivacyPolicyResultRetention {
+  deletionAvailable: Boolean
+  exportAvailable: Boolean
+  period: String
+}
+
+type PrivacyPolicyResultSummary {
+  dataSold: Boolean
+  dataStoredOnServer: Boolean
+  userControl: Boolean
+}
+
+type PrivacyPolicyResultThirdParty {
+  services: [PrivacyPolicyResultThirdPartyServicesItem]
+}
+
+type PrivacyPolicyResultThirdPartyServicesItem {
+  dataSent: String
+  name: String
+  policyUrl: String
+  purpose: String
+}
+
+type PrivacyPolicyResultTracking {
+  enabled: Boolean
+  type: String
+  typeName: String
+}
+
+type Query {
+  "About page content"
+  aboutPage: AboutPageResult
+  "API root discovery"
+  apiV1Root: ApiV1RootResult
+  "Validate an operator or owner token"
+  authCheck: AuthCheckResult
+  "Autocomplete suggestions"
+  autocomplete(q: String!): [String]
+  "Autodiscover server settings"
+  autodiscover: AutodiscoverResult
+  "List bang shortcuts"
+  bangs(category: String, limit: Int, offset: Int, order: String, search: String, sort: String): BangsResult
+  "List categories"
+  categories: [CategoriesResultItem]
+  "Direct answer lookup"
+  directAnswer(term: String!, type: String!): DirectAnswerResult
+  "Data Protection Officer contact"
+  dpoContact: DpoContactResult
+  "Get search engine"
+  engine(engineId: String!): EngineResult
+  "List search engines"
+  engines(limit: Int, offset: Int, order: String, sort: String): [EnginesResultItem]
+  "Health check"
+  health: HealthResult
+  "Help page content"
+  helpPage: HelpPageResult
+  "Homepage data"
+  homepage: HomepageResult
+  "Instant answer"
+  instant(limit: Int, q: String!): InstantResult
+  "MCP connection help"
+  mcpHelp: McpHelpResult
+  "Describe preferences tools"
+  preferenceTools: PreferenceToolsResult
+  "Privacy policy content"
+  privacyPolicy: PrivacyPolicyResult
+  "Related searches"
+  relatedSearches(limit: Int, q: String!): RelatedSearchesResult
+  "Search"
+  search(category: String, engines: [String], lang: String, limit: Int, page: Int, q: String!, region: String, safeSearch: Int, timeFrom: String, timeRange: String, timeTo: String): SearchResult
+  "Security disclosure contacts and metadata"
+  security: SecurityResult
+  "Security disclosure policy"
+  securityPolicy: SecurityPolicyResult
+  "Security researcher acknowledgments"
+  securityThanks: [SecurityThanksResultItem]
+  "Terms of service content"
+  termsOfService: TermsOfServiceResult
+  "Get widget data"
+  widgetData(widgetId: String!): WidgetDataResult
+  "List widgets"
+  widgets(category: String): WidgetsResult
+}
+
+type RelatedSearchesResult {
+  count: Int
+  query: String
+  suggestions: [String]
+}
+
+type SearchResult {
+  category: String
+  enginesUsed: [String]
+  query: String
+  results: [SearchResultResultsItem]
+  searchTimeMs: Float
+}
+
+type SearchResultResultsItem {
+  author: String
+  category: String
+  date: String
+  description: String
+  domain: String
+  duration: Int
+  embedUrl: String
+  engine: String
+  fileSize: Int
+  imageFormat: String
+  imageHeight: Int
+  imageUrl: String
+  imageWidth: Int
+  score: Float
+  thumbnail: String
+  title: String
+  url: String
+  viewCount: Int
+}
+
+type SecurityPolicyResult {
+  policy: String
+}
+
+type SecurityResult {
+  contacts: [SecurityResultContactsItem]
+  expires: String
+  pgp: SecurityResultPgp
+  policyUrl: String
+  reportUrl: String
+  thanksUrl: String
+}
+
+type SecurityResultContactsItem {
+  type: String
+  value: String
+}
+
+type SecurityResultPgp {
+  available: Boolean
+  fingerprint: String
+  url: String
+}
+
+type SecurityThanksResultItem {
+  credit: String
+  date: String
+  severity: String
+}
+
+type TermsOfServiceResult {
+  content: String
+  description: String
+  format: String
+  metadata: [TermsOfServiceResultMetadataEntry]
+  pages: [TermsOfServiceResultPagesItem]
+  sections: [TermsOfServiceResultSectionsItem]
+  title: String
+}
+
+type TermsOfServiceResultMetadataEntry {
+  key: String!
+  value: String!
+}
+
+type TermsOfServiceResultPagesItem {
+  path: String
+  title: String
+}
+
+type TermsOfServiceResultSectionsItem {
+  content: String
+  id: String
+  title: String
+}
+
+type WidgetDataResult {
+  data: JSON
+  error: String
+  type: String
+  updatedAt: JSON
+}
+
+type WidgetsResult {
+  defaults: [String]
+  enabled: Boolean
+  widgets: [WidgetsResultWidgetsItem]
+}
+
+type WidgetsResultWidgetsItem {
+  category: String
+  description: String
+  icon: String
+  name: String
+  order: Int
+  type: String
+}
+
+"Directs the executor to include this field or fragment only when the `if` argument is true."
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+"Directs the executor to skip this field or fragment when the `if` argument is true."
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+
+"Marks an element of a GraphQL schema as no longer supported."
+directive @deprecated(reason: String) on FIELD_DEFINITION | ENUM_VALUE
+

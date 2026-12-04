@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/output"
+	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/instant"
 	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/model"
@@ -133,6 +135,40 @@ func noJSLabels(im interface {
 
 func (s *Server) renderNoJSHTML(ctx context.Context, w http.ResponseWriter, name string, data noJSView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if data.Config == nil {
+		data.Config = config.DefaultServerConfig()
+	}
+	if data.APIBasePath == "" {
+		data.APIBasePath = api.APIBasePath()
+	}
+	if data.Lang == "" {
+		data.Lang = "en"
+	}
+	if data.Dir == "" {
+		data.Dir = "ltr"
+	}
+	if data.Theme == "" {
+		data.Theme = "dark"
+	}
+	if data.ThemeMode == "" {
+		data.ThemeMode = data.Theme
+	}
+	if data.NextTheme == "" {
+		data.NextTheme = "light"
+		switch data.Theme {
+		case "light":
+			data.NextTheme = "auto"
+		case "auto":
+			data.NextTheme = "dark"
+		}
+	}
+	if data.Page == "" {
+		if name == "nojs_home" {
+			data.Page = "home"
+		} else {
+			data.Page = "search"
+		}
+	}
 	if s.renderer == nil {
 		http.Error(w, s.getI18nManager().T(data.Lang, "errors.server_error_message"), http.StatusInternalServerError)
 		return

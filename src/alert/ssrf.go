@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"syscall"
 )
 
@@ -19,8 +20,15 @@ func validateWebhookURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("%w: webhook URL is invalid", ErrInvalidInput)
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("%w: webhook URL must use http or https", ErrInvalidInput)
+	loopbackTestURL := false
+	if ip := net.ParseIP(u.Hostname()); allowLoopbackWebhooks && ip != nil && ip.IsLoopback() && u.Scheme == "http" {
+		loopbackTestURL = true
+	}
+	if u.Scheme != "https" && !loopbackTestURL {
+		return fmt.Errorf("%w: webhook URL must use https", ErrInvalidInput)
+	}
+	if u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("%w: webhook URL cannot contain credentials or a fragment", ErrInvalidInput)
 	}
 	host := u.Hostname()
 	if host == "" {
@@ -36,6 +44,21 @@ func validateWebhookURL(raw string) error {
 		}
 	}
 	return nil
+}
+
+func sameWebhookOrigin(first, next *url.URL) bool {
+	if first == nil || next == nil || !strings.EqualFold(first.Scheme, next.Scheme) || !strings.EqualFold(first.Hostname(), next.Hostname()) {
+		return false
+	}
+	firstPort := first.Port()
+	nextPort := next.Port()
+	if firstPort == "" {
+		firstPort = "443"
+	}
+	if nextPort == "" {
+		nextPort = "443"
+	}
+	return firstPort == nextPort
 }
 
 // allowLoopbackWebhooks is a test-only seam. httptest servers bind to

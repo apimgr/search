@@ -14,11 +14,10 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
-	"github.com/chromedp/chromedp/kb"
 )
 
 func TestBrowserLayoutContract(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	ctx := newBrowserContextWithTimeout(t, 45*time.Minute)
 	failures := watchForFailures(ctx)
 	var warningMu sync.Mutex
@@ -43,7 +42,7 @@ func TestBrowserLayoutContract(t *testing.T) {
 	viewports := [][2]int{{320, 640}, {375, 812}, {390, 844}, {639, 800}, {640, 800}, {767, 900}, {768, 1024}, {820, 1180}, {1023, 768}, {1024, 768}, {1279, 800}, {1280, 800}, {1440, 900}, {1920, 1080}}
 	paths := []string{
 		"/",
-		"/search?q=layout+contract",
+		"/search?q=core+search+fixture+layout+contract",
 		"/direct/qr/hello",
 		"/alerts/new?q=layout+contract",
 		"/server/about",
@@ -268,41 +267,26 @@ func TestBrowserLayoutContract(t *testing.T) {
 		}
 	}
 
+	var navigationState struct {
+		Links    int  `json:"links"`
+		Checkbox bool `json:"checkbox"`
+		Panel    bool `json:"panel"`
+		Overlay  bool `json:"overlay"`
+	}
 	if err := chromedp.Run(ctx,
 		emulation.SetDeviceMetricsOverride(390, 844, 1, false),
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.Click(".nav-toggle", chromedp.ByQuery),
+		chromedp.Evaluate(`(() => ({
+			links: document.querySelectorAll('#navigation a').length,
+			checkbox: !!document.querySelector('#nav-toggle'),
+			panel: !!document.querySelector('#nav-panel'),
+			overlay: !!document.querySelector('.nav-overlay')
+		}))()`, &navigationState),
 	); err != nil {
-		t.Fatalf("open mobile navigation: %v", err)
+		t.Fatalf("inspect Home-only mobile navigation: %v", err)
 	}
-	var drawer struct {
-		Height  float64  `json:"height"`
-		Width   float64  `json:"width"`
-		Links   []string `json:"links"`
-		Visible bool     `json:"visible"`
-		Focused bool     `json:"focused"`
-	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
-		const panel = document.querySelector('#nav-panel');
-		return {height: panel.getBoundingClientRect().height, width: panel.getBoundingClientRect().width,
-			visible: getComputedStyle(panel).visibility === 'visible',
-			focused: panel.contains(document.activeElement),
-			links: Array.from(panel.querySelectorAll('a')).map(link => link.getAttribute('href'))};
-	})()`, &drawer)); err != nil {
-		t.Fatalf("inspect mobile navigation drawer: %v", err)
-	}
-	if drawer.Height < 843 || drawer.Width > 390 || len(drawer.Links) != 1 || drawer.Links[0] != "/" || !drawer.Visible || !drawer.Focused {
-		t.Errorf("mobile drawer has unexpected visibility, dimensions, focus, or links: visible=%t focused=%t height=%.0f width=%.0f links=%v", drawer.Visible, drawer.Focused, drawer.Height, drawer.Width, drawer.Links)
-	}
-	var closed bool
-	if err := chromedp.Run(ctx,
-		chromedp.KeyEvent(kb.Escape),
-		chromedp.Evaluate(`!document.querySelector('#nav-toggle').checked`, &closed),
-	); err != nil {
-		t.Fatalf("close mobile navigation with Escape: %v", err)
-	}
-	if !closed {
-		t.Error("Escape did not close the mobile navigation drawer")
+	if navigationState.Links != 1 || navigationState.Checkbox || navigationState.Panel || navigationState.Overlay {
+		t.Errorf("Home-only navigation must remain inline without a drawer: %+v", navigationState)
 	}
 	consoleErrors, _ := failures.snapshot()
 	warningMu.Lock()

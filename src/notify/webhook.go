@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/urlutil"
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 	"github.com/google/uuid"
@@ -70,7 +71,7 @@ type Manager struct {
 
 func NewManager(configSource func() *config.ServerConfig, client *http.Client, logger *slog.Logger) *Manager {
 	if client == nil {
-		client = httputil.RetryingClient(&http.Client{Timeout: 10 * time.Second})
+		client = urlutil.NewPublicHTTPSClient(10 * time.Second)
 	}
 	copyClient := *client
 	copyClient.Timeout = 10 * time.Second
@@ -362,7 +363,7 @@ func (m *Manager) deliver(ctx context.Context, job delivery) error {
 
 func webhookRequest(job delivery) (string, []byte, string, error) {
 	parsed, err := url.Parse(job.url)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
 		return "", nil, "", errors.New("webhook URL must be a credential-free HTTPS URL")
 	}
 	message := job.event.Subject + "\n\n" + job.event.Body

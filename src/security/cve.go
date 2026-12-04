@@ -19,6 +19,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/retryhttp"
+	"github.com/apimgr/search/src/common/urlutil"
 )
 
 // CVEEntry represents a single CVE record
@@ -63,9 +64,7 @@ func NewCVEManager(dataDir string, sources []CVESource) *CVEManager {
 		securityDir: filepath.Join(dataDir, "security"),
 		sources:     sources,
 		entries:     make(map[string]CVEEntry),
-		client: retryhttp.RetryingClient(&http.Client{
-			Timeout: 5 * time.Minute,
-		}),
+		client: retryhttp.RetryingClient(urlutil.NewPublicHTTPSClient(5 * time.Minute)),
 	}
 }
 
@@ -212,7 +211,7 @@ func (m *CVEManager) downloadSource(ctx context.Context, source CVESource, cveDi
 
 	resp, err := m.client.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("download: %w", err)
+		return 0, fmt.Errorf("download from source %s failed", source.Name)
 	}
 	defer closeutil.Close(resp.Body)
 	if resp.StatusCode != http.StatusOK {

@@ -61,7 +61,8 @@
       "science": "Ciencia",
       "it": "TI",
       "social": "Social"
-    }
+    },
+    "download": "Descargar"
   },
   "auth": {
     "login": "Iniciar sesión",
@@ -369,6 +370,7 @@
       "linked_updated": "Token vinculado actualizado",
       "reveal": "Mostrar token",
       "new_token": "Nuevo token",
+      "new_token_help": "Al enviar, se crea un token privado, se guarda en este navegador y se muestra aquí una vez.",
       "revoke_primary_heading": "Revocar token principal",
       "revoke_primary_summary": "Se eliminarán {linked_count} tokens vinculados y {resource_count} {resources}, incluido todo lo creado con un token vinculado.",
       "revoke_primary_button": "Revocar token principal y eliminar todo",
@@ -1237,7 +1239,8 @@
     "input_value": "Valor de entrada",
     "copy_to_clipboard": "Copiar al portapapeles",
     "skip_to_main_content": "Saltar al contenido principal",
-    "breadcrumb": "Ruta de navegación"
+    "breadcrumb": "Ruta de navegación",
+    "notifications": "Notificaciones"
   },
   "header": {
     "theme_label_dark": "Modo claro",
@@ -2342,7 +2345,15 @@
     "ios_share": "Toca el botón Compartir en Safari.",
     "ios_add_to_home": "Selecciona «Añadir a pantalla de inicio».",
     "ios_add": "Toca «Añadir» en la esquina superior derecha.",
-    "offline_title": "Sin conexión"
+    "install_why": "Se abre en una ventana propia, añade un icono al lanzador o a la pantalla de inicio, inicia rápidamente y mantiene disponibles sin conexión las páginas almacenadas.",
+    "install_no_account": "No necesitas una tienda de aplicaciones, una cuenta ni permisos adicionales. Elimínala con los controles habituales de aplicaciones del navegador o del dispositivo.",
+    "install_steps_heading": "Pasos de instalación",
+    "install_chrome_edge": "Chrome y Edge: selecciona el icono de instalación en la barra de direcciones o elige Instalar en el menú del navegador.",
+    "install_safari_macos": "Safari en macOS: elige Archivo y luego Añadir al Dock.",
+    "install_firefox_android": "Firefox en Android: abre el menú y elige Instalar.",
+    "install_firefox_desktop": "Firefox para escritorio no admite la instalación de aplicaciones; usa el navegador normalmente.",
+    "offline_title": "Sin conexión",
+    "install_action": "Instalar"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Consulta de búsqueda",
       "search_query_response_1a896081c8ca": "Respuesta de consulta de búsqueda",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Descubrimiento de servicios sin versión, equivalente a GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "Descubrimiento en la raíz de la API",
       "whether_the_answer_was_found_a39e56aa5ba7": "Indica si se encontró la respuesta",
       "video_duration_in_seconds_when_known_90ec888b5534": "Duración del video en segundos, si se conoce",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Fecha inicial del intervalo personalizado (YYYY-MM-DD)",

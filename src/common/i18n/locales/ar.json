@@ -61,7 +61,8 @@
       "science": "علوم",
       "it": "تقنية المعلومات",
       "social": "اجتماعي"
-    }
+    },
+    "download": "تنزيل"
   },
   "auth": {
     "login": "تسجيل الدخول",
@@ -369,6 +370,7 @@
       "linked_updated": "تم تحديث الرمز المرتبط",
       "reveal": "إظهار الرمز",
       "new_token": "رمز جديد",
+      "new_token_help": "عند الإرسال، يُنشأ رمز خاص ويُحفظ في هذا المتصفح ويُعرض هنا مرة واحدة.",
       "revoke_primary_heading": "إلغاء الرمز الرئيسي",
       "revoke_primary_summary": "سيُحذف {linked_count} من الرموز المرتبطة و{resource_count} من {resources}، بما في ذلك كل ما أُنشئ باستخدام رمز مرتبط.",
       "revoke_primary_button": "إلغاء الرمز الرئيسي وحذف كل شيء",
@@ -1237,7 +1239,8 @@
     "input_value": "قيمة الادخال",
     "copy_to_clipboard": "نسخ الى الحافظة",
     "skip_to_main_content": "تخطي الى المحتوى الرئيسي",
-    "breadcrumb": "مسار التنقل"
+    "breadcrumb": "مسار التنقل",
+    "notifications": "الإشعارات"
   },
   "header": {
     "theme_label_dark": "الوضع الفاتح",
@@ -2342,7 +2345,15 @@
     "ios_share": "اضغط على زر المشاركة في Safari.",
     "ios_add_to_home": "اختر «إضافة إلى الشاشة الرئيسية».",
     "ios_add": "اضغط على «إضافة» في أعلى اليمين.",
-    "offline_title": "غير متصل بالإنترنت"
+    "install_why": "يفتح التطبيق في نافذة مستقلة، ويضيف أيقونة إلى المشغّل أو الشاشة الرئيسية، ويبدأ بسرعة، ويُبقي الصفحات المخزنة متاحة دون اتصال.",
+    "install_no_account": "لا تحتاج إلى متجر تطبيقات أو حساب أو أذونات إضافية. أزل التطبيق باستخدام عناصر التحكم المعتادة في المتصفح أو الجهاز.",
+    "install_steps_heading": "خطوات التثبيت",
+    "install_chrome_edge": "Chrome وEdge: اختر أيقونة التثبيت في شريط العنوان أو اختر التثبيت من قائمة المتصفح.",
+    "install_safari_macos": "Safari على macOS: اختر ملف ثم إضافة إلى Dock.",
+    "install_firefox_android": "Firefox على Android: افتح القائمة واختر تثبيت.",
+    "install_firefox_desktop": "Firefox على الكمبيوتر لا يدعم تثبيت التطبيقات؛ استخدم المتصفح كالمعتاد.",
+    "offline_title": "غير متصل بالإنترنت",
+    "install_action": "تثبيت"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "استعلام البحث",
       "search_query_response_1a896081c8ca": "استجابة استعلام البحث",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "اكتشاف خدمة بدون إصدار يطابق GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "استكشاف جذر واجهة API",
       "whether_the_answer_was_found_a39e56aa5ba7": "ما إذا كان تم العثور على الجواب",
       "video_duration_in_seconds_when_known_90ec888b5534": "مدة الفيديو بالثواني عندما تكون معروفة",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "تاريخ البدء للنطاق المخصص (YYYY-MM-DD)",

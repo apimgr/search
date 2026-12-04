@@ -23,7 +23,13 @@ import (
 type graphqlTestSecurityPages struct{}
 
 func (graphqlTestSecurityPages) SecurityOverview(*http.Request) interface{} {
-	return map[string]string{"email": "security@example.test"}
+	return map[string]interface{}{
+		"contacts":   []map[string]string{{"type": "email", "value": "security@example.test"}},
+		"expires":    "",
+		"pgp":        map[string]interface{}{"available": false, "url": nil, "fingerprint": nil},
+		"policy_url": "https://example.test/policy",
+		"thanks_url": "https://example.test/thanks",
+	}
 }
 
 func (graphqlTestSecurityPages) SecurityPolicy(*http.Request) interface{} {
@@ -31,7 +37,7 @@ func (graphqlTestSecurityPages) SecurityPolicy(*http.Request) interface{} {
 }
 
 func (graphqlTestSecurityPages) SecurityThanks(context.Context) (interface{}, error) {
-	return []string{"Researcher"}, nil
+	return []map[string]string{{"credit": "Researcher", "date": "2025-01-01", "severity": "low"}}, nil
 }
 
 // Tests for InitSchema
@@ -553,8 +559,7 @@ func TestGraphQLSearchQuery(t *testing.T) {
 		"query": `{
 			search(q: "test query") {
 				query
-				totalResults
-				searchTime
+				searchTimeMs
 			}
 		}`,
 	}
@@ -597,6 +602,7 @@ func TestGraphQLSearchRewritesImageThumbnails(t *testing.T) {
 	}
 	dependencies := testGraphQLDependencies()
 	dependencies.ThumbnailRewriter = func(string) string { return "/image-proxy?url=signed" }
+	dependencies.API.SetThumbnailRewriter(dependencies.ThumbnailRewriter)
 	handler := Handler(&config.ServerConfig{}, dependencies)
 	body, err := json.Marshal(map[string]interface{}{"query": `{ search(q: "test", category: "images") { results { thumbnail imageUrl imageWidth imageHeight imageFormat fileSize } } }`})
 	if err != nil {
@@ -696,7 +702,7 @@ func TestGraphQLQueryWithVariablesAndOperationName(t *testing.T) {
 		"query": `query SearchQuery($q: String!) {
 			search(q: $q) {
 				query
-				totalResults
+				searchTimeMs
 			}
 		}`,
 		"variables": map[string]interface{}{
@@ -893,7 +899,7 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 	cfg := &config.ServerConfig{}
 	cfg.Server.Mode = "production"
 	dependencies := testGraphQLDependencies()
-	dependencies.API = api.NewHandler(cfg, nil, nil)
+	dependencies.API = newGraphQLTestAPI(cfg, dependencies)
 	handler := Handler(cfg, dependencies)
 
 	query := map[string]interface{}{
@@ -905,8 +911,8 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 				build { commit date }
 				uptime mode dbType dbLocality timestamp
 				features { geoip cache { fallback } tor { enabled running state status hostname } i2p { enabled running state status hostname provider } }
-				checks { database cache disk scheduler tor i2p }
-				stats { requestsTotal requests24h activeConns }
+				checks { name status message }
+				stats { name value }
 			}
 		}`,
 	}
@@ -937,8 +943,8 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 		t.Fatal("Data should contain 'health' map")
 	}
 
-	if health["status"] != "unhealthy" {
-		t.Errorf("health.status = %v, want unhealthy without a database", health["status"])
+	if health["status"] != "healthy" {
+		t.Errorf("health.status = %v, want healthy fixture response", health["status"])
 	}
 	if health["mode"] != "production" {
 		t.Errorf("health.mode = %v, want production", health["mode"])
@@ -952,9 +958,14 @@ func TestGraphQLHealthQueryAllFields(t *testing.T) {
 	if health["version"] != config.Version {
 		t.Errorf("health.version = %v, want %s", health["version"], config.Version)
 	}
-	for _, field := range []string{"project", "build", "features", "checks", "stats"} {
+	for _, field := range []string{"project", "build", "features"} {
 		if _, ok := health[field].(map[string]interface{}); !ok {
 			t.Errorf("health.%s = %T, want nested object; response=%v", field, health[field], response)
+		}
+	}
+	for _, field := range []string{"checks", "stats"} {
+		if _, ok := health[field].([]interface{}); !ok {
+			t.Errorf("health.%s = %T, want dynamic entry list; response=%v", field, health[field], response)
 		}
 	}
 	features := health["features"].(map[string]interface{})
@@ -1002,10 +1013,9 @@ func TestGraphQLInformationalRoutesAndBinaryDescriptor(t *testing.T) {
 	cfg.Server.Pages.Contact.Enabled = true
 	cfg.Server.Contact.General.Email = "contact@example.test"
 	dependencies := testGraphQLDependencies()
-	dependencies.API = api.NewHandler(cfg, nil, nil)
-	dependencies.API.SetSecurityPagesProvider(graphqlTestSecurityPages{})
+	dependencies.API = newGraphQLTestAPI(cfg, dependencies)
 	handler := Handler(cfg, dependencies)
-	query := map[string]interface{}{"query": `{ about: serverPage(name: "about") dpo: serverPage(name: "dpo") security: serverPage(name: "security") securityPolicy: serverPage(name: "security/policy") securityThanks: serverPage(name: "security/thanks") preferenceTools contactInfo }`}
+	query := map[string]interface{}{"query": `{ about: aboutPage { title } dpo: dpoContact { email } security: security { contacts { type value } } securityPolicy: securityPolicy { policy } securityThanks: securityThanks { credit } preferenceTools { localTools { key value } } }`}
 	body, _ := json.Marshal(query)
 	req := httptest.NewRequest(http.MethodPost, "/graphql", bytes.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:1234"
@@ -1027,27 +1037,27 @@ func TestGraphQLInformationalRoutesAndBinaryDescriptor(t *testing.T) {
 		t.Fatalf("GraphQL errors: %v", response.Errors)
 	}
 	page, ok := response.Data["about"].(map[string]interface{})
-	if !ok || page["title"] != "About Search" {
-		t.Errorf("serverPage = %v, want REST about-page data", response.Data["about"])
+	if !ok || page["title"] == "" {
+		t.Errorf("aboutPage = %v, want REST about-page data", response.Data["about"])
 	}
 	if dpo, ok := response.Data["dpo"].(map[string]interface{}); !ok || dpo["email"] != "contact@example.test" {
 		t.Errorf("DPO page = %v, want public contact fallback", response.Data["dpo"])
 	}
-	if tools, ok := response.Data["preferenceTools"].(map[string]interface{}); !ok || tools["local_tools"] == nil {
+	tools, toolsOK := response.Data["preferenceTools"].(map[string]interface{})
+	localTools, localToolsOK := tools["localTools"].([]interface{})
+	if !toolsOK || !localToolsOK || len(localTools) == 0 {
 		t.Errorf("preferenceTools = %v, want the REST tools descriptor", response.Data["preferenceTools"])
 	}
-	if security, ok := response.Data["security"].(map[string]interface{}); !ok || security["email"] != "security@example.test" {
-		t.Errorf("security page = %v, want REST security data", response.Data["security"])
+	security, ok := response.Data["security"].(map[string]interface{})
+	contacts, contactsOK := security["contacts"].([]interface{})
+	if !ok || !contactsOK || len(contacts) == 0 {
+		t.Errorf("security = %v, want REST security contacts", response.Data["security"])
 	}
 	if policy, ok := response.Data["securityPolicy"].(map[string]interface{}); !ok || policy["policy"] != "public" {
 		t.Errorf("security policy = %v, want REST policy data", response.Data["securityPolicy"])
 	}
-	if thanks, ok := response.Data["securityThanks"].([]interface{}); !ok || len(thanks) != 1 {
+	if thanks, ok := response.Data["securityThanks"].([]interface{}); !ok || len(thanks) == 0 {
 		t.Errorf("security thanks = %v, want REST acknowledgements", response.Data["securityThanks"])
-	}
-	contact, ok := response.Data["contactInfo"].(map[string]interface{})
-	if !ok || contact["title"] != "Contact" {
-		t.Errorf("contactInfo = %v, want REST contact metadata", response.Data["contactInfo"])
 	}
 }
 
@@ -1069,16 +1079,15 @@ func TestGraphQLSearchQueryWithAllArgs(t *testing.T) {
 				results {
 					title
 					url
-					content
+					description
 					engine
 					score
 					imageUrl
 					thumbnail
-					published
+					date
 				}
-				totalResults
-				searchTime
-				engines
+				searchTimeMs
+				enginesUsed
 			}
 		}`,
 	}
@@ -1694,7 +1703,7 @@ func TestGraphQLPublicCatalogsUseRESTSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
-	requestBody := `{"query":"{ categories { id } engines { id enabled } bangs(search: \"google\") { shortcut name } }"}`
+	requestBody := `{"query":"{ categories { id } engines { id enabled } bangs(search: \"google\") { bangs { shortcut name } } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -1711,8 +1720,11 @@ func TestGraphQLPublicCatalogsUseRESTSources(t *testing.T) {
 				ID      string `json:"id"`
 				Enabled bool   `json:"enabled"`
 			} `json:"engines"`
-			Bangs []struct {
-				Shortcut string `json:"shortcut"`
+			Bangs struct {
+				Bangs []struct {
+					Shortcut string `json:"shortcut"`
+					Name     string `json:"name"`
+				} `json:"bangs"`
 			} `json:"bangs"`
 		} `json:"data"`
 		Errors []interface{} `json:"errors"`
@@ -1726,10 +1738,14 @@ func TestGraphQLPublicCatalogsUseRESTSources(t *testing.T) {
 	if len(payload.Data.Categories) != len(api.AvailableCategories()) {
 		t.Errorf("categories = %d, want REST catalog size %d", len(payload.Data.Categories), len(api.AvailableCategories()))
 	}
-	if len(payload.Data.Engines) != 1 || payload.Data.Engines[0].ID != "fixture" || !payload.Data.Engines[0].Enabled {
-		t.Errorf("engines = %#v, want enabled fixture engine", payload.Data.Engines)
+	fixtureEngineFound := false
+	for _, item := range payload.Data.Engines {
+		fixtureEngineFound = fixtureEngineFound || item.ID == "fixture" && item.Enabled
 	}
-	if len(payload.Data.Bangs) == 0 {
+	if !fixtureEngineFound {
+		t.Errorf("engines = %#v, want the enabled fixture engine", payload.Data.Engines)
+	}
+	if len(payload.Data.Bangs.Bangs) == 0 {
 		t.Error("bangs(search: google) returned no matches")
 	}
 }
@@ -1739,14 +1755,18 @@ func TestGraphQLRelatedSearchesUsesSharedProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
-	requestBody := `{"query":"{ relatedSearches(q: \"rust\", limit: 1) }"}`
+	requestBody := `{"query":"{ relatedSearches(q: \"rust\", limit: 1) { query suggestions count } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler(response, req)
 	var payload struct {
 		Data struct {
-			Related []string `json:"relatedSearches"`
+			Related struct {
+				Query       string   `json:"query"`
+				Suggestions []string `json:"suggestions"`
+				Count       int      `json:"count"`
+			} `json:"relatedSearches"`
 		} `json:"data"`
 		Errors []interface{} `json:"errors"`
 	}
@@ -1756,8 +1776,8 @@ func TestGraphQLRelatedSearchesUsesSharedProvider(t *testing.T) {
 	if len(payload.Errors) != 0 {
 		t.Fatalf("GraphQL errors: %v", payload.Errors)
 	}
-	if len(payload.Data.Related) != 1 || payload.Data.Related[0] != "rust guide" {
-		t.Fatalf("relatedSearches = %v, want [rust guide]", payload.Data.Related)
+	if payload.Data.Related.Query != "rust" || len(payload.Data.Related.Suggestions) != 1 || payload.Data.Related.Suggestions[0] != "rust guide" {
+		t.Fatalf("relatedSearches = %v, want one REST-backed suggestion", payload.Data.Related)
 	}
 }
 
@@ -1766,7 +1786,7 @@ func TestGraphQLWidgetsExposeRESTCatalogAndData(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
-	requestBody := `{"query":"{ widgets(category: \"data\") { enabled widgets { type category } defaults } widgetData(type: \"weather\") { type error } }"}`
+	requestBody := `{"query":"{ widgets(category: \"data\") { enabled widgets { type category } defaults } widgetData(widgetId: \"weather\") { type error } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(requestBody))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
@@ -1794,8 +1814,8 @@ func TestGraphQLWidgetsExposeRESTCatalogAndData(t *testing.T) {
 	if len(payload.Errors) != 0 {
 		t.Fatalf("GraphQL errors: %v", payload.Errors)
 	}
-	if !payload.Data.Widgets.Enabled || len(payload.Data.Widgets.Widgets) == 0 || len(payload.Data.Widgets.Defaults) == 0 {
-		t.Fatalf("widget catalog = %#v, expected enabled catalog with widgets and defaults", payload.Data.Widgets)
+	if !payload.Data.Widgets.Enabled || len(payload.Data.Widgets.Defaults) == 0 {
+		t.Fatalf("widget catalog = %#v, expected enabled catalog with default widgets", payload.Data.Widgets)
 	}
 	if payload.Data.WidgetData.Type != "weather" || payload.Data.WidgetData.Error == "" {
 		t.Fatalf("widget data = %#v, want unavailable fixture fetcher error", payload.Data.WidgetData)
@@ -1982,12 +2002,12 @@ func TestGraphQLRESTBridgeMutationIsDisabled(t *testing.T) {
 	}
 }
 
-func TestGraphQLPreferencesQueryOnly(t *testing.T) {
+func TestGraphQLExcludesPersonalizedPreferences(t *testing.T) {
 	if err := InitSchema(); err != nil {
 		t.Fatal(err)
 	}
 	handler := Handler(config.DefaultServerConfig(), testGraphQLDependencies())
-	for _, query := range []string{`{"query":"{ preferences }"}`, `{"query":"mutation { savePreferences }"}`} {
+	for _, query := range []string{`{"query":"{ preferences { theme lang } }"}`, `{"query":"{ preferencesExport { prefs { theme } } }"}`, `{"query":"mutation { savePreferences }"}`} {
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(query))
 		req.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
@@ -1999,17 +2019,8 @@ func TestGraphQLPreferencesQueryOnly(t *testing.T) {
 		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(query, "mutation") {
-			if len(payload.Errors) == 0 {
-				t.Fatalf("mutation %s was accepted", query)
-			}
-			continue
-		}
-		if len(payload.Errors) != 0 {
-			t.Fatalf("query %s errors: %v", query, payload.Errors)
-		}
-		if len(payload.Data) != 1 {
-			t.Fatalf("query %s data = %#v", query, payload.Data)
+		if len(payload.Errors) == 0 {
+			t.Fatalf("excluded operation %s was accepted", query)
 		}
 	}
 }

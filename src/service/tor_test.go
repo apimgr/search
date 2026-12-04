@@ -1276,6 +1276,31 @@ func TestGetTorConfigUseNetwork(t *testing.T) {
 	}
 }
 
+func TestFirstLoopbackSOCKSListenerRejectsOpenListeners(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		addresses []string
+		want      string
+		wantError bool
+	}{
+		{name: "loopback listener", addresses: []string{"127.0.0.1:49152"}, want: "127.0.0.1:49152"},
+		{name: "ipv6 loopback listener", addresses: []string{"[::1]:49152"}, want: "[::1]:49152"},
+		{name: "public listener", addresses: []string{"0.0.0.0:49152"}, wantError: true},
+		{name: "public listener after loopback", addresses: []string{"127.0.0.1:49152", "[::]:49153"}, wantError: true},
+		{name: "unix socket", addresses: []string{"unix:/run/tor/socks"}, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := firstLoopbackSOCKSListener(test.addresses)
+			if (err != nil) != test.wantError {
+				t.Fatalf("firstLoopbackSOCKSListener() error = %v, wantError %t", err, test.wantError)
+			}
+			if err == nil && got != test.want {
+				t.Errorf("firstLoopbackSOCKSListener() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 // TestGetTorConfigSafeLoggingFalse verifies that SafeLogging=false produces "SafeLogging 0".
 func TestGetTorConfigSafeLoggingFalse(t *testing.T) {
 	cfg := config.DefaultServerConfig()

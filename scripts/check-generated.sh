@@ -47,10 +47,12 @@ if [ "$update" = --update ]; then
   cp -- "$candidate/go.mod" "$PROJECT_ROOT/go.mod"
   cp -- "$candidate/go.sum" "$PROJECT_ROOT/go.sum"
   cp -- "$candidate/src/graphql/schema_generated.go" "$PROJECT_ROOT/src/graphql/schema_generated.go"
+  cp -- "$candidate/src/graphql/schema.graphql" "$PROJECT_ROOT/src/graphql/schema.graphql"
   cp -- "$candidate/src/swagger/openapi.json" "$PROJECT_ROOT/src/swagger/openapi.json"
 else
   diff -u "$PROJECT_ROOT/go.mod" "$candidate/go.mod"
   diff -u "$PROJECT_ROOT/go.sum" "$candidate/go.sum"
   diff -u "$PROJECT_ROOT/src/graphql/schema_generated.go" "$candidate/src/graphql/schema_generated.go"
+  diff -u "$PROJECT_ROOT/src/graphql/schema.graphql" "$candidate/src/graphql/schema.graphql"
   diff -u "$PROJECT_ROOT/src/swagger/openapi.json" "$candidate/src/swagger/openapi.json"
 fi

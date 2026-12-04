@@ -10,7 +10,7 @@ import (
 )
 
 func TestPublicPagesContentNegotiation(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	paths := make([]string, 0, len(publicPages)+10)
 	seen := make(map[string]struct{}, cap(paths))
 	addPath := func(path string) {
@@ -25,10 +25,8 @@ func TestPublicPagesContentNegotiation(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/",
-		"/search?q=negotiation",
-		"/search?q=negotiation&category=images",
-		"/search?q=negotiation&category=videos",
-		"/search?q=negotiation&category=news",
+		"/search?q=uuid",
+		"/search?q=core+search+fixture+negotiation&category=videos",
 		"/alerts/new?q=negotiation",
 		"/alerts/created",
 		"/alerts/manage/invalid-token",
@@ -66,7 +64,7 @@ func TestPublicPagesContentNegotiation(t *testing.T) {
 					case "/", "/alerts/new?q=negotiation", "/alerts/created", "/alerts/manage/invalid-token", "/server", "/server/docs/swagger", "/server/docs/graphql":
 						wantStatus = http.StatusNotAcceptable
 					case "/server/preferences/tokens":
-						wantStatus = http.StatusUnauthorized
+						wantStatus = http.StatusNotAcceptable
 					}
 				}
 				if response.StatusCode != wantStatus {

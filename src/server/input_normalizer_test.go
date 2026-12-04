@@ -67,9 +67,9 @@ func TestNormalizeRequestInputsRejectsMalformedQuery(t *testing.T) {
 func TestNormalizeRequestInputsTrimsPastedTokenFormText(t *testing.T) {
 	var token string
 	handler := (&Server{}).normalizeRequestInputs(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token = r.FormValue("token")
+		token = r.FormValue("owner_token")
 	}))
-	request := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", strings.NewReader("token=%20secret%20"))
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences/token/restore", strings.NewReader("owner_token=%20secret%20"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	handler.ServeHTTP(httptest.NewRecorder(), request)
 	if token != "secret" {

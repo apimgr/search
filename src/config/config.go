@@ -177,8 +177,8 @@ type WebConfig struct {
 
 // LLMSConfig controls generated llms.txt sections and endpoint schemas.
 type LLMSConfig struct {
-	IncludeEndpoints bool                 `yaml:"include_endpoints"`
-	IncludeSchemas   bool                 `yaml:"include_schemas"`
+	IncludeEndpoints bool                `yaml:"include_endpoints"`
+	IncludeSchemas   bool                `yaml:"include_schemas"`
 	CustomSections   []LLMSCustomSection `yaml:"custom_sections"`
 }
 
@@ -580,9 +580,9 @@ func (c *ServerConfig) StartWatcher(ctx context.Context) error {
 type TrustedProxiesConfig struct {
 	// Additional IPs, CIDRs, or DNS names to trust beyond built-in ranges.
 	// Format: IPv4/CIDR, IPv6/CIDR, or plain IP (auto-expands to /32 or /128).
-	Additional     []string `yaml:"additional"`
+	Additional []string `yaml:"additional"`
 	// ClientIPHeader is auto or one supported proxy header name.
-	ClientIPHeader string   `yaml:"client_ip_header"`
+	ClientIPHeader string `yaml:"client_ip_header"`
 }
 
 // AllowlistEntry is a single entry in the IP allowlist.
@@ -612,7 +612,7 @@ type ServerSettings struct {
 	// URL path prefix for all routes (AI.md PART 12: `server.baseurl`)
 	BaseURL string `yaml:"baseurl"`
 	// Fully qualified domain name — auto-detected from host if empty
-	FQDN string `yaml:"fqdn"`
+	FQDN         string             `yaml:"fqdn"`
 	URLDetection URLDetectionConfig `yaml:"url_detection"`
 	// API version prefix used in /api/{api_version}/ routes
 	APIVersion string `yaml:"api_version"`
@@ -647,6 +647,8 @@ type ServerSettings struct {
 
 	// Tor
 	Tor TorConfig `yaml:"tor"`
+	// ProxyChains contains operator-configured outbound SOCKS5 proxy chains.
+	ProxyChains map[string]SOCKS5ProxyChainConfig `yaml:"proxy_chains,omitempty"`
 
 	// I2P — per AI.md PART 31.2: opt-in outside application containers.
 	I2P I2PConfig `yaml:"i2p"`
@@ -893,8 +895,10 @@ type AccessLogConfig struct {
 
 type AuditLogConfig struct {
 	LogFileConfig `yaml:",inline"`
-	Enabled       bool `yaml:"enabled"`
-	Compress      bool `yaml:"compress"`
+	Filename      string `yaml:"filename"`
+	Group         string `yaml:"group"`
+	Enabled       bool   `yaml:"enabled"`
+	Compress      bool   `yaml:"compress"`
 }
 
 type DebugLogConfig struct {
@@ -990,6 +994,16 @@ type I2PConfig struct {
 	SignatureType int `yaml:"signature_type"`
 	// Bootstrap timeout in seconds: 30-600, default 300
 	BootstrapTimeout int `yaml:"bootstrap_timeout"`
+}
+
+type SOCKS5ProxyChainConfig struct {
+	Hops []SOCKS5ProxyHopConfig `yaml:"hops"`
+}
+
+type SOCKS5ProxyHopConfig struct {
+	Address  string `yaml:"address"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
 // TorConfig represents Tor configuration
@@ -1197,7 +1211,8 @@ type BlocklistSourceConfig struct {
 	ID      string `yaml:"id"`
 	URL     string `yaml:"url"`
 	Type    string `yaml:"type"`
-	Enabled bool   `yaml:"enabled"`
+	Format  string `yaml:"format"`
+	Enabled *bool  `yaml:"enabled"`
 }
 
 // SecurityConfig represents security configuration
@@ -2505,6 +2520,7 @@ type EngineConfig struct {
 	Timeout    int      `yaml:"timeout"`
 	Weight     float64  `yaml:"weight"`
 	APIKey     string   `yaml:"api_key,omitempty"`
+	ProxyChain string   `yaml:"proxy_chain,omitempty"`
 
 	// ClientID/ClientSecret are used by engines requiring OAuth2 client-credentials
 	// authentication (e.g. reddit's oauth.reddit.com API).
@@ -2557,7 +2573,7 @@ func DefaultServerConfig() *ServerConfig {
 				Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true,
 			},
 			TrustedProxies: TrustedProxiesConfig{ClientIPHeader: "auto"},
-			CORS: CORSConfig{AllowedOrigins: []string{"*"}, AllowCredentials: true, MaxAge: 86400},
+			CORS:           CORSConfig{AllowedOrigins: []string{"*"}, AllowCredentials: true, MaxAge: 86400},
 			// API version prefix used in /api/{api_version}/ routes
 			APIVersion: "v1",
 			// "true" = create PID file at default platform path
@@ -2617,7 +2633,7 @@ func DefaultServerConfig() *ServerConfig {
 				Access:   AccessLogConfig{LogFileConfig: LogFileConfig{Filename: "access.log", Format: "apache", Rotate: "monthly"}},
 				Server:   LogFileConfig{Filename: "server.log", Format: "text"},
 				Error:    LogFileConfig{Filename: "error.log", Format: "text"},
-				Audit:    AuditLogConfig{LogFileConfig: LogFileConfig{Filename: "audit.log", Format: "json", Rotate: "daily"}, Enabled: true},
+				Audit:    AuditLogConfig{LogFileConfig: LogFileConfig{Format: "json", Rotate: "daily"}, Filename: "audit.log", Enabled: true},
 				Security: LogFileConfig{Filename: "security.log", Format: "fail2ban"},
 				Debug:    DebugLogConfig{LogFileConfig: LogFileConfig{Filename: "debug.log", Format: "text"}},
 				Remote: RemoteLogsConfig{
@@ -2808,7 +2824,7 @@ func DefaultServerConfig() *ServerConfig {
 				}{
 					Enabled: true,
 					Content: "",
-					MCP:     "## Search tools\n\nThe live tool list above is generated from the API operations available to this request. Every MCP request requires a valid bearer token; create a linked token for the assistant with the scopes it needs. Never send the operator token.\n\nUse `getApiV1Search` or `postApiV1Search` to search across available engines and filter by category. Use `getApiV1Autocomplete` for query suggestions, and `getApiV1Instant` for a single instant answer. `getApiV1Categories` and `getApiV1Engines` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.\n\nExample prompt: Search for recent privacy-preserving search engine projects, then summarize the distinct results and identify their source engines.",
+					MCP:     "## Search tools\n\nThe live tool list above is generated from the API operations available to this request. Every MCP request requires a valid bearer token; create a linked token for the assistant with the scopes it needs. Never send the operator token.\n\nUse `getSearch` or `postApiV1Search` to search across available engines and filter by category. Use `getAutocomplete` for query suggestions, and `getInstant` for a single instant answer. `getCategories` and `getEngines` describe the available search categories and sources. Tool schemas list each operation's accepted arguments.\n\nExample prompt: Search for recent privacy-preserving search engine projects, then summarize the distinct results and identify their source engines.",
 				},
 			},
 			// Privacy defaults per AI.md PART 12: data is not sold, cookie
@@ -4459,7 +4475,37 @@ func configSecretPath(path string) bool {
 	if strings.HasPrefix(path, "server.logs.remote.loki.auth.") {
 		return true
 	}
+	if len(parts) == 4 && parts[0] == "server" && parts[1] == "proxy_chains" && parts[3] == "hops" {
+		return true
+	}
 	return strings.HasSuffix(path, ".client_secret") || strings.HasSuffix(path, ".bind_password") || strings.HasSuffix(path, "._secret")
+}
+
+func validateSOCKS5ProxyChain(chain SOCKS5ProxyChainConfig) error {
+	if len(chain.Hops) == 0 {
+		return fmt.Errorf("must contain at least one hop")
+	}
+	for index, hop := range chain.Hops {
+		address := strings.TrimSpace(hop.Address)
+		if address == "" || strings.ContainsAny(address, " \t\r\n/@?#") {
+			return fmt.Errorf("hop %d address must be a host:port pair", index+1)
+		}
+		host, portText, err := net.SplitHostPort(address)
+		if err != nil || host == "" {
+			return fmt.Errorf("hop %d address must be a host:port pair", index+1)
+		}
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("hop %d port must be between 1 and 65535", index+1)
+		}
+		if (hop.Username == "") != (hop.Password == "") {
+			return fmt.Errorf("hop %d requires both username and password", index+1)
+		}
+		if len(hop.Username) > 255 || len(hop.Password) > 255 {
+			return fmt.Errorf("hop %d credentials exceed 255 bytes", index+1)
+		}
+	}
+	return nil
 }
 
 func configSecretURLPath(path string, value *yaml.Node) bool {
@@ -5125,6 +5171,29 @@ func PeekServerPIDFile(path string) (bool, bool, error) {
 	return enabled, true, nil
 }
 
+// PeekServerAuditSettings reads only audit.filename and audit.group for the
+// pre-drop system-mode permission setup.
+func PeekServerAuditSettings(path string) (string, string, error) {
+	document, err := earlyMergedConfig(path)
+	if err != nil {
+		return "audit.log", "", err
+	}
+	serverNode := mappingValue(document.Content[0], "server")
+	logsNode := mappingValue(serverNode, "logs")
+	auditNode := mappingValue(logsNode, "audit")
+	filename := "audit.log"
+	if value := mappingValue(auditNode, "filename"); value != nil && value.Kind == yaml.ScalarNode {
+		if validAuditFilename(value.Value) {
+			filename = value.Value
+		}
+	}
+	group := ""
+	if value := mappingValue(auditNode, "group"); value != nil && value.Kind == yaml.ScalarNode && value.Tag == "!!str" {
+		group = value.Value
+	}
+	return filename, group, nil
+}
+
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
 	if node == nil || node.Kind != yaml.MappingNode {
 		return nil
@@ -5308,7 +5377,7 @@ func InitializeServerConfig() (*ServerConfig, error) {
 		cfg.needsSave = false
 	}
 	if len(cfg.generatedSecretPaths) > 0 {
-		logGeneratedSecrets(cfg.generatedSecretPaths)
+		logGeneratedSecrets(cfg.generatedSecretPaths, AuditLogFilename(cfg))
 		cfg.generatedSecretPaths = nil
 	}
 
@@ -5317,8 +5386,8 @@ func InitializeServerConfig() (*ServerConfig, error) {
 	return cfg, nil
 }
 
-func logGeneratedSecrets(paths []string) {
-	audit := logging.NewAuditLogger(filepath.Join(GetLogDir(), "audit.log"))
+func logGeneratedSecrets(paths []string, filename string) {
+	audit := logging.NewAuditLogger(filepath.Join(GetLogDir(), filename))
 	defer func() {
 		if err := audit.Close(); err != nil {
 			slog.Warn("failed to close audit logger after secret generation", "err", err)
@@ -5456,6 +5525,14 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 	defer c.mu.Unlock()
 
 	var warnings []ValidationWarning
+	if !validAuditFilename(c.Server.Logs.Audit.Filename) {
+		warnings = append(warnings, ValidationWarning{Field: "server.logs.audit.filename", Message: "Invalid audit filename; using audit.log", Default: "audit.log"})
+		c.Server.Logs.Audit.Filename = "audit.log"
+	}
+	if strings.TrimSpace(c.Server.Logs.Audit.Group) != c.Server.Logs.Audit.Group {
+		warnings = append(warnings, ValidationWarning{Field: "server.logs.audit.group", Message: "Malformed audit group; treating it as unset", Default: ""})
+		c.Server.Logs.Audit.Group = ""
+	}
 	if c.Server.URLDetection.MinSamples < 1 {
 		warnings = append(warnings, ValidationWarning{Field: "server.url_detection.min_samples", Message: "Invalid minimum samples; using default 3", Default: 3})
 		c.Server.URLDetection.MinSamples = 3
@@ -5911,6 +5988,21 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 	}
 
 	// Validate each engine
+	for name, chain := range c.Server.ProxyChains {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			warnings = append(warnings, ValidationWarning{
+				Field: "server.proxy_chains", Message: "Proxy chain names must not be empty or padded with whitespace", Default: nil,
+			})
+			continue
+		}
+		if err := validateSOCKS5ProxyChain(chain); err != nil {
+			warnings = append(warnings, ValidationWarning{
+				Field:   "server.proxy_chains." + name,
+				Message: "Invalid SOCKS5 proxy chain; engines selecting it will fail closed: " + err.Error(),
+				Default: nil,
+			})
+		}
+	}
 	for name, engine := range c.Engines {
 		if engine.Timeout <= 0 {
 			engine.Timeout = 10
@@ -5919,6 +6011,15 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 		if engine.Priority <= 0 {
 			engine.Priority = 50
 			c.Engines[name] = engine
+		}
+		if chainName := strings.TrimSpace(engine.ProxyChain); chainName != "" {
+			if _, exists := c.Server.ProxyChains[chainName]; !exists {
+				warnings = append(warnings, ValidationWarning{
+					Field:   "engines." + name + ".proxy_chain",
+					Message: "Referenced SOCKS5 proxy chain is not configured; engine requests will fail closed",
+					Default: chainName,
+				})
+			}
 		}
 	}
 
@@ -5938,6 +6039,35 @@ func (c *ServerConfig) ValidateAndApplyDefaults() []ValidationWarning {
 	}
 
 	return warnings
+}
+
+func validAuditFilename(filename string) bool {
+	if len(filename) < 1 || len(filename) > 64 || !asciiAlphanumeric(rune(filename[0])) {
+		return false
+	}
+	for _, char := range filename {
+		if !asciiAlphanumeric(char) && char != '.' && char != '_' && char != '-' {
+			return false
+		}
+	}
+	return filename != "." && filename != ".."
+}
+
+func asciiAlphanumeric(char rune) bool {
+	return char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9'
+}
+
+// AuditLogFilename returns the validated audit filename or its specification default.
+func AuditLogFilename(cfg *ServerConfig) string {
+	if cfg == nil {
+		return "audit.log"
+	}
+	cfg.mu.RLock()
+	defer cfg.mu.RUnlock()
+	if !validAuditFilename(cfg.Server.Logs.Audit.Filename) {
+		return "audit.log"
+	}
+	return cfg.Server.Logs.Audit.Filename
 }
 
 func validateSEOConfig(seo *SEOConfig, brandingTitle string) []ValidationWarning {

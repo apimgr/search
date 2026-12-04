@@ -281,7 +281,7 @@ func TestSSRVideoSearchRendersPeerTubePreviewMetadata(t *testing.T) {
 	requireContains(t, body, "Fixture channel", "video channel")
 }
 
-func TestSSRAlertCreationPreservesFiltersAndActivatesPrivateRSS(t *testing.T) {
+func TestSSRAlertCreationPreservesFiltersAndOmitsURLsWithoutOrigin(t *testing.T) {
 	s := newSession(t).withoutRedirects()
 	path := "/alerts/new?q=ssr+alert+fixture&category=files&language=de&region=ch&safe_search=2"
 	resp, form := s.get(path)
@@ -311,30 +311,9 @@ func TestSSRAlertCreationPreservesFiltersAndActivatesPrivateRSS(t *testing.T) {
 	}
 	resp, created = s.get(location)
 	requireStatus(t, resp, http.StatusOK)
-	for _, marker := range []string{"Your alert is active.", "/alerts/manage/", ".rss"} {
-		requireContains(t, created, marker, "created private RSS alert")
-	}
-	feedMarker := strings.Index(created, ".rss")
-	if feedMarker < 0 {
-		t.Fatal("created alert page does not contain a private RSS link")
-	}
-	feedStart := strings.LastIndex(created[:feedMarker], `href="`) + len(`href="`)
-	feedEnd := strings.Index(created[feedStart:], `"`)
-	if feedEnd < 0 {
-		t.Fatal("created alert page does not contain a private RSS link")
-	}
-	feedURL, err := url.Parse(created[feedStart : feedStart+feedEnd])
-	if err != nil {
-		t.Fatalf("parse private RSS URL: %v", err)
-	}
-	feedResp, feedBody := s.get(feedURL.RequestURI())
-	requireStatus(t, feedResp, http.StatusOK)
-	if !strings.HasPrefix(feedResp.Header.Get("Content-Type"), "application/rss+xml") {
-		t.Errorf("private RSS content type = %q", feedResp.Header.Get("Content-Type"))
-	}
-	for _, marker := range []string{`<rss version="2.0">`, "Search Alert: ssr alert fixture"} {
-		requireContains(t, feedBody, marker, "private RSS feed")
-	}
+	requireContains(t, created, "Your alert is active.", "created alert page")
+	requireNotContains(t, created, "/alerts/manage/", "created alert page without a safe origin")
+	requireNotContains(t, created, ".rss", "created alert page without a safe origin")
 }
 
 func TestSSRCoreSearchAggregatesResultsWithEngineFailure(t *testing.T) {
@@ -507,8 +486,8 @@ func TestSSRPreferenceSyncExportAndImport(t *testing.T) {
 	if envelope.Data.Theme != "light" || envelope.Data.Lang != "de" || envelope.Data.Prefs["category"] != "images" || envelope.Data.Prefs["infinite_scroll"] != "0" || envelope.Data.Prefs["font_size"] != "large" || envelope.Data.Prefs["results_density"] != "compact" || envelope.Data.Prefs["accent_color"] != "#123abc" {
 		t.Fatalf("preference export omitted allowed values: %#v", envelope.Data)
 	}
-	if !strings.Contains(envelope.Data.URL, "/server/preferences/sync/import?") || envelope.Data.Code == "" {
-		t.Fatalf("preference export did not provide a URL and short code: %#v", envelope.Data)
+	if envelope.Data.URL != "" || envelope.Data.Code == "" {
+		t.Fatalf("preference export with unresolved origin must provide only a short code: %#v", envelope.Data)
 	}
 	response, _ = s.withoutRedirects().get("/server/preferences/sync/import?code=" + url.QueryEscape(envelope.Data.Code) + "&redirect=%2Fserver%2Fpreferences")
 	importedCookies := response.Cookies()
@@ -541,7 +520,7 @@ func TestSSRDirectAnswers(t *testing.T) {
 		resp, body := s.get("/direct/unicode/a")
 		requireStatus(t, resp, http.StatusOK)
 		requireHTMLShell(t, body, "/direct/unicode/a")
-		requireContains(t, body, `<body class="public-page direct-page"`, "direct page")
+		requireContains(t, body, `<body class="page-direct"`, "direct page")
 		requireContains(t, body, `data-type="unicode"`, "direct page")
 	})
 
@@ -684,7 +663,7 @@ func TestSSRLocalDirectAnswerFeatures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resp, body := s.get(tc.path)
 			requireStatus(t, resp, http.StatusOK)
-			requireContains(t, body, `<body class="public-page direct-page"`, tc.name)
+			requireContains(t, body, `<body class="page-direct"`, tc.name)
 			requireContains(t, body, `data-type="`+tc.typeName+`"`, tc.name)
 			content := strings.SplitN(body, `<section class="section-card direct-content`, 2)
 			if len(content) != 2 || len(content[1]) < 100 {
@@ -743,7 +722,7 @@ func TestSSRMixedCaseDirectAnswerTerm(t *testing.T) {
 
 	resp, body := s.get("/direct/unicode/U%2B0041")
 	requireStatus(t, resp, http.StatusOK)
-	requireContains(t, body, `<body class="public-page direct-page"`, "mixed-case direct-answer term")
+	requireContains(t, body, `<body class="page-direct"`, "mixed-case direct-answer term")
 	requireContains(t, body, `data-type="unicode"`, "mixed-case direct-answer term")
 	requireContains(t, body, "U+0041", "Unicode code point")
 }
@@ -1228,14 +1207,14 @@ func TestSSRMCPCallsKeepOwnerCredentialsNonPrivileged(t *testing.T) {
 	} {
 		t.Run(credential.name, func(t *testing.T) {
 			if credential.token == "" {
-				request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getApiV1ServerAbout","arguments":{}}}`
+				request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getAboutPage","arguments":{}}}`
 				_, status := requestJSON(http.MethodPost, "/api/v1/server/mcp", request, "")
 				if status != http.StatusUnauthorized {
 					t.Fatalf("MCP call without a token status=%d, want %d", status, http.StatusUnauthorized)
 				}
 				return
 			}
-			public := callMCP("getApiV1ServerAbout", credential.token)
+			public := callMCP("getAboutPage", credential.token)
 			if public.Result.IsError || public.Result.StructuredContent["ok"] != true {
 				t.Fatalf("public MCP call failed: %#v", public.Result)
 			}
@@ -1457,7 +1436,7 @@ func TestSSRTextBrowserGetsNoJSRender(t *testing.T) {
 	requireStatus(t, resp, http.StatusOK)
 	requireContains(t, body, "<!DOCTYPE html>", "text-browser home")
 	requireContains(t, body, "<title>", "text-browser home")
-	requireContains(t, body, `<form class="search-box" method="GET" action="/search" role="search">`, "text-browser home form")
+	requireContains(t, body, `<form class="search-form" method="GET" action="/search" role="search">`, "text-browser home form")
 	requireContains(t, body, `name="q"`, "text-browser home form")
 	requireNotContains(t, body, "<script", "text-browser home")
 

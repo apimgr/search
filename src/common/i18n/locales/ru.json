@@ -61,7 +61,8 @@
       "science": "Наука",
       "it": "ИТ",
       "social": "Социальное"
-    }
+    },
+    "download": "Скачать"
   },
   "auth": {
     "login": "Войти",
@@ -369,6 +370,7 @@
       "linked_updated": "Связанный токен обновлён",
       "reveal": "Показать токен",
       "new_token": "Новый токен",
+      "new_token_help": "После отправки будет создан приватный токен, сохранённый в этом браузере и показанный здесь один раз.",
       "revoke_primary_heading": "Отозвать основной токен",
       "revoke_primary_summary": "Будут удалены связанные токены: {linked_count}, и {resources}: {resource_count}, включая всё созданное с помощью связанного токена.",
       "revoke_primary_button": "Отозвать основной токен и удалить всё",
@@ -1237,7 +1239,8 @@
     "input_value": "Значение ввода",
     "copy_to_clipboard": "Копировать в буфер обмена",
     "skip_to_main_content": "Перейти к основному содержимому",
-    "breadcrumb": "Навигационная цепочка"
+    "breadcrumb": "Навигационная цепочка",
+    "notifications": "Уведомления"
   },
   "header": {
     "theme_label_dark": "Светлый режим",
@@ -2342,7 +2345,15 @@
     "ios_share": "Нажмите «Поделиться» в Safari.",
     "ios_add_to_home": "Выберите «На экран Домой».",
     "ios_add": "Нажмите «Добавить» в правом верхнем углу.",
-    "offline_title": "Не в сети"
+    "install_why": "Приложение открывается в отдельном окне, добавляет значок на главный экран или в меню приложений, быстро запускается и сохраняет доступ к кэшированным страницам без сети.",
+    "install_no_account": "Магазин приложений, учётная запись и дополнительные разрешения не нужны. Удалите приложение обычными средствами браузера или устройства.",
+    "install_steps_heading": "Как установить",
+    "install_chrome_edge": "Chrome и Edge: выберите значок установки в адресной строке или пункт установки в меню браузера.",
+    "install_safari_macos": "Safari на macOS: выберите «Файл», затем «Добавить в Dock».",
+    "install_firefox_android": "Firefox на Android: откройте меню и выберите «Установить».",
+    "install_firefox_desktop": "Firefox для компьютера не поддерживает установку приложений; пользуйтесь браузером как обычно.",
+    "offline_title": "Не в сети",
+    "install_action": "Установить"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Поисковый запрос",
       "search_query_response_1a896081c8ca": "Ответ на поисковый запрос",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Обнаружение службы без версии, соответствующее GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "Обнаружение корня API",
       "whether_the_answer_was_found_a39e56aa5ba7": "Был ли найден ответ",
       "video_duration_in_seconds_when_known_90ec888b5534": "Продолжительность видео в секундах, если она известна",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Дата начала специального диапазона (ГГГГ-ММ-ДД)",

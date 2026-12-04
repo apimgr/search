@@ -43,18 +43,18 @@ type AlertNewPageData struct {
 
 type AlertCreatedPageData struct {
 	PageData
-	Alert         *alert.Alert
-	ManageURL     string
-	RSSURL        string
-	OwnerToken    string
-	WebhookSecret string
+	Alert            *alert.Alert
+	ManageURL        string
+	RSSURL           string
+	OwnerToken       string
+	OwnerTokenMasked string
+	WebhookSecret    string
 }
 
 const alertCreateResultCookie = "search_alert_created"
 
 type alertCreateResult struct {
 	Issued        int64  `json:"issued"`
-	OwnerToken    string `json:"owner_token,omitempty"`
 	ManageToken   string `json:"manage_token"`
 	RSSToken      string `json:"rss_token"`
 	WebhookSecret string `json:"webhook_secret,omitempty"`
@@ -245,8 +245,17 @@ func (s *Server) handleAlertCreated(w http.ResponseWriter, r *http.Request) {
 		PageData:      *baseData,
 		ManageURL:     httputil.BuildURL(r, "/alerts/manage/"+url.PathEscape(result.ManageToken)),
 		RSSURL:        httputil.BuildURL(r, "/alerts/"+url.PathEscape(result.RSSToken)+".rss"),
-		OwnerToken:    result.OwnerToken,
 		WebhookSecret: result.WebhookSecret,
+	}
+	viewCard := s.takeOwnerTokenViewCookie(w, r)
+	if identity, ok := s.ownerWebIdentity(w, r, true); ok {
+		if viewCard == "primary" {
+			if token, revealErr := s.currentOwnerManager().Reveal(r.Context(), identity, identity.TokenID); revealErr == nil {
+				data.OwnerToken = token
+				w.Header().Set("Cache-Control", "no-store")
+			}
+		}
+		data.OwnerTokenMasked, _ = s.currentOwnerManager().Mask(r.Context(), identity, identity.TokenID)
 	}
 	if err := s.renderer.RenderContext(r.Context(), w, "alerts-created", data); err != nil {
 		slog.Error("template render error", "err", err)
@@ -340,7 +349,7 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, params, http.StatusSeeOther)
 		return
 	}
-	result := alertCreateResult{OwnerToken: issuedToken, ManageToken: created.ManageToken, RSSToken: created.RSSToken, WebhookSecret: created.WebhookSecret}
+	result := alertCreateResult{ManageToken: created.ManageToken, RSSToken: created.RSSToken, WebhookSecret: created.WebhookSecret}
 	if err := s.setAlertCreateResultCookie(w, r, result); err != nil {
 		if cleanupErr := s.currentAlertManager().DeleteAlert(r.Context(), created.ManageToken); cleanupErr != nil {
 			slog.Error("failed to remove alert after result-cookie failure", "error", cleanupErr)
@@ -350,6 +359,12 @@ func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	}
 	if issuedToken != "" {
 		s.setOwnerCookie(w, r, issuedToken)
+		if !s.setOwnerTokenViewCookie(w, r, "primary", "/alerts/created") {
+			if cleanupErr := s.currentAlertManager().DeleteAlert(r.Context(), created.ManageToken); cleanupErr != nil {
+				slog.Error("failed to remove alert after token-view cookie failure", "error", cleanupErr)
+			}
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, "/alerts/created", http.StatusSeeOther)

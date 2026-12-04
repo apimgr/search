@@ -61,7 +61,8 @@
       "science": "מדע",
       "it": "טכנולוגיית מידע",
       "social": "חברתי"
-    }
+    },
+    "download": "הורדה"
   },
   "auth": {
     "login": "התחברות",
@@ -369,6 +370,7 @@
       "linked_updated": "האסימון המקושר עודכן",
       "reveal": "הצגת האסימון",
       "new_token": "אסימון חדש",
+      "new_token_help": "בעת השליחה נוצר אסימון פרטי, הוא נשמר בדפדפן הזה ומוצג כאן פעם אחת בלבד.",
       "revoke_primary_heading": "ביטול אסימון ראשי",
       "revoke_primary_summary": "{linked_count} אסימונים מקושרים ו-{resource_count} {resources} יימחקו, כולל כל מה שנוצר באמצעות אסימון מקושר.",
       "revoke_primary_button": "ביטול האסימון הראשי ומחיקת הכול",
@@ -1237,7 +1239,8 @@
     "input_value": "ערך קלט",
     "copy_to_clipboard": "העתק ללוח",
     "skip_to_main_content": "דלג לתוכן הראשי",
-    "breadcrumb": "פירורי לחם"
+    "breadcrumb": "פירורי לחם",
+    "notifications": "התראות"
   },
   "header": {
     "theme_label_dark": "מצב בהיר",
@@ -2342,7 +2345,15 @@
     "ios_share": "הקש על כפתור השיתוף ב-Safari.",
     "ios_add_to_home": "בחר „הוספה למסך הבית“.",
     "ios_add": "הקש על „הוסף“ בפינה הימנית העליונה.",
-    "offline_title": "לא מקוון"
+    "install_why": "האפליקציה נפתחת בחלון משלה, מוסיפה סמל למפעיל או למסך הבית, עולה במהירות ומשאירה דפים שנשמרו במטמון זמינים ללא חיבור.",
+    "install_no_account": "אין צורך בחנות אפליקציות, בחשבון או בהרשאה נוספת. הסירו אותה באמצעות בקרות האפליקציות הרגילות בדפדפן או במכשיר.",
+    "install_steps_heading": "שלבי התקנה",
+    "install_chrome_edge": "Chrome ו-Edge: בחרו בסמל ההתקנה בשורת הכתובת או בחרו התקנה בתפריט הדפדפן.",
+    "install_safari_macos": "Safari ב-macOS: בחרו קובץ ואז הוספה ל-Dock.",
+    "install_firefox_android": "Firefox ב-Android: פתחו את התפריט ובחרו התקנה.",
+    "install_firefox_desktop": "Firefox למחשב אינו תומך בהתקנת אפליקציות; השתמשו בדפדפן כרגיל.",
+    "offline_title": "לא מקוון",
+    "install_action": "התקנה"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "שאילתת חיפוש",
       "search_query_response_1a896081c8ca": "תגובת שאילתת חיפוש",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "גילוי שירות ללא גרסה התאמת GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "גילוי שורש ה־API",
       "whether_the_answer_was_found_a39e56aa5ba7": "האם נמצאה התשובה",
       "video_duration_in_seconds_when_known_90ec888b5534": "משך הסרטון בשניות כאשר ידוע",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "תאריך התחלה עבור טווח מותאם אישית (YYYY-MM-DD)",

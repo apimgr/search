@@ -31,6 +31,7 @@ import (
 	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
+	"github.com/apimgr/search/src/common/proxychain"
 	"github.com/apimgr/search/src/common/qr"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/database"
@@ -58,6 +59,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/net/proxy"
 )
 
 // Server represents the HTTP server
@@ -256,7 +258,15 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 
 	// Create logging manager
 	logDir := config.GetLogDir()
-	logMgr := logging.NewManager(logDir)
+	if !config.StartedElevated() {
+		if strings.TrimSpace(cfg.Server.Logs.Audit.Group) != "" {
+			slog.Warn("audit reader group is ignored in user mode")
+		}
+		if err := os.Chmod(filepath.Join(logDir, config.AuditLogFilename(cfg)), 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("could not restrict user-mode audit log permissions", "err", err)
+		}
+	}
+	logMgr := logging.NewManagerWithAuditFilename(logDir, config.AuditLogFilename(cfg))
 	if err := configureRemoteLogging(logMgr, cfg); err != nil {
 		logMgr.Server().Warn("remote logging configuration invalid; remote delivery disabled", map[string]interface{}{"error": err.Error()})
 	}
@@ -290,6 +300,12 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	// client_id/client_secret, contact email) from yaml.d/app.yml and secrets.yml onto the
 	// matching registered engine's config so they take effect at runtime.
 	applyEngineConfiguration(registry, cfg.Engines)
+	applyOutboundProxyChains(cfg.Server.ProxyChains)
+	cfg.Server.Privacy.ThirdParty.Services = collectPrivacyThirdPartyServices(
+		cfg.Server.Privacy.ThirdParty.Services,
+		registry.GetEnabled(),
+		cfg.Server.Pages.Contact.Captcha,
+	)
 
 	// Get all currently available engines (already filtered by IsEnabled()).
 	enabledEngines := registry.GetEnabled()
@@ -378,6 +394,7 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 		MaxConcurrent: cfg.Search.MaxConcurrent,
 		Cache:         cacheBackend,
 	})
+	aggregator.SetEngineProxyChains(engineProxyChainMap(cfg.Engines))
 
 	// Create middleware with logging
 	mw := NewMiddleware(cfg, logMgr)
@@ -388,6 +405,8 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	cfg.OnReload(func(reloaded *config.ServerConfig) {
 		mw.SetMaxActiveRequests(reloaded.Server.Limits.GetMaxActiveRequests())
 		mw.SetMaxBodySize(reloaded.Server.Limits.GetMaxBodySizeBytes())
+		aggregator.SetEngineProxyChains(engineProxyChainMap(reloaded.Engines))
+		applyOutboundProxyChains(reloaded.Server.ProxyChains)
 	})
 	// Re-sync on every hot-reload so a live server.yml change takes effect immediately.
 	// Tracks the last-applied SMTP config so only real SMTP changes are audited.
@@ -758,7 +777,7 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 					}
 				}
 				if !securityReportsRecoveryFailed && encryptionRotationPending {
-					auditManager := logging.NewManager(config.GetLogDir())
+					auditManager := logging.NewManagerWithAuditFilename(config.GetLogDir(), config.AuditLogFilename(cfg))
 					if audit := auditManager.Audit(); audit != nil {
 						audit.LogEvent(logging.AuditActionEncryptionKeyRotated, logging.AuditCategorySecurity, logging.AuditSeverityCritical, logging.AuditActor{Type: "system", Username: "system"}, &logging.AuditTarget{Type: "secret", Name: "encryption_key"}, "success", map[string]interface{}{"recovered": true}, encryptionRotationReason)
 					}
@@ -1180,9 +1199,11 @@ func applyEngineConfiguration(registry *engine.Registry, engines map[string]conf
 		configured, ok := engines[registered.Name()]
 		engineConfig := registered.GetConfig()
 		engineConfig.Enabled = registered.Name() != "reddit" || redditCredentialsConfigured(configured, ok)
+		engineConfig.ProxyChain = ""
 		if !ok {
 			continue
 		}
+		engineConfig.ProxyChain = strings.TrimSpace(configured.ProxyChain)
 		engineConfig.Priority = configured.Priority
 		if configured.Categories != nil {
 			engineConfig.Categories = append([]string(nil), configured.Categories...)
@@ -1190,6 +1211,33 @@ func applyEngineConfiguration(registry *engine.Registry, engines map[string]conf
 	}
 
 	applyEngineCredentials(registry, engines)
+}
+
+func applyOutboundProxyChains(configured map[string]config.SOCKS5ProxyChainConfig) {
+	dialers := make(map[string]proxy.ContextDialer, len(configured))
+	for name, chain := range configured {
+		hops := make([]proxychain.Hop, 0, len(chain.Hops))
+		for _, hop := range chain.Hops {
+			hops = append(hops, proxychain.Hop{
+				Address: hop.Address, Username: hop.Username, Password: hop.Password,
+			})
+		}
+		dialer, err := proxychain.NewSOCKS5Chain(hops)
+		if err != nil {
+			slog.Error("outbound SOCKS5 proxy chain is unavailable", "chain", name, "error", err)
+			continue
+		}
+		dialers[name] = dialer
+	}
+	engine.SetOutboundProxyChains(dialers)
+}
+
+func engineProxyChainMap(engines map[string]config.EngineConfig) map[string]string {
+	chains := make(map[string]string, len(engines))
+	for name, engineConfig := range engines {
+		chains[name] = strings.TrimSpace(engineConfig.ProxyChain)
+	}
+	return chains
 }
 
 func redditCredentialsConfigured(configured config.EngineConfig, present bool) bool {
@@ -1475,9 +1523,9 @@ func (s *Server) startDualPortMode(mux http.Handler, httpPort int, readyCh chan<
 
 	// HTTP-01 ACME challenges arrive on the cleartext listener, so install the
 	// challenge handler there and leave HTTPS to serve the issued certificate.
-	httpHandler := mux
+	httpHandler := s.dualPortHTTPHandler(mux, httpsPort)
 	if s.tlsManager != nil && s.config.Server.SSL.LetsEncrypt.Enabled {
-		httpHandler = s.tlsManager.GetHTTPChallengeHandler(mux)
+		httpHandler = s.tlsManager.GetHTTPChallengeHandler(httpHandler)
 	}
 	// Create HTTP server
 	// Timeouts come from server.yml server.limits (AI.md "Request Limits"),
@@ -1870,7 +1918,7 @@ func (s *Server) recoverAfterSchemaMigration() error {
 		slog.Info("legacy disclosed security reports added to acknowledgments", "reports", created)
 	}
 	if rotationPending {
-		auditManager := logging.NewManager(config.GetLogDir())
+		auditManager := logging.NewManagerWithAuditFilename(config.GetLogDir(), config.AuditLogFilename(s.config))
 		if audit := auditManager.Audit(); audit != nil {
 			audit.LogEvent(logging.AuditActionEncryptionKeyRotated, logging.AuditCategorySecurity, logging.AuditSeverityCritical, logging.AuditActor{Type: "system", Username: "system"}, &logging.AuditTarget{Type: "secret", Name: "encryption_key"}, "success", map[string]interface{}{"recovered": true}, rotationReason)
 		}
@@ -2291,6 +2339,8 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 		data.ConsentPreferences = consent.Preferences && !isPrivacyOptOut(r)
 		data.ConsentAnalytics = consent.Analytics && !isPrivacyOptOut(r)
 	}
+	data.OfflineVariant = offlineVariant(data.Theme, data.Lang, data.HasConsentCookie, data.ConsentPreferences, data.ConsentAnalytics)
+	w.Header().Set("X-Offline-Variant", data.OfflineVariant)
 	// Analytics injection is gated on the same consent, per AI.md PART 16:
 	// no valid analytics consent means no third-party script in the page.
 	data.TrackingHTML = s.trackingScript(r)

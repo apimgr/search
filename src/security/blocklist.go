@@ -20,7 +20,9 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	"github.com/apimgr/search/src/common/retryhttp"
+	"github.com/apimgr/search/src/common/urlutil"
 	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 )
 
 const blocklistMaxDownloadBytes int64 = 64 << 20
@@ -45,7 +47,8 @@ type BlocklistManager struct {
 type BlocklistSource struct {
 	Name    string
 	URL     string
-	Type    string // "ip", "cidr", "domain"
+	Type    string // "ip" or "domain"
+	Format  string // "auto", "plain", "cidr", or "hosts"
 	Enabled bool
 }
 
@@ -56,7 +59,8 @@ func DefaultBlocklistSources() []BlocklistSource {
 		{
 			Name:    "firehol_level1",
 			URL:     "https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset",
-			Type:    "cidr",
+			Type:    "ip",
+			Format:  "cidr",
 			Enabled: true,
 		},
 	}
@@ -74,9 +78,7 @@ func NewBlocklistManager(dataDir string, sources []BlocklistSource) *BlocklistMa
 		dataDir:        dataDir,
 		securityDir:    filepath.Join(dataDir, "security"),
 		sources:        sources,
-		client: retryhttp.RetryingClient(&http.Client{
-			Timeout: 30 * time.Second,
-		}),
+		client:         retryhttp.RetryingClient(urlutil.NewPublicHTTPSClient(30 * time.Second)),
 	}
 }
 
@@ -165,15 +167,18 @@ func (m *BlocklistManager) IsBlockedDomain(host string) bool {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	for candidate := domain; candidate != ""; {
-		if m.blockedDomains[candidate] {
-			return true
-		}
+	if m.blockedDomains[domain] {
+		return true
+	}
+	for candidate := domain; ; {
 		separator := strings.IndexByte(candidate, '.')
 		if separator < 0 {
 			break
 		}
 		candidate = candidate[separator+1:]
+		if m.blockedDomains["*."+candidate] {
+			return true
+		}
 	}
 	return false
 }
@@ -275,8 +280,14 @@ func (m *BlocklistManager) downloadAndParse(ctx context.Context, source Blocklis
 	if !blocklistSourceNamePattern.MatchString(source.Name) {
 		return nil, nil, nil, fmt.Errorf("invalid source name")
 	}
-	if source.Type != "ip" && source.Type != "cidr" && source.Type != "domain" {
+	if source.Type != "ip" && source.Type != "domain" {
 		return nil, nil, nil, fmt.Errorf("invalid source type")
+	}
+	if source.Format == "" {
+		source.Format = "auto"
+	}
+	if !ValidBlocklistFormat(source.Type, source.Format) {
+		return nil, nil, nil, fmt.Errorf("invalid source format")
 	}
 	if source.URL == "" {
 		return nil, nil, nil, fmt.Errorf("source URL is required")
@@ -318,7 +329,7 @@ func (m *BlocklistManager) downloadAndParse(ctx context.Context, source Blocklis
 	if source.Type == "domain" {
 		domains, err = parseDomainBlocklist(reader)
 	} else {
-		ips, nets, err = m.parseBlocklist(reader, source.Type)
+		ips, nets, err = m.parseBlocklistFormat(reader, source.Type, source.Format)
 	}
 	if err != nil {
 		return nil, nil, nil, err
@@ -368,22 +379,23 @@ func writeBlocklistFile(path string, body []byte) error {
 // parseDomainBlocklist accepts domain-per-line and hosts-file formats.
 func parseDomainBlocklist(r io.Reader) (map[string]bool, error) {
 	domains := make(map[string]bool)
+	skipped := 0
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), 1<<20)
 	for scanner.Scan() {
-		line := strings.TrimSpace(strings.SplitN(scanner.Text(), "#", 2)[0])
+		line := strings.TrimSpace(strings.SplitN(strings.SplitN(scanner.Text(), "#", 2)[0], ";", 2)[0])
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
 		}
-		if net.ParseIP(fields[0]) != nil {
-			fields = fields[1:]
+		if domain := normalizeBlocklistDomainRule(fields[0]); domain != "" {
+			domains[domain] = true
+		} else {
+			skipped++
 		}
-		for _, field := range fields {
-			if domain := normalizeBlocklistDomain(field); domain != "" {
-				domains[domain] = true
-			}
-		}
+	}
+	if skipped > 0 {
+		slog.Info("blocklist entries skipped because they are not valid domains", "count", skipped)
 	}
 	return domains, scanner.Err()
 }
@@ -416,56 +428,87 @@ func normalizeBlocklistDomain(host string) string {
 	return ascii
 }
 
+func normalizeBlocklistDomainRule(value string) string {
+	if !strings.HasPrefix(value, "*.") {
+		return normalizeBlocklistDomain(value)
+	}
+	base := normalizeBlocklistDomain(strings.TrimPrefix(value, "*."))
+	if base == "" {
+		return ""
+	}
+	suffix, _ := publicsuffix.PublicSuffix(base)
+	if suffix == base {
+		return ""
+	}
+	return "*." + base
+}
+
 // parseBlocklist parses a blocklist from a reader.
 func (m *BlocklistManager) parseBlocklist(r io.Reader, listType string) (map[string]bool, []*net.IPNet, error) {
+	if listType == "cidr" {
+		listType = "ip"
+		return m.parseBlocklistFormat(r, listType, "cidr")
+	}
+	return m.parseBlocklistFormat(r, listType, "auto")
+}
+
+// ValidBlocklistFormat checks the format/type pairs permitted by AI.md.
+func ValidBlocklistFormat(sourceType, format string) bool {
+	switch format {
+	case "auto", "plain":
+		return sourceType == "ip" || sourceType == "domain"
+	case "cidr", "hosts":
+		return sourceType == "ip"
+	default:
+		return false
+	}
+}
+
+func (m *BlocklistManager) parseBlocklistFormat(r io.Reader, sourceType, format string) (map[string]bool, []*net.IPNet, error) {
 	ips := make(map[string]bool)
 	var nets []*net.IPNet
 	skipped := 0
 
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(strings.SplitN(strings.SplitN(scanner.Text(), "#", 2)[0], ";", 2)[0])
 
 		// Skip comments and empty lines
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
 
-		// Handle different formats
-		switch listType {
-		case "cidr":
-			if strings.Contains(line, "/") {
-				_, cidr, err := net.ParseCIDR(line)
-				if err == nil {
-					if blocklistRangeAllowed(cidr) {
-						nets = append(nets, cidr)
-					} else {
-						skipped++
-					}
-				}
+		if sourceType != "ip" || !ValidBlocklistFormat(sourceType, format) {
+			return nil, nil, fmt.Errorf("invalid blocklist parser type or format")
+		}
+		parts := strings.Fields(line)
+		if len(parts) == 0 {
+			continue
+		}
+		ipText := parts[0]
+		if format == "hosts" && strings.Contains(ipText, "/") {
+			skipped++
+			continue
+		}
+		if strings.Contains(ipText, "/") {
+			_, cidr, err := net.ParseCIDR(ipText)
+			if err != nil {
+				skipped++
+				continue
+			}
+			if blocklistRangeAllowed(cidr) {
+				nets = append(nets, cidr)
 			} else {
-				// Single IP in CIDR file
-				if ip := net.ParseIP(line); ip != nil {
-					if !alwaysTrustedBlocklistIP(ip) {
-						ips[ip.String()] = true
-					} else {
-						skipped++
-					}
-				}
+				skipped++
 			}
-		case "ip":
-			// Extract IP from various formats (may have trailing comments)
-			parts := strings.Fields(line)
-			if len(parts) > 0 {
-				ipStr := parts[0]
-				if ip := net.ParseIP(ipStr); ip != nil {
-					if !alwaysTrustedBlocklistIP(ip) {
-						ips[ip.String()] = true
-					} else {
-						skipped++
-					}
-				}
+		} else if ip := net.ParseIP(ipText); ip != nil {
+			if !alwaysTrustedBlocklistIP(ip) {
+				ips[ip.String()] = true
+			} else {
+				skipped++
 			}
+		} else {
+			skipped++
 		}
 	}
 	if skipped > 0 {
@@ -564,7 +607,11 @@ func (m *BlocklistManager) LoadFromDisk() error {
 		if source.Type == "domain" {
 			domains, err = parseDomainBlocklist(file)
 		} else {
-			ips, nets, err = m.parseBlocklist(file, source.Type)
+			format := source.Format
+			if format == "" {
+				format = "auto"
+			}
+			ips, nets, err = m.parseBlocklistFormat(file, source.Type, format)
 		}
 		if closeErr := file.Close(); err == nil && closeErr != nil {
 			err = closeErr
@@ -636,7 +683,11 @@ func (m *BlocklistManager) HealthStates() map[string]string {
 				} else {
 					var ips map[string]bool
 					var nets []*net.IPNet
-					ips, nets, parseErr = m.parseBlocklist(file, source.Type)
+					format := source.Format
+					if format == "" {
+						format = "auto"
+					}
+					ips, nets, parseErr = m.parseBlocklistFormat(file, source.Type, format)
 					count = len(ips) + len(nets)
 				}
 				if closeErr := file.Close(); parseErr == nil {

@@ -9,6 +9,7 @@
 <meta name="offline-heading" content="{{t "offline.heading"}}">
 <meta name="offline-message" content="{{t "offline.message"}}">
 <meta name="offline-reload" content="{{t "offline.reload"}}">
+{{if .OfflineVariant}}<meta name="offline-variant" content="{{.OfflineVariant}}">{{end}}
 {{if .SEO.CanonicalURL}}<link rel="canonical" href="{{.SEO.CanonicalURL}}">{{end}}
 {{range .SEO.MetaTags}}<meta name="{{.Name}}" content="{{.Content}}">
 {{end}}

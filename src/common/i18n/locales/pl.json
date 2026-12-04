@@ -61,7 +61,8 @@
       "science": "Nauka",
       "it": "IT",
       "social": "Społecznościowe"
-    }
+    },
+    "download": "Pobierz"
   },
   "auth": {
     "login": "Zaloguj się",
@@ -369,6 +370,7 @@
       "linked_updated": "Zaktualizowano powiązany token",
       "reveal": "Pokaż token",
       "new_token": "Nowy token",
+      "new_token_help": "Po wysłaniu formularza prywatny token zostanie utworzony, zapisany w tej przeglądarce i pokazany tutaj jeden raz.",
       "revoke_primary_heading": "Unieważnij token główny",
       "revoke_primary_summary": "{linked_count} powiązane tokeny i {resource_count} {resources} zostaną usunięte, w tym wszystko utworzone za pomocą powiązanego tokenu.",
       "revoke_primary_button": "Unieważnij token główny i usuń wszystko",
@@ -1237,7 +1239,8 @@
     "input_value": "Wartosc wejsciowa",
     "copy_to_clipboard": "Kopiuj do schowka",
     "skip_to_main_content": "Przejdz do glownej tresci",
-    "breadcrumb": "Okruszki nawigacyjne"
+    "breadcrumb": "Okruszki nawigacyjne",
+    "notifications": "Powiadomienia"
   },
   "header": {
     "theme_label_dark": "Tryb jasny",
@@ -2342,7 +2345,15 @@
     "ios_share": "Stuknij przycisk Udostępnij w Safari.",
     "ios_add_to_home": "Wybierz „Do ekranu początkowego”.",
     "ios_add": "Stuknij „Dodaj” w prawym górnym rogu.",
-    "offline_title": "Offline"
+    "install_why": "Aplikacja otwiera się we własnym oknie, dodaje ikonę do launchera lub ekranu głównego, szybko się uruchamia i udostępnia zapisane strony offline.",
+    "install_no_account": "Nie potrzebujesz sklepu z aplikacjami, konta ani dodatkowych uprawnień. Usuń aplikację za pomocą standardowych ustawień aplikacji w przeglądarce lub urządzeniu.",
+    "install_steps_heading": "Kroki instalacji",
+    "install_chrome_edge": "Chrome i Edge: wybierz ikonę instalacji na pasku adresu albo opcję Instaluj w menu przeglądarki.",
+    "install_safari_macos": "Safari w systemie macOS: wybierz Plik, a następnie Dodaj do Docka.",
+    "install_firefox_android": "Firefox na Androidzie: otwórz menu i wybierz Instaluj.",
+    "install_firefox_desktop": "Firefox na komputerze nie obsługuje instalowania aplikacji; korzystaj z przeglądarki normalnie.",
+    "offline_title": "Offline",
+    "install_action": "Zainstaluj"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Zapytanie wyszukiwania",
       "search_query_response_1a896081c8ca": "Wyszukaj odpowiedź na zapytanie",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Bezwersyjne wykrywanie usług pasujących do GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "Odkrywanie głównego punktu API",
       "whether_the_answer_was_found_a39e56aa5ba7": "Czy odpowiedź została znaleziona",
       "video_duration_in_seconds_when_known_90ec888b5534": "Czas trwania filmu w sekundach, jeśli jest znany",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Data rozpoczęcia zakresu niestandardowego (RRRR-MM-DD)",

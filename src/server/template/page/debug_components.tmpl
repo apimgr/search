@@ -150,11 +150,7 @@
 
   <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-modal-heading">
     <h2 class="section-card-title" id="{{.IDPrefix}}gallery-modal-heading">{{t "component_gallery.modal_popover"}}</h2>
-    <dialog class="modal" id="{{.IDPrefix}}gallery-dialog" open role="dialog" data-gallery-modal aria-labelledby="{{.IDPrefix}}gallery-dialog-title">
-      <h3 id="{{.IDPrefix}}gallery-dialog-title">{{t "component_gallery.open_dialog"}}</h3>
-      <div class="modal-body"><p>{{t "component_gallery.dialog_body_backdrop"}}</p><label for="{{.IDPrefix}}gallery-dialog-input">{{t "component_gallery.focusable_control"}}</label><input class="input" id="{{.IDPrefix}}gallery-dialog-input" value="{{t "component_gallery.dialog_input"}}"></div>
-      <div class="modal-actions"><form method="dialog"><button class="btn btn-secondary" type="submit">{{t "component_gallery.close_dialog"}}</button></form><button class="btn btn-primary" type="button">{{t "component_gallery.primary_action"}}</button></div>
-    </dialog>
+
     <button class="btn btn-secondary" type="button" data-js-gallery-open-dialog aria-controls="{{.IDPrefix}}gallery-dialog">{{t "component_gallery.open_modal_backdrop"}}</button>
     <button class="btn btn-secondary" type="button" popovertarget="{{.IDPrefix}}gallery-popover">{{t "component_gallery.open_popover"}}</button>
     <div id="{{.IDPrefix}}gallery-popover" popover><p>{{t "component_gallery.native_popover_content"}}</p><button class="btn btn-secondary" type="button" popovertarget="{{.IDPrefix}}gallery-popover" popovertargetaction="hide">{{t "common.close"}}</button></div>

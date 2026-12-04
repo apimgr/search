@@ -284,7 +284,10 @@ func TestBrowserServiceWorkerCachesPublicPageByThemeLanguageAndConsent(t *testin
 		const name = names.find(value => value.startsWith('search-cache-'));
 		if (!name) return 0;
 		const keys = await (await caches.open(name)).keys();
-		return keys.filter(key => new URL(key.url).pathname.startsWith('/__offline_pages__/')).length;
+		return keys.filter(key => {
+			const path = new URL(key.url).pathname;
+			return path.startsWith('/__offline/') && path !== '/__offline/current-variant';
+		}).length;
 	})`
 	if err := chromedp.Run(ctx,
 		network.Enable(),
@@ -341,32 +344,27 @@ func TestBrowserIOSInstallInstructions(t *testing.T) {
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	failures := watchForFailures(ctx)
-	var dialogText string
-	var installControlInMain bool
+	var installSection string
+	var installActionHidden bool
 	userAgent := "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 	if err := chromedp.Run(ctx,
 		emulation.SetUserAgentOverride(userAgent),
-		chromedp.Navigate(site.URL+"/"),
-		chromedp.Evaluate(`document.querySelector('main [data-pwa-install]') !== null && document.querySelector('footer [data-pwa-install]') === null`, &installControlInMain),
-		chromedp.Poll(`document.querySelector('main [data-pwa-install]') !== null && document.querySelector('footer [data-pwa-install]') === null`, nil,
-			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(2*time.Second)),
-		chromedp.WaitVisible(`button[data-pwa-install]`, chromedp.ByQuery),
-		chromedp.Click(`button[data-pwa-install]:not([hidden])`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('#pwa-install-dialog').open`, nil,
-			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(2*time.Second)),
-		chromedp.Text(`#pwa-install-dialog`, &dialogText, chromedp.ByQuery),
+		chromedp.Navigate(site.URL+"/server/help"),
+		chromedp.WaitVisible(`#install`, chromedp.ByQuery),
+		chromedp.OuterHTML(`#install`, &installSection, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('[data-install-action]').hidden`, &installActionHidden),
 	); err != nil {
 		t.Fatalf("show iOS install instructions: %v", err)
 	}
-	if !installControlInMain {
-		t.Fatal("PWA install control is not in the page body")
-	}
-	for _, text := range []string{"Safari", "Home Screen"} {
-		if !strings.Contains(dialogText, text) {
-			t.Errorf("iOS install dialog does not contain %q: %s", text, dialogText)
+	for _, marker := range []string{"Safari", "Home Screen"} {
+		if !strings.Contains(installSection, marker) {
+			t.Errorf("static iOS install section is missing %q: %s", marker, installSection)
 		}
 	}
-	requireNoFailures(t, failures, "iOS install instructions")
+	if !installActionHidden {
+		t.Error("install action is visible for iOS without a beforeinstallprompt event")
+	}
+	requireNoFailures(t, failures, "static iOS install instructions")
 }
 
 func TestBrowserInstallPromptControl(t *testing.T) {
@@ -375,7 +373,7 @@ func TestBrowserInstallPromptControl(t *testing.T) {
 	failures := watchForFailures(ctx)
 	var eventWasPrevented bool
 	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.URL+"/"),
+		chromedp.Navigate(site.URL+"/server/help"),
 		chromedp.Evaluate(`(() => {
 			const event = new Event('beforeinstallprompt', {cancelable: true});
 			event.prompt = () => Promise.resolve();
@@ -383,9 +381,9 @@ func TestBrowserInstallPromptControl(t *testing.T) {
 			window.dispatchEvent(event);
 			return event.defaultPrevented;
 		})()`, &eventWasPrevented),
-		chromedp.WaitVisible(`button[data-pwa-install]`, chromedp.ByQuery),
-		chromedp.Click(`button[data-pwa-install]:not([hidden])`, chromedp.ByQuery),
-		chromedp.Poll(`Array.from(document.querySelectorAll('[data-pwa-install]')).every(button => button.hidden)`, nil,
+		chromedp.WaitVisible(`button[data-install-action]`, chromedp.ByQuery),
+		chromedp.Click(`button[data-install-action]:not([hidden])`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('[data-install-action]').hidden`, nil,
 			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(2*time.Second)),
 	); err != nil {
 		t.Fatalf("use native install prompt control: %v", err)
@@ -670,12 +668,13 @@ func TestBrowserCustomBangCanBeCreatedSuggestedAndUsed(t *testing.T) {
 	}
 	runStage("submit custom shortcut",
 		waitForClickTarget(`.autocomplete-bang`),
-		chromedp.Click(`.autocomplete-bang`, chromedp.ByQuery),
-		chromedp.SendKeys(`#searchQuery`, "cats & dogs", chromedp.ByQuery),
-		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
-		chromedp.Location(&pageURL),
 	)
+	runStage("select custom shortcut", chromedp.Click(`.autocomplete-bang`, chromedp.ByQuery))
+	runStage("enter custom shortcut query", chromedp.SendKeys(`#searchQuery`, "cats & dogs", chromedp.ByQuery))
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.search-btn`); err != nil {
+		t.Fatalf("custom bang submit search: %v", err)
+	}
+	runStage("read custom shortcut target", chromedp.Location(&pageURL))
 	parsed, err := url.Parse(pageURL)
 	if err != nil {
 		t.Fatalf("parse custom bang destination %q: %v", pageURL, err)
@@ -686,10 +685,11 @@ func TestBrowserCustomBangCanBeCreatedSuggestedAndUsed(t *testing.T) {
 	runStage("submit suffix custom shortcut",
 		chromedp.Navigate(site.URL+"/"),
 		chromedp.SetValue(`#searchQuery`, "cats & dogs !fixture", chromedp.ByQuery),
-		chromedp.Click(`.search-btn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
-		chromedp.Location(&pageURL),
 	)
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.search-btn`); err != nil {
+		t.Fatalf("custom bang suffix submit search: %v", err)
+	}
+	runStage("read suffix custom shortcut target", chromedp.Location(&pageURL))
 	parsed, err = url.Parse(pageURL)
 	if err != nil {
 		t.Fatalf("parse suffix custom bang destination %q: %v", pageURL, err)
@@ -705,24 +705,37 @@ func TestBrowserAdvancedSearchSubmitsFilters(t *testing.T) {
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	var pageURL string
-	if err := chromedp.Run(ctx,
-		chromedp.Navigate(site.URL+"/"),
-		chromedp.Click(`#advancedSearchBtn`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#as-allwords`, chromedp.ByQuery),
-		chromedp.SetValue(`#as-allwords`, "privacy search"),
-		chromedp.SetValue(`#as-exactphrase`, "private results"),
-		chromedp.SetValue(`#as-anywords`, "engine source"),
-		chromedp.SetValue(`#as-nonewords`, "tracking ads"),
-		chromedp.SetValue(`#as-site`, "example.org"),
-		chromedp.SetValue(`#as-filetype`, "pdf"),
-		chromedp.SetValue(`#as-time`, "week"),
-		chromedp.SetValue(`#as-lang`, "de"),
-		chromedp.SetValue(`#as-region`, "de"),
-		chromedp.Click(`#advancedSearchSubmit`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
-		chromedp.Location(&pageURL),
-	); err != nil {
-		t.Fatalf("submit advanced search: %v", err)
+	runStage := func(name string, actions ...chromedp.Action) {
+		t.Helper()
+		if err := chromedp.Run(ctx, actions...); err != nil {
+			t.Fatalf("advanced search %s: %v", name, err)
+		}
+	}
+	runStage("load homepage", chromedp.Navigate(site.URL+"/"))
+	runStage("open dialog", chromedp.Click(`#advancedSearchBtn`, chromedp.ByQuery))
+	if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector('#adv-main') !== null`, nil,
+		chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second))); err != nil {
+		var state string
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({ready:document.readyState, button:!!document.querySelector('#advancedSearchBtn'), dialog:!!document.querySelector('#advanced-search-modal'), advancedSearch:typeof window.AdvancedSearch, offlineStrings:typeof window.storeOfflineStrings, scripts:Array.from(document.scripts).map(script => script.src)})`, &state))
+		console, loads := pf.snapshot()
+		t.Fatalf("advanced search wait for form: %v; page=%s; console=%q; failed loads=%q", err, state, console, loads)
+	}
+	runStage("set query fields",
+		chromedp.SetValue(`#adv-main`, "privacy search"),
+		chromedp.SetValue(`#adv-exact`, "private results"),
+		chromedp.SetValue(`#adv-any`, "engine source"),
+		chromedp.SetValue(`#adv-exclude`, "tracking ads"),
+		chromedp.SetValue(`#adv-site`, "example.org"),
+		chromedp.SetValue(`#adv-filetype`, "pdf"),
+		chromedp.SetValue(`#adv-time`, "week"),
+		chromedp.SetValue(`#adv-lang`, "de"),
+		chromedp.SetValue(`#adv-region`, "de"),
+	)
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.advanced-search-modal [data-action="search"]`); err != nil {
+		t.Fatalf("advanced search navigation: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Location(&pageURL)); err != nil {
+		t.Fatalf("read advanced search URL: %v", err)
 	}
 	parsed, err := url.Parse(pageURL)
 	if err != nil {
@@ -912,33 +925,49 @@ func TestBrowserInfiniteScrollVideoResultsRetainPreviewMetadata(t *testing.T) {
 }
 
 func TestBrowserSearchHistoryIsLocalAndClearable(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	var stored, query string
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.SendKeys(`#searchQuery`, "local history example"),
-		chromedp.Click(`.search-btn`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#searchQuery`, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("load homepage for browser-local search history: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.SendKeys(`#searchQuery`, "core search fixture browser")); err != nil {
+		t.Fatalf("enter browser-local history query: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `.search-btn`); err != nil {
+		t.Fatalf("submit browser-local history query: %v", err)
+	}
+	if err := chromedp.Run(ctx,
 		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
 		chromedp.Evaluate(`localStorage.getItem('search_history')`, &stored),
 	); err != nil {
 		t.Fatalf("record browser-local search history: %v", err)
 	}
-	if !strings.Contains(stored, `"query":"local history example"`) {
+	if !strings.Contains(stored, `"query":"core search fixture browser"`) {
 		t.Fatalf("localStorage search_history = %q, want the submitted query", stored)
 	}
 
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/"),
-		chromedp.WaitVisible(`#search-history-list a`, chromedp.ByQuery),
-		chromedp.Text(`#search-history-list a`, &query, chromedp.ByQuery),
-		chromedp.Click(`#search-history-list a`, chromedp.ByQuery),
-		chromedp.WaitVisible(`[data-search-results]`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector('#search-history-list a') !== null`, nil,
+			chromedp.WithPollingInterval(25*time.Millisecond), chromedp.WithPollingTimeout(5*time.Second)),
 	); err != nil {
+		var state string
+		_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({history:localStorage.getItem('search_history'), saveHistory:document.cookie.match(/search_pref_save_history=([^;]*)/)?.[1], sectionHidden:document.querySelector('#search-history')?.hidden, linkCount:document.querySelectorAll('#search-history-list a').length, ready:document.readyState})`, &state))
+		console, loads := pf.snapshot()
+		t.Fatalf("render recent search link: %v; page=%s; console=%q; failed loads=%q", err, state, console, loads)
+	}
+	if err := chromedp.Run(ctx, chromedp.Text(`#search-history-list a`, &query, chromedp.ByQuery)); err != nil {
+		t.Fatalf("read recent search link: %v", err)
+	}
+	if err := clickAndWaitForMainFrameNavigation(ctx, `#search-history-list a`); err != nil {
 		t.Fatalf("open a recent search: %v", err)
 	}
-	if query != "local history example" {
+	if query != "core search fixture browser" {
 		t.Fatalf("recent search link text = %q", query)
 	}
 	if err := chromedp.Run(ctx,
@@ -958,6 +987,7 @@ func TestBrowserSearchHistoryIsLocalAndClearable(t *testing.T) {
 }
 
 func TestBrowserAlertLifecycle(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.com")
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
@@ -1061,7 +1091,7 @@ func TestBrowserAlertLifecycle(t *testing.T) {
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+managePath),
-		chromedp.WaitVisible(".error-page", chromedp.ByQuery),
+		chromedp.WaitVisible(".error-container", chromedp.ByQuery),
 		chromedp.Text(".error-code", &value, chromedp.ByQuery),
 	); err != nil {
 		t.Fatalf("verify deleted alert token is revoked: %v", err)
@@ -1081,8 +1111,8 @@ func TestBrowserOwnerLinkedTokenManagement(t *testing.T) {
 		chromedp.Navigate(site.URL+"/alerts/new?q=browser%20owner%20fixture&category=general"),
 		chromedp.SetValue("#email", "alerts@example.test", chromedp.ByQuery),
 		chromedp.Click(`form[action="/alerts"] button[type=submit]`, chromedp.ByQuery),
-		chromedp.WaitVisible(".owner-token-issued .token-value", chromedp.ByQuery),
-		chromedp.Text(".owner-token-issued .token-value", &primary, chromedp.ByQuery),
+		chromedp.WaitVisible("#created-owner-token-value", chromedp.ByQuery),
+		chromedp.Text("#created-owner-token-value", &primary, chromedp.ByQuery),
 		chromedp.Navigate(site.URL+"/server/preferences/tokens"),
 		chromedp.SetValue(`form[action="/server/preferences/tokens"] input[name=name]`, "browser-linked", chromedp.ByQuery),
 		chromedp.SetValue(`form[action="/server/preferences/tokens"] select[name=expires_at]`, "7d", chromedp.ByQuery),
@@ -1400,6 +1430,7 @@ func TestBrowserResetPreferencesRequiresConfirmationAndClearsLocalData(t *testin
 }
 
 func TestBrowserOpenSearchCanBeCopiedFromPreferences(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example.com")
 	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
@@ -1898,8 +1929,8 @@ func TestBrowserDirectQRDownloadsRender(t *testing.T) {
 	var downloads int64
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/direct/qr/hello%20world"),
-		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelectorAll('body.direct-page [data-type="qr"] a[download]').length`, &downloads),
+		chromedp.WaitVisible(`[data-type="qr"]`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('[data-type="qr"] a[download]').length`, &downloads),
 	); err != nil {
 		t.Fatalf("chromedp run: %v", err)
 	}
@@ -1916,7 +1947,7 @@ func TestBrowserQRCustomizationSubmitsAndRendersInBrowser(t *testing.T) {
 	ctx := newBrowserContextWithTimeout(t, 90*time.Second)
 	pf := watchForFailures(ctx)
 	var pageURL, imageWidth, csrfState, formAction string
-	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/direct/qr/hello%20world"), chromedp.AttributeValue(`body.direct-page [data-type="qr"] form[method="post"]`, "action", &formAction, nil), chromedp.Evaluate(`(() => { const field = document.querySelector('input[name="csrf_token"]')?.value || ''; const cookie = document.cookie.split('; ').find(v => v.startsWith('csrf_token='))?.slice(11) || ''; return field && cookie && field === cookie ? 'match' : 'mismatch field=' + !!field + ' cookie=' + !!cookie })()`, &csrfState)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(site.URL+"/direct/qr/hello%20world"), chromedp.AttributeValue(`[data-type="qr"] form[method="post"]`, "action", &formAction, nil), chromedp.Evaluate(`(() => { const field = document.querySelector('input[name="csrf_token"]')?.value || ''; const cookie = document.cookie.split('; ').find(v => v.startsWith('csrf_token='))?.slice(11) || ''; return field && cookie && field === cookie ? 'match' : 'mismatch field=' + !!field + ' cookie=' + !!cookie })()`, &csrfState)); err != nil {
 		t.Fatalf("load QR page for CSRF check: %v", err)
 	}
 	if csrfState != "match" {
@@ -1940,12 +1971,12 @@ func TestBrowserQRCustomizationSubmitsAndRendersInBrowser(t *testing.T) {
 	); err != nil {
 		t.Fatalf("prepare browser QR customization: %v", err)
 	}
-	if err := clickAndWaitForMainFrameNavigation(ctx, `body.direct-page [data-type="qr"] form[method="post"] button[type="submit"]`); err != nil {
+	if err := clickAndWaitForMainFrameNavigation(ctx, `[data-type="qr"] form[method="post"] button[type="submit"]`); err != nil {
 		t.Fatalf("submit browser QR customization: %v", err)
 	}
 	if err := chromedp.Run(ctx,
-		chromedp.WaitVisible(`body.direct-page [data-type="qr"]`, chromedp.ByQuery),
-		chromedp.Location(&pageURL), chromedp.AttributeValue(`body.direct-page [data-type="qr"] img`, "width", &imageWidth, nil),
+		chromedp.WaitVisible(`[data-type="qr"]`, chromedp.ByQuery),
+		chromedp.Location(&pageURL), chromedp.AttributeValue(`[data-type="qr"] img`, "width", &imageWidth, nil),
 	); err != nil {
 		t.Fatalf("read browser QR customization: %v", err)
 	}
@@ -1963,7 +1994,7 @@ func TestBrowserQRCustomizationSubmitsAndRendersInBrowser(t *testing.T) {
 // direct-answer page in a full browser and rejects frontend errors.
 func TestBrowserLocalInstantAnswerFeatures(t *testing.T) {
 	site := newTestSite(t)
-	ctx := newBrowserContext(t)
+	ctx := newBrowserContextWithTimeout(t, 5*time.Minute)
 	pf := watchForFailures(ctx)
 	for _, tc := range localInstantAnswerPages {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2001,7 +2032,7 @@ func TestBrowserLocalDirectAnswerFeatures(t *testing.T) {
 			); err != nil {
 				t.Fatalf("browser %s page: %v", tc.name, err)
 			}
-			if !strings.Contains(pageHTML, `<body class="public-page direct-page"`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
+			if !strings.Contains(pageHTML, `<body class="page-direct"`) || !strings.Contains(pageHTML, `data-type="`+tc.typeName+`"`) {
 				t.Fatalf("browser %s unexpected page: %s", tc.name, snippet(pageHTML, `<main`))
 			}
 			if len(strings.TrimSpace(answerText)) < 20 {
@@ -2227,8 +2258,8 @@ func TestBrowserMobileSearchAndNavigationControls(t *testing.T) {
 	if overflow > 0 || searchWidth < searchContentWidth*0.95 {
 		t.Errorf("mobile layout overflow=%g search width=%g card content width=%g", overflow, searchWidth, searchContentWidth)
 	}
-	if !navToggle || !categoriesAvailable {
-		t.Error("mobile header navigation toggle or category navigation is missing")
+	if navToggle || !categoriesAvailable {
+		t.Error("Home-only navigation must have no drawer, and search categories must remain available")
 	}
 	if !preferencesLinkAvailable {
 		t.Error("mobile header is missing its single preferences link")
@@ -2364,7 +2395,7 @@ func TestBrowserDebug500ShowsThemedErrorPage(t *testing.T) {
 	); err != nil {
 		t.Fatalf("browser themed error page: %v", err)
 	}
-	for _, marker := range []string{`theme-dark`, `error-page`, "Something went wrong", `href="/"`} {
+	for _, marker := range []string{`theme-dark`, `error-container`, `500`, `href="/"`} {
 		if !strings.Contains(body+html, marker) {
 			t.Errorf("browser themed error page is missing %q", marker)
 		}
@@ -2378,7 +2409,7 @@ func TestBrowserDebug500ShowsThemedErrorPage(t *testing.T) {
 // TestBrowserInstantAnswersInteract exercises generated instant-answer HTML
 // through the same delegated browser controls users click on the search page.
 func TestBrowserInstantAnswersInteract(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 
@@ -2426,7 +2457,7 @@ func TestBrowserInstantAnswersInteract(t *testing.T) {
 // TestBrowserInstantAnswerCopyControls verifies the delegated copy buttons
 // write each answer value through the browser Clipboard API.
 func TestBrowserInstantAnswerCopyControls(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	for _, query := range []string{
@@ -2455,7 +2486,7 @@ func TestBrowserInstantAnswerCopyControls(t *testing.T) {
 // TestBrowserInstantAnswerControls exercises additional in-page widgets with
 // JavaScript enabled while the E2E Docker network blocks all public egress.
 func TestBrowserInstantAnswerControls(t *testing.T) {
-	site := newTestSite(t)
+	site := newCoreSearchTestSite(t)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 

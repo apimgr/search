@@ -59,7 +59,8 @@ REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
 PLATFORM_REPO_URL ?= $(shell git remote get-url origin 2>/dev/null | sed -E 's#^git@([^:]+):#https://\1/#; s#^ssh://git@([^/]+)/#https://\1/#; s#^(https?://)[^/@]+@#\1#; s#\.git$$##')
 
 # Resource limits for build containers
-DOCKER_MEM  ?= 4g
+# 8g keeps the full test gate within its observed peak; govulncheck has a 4GiB heap limit below.
+DOCKER_MEM  ?= 8g
 DOCKER_CPUS ?= 2
 
 # CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
@@ -210,7 +211,7 @@ test:
 		bash scripts/check-generated.sh; \
 		go vet ./...; \
 		staticcheck ./...; \
-		govulncheck ./...; \
+		GOMEMLIMIT=4GiB govulncheck ./...; \
 		if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh; shfmt -d -i 2 -ci tests/*.sh; fi; \
 		COVDIR=$$(mktemp -d "$(PROJECT_TMP_DIR)/runs/$(INTERNAL_NAME)-XXXXXX"); \
 		__cleanup_covdir() { rm -rf -- "$$COVDIR"; }; \

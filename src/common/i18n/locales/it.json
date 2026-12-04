@@ -61,7 +61,8 @@
       "science": "Scienza",
       "it": "IT",
       "social": "Social"
-    }
+    },
+    "download": "Scarica"
   },
   "auth": {
     "login": "Accedi",
@@ -369,6 +370,7 @@
       "linked_updated": "Token collegato aggiornato",
       "reveal": "Mostra token",
       "new_token": "Nuovo token",
+      "new_token_help": "Quando invii il modulo, viene creato un token privato, salvato in questo browser e mostrato qui una sola volta.",
       "revoke_primary_heading": "Revoca token principale",
       "revoke_primary_summary": "Verranno eliminati {linked_count} token collegati e {resource_count} {resources}, inclusi gli elementi creati con un token collegato.",
       "revoke_primary_button": "Revoca il token principale ed elimina tutto",
@@ -1237,7 +1239,8 @@
     "input_value": "Valore di input",
     "copy_to_clipboard": "Copia negli appunti",
     "skip_to_main_content": "Vai al contenuto principale",
-    "breadcrumb": "Percorso di navigazione"
+    "breadcrumb": "Percorso di navigazione",
+    "notifications": "Notifiche"
   },
   "header": {
     "theme_label_dark": "Modalita chiara",
@@ -2342,7 +2345,15 @@
     "ios_share": "Tocca il pulsante Condividi in Safari.",
     "ios_add_to_home": "Seleziona “Aggiungi alla schermata Home”.",
     "ios_add": "Tocca “Aggiungi” in alto a destra.",
-    "offline_title": "Offline"
+    "install_why": "Si apre in una finestra dedicata, aggiunge un’icona al launcher o alla schermata Home, si avvia rapidamente e mantiene disponibili offline le pagine memorizzate.",
+    "install_no_account": "Non servono app store, account o autorizzazioni aggiuntive. Rimuovila con i normali controlli delle app del browser o del dispositivo.",
+    "install_steps_heading": "Passaggi di installazione",
+    "install_chrome_edge": "Chrome ed Edge: seleziona l’icona di installazione nella barra degli indirizzi oppure scegli Installa dal menu del browser.",
+    "install_safari_macos": "Safari su macOS: scegli File, quindi Aggiungi al Dock.",
+    "install_firefox_android": "Firefox su Android: apri il menu e scegli Installa.",
+    "install_firefox_desktop": "Firefox desktop non supporta l’installazione di app; usa normalmente il browser.",
+    "offline_title": "Offline",
+    "install_action": "Installa"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Domanda di ricerca",
       "search_query_response_1a896081c8ca": "Risposta alla query di ricerca",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Individuazione del servizio senza versione corrispondente a GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "Individuazione della radice API",
       "whether_the_answer_was_found_a39e56aa5ba7": "Se la risposta è stata trovata",
       "video_duration_in_seconds_when_known_90ec888b5534": "Durata del video in secondi, se nota",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Data di inizio per l'intervallo personalizzato (AAAA-MM-GG)",

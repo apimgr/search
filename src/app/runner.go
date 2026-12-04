@@ -38,8 +38,8 @@ import (
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/server"
-	"github.com/apimgr/search/src/service"
 	sigsvc "github.com/apimgr/search/src/signal"
+	"github.com/apimgr/search/src/svcmgr"
 	"github.com/apimgr/search/src/update"
 
 	_ "modernc.org/sqlite"
@@ -551,8 +551,8 @@ func runServer() {
 	// Per AI.md PART 24: when the Service Control Manager starts the process,
 	// run the server under the SCM state machine instead of returning.
 	// IsWindowsService is a no-op (false) on non-Windows builds.
-	if service.IsWindowsService() {
-		if err := service.RunAsWindowsService(func() error {
+	if svcmgr.IsWindowsService() {
+		if err := svcmgr.RunAsWindowsService(func() error {
 			startServerBody()
 			return nil
 		}, func() {
@@ -735,7 +735,7 @@ func runRootStartupSetup(containerMode bool, createServiceUser, createSystemDire
 
 func runServerServiceBody() {
 	if err := maybeEscalateForPrivilegedPort(); err != nil {
-		if errors.Is(err, service.ErrEscalationHandled) {
+		if errors.Is(err, svcmgr.ErrEscalationHandled) {
 			exitFunc(0)
 			return
 		}
@@ -783,15 +783,15 @@ func runServerServiceBody() {
 
 	// Per AI.md PART 8 and PART 26: root performs privileged setup and then
 	// drops to the dedicated service account on hosts and inside containers.
-	if service.IsRunningAsRoot() {
+	if svcmgr.IsRunningAsRoot() {
 		containerMode := config.IsRunningInContainer()
 		slog.Info("Running as root - performing privileged setup")
 
-		var svcUser *service.SystemUser
+		var svcUser *svcmgr.SystemUser
 		failedStep, setupErr := runRootStartupSetup(containerMode,
 			func() error {
 				var err error
-				svcUser, err = service.CreateSystemUser(config.InternalName)
+				svcUser, err = svcmgr.CreateSystemUser(config.InternalName)
 				if err == nil {
 					slog.Info("System user ready", "user", svcUser.Name, "uid", svcUser.UID, "gid", svcUser.GID)
 				}
@@ -818,6 +818,11 @@ func runServerServiceBody() {
 			case "set directory ownership":
 				slog.Error("Failed to chown runtime directories", "err", setupErr)
 			}
+			exitFunc(1)
+			return
+		}
+		if err := prepareSystemAuditLogPermissions(config.GetLogDir()); err != nil {
+			slog.Error("Failed to prepare audit log permissions", "err", err)
 			exitFunc(1)
 			return
 		}
@@ -864,13 +869,13 @@ func runServerServiceBody() {
 
 		// Step 8g: Drop privileges to the dedicated service user.
 		slog.Info("Dropping privileges", "user", svcUser.Name)
-		if err := service.DropPrivileges(svcUser.Name); err != nil {
+		if err := svcmgr.DropPrivileges(svcUser.Name); err != nil {
 			slog.Error("Failed to drop privileges", "err", err)
 			exitFunc(1)
 		}
 
 		// Step 8h: Verify privilege drop succeeded
-		if err := service.VerifyPrivilegesDropped(); err != nil {
+		if err := svcmgr.VerifyPrivilegesDropped(); err != nil {
 			slog.Error("Privilege verification failed", "err", err)
 			exitFunc(1)
 		}
@@ -1037,6 +1042,63 @@ func runServerServiceBody() {
 	}
 }
 
+func prepareSystemAuditLogPermissions(logDir string) error {
+	filename, groupName, err := config.PeekServerAuditSettings(config.GetConfigPath())
+	if err != nil {
+		slog.Warn("could not read early audit permission settings", "err", err)
+		filename, groupName = "audit.log", ""
+	}
+	trimmedGroupName := strings.TrimSpace(groupName)
+	if trimmedGroupName != groupName {
+		slog.Warn("configured audit reader group is malformed; treating it as unset", "group", groupName)
+		groupName = ""
+	}
+	var groupID = -1
+	if groupName != "" {
+		group, lookupErr := user.LookupGroup(groupName)
+		if lookupErr != nil {
+			slog.Warn("configured audit reader group does not exist; treating it as unset", "group", groupName)
+		} else if parsedID, parseErr := strconv.Atoi(group.Gid); parseErr != nil {
+			slog.Warn("configured audit reader group has an invalid id; treating it as unset", "group", groupName)
+		} else {
+			groupID = parsedID
+		}
+	}
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return fmt.Errorf("create log directory: %w", err)
+	}
+	logMode, fileMode := os.FileMode(0o755), os.FileMode(0o600)
+	if groupID >= 0 {
+		logMode, fileMode = 0o2750, 0o640
+	}
+	if groupID >= 0 {
+		if err := os.Chown(logDir, -1, groupID); err != nil {
+			return fmt.Errorf("set audit reader group on log directory: %w", err)
+		}
+	}
+	if err := os.Chmod(logDir, logMode); err != nil {
+		return fmt.Errorf("set log directory mode: %w", err)
+	}
+	auditPath := filepath.Join(logDir, filename)
+	file, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
+	if err != nil {
+		return fmt.Errorf("create audit log: %w", err)
+	}
+	closeErr := file.Close()
+	if closeErr != nil {
+		return fmt.Errorf("close audit log: %w", closeErr)
+	}
+	if groupID >= 0 {
+		if err := os.Chown(auditPath, -1, groupID); err != nil {
+			return fmt.Errorf("set audit reader group on audit log: %w", err)
+		}
+	}
+	if err := os.Chmod(auditPath, fileMode); err != nil {
+		return fmt.Errorf("set audit log mode: %w", err)
+	}
+	return nil
+}
+
 func applyLoadedConfigMode(cfg *config.ServerConfig) {
 	if cfg == nil {
 		return
@@ -1102,51 +1164,26 @@ func explicitHelp(args []string) bool {
 }
 func showStatus() {
 	// Per AI.md PART 8 - --status output format.
-	binaryName := processBinaryName()
-
-	isRunning := false
 	var pid int
 	var startTime time.Time
+	var pidActive bool
+	var serviceState string
+	var serviceStatusError error
 
 	containerMode := statusContainerDetector()
 	if runtime.GOOS == "windows" {
-		serviceStatus, err := service.NewServiceManager(config.DefaultServerConfig()).Status()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+err.Error())
-			exitFunc(1)
-			return
-		}
-		isRunning = serviceStatus == "active" || serviceStatus == "running"
-	} else if containerMode {
-		// Application containers have no meaningful PID file; health is the
-		// process evidence and is checked below on the configured listener.
-		isRunning = true
+		serviceState, serviceStatusError = svcmgr.NewServiceManager(config.DefaultServerConfig()).Status()
 	} else {
-		pidFile := config.GetPIDFile()
-		if pidData, err := os.ReadFile(pidFile); err == nil {
-			pidStr := strings.TrimSpace(string(pidData))
-			if p, err := fmt.Sscanf(pidStr, "%d", &pid); err == nil && p == 1 {
-				if isProcessRunning(pid) {
-					isRunning = true
+		if !containerMode {
+			isRunning, foundPID, err := server.ReadPIDFileStatus(config.GetPIDFile())
+			if err == nil {
+				pid = foundPID
+				pidActive = isRunning
+				if pidActive {
 					startTime = getProcessStartTime(pid)
 				}
 			}
 		}
-	}
-
-	if isRunning {
-		if !containerMode {
-			fmt.Println()
-			fmt.Println(serverCLIText("server_cli.status.server_running"))
-		}
-	} else {
-		fmt.Println(serverCLIText("server_cli.status.server_not_running"))
-		fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+serverCLIText("server_cli.status.server_not_running"))
-		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.status.start_server", "binary", binaryName))
-		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.status.install_service", "binary", binaryName))
-		// A server that is not running is unhealthy.
-		exitFunc(1)
-		return
 	}
 
 	// Load config to show settings
@@ -1180,12 +1217,34 @@ func showStatus() {
 	}
 
 	if runtime.GOOS != "windows" && !containerMode {
-		fmt.Println(serverCLITf("server_cli.status.pid", "pid", pid))
+		if pidActive {
+			fmt.Println(serverCLITf("server_cli.status.pid", "pid", pid))
+		}
 	}
 	fmt.Println(serverCLITf("server_cli.status.port", "port", port))
 	fmt.Println(serverCLITf("server_cli.status.mode", "mode", mode))
 	if runtime.GOOS != "windows" && !containerMode {
 		fmt.Println(serverCLITf("server_cli.status.uptime", "uptime", uptime))
+	}
+	if runtime.GOOS == "windows" {
+		state := serverCLIText("server_cli.main.service_status_unknown")
+		if serviceStatusError == nil {
+			switch strings.ToLower(strings.TrimSpace(serviceState)) {
+			case "active", "running", "started":
+				state = serverCLIText("server_cli.main.service_status_running")
+			case "inactive", "stopped", "disabled":
+				state = serverCLIText("server_cli.main.service_status_stopped")
+			}
+		} else {
+			state += " (" + serviceStatusFailureClass(serviceStatusError) + ")"
+		}
+		fmt.Println(state)
+	} else if !containerMode {
+		if pidActive {
+			fmt.Println(serverCLIText("server_cli.status.server_running"))
+		} else {
+			fmt.Println(serverCLIText("server_cli.status.server_not_running"))
+		}
 	}
 	fmt.Println()
 
@@ -1232,6 +1291,9 @@ func showStatus() {
 			failure = healthQueryError.Error()
 		}
 		fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+failure)
+		binaryName := processBinaryName()
+		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.status.start_server", "binary", binaryName))
+		fmt.Fprintln(os.Stderr, serverCLITf("server_cli.status.install_service", "binary", binaryName))
 		exitFunc(1)
 		return
 	}
@@ -1252,6 +1314,26 @@ func showStatus() {
 	}
 	fmt.Fprintln(os.Stderr, serverCLIText("error")+": "+serverCLIText("health."+state))
 	exitFunc(1)
+}
+
+func serviceStatusFailureClass(err error) string {
+	if err == nil {
+		return "query failed"
+	}
+	if errors.Is(err, svcmgr.ErrServiceNotInstalled) {
+		return "service not installed"
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "access denied"), strings.Contains(message, "access is denied"):
+		return "access denied"
+	case strings.Contains(message, "rpc"):
+		return "RPC error"
+	case strings.Contains(message, "1060"), strings.Contains(message, "does not exist as an installed service"):
+		return "service not installed"
+	default:
+		return "query failed"
+	}
 }
 
 func updateStatusLines(state *database.UpdateCheckState, now time.Time) []string {
@@ -1493,7 +1575,7 @@ func getProcessStartTime(pid int) time.Time {
 }
 
 func runService(action string) {
-	runServiceWithRuntime(action, service.IsContainerServiceManager, runServer)
+	runServiceWithRuntime(action, svcmgr.IsContainerServiceManager, runServer)
 }
 
 func runServiceWithRuntime(action string, isContainer func() bool, startServer func()) {
@@ -1525,7 +1607,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 	}
 
 	// Create service manager
-	sm := service.NewServiceManager(cfg)
+	sm := svcmgr.NewServiceManager(cfg)
 
 	switch action {
 	case "--install":
@@ -1536,8 +1618,8 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 		// sentinel when an elevated child completed the requested operation.
 		if !config.IsPrivileged() {
 			fmt.Println(serverCLITf("server_cli.main.installing_service", "os", runtime.GOOS))
-			if err := service.HandleEscalation(); err != nil {
-				if errors.Is(err, service.ErrEscalationHandled) {
+			if err := svcmgr.HandleEscalation(); err != nil {
+				if errors.Is(err, svcmgr.ErrEscalationHandled) {
 					return
 				}
 				fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.privilege_escalation_failed", "error", err))
@@ -1547,7 +1629,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 			if !config.IsPrivileged() {
 				fmt.Println(serverCLIText("server_cli.main.installing_user_service"))
 				if err := sm.InstallUserService(); err != nil {
-					if errors.Is(err, service.ErrNoUserServiceAvailable) {
+					if errors.Is(err, svcmgr.ErrNoUserServiceAvailable) {
 						exitFunc(reportNoUserServiceAvailable(os.Stderr, processBinaryName()))
 						return
 					}
@@ -1606,7 +1688,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 		// Account ownership is recorded in the configuration directory, so
 		// remove an app-created service account before deleting that directory.
 		var cleanupErrors []error
-		if err := service.DeleteSystemUser(config.InternalName); err != nil {
+		if err := svcmgr.DeleteSystemUser(config.InternalName); err != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("%s: %w", serverCLIText("server_cli.main.delete_system_user"), err))
 		}
 		// Step 4: delete all data directories and the PID file.
@@ -1702,7 +1784,7 @@ func printServiceHelp() {
 	// Per AI.md PART 23 "Service Help Output": --install is what re-enables
 	// a disabled service, so there is no separate --enable action.
 	fmt.Println(serverCLIText("server_cli.main.service_help"))
-	status, err := service.NewServiceManager(config.DefaultServerConfig()).HelpStatus()
+	status, err := svcmgr.NewServiceManager(config.DefaultServerConfig()).HelpStatus()
 	if err != nil {
 		unknown := serverCLIText("server_cli.main.service_status_unknown")
 		fmt.Println(serverCLITf("server_cli.main.service_help_status", "installed", unknown, "state", unknown, "autostart", unknown, "pid", ""))
@@ -2159,7 +2241,7 @@ func runMaintenance(action string) {
 			return
 		}
 		fmt.Println(display.Emoji("✅", "[OK]") + " " + serverCLIText("server_cli.maintenance.restore_succeeded"))
-		startCommand, commandErr := service.NewServiceManager(authCfg).StartCommand()
+		startCommand, commandErr := svcmgr.NewServiceManager(authCfg).StartCommand()
 		if commandErr != nil {
 			slog.Warn("could not detect service start command after restore", "err", commandErr)
 			fmt.Fprintln(os.Stderr, serverCLIText("server_cli.maintenance.restore_start_command_unavailable"))

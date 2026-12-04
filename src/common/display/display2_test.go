@@ -196,9 +196,20 @@ func TestEmojiRequiresBothOutputStreamsToBeTerminals(t *testing.T) {
 	resetState(t)
 	setEnv(t, "TERM", "xterm-256color")
 	setEnv(t, "NO_COLOR", "")
+	previousStderr := os.Stderr
+	_, redirectedStderr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = redirectedStderr
+	t.Cleanup(func() {
+		os.Stderr = previousStderr
+		_ = redirectedStderr.Close()
+	})
 	stdoutFD := int(os.Stdout.Fd())
 	previousTerminal := isTerminalFunc
 	isTerminalFunc = func(fd int) bool { return fd == stdoutFD }
+	t.Cleanup(func() { isTerminalFunc = previousTerminal })
 	InitOutput("auto")
 	if !IsColorOutputEnabled() {
 		t.Fatal("color should remain enabled for the terminal stdout stream")
@@ -206,7 +217,6 @@ func TestEmojiRequiresBothOutputStreamsToBeTerminals(t *testing.T) {
 	if IsEmojiOutputEnabled() {
 		t.Fatal("emoji should be disabled when the stderr stream is redirected")
 	}
-	isTerminalFunc = previousTerminal
 }
 
 func TestColorEnabledWithForce(t *testing.T) {

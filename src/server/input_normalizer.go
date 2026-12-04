@@ -128,7 +128,7 @@ var formInputKinds = map[string]map[string]formInputKind{
 	// The template renders this as type=password, but it is a pasted API token,
 	// which PART 1 explicitly classifies as ordinary trimmed text.
 	"/server/preferences/token/restore": {
-		"token": formInputPastedToken,
+		"owner_token": formInputPastedToken,
 	},
 }
 

@@ -1,17 +1,16 @@
 {{define "public/pwa_install"}}
-<section class="section-card" data-pwa-install-section hidden aria-labelledby="pwa-install-title">
-  <h2 class="section-card-title" id="pwa-install-title">{{t "pwa.install_title"}}</h2>
-  <button type="button" class="btn btn-secondary pwa-install-button" data-pwa-install hidden>{{t "pwa.install"}}</button>
-  <dialog class="pwa-install-dialog" id="pwa-install-dialog" aria-labelledby="pwa-install-dialog-title">
-    <header class="mobile-preferences-header">
-      <h2 id="pwa-install-dialog-title">{{t "pwa.install_title"}}</h2>
-      <form method="dialog"><button type="submit" class="btn-secondary" aria-label="{{t "common.close"}}">×</button></form>
-    </header>
-    <ol class="pwa-install-dialog__steps">
-      <li>{{t "pwa.ios_share"}} <img class="pwa-install-dialog__step-icon" src="{{asset "/static/icons/ios-share.svg"}}" width="20" height="20" alt="{{t "pwa.ios_share"}}"></li>
-      <li>{{t "pwa.ios_add_to_home"}}</li>
-      <li>{{t "pwa.ios_add"}}</li>
-    </ol>
-  </dialog>
+<section class="section-card" id="install" aria-labelledby="install-heading">
+  <h2 class="section-card-title" id="install-heading">{{t "pwa.install_title"}}</h2>
+  <p>{{t "pwa.install_why"}}</p>
+  <p>{{t "pwa.install_no_account"}}</p>
+  <h3>{{t "pwa.install_steps_heading"}}</h3>
+  <ol class="install-steps">
+    <li>{{t "pwa.install_chrome_edge"}}</li>
+    <li>{{t "pwa.ios_share"}} {{t "pwa.ios_add_to_home"}} {{t "pwa.ios_add"}}</li>
+    <li>{{t "pwa.install_safari_macos"}}</li>
+    <li>{{t "pwa.install_firefox_android"}}</li>
+    <li>{{t "pwa.install_firefox_desktop"}}</li>
+  </ol>
+  <button type="button" class="btn btn-primary" data-install-action hidden>{{t "pwa.install_action"}}</button>
 </section>
 {{end}}

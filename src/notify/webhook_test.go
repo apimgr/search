@@ -129,6 +129,7 @@ func TestWebhookRequestRejectsUnsafeAndUnknownTargets(t *testing.T) {
 	for _, test := range []delivery{
 		{url: "http://example.com/hook", transport: "generic"},
 		{url: "https://user:pass@example.com/hook", transport: "generic"},
+		{url: "https://example.com/hook#fragment", transport: "generic"},
 		{url: "https://example.com/hook", transport: "other"},
 	} {
 		if _, _, _, err := webhookRequest(test); err == nil {

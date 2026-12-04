@@ -61,7 +61,8 @@
       "science": "Wetenschap",
       "it": "IT",
       "social": "Sociaal"
-    }
+    },
+    "download": "Downloaden"
   },
   "auth": {
     "login": "Inloggen",
@@ -369,6 +370,7 @@
       "linked_updated": "Gekoppeld token bijgewerkt",
       "reveal": "Token tonen",
       "new_token": "Nieuw token",
+      "new_token_help": "Bij verzenden wordt een privétoken aangemaakt, in deze browser opgeslagen en hier één keer getoond.",
       "revoke_primary_heading": "Primair token intrekken",
       "revoke_primary_summary": "{linked_count} gekoppelde tokens en {resource_count} {resources} worden verwijderd, inclusief alles wat met een gekoppeld token is gemaakt.",
       "revoke_primary_button": "Primair token intrekken en alles verwijderen",
@@ -1237,7 +1239,8 @@
     "input_value": "Invoerwaarde",
     "copy_to_clipboard": "Naar klembord kopieren",
     "skip_to_main_content": "Naar hoofdinhoud springen",
-    "breadcrumb": "Kruimelpad"
+    "breadcrumb": "Kruimelpad",
+    "notifications": "Meldingen"
   },
   "header": {
     "theme_label_dark": "Lichte modus",
@@ -2342,7 +2345,15 @@
     "ios_share": "Tik in Safari op de Deel-knop.",
     "ios_add_to_home": "Kies ‘Zet op beginscherm’.",
     "ios_add": "Tik rechtsboven op ‘Voeg toe’.",
-    "offline_title": "Offline"
+    "install_why": "De app opent in een eigen venster, voegt een pictogram toe aan het startscherm of de launcher, start snel en houdt gecachte pagina’s offline beschikbaar.",
+    "install_no_account": "Een appwinkel, account of extra toestemming is niet nodig. Verwijder de app via de gebruikelijke appbediening van je browser of apparaat.",
+    "install_steps_heading": "Installatiestappen",
+    "install_chrome_edge": "Chrome en Edge: kies het installatiepictogram in de adresbalk of kies Installeren in het browsermenu.",
+    "install_safari_macos": "Safari op macOS: kies Archief en daarna Voeg toe aan Dock.",
+    "install_firefox_android": "Firefox op Android: open het menu en kies Installeren.",
+    "install_firefox_desktop": "Firefox op desktop ondersteunt geen app-installatie; gebruik de browser zoals gewoonlijk.",
+    "offline_title": "Offline",
+    "install_action": "Installeren"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Zoekopdracht",
       "search_query_response_1a896081c8ca": "Reactie op zoekvraag",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Versieloze servicedetectie die overeenkomt met GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "API-root ontdekken",
       "whether_the_answer_was_found_a39e56aa5ba7": "Of het antwoord gevonden is",
       "video_duration_in_seconds_when_known_90ec888b5534": "Videoduur in seconden, indien bekend",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Startdatum voor aangepast bereik (JJJJ-MM-DD)",

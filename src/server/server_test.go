@@ -321,7 +321,7 @@ func TestDebugComponentsPageRequiresOperatorAndRendersGallery(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
-		t.Fatalf("authenticated gallery status = %d, want %d", response.Code, http.StatusOK)
+		t.Fatalf("authenticated gallery status = %d, want %d; body=%q", response.Code, http.StatusOK, response.Body.String())
 	}
 	assertServerPageConformance(t, "/debug/components", response.Body.String(), false)
 	assertComponentGalleryCardStructure(t, response.Body.String())
@@ -450,8 +450,14 @@ func TestGraphQLDocsFormUsesNativeGETQuery(t *testing.T) {
 	if !strings.HasSuffix(formAction, "/api/v1/server/graphql") {
 		t.Fatalf("GraphQL docs form action = %q, want versioned endpoint", formAction)
 	}
-	if !strings.Contains(pageResponse.Body.String(), `src="/static/js/docs-graphql.js`) {
-		t.Fatal("GraphQL docs page does not load the self-hosted explorer module")
+	if !strings.Contains(pageResponse.Body.String(), `src="/static/js/app.js`) || !strings.Contains(pageResponse.Body.String(), `id="graphiql"`) {
+		t.Fatal("GraphQL docs page does not bootstrap the self-hosted explorer module")
+	}
+	moduleRequest := newHTMLPageRequest(http.MethodGet, "/static/js/docs-graphql.js", nil)
+	moduleResponse := httptest.NewRecorder()
+	handler.ServeHTTP(moduleResponse, moduleRequest)
+	if moduleResponse.Code != http.StatusOK || !strings.Contains(moduleResponse.Body.String(), "MonacoEnvironment") || !strings.Contains(moduleResponse.Body.String(), "new Worker") {
+		t.Fatalf("self-hosted GraphQL explorer module status = %d", moduleResponse.Code)
 	}
 
 	queryRequest := contentNegotiationRequest(http.MethodGet, "/api/v1/server/graphql?query=%7B+health+%7B+status+version+%7D+%7D", nil)
@@ -870,13 +876,13 @@ func TestNVDHealthUses48HourFreshnessWindow(t *testing.T) {
 }
 
 func TestHealthRegistryRebuildsDynamicBlocklistSources(t *testing.T) {
-	manager := security.NewBlocklistManagerWithSecurityDir(t.TempDir(), t.TempDir(), []security.BlocklistSource{{Name: "old_feed", URL: "https://example.test/old", Type: "cidr", Enabled: true}})
+	manager := security.NewBlocklistManagerWithSecurityDir(t.TempDir(), t.TempDir(), []security.BlocklistSource{{Name: "old_feed", URL: "https://example.test/old", Type: "ip", Format: "cidr", Enabled: true}})
 	s := &Server{config: config.DefaultServerConfig(), blocklistManager: manager}
 	s.rebuildHealthRegistry()
 	if !hasHealthCheck(s.currentHealthRegistry().Checks(), "blocklist_old_feed") {
 		t.Fatal("initial blocklist source was not registered")
 	}
-	manager.SetSources([]security.BlocklistSource{{Name: "new_feed", URL: "https://example.test/new", Type: "cidr", Enabled: true}})
+	manager.SetSources([]security.BlocklistSource{{Name: "new_feed", URL: "https://example.test/new", Type: "ip", Format: "cidr", Enabled: true}})
 	s.rebuildHealthRegistry()
 	checks := s.currentHealthRegistry().Checks()
 	if !hasHealthCheck(checks, "blocklist_new_feed") || hasHealthCheck(checks, "blocklist_old_feed") {
@@ -913,22 +919,26 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 	workerText := string(worker)
 	for _, marker := range []string{
 		"const STRINGS_CACHE = 'search-offline-strings'",
+		"const OFFLINE_VARIANT_KEY = '/__offline/current-variant'",
 		"lang: 'en', dir: 'ltr'",
 		"offline-strings.json",
 		"Object.assign({}, DEFAULT_STRINGS",
 		"async function offlineFallbackResponse(request)",
 		"if (response.redirected || response.type === 'opaqueredirect')",
-		"response.headers.get('X-Offline-Cache') === 'public'",
-		"async function pageCacheKey(request)",
-		"const theme = values.theme || 'dark'",
-		"const language = values.lang || request.headers.get('Accept-Language') || ''",
-		"const consent = values.cookie_consent || ''",
-		"async function deletePageCacheVariants(cache, request)",
-		"await deletePageCacheVariants(cache, request)",
+		"response.headers.get('X-Offline-Cache') === 'public' && validOfflineVariant(variant)",
+		"function validOfflineVariant(variant)",
+		"function offlineKey(variant, url)",
+		"async function currentOfflineVariant(cache)",
+		"async function deleteOfflineCopies(cache, url)",
+		"data.type === 'OFFLINE_VARIANT'",
+		"cache.put(OFFLINE_VARIANT_KEY, new Response(data.variant))",
 	} {
 		if !strings.Contains(workerText, marker) {
 			t.Errorf("service worker offline fallback missing shared-shell marker %q", marker)
 		}
+	}
+	if strings.Contains(workerText, "cookieStore") || strings.Contains(workerText, "__offline_pages__") {
+		t.Error("service worker derives offline variants from cookies instead of the rendered page variant")
 	}
 	if strings.Contains(workerText, "'/offline.html'") {
 		t.Error("service worker precaches a static offline page")
@@ -1203,7 +1213,7 @@ func readAITemplateRouteTables(t *testing.T, lines []string) map[string]bool {
 				continue
 			}
 			path = strings.ReplaceAll(path, "/api/{api_version}", "/api/v1")
-			if path == "/api/v1/" || path == "/api/v1" || strings.HasSuffix(path, "/{resource}") {
+			if path == "/api/v1/" || strings.HasSuffix(path, "/{resource}") {
 				continue
 			}
 			paths := []string{path}
@@ -5359,7 +5369,7 @@ func TestApplyEngineConfigurationUsesServerSettings(t *testing.T) {
 	configuredCategories := []string{"science"}
 	applyEngineConfiguration(registry, map[string]config.EngineConfig{
 		"duckduckgo": {Priority: 10, Categories: []string{"general"}},
-		"google":     {Priority: 5, Categories: configuredCategories},
+		"google":     {Priority: 5, Categories: configuredCategories, ProxyChain: "research"},
 	})
 
 	for _, registered := range registry.GetAll() {
@@ -5386,8 +5396,8 @@ func TestApplyEngineConfigurationUsesServerSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !google.IsEnabled() || google.GetPriority() != 5 || !google.SupportsCategory(model.CategoryScience) {
-		t.Errorf("Google config = enabled %v, priority %d, science %v", google.IsEnabled(), google.GetPriority(), google.SupportsCategory(model.CategoryScience))
+	if !google.IsEnabled() || google.GetPriority() != 5 || !google.SupportsCategory(model.CategoryScience) || google.GetConfig().ProxyChain != "research" {
+		t.Errorf("Google config = enabled %v, priority %d, science %v, proxy chain %q", google.IsEnabled(), google.GetPriority(), google.SupportsCategory(model.CategoryScience), google.GetConfig().ProxyChain)
 	}
 	configuredCategories[0] = "general"
 	if !google.SupportsCategory(model.CategoryScience) {

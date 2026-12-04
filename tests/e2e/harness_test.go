@@ -44,10 +44,11 @@ import (
 const e2eOperatorToken = "e2e-operator-token-do-not-use-in-production"
 
 var (
-	sharedOnce  sync.Once
-	sharedHTTP  *httptest.Server
-	sharedTitle string
-	sharedDescr string
+	sharedOnce     sync.Once
+	sharedHTTP     *httptest.Server
+	sharedTitle    string
+	sharedDescr    string
+	sharedGeoIPDir string
 
 	coreSearchOnce         sync.Once
 	coreSearchHTTP         *httptest.Server
@@ -807,6 +808,42 @@ func setE2ERateLimitBudget(cfg *config.ServerConfig) {
 	cfg.Server.RateLimit.GlobalBurst = requests
 }
 
+func configureE2EOfflineProviders(cfg *config.ServerConfig) {
+	cfg.Search.Timeout = 2
+	for _, name := range []string{"CONFIG_DIR", "DATA_DIR", "LOG_DIR", "CACHE_DIR", "BACKUP_DIR", "DATABASE_DIR"} {
+		if dir := strings.TrimSpace(os.Getenv(name)); dir != "" {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				panic(fmt.Errorf("create E2E runtime directory from %s: %w", name, err))
+			}
+		}
+	}
+	cfg.Server.Scheduler.Tasks.GeoIPUpdate.Enabled = false
+	cfg.Server.Scheduler.Tasks.BlocklistUpdate.Enabled = false
+	cfg.Server.Scheduler.Tasks.CVEUpdate.Enabled = false
+	cfg.Server.Scheduler.Tasks.UpdateCheck.Enabled = false
+	for name, engineConfig := range cfg.Engines {
+		engineConfig.Timeout = 1
+		cfg.Engines[name] = engineConfig
+	}
+	if sharedGeoIPDir == "" {
+		geoIPRoot := filepath.Join(os.TempDir(), config.ProjectOrg)
+		if err := os.MkdirAll(geoIPRoot, 0700); err != nil {
+			panic(fmt.Errorf("create E2E GeoIP temp root: %w", err))
+		}
+		geoIPDir, err := os.MkdirTemp(geoIPRoot, config.InternalName+"-e2e-geoip-")
+		if err != nil {
+			panic(fmt.Errorf("create E2E GeoIP directory: %w", err))
+		}
+		sharedGeoIPDir = geoIPDir
+		for _, name := range []string{"user-country.mmdb", "origin-asn.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"} {
+			if err := os.WriteFile(filepath.Join(sharedGeoIPDir, name), nil, 0600); err != nil {
+				panic(fmt.Errorf("write E2E GeoIP placeholder %s: %w", name, err))
+			}
+		}
+	}
+	cfg.Server.GeoIP.Dir = sharedGeoIPDir
+}
+
 // newTestSite boots the application once per run and returns a live
 // httptest.Server in front of the real handler.
 //
@@ -828,6 +865,8 @@ func newTestSite(t *testing.T) *httptest.Server {
 		// Keep rate limiting active while preventing page crawls from exercising
 		// limits that have separate coverage in src/server.
 		setE2ERateLimitBudget(cfg)
+		// The isolated browser network cannot reach external data providers.
+		configureE2EOfflineProviders(cfg)
 		// The suite serves the application over httptest's HTTP listener, so
 		// CSP must not upgrade same-origin browser form/fetch requests to HTTPS.
 		cfg.Server.Security.Headers.ContentSecurityPolicy = strings.ReplaceAll(
@@ -987,6 +1026,7 @@ func newCoreSearchTestSite(t *testing.T) *httptest.Server {
 		cfg := config.DefaultServerConfig()
 		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		cfg.Server.Token = e2eOperatorToken
+		configureE2EOfflineProviders(cfg)
 		securityRoot := filepath.Join(os.TempDir(), config.ProjectOrg)
 		if err := os.MkdirAll(securityRoot, 0700); err != nil {
 			panic(fmt.Errorf("create E2E temp root: %w", err))
@@ -1004,7 +1044,8 @@ func newCoreSearchTestSite(t *testing.T) *httptest.Server {
 		if err := os.WriteFile(filepath.Join(blocklistDir, "e2e.txt"), []byte("blocked.example.test\n"), 0600); err != nil {
 			panic(fmt.Errorf("write E2E blocklist: %w", err))
 		}
-		cfg.Server.Security.ExtraSources = []config.BlocklistSourceConfig{{ID: "e2e", URL: "https://blocklist.example.test/domains.txt", Type: "domain", Enabled: true}}
+		e2eBlocklistEnabled := true
+		cfg.Server.Security.ExtraSources = []config.BlocklistSourceConfig{{ID: "e2e", URL: "https://blocklist.example.test/domains.txt", Type: "domain", Enabled: &e2eBlocklistEnabled}}
 		setE2ERateLimitBudget(cfg)
 		cfg.Server.Security.Headers.ContentSecurityPolicy = strings.ReplaceAll(
 			cfg.Server.Security.Headers.ContentSecurityPolicy,
@@ -1055,6 +1096,7 @@ func newTrackedSite(t *testing.T) *httptest.Server {
 		cfg := config.DefaultServerConfig()
 		cfg.Server.Token = e2eOperatorToken
 		setE2ERateLimitBudget(cfg)
+		configureE2EOfflineProviders(cfg)
 		cfg.Search.Widgets.Enabled = false
 		cfg.Server.Tracking = config.TrackingConfig{
 			Type: "plausible",
@@ -1098,6 +1140,10 @@ func shutdownTestSite() {
 	if sharedHTTP != nil {
 		sharedHTTP.Close()
 		sharedHTTP = nil
+	}
+	if sharedGeoIPDir != "" {
+		_ = os.RemoveAll(sharedGeoIPDir)
+		sharedGeoIPDir = ""
 	}
 	if e2eOriginalTransport != nil {
 		http.DefaultTransport = e2eOriginalTransport
@@ -1258,7 +1304,7 @@ func (s *session) get(path string, mutate ...func(*http.Request)) (*http.Respons
 // without JavaScript would. The client does not follow redirects so the caller
 // can assert on the 303 and its Location, which is what proves the no-JS
 // redirect path works.
-func (s *session) postForm(path string, form url.Values) (*http.Response, string) {
+func (s *session) postForm(path string, form url.Values, mutate ...func(*http.Request)) (*http.Response, string) {
 	s.t.Helper()
 
 	req, err := http.NewRequest(http.MethodPost, s.baseURL+path, strings.NewReader(form.Encode()))
@@ -1270,6 +1316,9 @@ func (s *session) postForm(path string, form url.Values) (*http.Response, string
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("Sec-Fetch-Mode", "navigate")
 	req.Header.Set("Sec-Fetch-Dest", "document")
+	for _, change := range mutate {
+		change(req)
+	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -1293,10 +1342,10 @@ func asOperator(req *http.Request) {
 // csrfTokenFor loads path, extracts the csrf_token hidden field, and returns it
 // along with the response cookie of the same name. The CSRF middleware uses a
 // stateless double-submit pattern (PART 11), so a raw client must echo both.
-func (s *session) csrfTokenFor(path string) (field string, cookie *http.Cookie) {
+func (s *session) csrfTokenFor(path string, mutate ...func(*http.Request)) (field string, cookie *http.Cookie) {
 	s.t.Helper()
 
-	resp, body := s.get(path)
+	resp, body := s.get(path, mutate...)
 
 	const marker = `name="csrf_token" value="`
 	idx := strings.Index(body, marker)

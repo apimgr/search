@@ -4,10 +4,10 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -23,7 +23,7 @@ func isProcessRunning(pid int) bool {
 	}
 	// On Unix, FindProcess always succeeds — send signal 0 to check existence
 	err = process.Signal(syscall.Signal(0))
-	return err == nil
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // isOurProcess verifies the process is actually our binary (not a PID reuse).
@@ -39,7 +39,7 @@ func isOurProcess(pid int) bool {
 		}
 		return false
 	}
-	return strings.Contains(filepath.Base(exePath), "search")
+	return sameExecutableName(exePath)
 }
 
 // isOurProcessPS checks process identity on macOS/BSD using ps.
@@ -49,5 +49,5 @@ func isOurProcessPS(pid int) bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(output), "search")
+	return sameExecutableName(strings.TrimSpace(string(output)))
 }

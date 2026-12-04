@@ -185,6 +185,48 @@ func TestGeneratedLogConfigUsesSharedDefaultsAndOnlyOverrides(t *testing.T) {
 	}
 }
 
+func TestPeekServerAuditSettingsUsesMergedLogsDropIns(t *testing.T) {
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  logs:\n    audit:\n      filename: audit-main.jsonl\n      group: main-readers\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropInDir := filepath.Join(configDir, "yaml.d")
+	if err := os.Mkdir(dropInDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDir, "logs.yml"), []byte("server:\n  logs:\n    audit:\n      filename: audit-custom.jsonl\n      group: readers\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filename, group, err := PeekServerAuditSettings(configPath)
+	if err != nil {
+		t.Fatalf("PeekServerAuditSettings() error = %v", err)
+	}
+	if filename != "audit-custom.jsonl" || group != "readers" {
+		t.Fatalf("PeekServerAuditSettings() = (%q, %q), want configured values", filename, group)
+	}
+	if !validAuditFilename("a1._-z") || validAuditFilename("../audit.log") || validAuditFilename(".hidden") || validAuditFilename(strings.Repeat("a", 65)) {
+		t.Fatal("audit filename validation did not enforce the basename contract")
+	}
+}
+
+func TestAuditLogFilenameConfigRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	cfg := DefaultServerConfig()
+	cfg.Server.Logs.Audit.Filename = "audit-custom.jsonl"
+	cfg.Server.Logs.Audit.Group = "readers"
+	if err := cfg.SaveServerConfigToFile(path); err != nil {
+		t.Fatalf("save audit settings: %v", err)
+	}
+	loaded, err := LoadServerConfigFromFile(path)
+	if err != nil {
+		t.Fatalf("load audit settings: %v", err)
+	}
+	if got := AuditLogFilename(loaded); got != "audit-custom.jsonl" || loaded.Server.Logs.Audit.Group != "readers" {
+		t.Fatalf("loaded audit settings = (%q, %q), want configured values", got, loaded.Server.Logs.Audit.Group)
+	}
+}
+
 func fileMode(t *testing.T, path string) os.FileMode {
 	t.Helper()
 	info, err := os.Stat(path)

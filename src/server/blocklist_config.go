@@ -22,11 +22,23 @@ func blocklistSources(configured []config.BlocklistSourceConfig) []security.Bloc
 			continue
 		}
 		parsedURL, err := url.ParseRequestURI(strings.TrimSpace(source.URL))
-		if !validBlocklistSourceName(name) || err != nil || parsedURL.Scheme != "https" || parsedURL.Host == "" || parsedURL.User != nil || (source.Type != "ip" && source.Type != "cidr" && source.Type != "domain") {
+		if !validBlocklistSourceName(name) || err != nil || parsedURL.Scheme != "https" || parsedURL.Host == "" || parsedURL.User != nil || (source.Type != "ip" && source.Type != "domain") {
 			slog.Warn("invalid blocklist source ignored")
 			continue
 		}
-		configuredSource := security.BlocklistSource{Name: name, URL: parsedURL.String(), Type: source.Type, Enabled: source.Enabled}
+		format := strings.TrimSpace(source.Format)
+		if format == "" {
+			format = "auto"
+		}
+		if !security.ValidBlocklistFormat(source.Type, format) {
+			slog.Warn("invalid blocklist source ignored")
+			continue
+		}
+		enabled := true
+		if source.Enabled != nil {
+			enabled = *source.Enabled
+		}
+		configuredSource := security.BlocklistSource{Name: name, URL: parsedURL.String(), Type: source.Type, Format: format, Enabled: enabled}
 		if _, exists := indices[name]; exists {
 			slog.Warn("duplicate blocklist source ignored")
 			continue

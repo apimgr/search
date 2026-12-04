@@ -61,7 +61,8 @@
       "science": "سائنس",
       "it": "آئی ٹی",
       "social": "سماجی"
-    }
+    },
+    "download": "ڈاؤن لوڈ کریں"
   },
   "auth": {
     "login": "لاگ ان",
@@ -369,6 +370,7 @@
       "linked_updated": "منسلک ٹوکن اپ ڈیٹ ہوگیا",
       "reveal": "ٹوکن دکھائیں",
       "new_token": "نیا ٹوکن",
+      "new_token_help": "جمع کرانے پر ایک نجی ٹوکن بنایا جائے گا، اس براؤزر میں محفوظ ہوگا اور یہاں صرف ایک بار دکھایا جائے گا۔",
       "revoke_primary_heading": "بنیادی ٹوکن منسوخ کریں",
       "revoke_primary_summary": "{linked_count} منسلک ٹوکن اور {resource_count} {resources} حذف ہو جائیں گے، بشمول منسلک ٹوکن سے بنائی گئی ہر چیز۔",
       "revoke_primary_button": "بنیادی ٹوکن منسوخ کریں اور سب کچھ حذف کریں",
@@ -1237,7 +1239,8 @@
     "input_value": "ان پٹ ويليو",
     "copy_to_clipboard": "کلپ بورڈ ميں کاپی کريں",
     "skip_to_main_content": "اصل مواد تک جائيں",
-    "breadcrumb": "نیویگیشن کی راہ"
+    "breadcrumb": "نیویگیشن کی راہ",
+    "notifications": "اطلاعات"
   },
   "header": {
     "theme_label_dark": "روشن موڈ",
@@ -2342,7 +2345,15 @@
     "ios_share": "Safari میں شیئر بٹن دبائیں۔",
     "ios_add_to_home": "’ہوم اسکرین پر شامل کریں‘ منتخب کریں۔",
     "ios_add": "اوپر دائیں جانب ’شامل کریں‘ دبائیں۔",
-    "offline_title": "آف لائن"
+    "install_why": "یہ اپنی الگ ونڈو میں کھلتی ہے، لانچر یا ہوم اسکرین پر آئیکن شامل کرتی ہے، تیزی سے شروع ہوتی ہے اور محفوظ شدہ صفحات آف لائن دستیاب رکھتی ہے۔",
+    "install_no_account": "ایپ اسٹور، اکاؤنٹ یا اضافی اجازت درکار نہیں۔ براؤزر یا آلے کے معمول کے ایپ کنٹرولز سے اسے ہٹائیں۔",
+    "install_steps_heading": "انسٹال کرنے کے مراحل",
+    "install_chrome_edge": "Chrome اور Edge: ایڈریس بار میں انسٹال آئیکن منتخب کریں یا براؤزر مینو سے انسٹال منتخب کریں۔",
+    "install_safari_macos": "macOS پر Safari: File منتخب کریں، پھر Add to Dock۔",
+    "install_firefox_android": "Android پر Firefox: مینو کھولیں اور Install منتخب کریں۔",
+    "install_firefox_desktop": "ڈیسک ٹاپ Firefox ایپ انسٹالیشن کی حمایت نہیں کرتا؛ براؤزر معمول کے مطابق استعمال کریں۔",
+    "offline_title": "آف لائن",
+    "install_action": "انسٹال کریں"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "تلاش کا استفسار",
       "search_query_response_1a896081c8ca": "تلاش کے سوال کا جواب",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "GET /api/autodiscover سے مماثل ورژن لیس سروس دریافت",
+      "api_root_discovery_0f46f67bcd47": "API روٹ کی دریافت",
       "whether_the_answer_was_found_a39e56aa5ba7": "اس کا جواب ملا یا نہیں۔",
       "video_duration_in_seconds_when_known_90ec888b5534": "ویڈیو کا دورانیہ سیکنڈوں میں معلوم ہونے پر",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "حسب ضرورت رینج کے لیے تاریخ آغاز (YYYY-MM-DD)",

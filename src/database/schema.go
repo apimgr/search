@@ -374,6 +374,10 @@ func initServerSchema(ctx context.Context, db *DB) error {
 			value TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS {prefix}token_view_nonces (
+			nonce TEXT PRIMARY KEY,
+			expires_at INTEGER NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS {prefix}server_request_stats_hourly (
 			hour INTEGER PRIMARY KEY,
 			request_count INTEGER NOT NULL DEFAULT 0

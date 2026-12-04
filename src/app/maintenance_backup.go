@@ -75,29 +75,22 @@ func runMaintenanceBackupTest(filename string) error {
 	if err != nil {
 		return err
 	}
+	password, err := maintenanceBackupTestPassword(paths, backupPasswordFromEnvironment(), func() string {
+		return readBackupPassword(serverCLIText("server_cli.maintenance.backup_test_password_prompt"))
+	})
+	if err != nil {
+		return err
+	}
 	var failures []error
-	for _, path := range paths {
-		fmt.Println(filepath.Base(path))
-		password := ""
-		if backup.IsEncrypted(path) {
-			password = backupPasswordFromEnvironment()
-			if password == "" {
-				password = readBackupPassword(serverCLIText("server_cli.maintenance.backup_test_password_prompt"))
-			}
-			if password == "" {
-				return errors.New(serverCLIText("server_cli.maintenance.backup_test_password_terminal_required"))
-			}
-			mgr.SetPassword(password)
-		} else {
-			mgr.SetPassword("")
-		}
-		result, verifyErr := mgr.VerifyBackup(path)
-		if verifyErr != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", filepath.Base(path), verifyErr))
+	for _, archive := range verifyMaintenanceBackupArchives(mgr, paths, password) {
+		fmt.Println(filepath.Base(archive.Path))
+		if archive.Err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", filepath.Base(archive.Path), archive.Err))
 			continue
 		}
+		result := archive.Result
 		if result == nil {
-			failures = append(failures, fmt.Errorf("%s: %s", filepath.Base(path), serverCLIText("server_cli.maintenance.backup_test_no_results")))
+			failures = append(failures, fmt.Errorf("%s: %s", filepath.Base(archive.Path), serverCLIText("server_cli.maintenance.backup_test_no_results")))
 			continue
 		}
 		checks := []struct {
@@ -121,12 +114,12 @@ func runMaintenanceBackupTest(filename string) error {
 			fmt.Printf("  %s: %s\n", check.name, status)
 		}
 		if !result.AllPassed {
-			failures = append(failures, fmt.Errorf("%s: %s: %s", filepath.Base(path), serverCLIText("server_cli.maintenance.backup_test_checks_failed"), strings.Join(result.Errors, "; ")))
+			failures = append(failures, fmt.Errorf("%s: %s: %s", filepath.Base(archive.Path), serverCLIText("server_cli.maintenance.backup_test_checks_failed"), strings.Join(result.Errors, "; ")))
 			continue
 		}
-		pgpChecked, err := verifyBackupPGPKeypair(path, password)
+		pgpChecked, err := verifyBackupPGPKeypair(archive.Path, password)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", filepath.Base(path), err))
+			failures = append(failures, fmt.Errorf("%s: %w", filepath.Base(archive.Path), err))
 			continue
 		}
 		if pgpChecked {
@@ -136,6 +129,50 @@ func runMaintenanceBackupTest(filename string) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+type maintenanceBackupArchiveResult struct {
+	Path   string
+	Result *backup.VerificationResult
+	Err    error
+}
+
+func verifyMaintenanceBackupArchives(mgr *backup.Manager, paths []string, password string) []maintenanceBackupArchiveResult {
+	results := make([]maintenanceBackupArchiveResult, 0, len(paths))
+	for _, path := range paths {
+		mgr.SetPassword("")
+		if backup.IsEncrypted(path) {
+			mgr.SetPassword(password)
+		}
+		result, err := mgr.VerifyBackup(path)
+		if err == nil && result == nil {
+			err = errors.New(serverCLIText("server_cli.maintenance.backup_test_no_results"))
+		}
+		if err == nil && backup.IsEncrypted(path) && !result.DecryptValid {
+			result.Errors = []string{"password_mismatch"}
+		}
+		results = append(results, maintenanceBackupArchiveResult{Path: path, Result: result, Err: err})
+	}
+	return results
+}
+
+func maintenanceBackupTestPassword(paths []string, environmentPassword string, prompt func() string) (string, error) {
+	needsPassword := false
+	for _, path := range paths {
+		needsPassword = needsPassword || backup.IsEncrypted(path)
+	}
+	if !needsPassword {
+		return "", nil
+	}
+	if environmentPassword != "" {
+		return environmentPassword, nil
+	}
+	if prompt != nil {
+		if password := prompt(); password != "" {
+			return password, nil
+		}
+	}
+	return "", errors.New(serverCLIText("server_cli.maintenance.backup_test_password_terminal_required"))
 }
 
 func maintenanceBackupTestTargets(mgr *backup.Manager, backupDir, filename string) ([]string, error) {

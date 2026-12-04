@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/search/src/common/proxychain"
 	"github.com/apimgr/search/src/model"
 )
 
@@ -50,6 +51,7 @@ type mockEngine struct {
 	searchCalls   int64
 	searchDelay   time.Duration
 	searchQuery   string
+	proxyChain    string
 }
 
 func newMockEngine(name string, category model.Category, enabled bool) *mockEngine {
@@ -73,6 +75,7 @@ func (m *mockEngine) Search(ctx context.Context, query *model.Query) ([]model.Se
 	err := m.searchError
 	results := m.searchResults
 	m.searchQuery = query.Text
+	m.proxyChain = proxychain.NameFromContext(ctx)
 	m.mu.Unlock()
 
 	if delay > 0 {
@@ -109,6 +112,19 @@ func (m *mockEngine) SetDelay(d time.Duration) {
 
 func (m *mockEngine) Calls() int {
 	return int(atomic.LoadInt64(&m.searchCalls))
+}
+
+func TestAggregatorTagsApplicationEngineRequestsWithConfiguredProxyChain(t *testing.T) {
+	engine := newMockEngine("fixture", model.CategoryGeneral, true)
+	engine.GetConfig().ProxyChain = "research"
+	aggregator := NewAggregatorSimple([]Engine{engine}, time.Second)
+	_, _ = aggregator.Search(context.Background(), &model.Query{Text: "test", Category: model.CategoryGeneral})
+	engine.mu.RLock()
+	got := engine.proxyChain
+	engine.mu.RUnlock()
+	if got != "research" {
+		t.Fatalf("engine proxy chain = %q, want research", got)
+	}
 }
 
 // Tests for BaseEngine

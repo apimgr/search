@@ -54,7 +54,10 @@ func generate() error {
 	if err != nil {
 		return fmt.Errorf("format generated GraphQL source: %w", err)
 	}
-	return writeFile(filepath.Join(root, "src/graphql/schema_generated.go"), formatted)
+	if err := writeFile(filepath.Join(root, "src/graphql/schema_generated.go"), formatted); err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(root, "src/graphql/schema.graphql"), []byte(sdl))
 }
 
 func writeFile(path string, data []byte) error {

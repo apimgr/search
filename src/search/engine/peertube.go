@@ -1,10 +1,10 @@
 package engine
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/common/closeutil"
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 const peerTubeInstance = "peertube.tv"
@@ -38,7 +38,7 @@ func NewPeerTubeEngine() *PeerTube {
 	config.SupportsTor = false
 	return &PeerTube{
 		BaseEngine: search.NewBaseEngine(config),
-		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second, Transport: SharedTransport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		client: commonhttputil.RetryingClient(&http.Client{Timeout: 10 * time.Second, Transport: SearchEngineTransport(), CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		}}),
 	}

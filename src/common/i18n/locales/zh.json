@@ -61,7 +61,8 @@
       "science": "科学",
       "it": "IT",
       "social": "社交"
-    }
+    },
+    "download": "下载"
   },
   "auth": {
     "login": "登录",
@@ -369,6 +370,7 @@
       "linked_updated": "已更新关联令牌",
       "reveal": "显示令牌",
       "new_token": "新建令牌",
+      "new_token_help": "提交后会创建一个私有令牌并保存在此浏览器中，且只在此处显示一次。",
       "revoke_primary_heading": "撤销主令牌",
       "revoke_primary_summary": "将删除 {linked_count} 个关联令牌和 {resource_count} 个{resources}，包括使用关联令牌创建的所有内容。",
       "revoke_primary_button": "撤销主令牌并删除所有内容",
@@ -1237,7 +1239,8 @@
     "input_value": "输入值",
     "copy_to_clipboard": "复制到剪贴板",
     "skip_to_main_content": "跳转到主要内容",
-    "breadcrumb": "面包屑导航"
+    "breadcrumb": "面包屑导航",
+    "notifications": "通知"
   },
   "header": {
     "theme_label_dark": "浅色模式",
@@ -2342,7 +2345,15 @@
     "ios_share": "轻点 Safari 中的“共享”按钮。",
     "ios_add_to_home": "选择“添加到主屏幕”。",
     "ios_add": "轻点右上角的“添加”。",
-    "offline_title": "离线"
+    "install_why": "应用会在独立窗口中打开，在启动器或主屏幕添加图标，启动迅速，并可离线访问已缓存的页面。",
+    "install_no_account": "无需应用商店、账号或额外权限。可通过浏览器或设备的常规应用管理功能移除。",
+    "install_steps_heading": "安装步骤",
+    "install_chrome_edge": "Chrome 和 Edge：选择地址栏中的安装图标，或从浏览器菜单中选择安装。",
+    "install_safari_macos": "macOS 上的 Safari：选择“文件”，然后选择“添加到 Dock”。",
+    "install_firefox_android": "Android 上的 Firefox：打开菜单并选择“安装”。",
+    "install_firefox_desktop": "桌面版 Firefox 不支持安装应用；请照常使用浏览器。",
+    "offline_title": "离线",
+    "install_action": "安装"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "搜索查询",
       "search_query_response_1a896081c8ca": "搜索查询响应",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "匹配 GET /api/autodiscover 的无版本服务发现",
+      "api_root_discovery_0f46f67bcd47": "API 根路径发现",
       "whether_the_answer_was_found_a39e56aa5ba7": "是否找到答案",
       "video_duration_in_seconds_when_known_90ec888b5534": "视频时长（已知时以秒为单位）",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "自定义范围的开始日期 (YYYY-MM-DD)",

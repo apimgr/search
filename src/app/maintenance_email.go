@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/email"
 	"github.com/apimgr/search/src/logging"
 )
@@ -88,7 +88,7 @@ func runMaintenanceEmail(action string, args []string) {
 		return
 	}
 	subject := "[TEST] " + previewSubject
-	audit := logging.NewManager(config.GetLogDir()).Audit()
+	audit := configuredLogManager().Audit()
 	err = mailer.SendTemplateTest(to, email.TemplateTest)
 	result := "success"
 	severity := logging.AuditSeverityInfo

@@ -22,8 +22,8 @@ import (
 	"github.com/apimgr/search/src/notify"
 	"github.com/apimgr/search/src/scheduler"
 	"github.com/apimgr/search/src/security"
-	"github.com/apimgr/search/src/service"
 	sigsvc "github.com/apimgr/search/src/signal"
+	"github.com/apimgr/search/src/svcmgr"
 	"github.com/apimgr/search/src/update"
 )
 
@@ -126,7 +126,7 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 	if s.logManager != nil && s.logManager.Audit() != nil {
 		s.logManager.Audit().LogEvent(logging.AuditAction("update.staged"), logging.AuditCategorySystem, logging.AuditSeverityInfo, logging.AuditActor{Type: "system", Username: "system"}, nil, "success", map[string]interface{}{"version": info.LatestVersion}, "")
 	}
-	if mailer := s.currentMailer(); service.NewServiceManager(s.config).UpdateNeedsManualRestart() && mailer != nil {
+	if mailer := s.currentMailer(); svcmgr.NewServiceManager(s.config).UpdateNeedsManualRestart() && mailer != nil {
 		if err := mailer.SendUpdateStaged(info.LatestVersion); err != nil {
 			slog.Error("failed to send update-staged notification", "latest_version", info.LatestVersion, "err", err)
 		}
@@ -555,6 +555,11 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				return err
 			}
 			slog.Info("expired CAPTCHA challenge cleanup complete", "removed", removedChallenges)
+			removedViewNonces, err := s.dbManager.ServerDB().CleanupExpiredTokenViewNonces(ctx, time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			slog.Info("expired token-view nonce cleanup complete", "removed", removedViewNonces)
 			return nil
 		},
 		IPBlockCleanup: func(ctx context.Context) error {

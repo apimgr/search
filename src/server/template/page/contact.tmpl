@@ -239,10 +239,8 @@
       <p class="captcha-label">{{t "contact.captcha_label"}} <span class="required" aria-label="{{t "errors.required"}}">*</span></p>
       {{if eq .CaptchaProvider "recaptcha"}}
       <div class="g-recaptcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
-      <script src="https://www.google.com/recaptcha/api.js" async defer></script>
       {{else if eq .CaptchaProvider "hcaptcha"}}
       <div class="h-captcha" data-sitekey="{{.CaptchaSiteKey}}"></div>
-      <script src="https://js.hcaptcha.com/1/api.js" async defer></script>
       {{end}}
       <input type="hidden" name="captcha_id" value="{{.CaptchaID}}">
       <noscript>

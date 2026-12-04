@@ -10,10 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/search/src/backup"
-	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/mode"
 )
 
 func TestExplicitHelp(t *testing.T) {
@@ -200,6 +201,79 @@ func TestBackupPasswordFromEnvironment(t *testing.T) {
 	t.Setenv("SEARCH_BACKUP_PASSWORD", "provided-without-logging")
 	if got := backupPasswordFromEnvironment(); got != "provided-without-logging" {
 		t.Fatalf("backupPasswordFromEnvironment() = %q, want environment value", got)
+	}
+}
+
+func TestMaintenanceBackupTestUsesOnePasswordForEncryptedSet(t *testing.T) {
+	paths := []string{"full.tar.gz.enc", "search-daily.tar.gz.enc", "search-hourly.tar.gz"}
+	promptCalls := 0
+	password, err := maintenanceBackupTestPassword(paths, "", func() string {
+		promptCalls++
+		return "one-password"
+	})
+	if err != nil || password != "one-password" || promptCalls != 1 {
+		t.Fatalf("maintenanceBackupTestPassword() = (%q, %v), prompt calls %d", password, err, promptCalls)
+	}
+	password, err = maintenanceBackupTestPassword(paths, "environment-password", func() string {
+		t.Fatal("prompt called when environment password is set")
+		return ""
+	})
+	if err != nil || password != "environment-password" {
+		t.Fatalf("maintenanceBackupTestPassword() = (%q, %v), want environment password", password, err)
+	}
+}
+
+func TestMaintenanceBackupTestContinuesAfterPasswordMismatch(t *testing.T) {
+	root := t.TempDir()
+	configDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
+	backupDir := filepath.Join(root, "backup")
+	for _, directory := range []string{configDir, dataDir, backupDir} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config.SetConfigDirOverride(configDir)
+	config.SetDataDirOverride(dataDir)
+	config.SetBackupDirOverride(backupDir)
+	defer func() {
+		config.SetConfigDirOverride("")
+		config.SetDataDirOverride("")
+		config.SetBackupDirOverride("")
+	}()
+
+	manager := backup.NewManager()
+	manager.SetPassword("shared-password")
+	baseTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := manager.CreateEncryptedAt(config.InternalName+"_backup_2026-12-01.tar.gz", baseTime); err != nil {
+		t.Fatalf("create restorable full backup: %v", err)
+	}
+	if _, err := manager.CreateEncryptedIncrementalAt(config.InternalName+"-daily.tar.gz", baseTime.Add(24*time.Hour)); err != nil {
+		t.Fatalf("create daily incremental: %v", err)
+	}
+	if _, err := manager.CreateEncryptedIncrementalAt(config.InternalName+"-hourly.tar.gz", baseTime.Add(25*time.Hour)); err != nil {
+		t.Fatalf("create hourly incremental: %v", err)
+	}
+	manager.SetPassword("different-password")
+	if _, err := manager.CreateEncryptedAt(config.InternalName+"_backup_2026-12-02.tar.gz", baseTime.Add(48*time.Hour)); err != nil {
+		t.Fatalf("create full backup with different password: %v", err)
+	}
+
+	paths, err := maintenanceBackupTestTargets(manager, backupDir, "")
+	if err != nil {
+		t.Fatalf("select backup test targets: %v", err)
+	}
+	results := verifyMaintenanceBackupArchives(manager, paths, "shared-password")
+	if len(results) != 3 {
+		t.Fatalf("verified %d archives, want latest full and both incrementals", len(results))
+	}
+	if results[0].Result == nil || results[0].Result.AllPassed || !strings.Contains(strings.Join(results[0].Result.Errors, ","), "password_mismatch") {
+		t.Fatalf("latest full verification = %+v, want password_mismatch", results[0])
+	}
+	for _, result := range results[1:] {
+		if result.Err != nil || result.Result == nil || !result.Result.AllPassed {
+			t.Errorf("incremental %s was not verified after mismatch: result=%+v error=%v", filepath.Base(result.Path), result.Result, result.Err)
+		}
 	}
 }
 

@@ -61,7 +61,8 @@
       "science": "Ciência",
       "it": "TI",
       "social": "Social"
-    }
+    },
+    "download": "Baixar"
   },
   "auth": {
     "login": "Entrar",
@@ -369,6 +370,7 @@
       "linked_updated": "Token associado atualizado",
       "reveal": "Mostrar token",
       "new_token": "Novo token",
+      "new_token_help": "Ao enviar, um token privado será criado, salvo neste navegador e exibido aqui uma única vez.",
       "revoke_primary_heading": "Revogar token principal",
       "revoke_primary_summary": "{linked_count} tokens vinculados e {resource_count} {resources} serão eliminados, incluindo tudo o que foi criado com um token vinculado.",
       "revoke_primary_button": "Revogar token principal e eliminar tudo",
@@ -1237,7 +1239,8 @@
     "input_value": "Valor de entrada",
     "copy_to_clipboard": "Copiar para a area de transferencia",
     "skip_to_main_content": "Ir para o conteudo principal",
-    "breadcrumb": "Trilha de navegação"
+    "breadcrumb": "Trilha de navegação",
+    "notifications": "Notificações"
   },
   "header": {
     "theme_label_dark": "Modo claro",
@@ -2342,7 +2345,15 @@
     "ios_share": "Toque em Compartilhar no Safari.",
     "ios_add_to_home": "Selecione “Adicionar à Tela de Início”.",
     "ios_add": "Toque em “Adicionar” no canto superior direito.",
-    "offline_title": "Offline"
+    "install_why": "Abre numa janela própria, adiciona um ícone ao iniciador ou ao ecrã principal, inicia rapidamente e mantém páginas em cache disponíveis offline.",
+    "install_no_account": "Não precisa de uma loja de aplicações, conta ou autorização adicional. Remova-a com os controlos habituais de aplicações do navegador ou dispositivo.",
+    "install_steps_heading": "Passos de instalação",
+    "install_chrome_edge": "Chrome e Edge: selecione o ícone de instalação na barra de endereço ou escolha Instalar no menu do navegador.",
+    "install_safari_macos": "Safari no macOS: escolha Ficheiro e depois Adicionar à Dock.",
+    "install_firefox_android": "Firefox no Android: abra o menu e escolha Instalar.",
+    "install_firefox_desktop": "O Firefox para computador não suporta a instalação de aplicações; use o navegador normalmente.",
+    "offline_title": "Offline",
+    "install_action": "Instalar"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Consulta de pesquisa",
       "search_query_response_1a896081c8ca": "Resposta da consulta de pesquisa",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Descoberta de serviço sem versão correspondente a GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "Descoberta da raiz da API",
       "whether_the_answer_was_found_a39e56aa5ba7": "Se a resposta foi encontrada",
       "video_duration_in_seconds_when_known_90ec888b5534": "Duração do vídeo em segundos quando conhecida",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Data de início do intervalo personalizado (AAAA-MM-DD)",

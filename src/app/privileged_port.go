@@ -11,7 +11,7 @@ import (
 
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/config"
-	"github.com/apimgr/search/src/service"
+	"github.com/apimgr/search/src/svcmgr"
 )
 
 func privilegedPortPromptRequired(port int, elevated, escalationAvailable, interactive bool) bool {
@@ -38,7 +38,7 @@ func maybeEscalateForPrivilegedPort() error {
 	if !privilegedPortPromptRequired(
 		port,
 		false,
-		service.CanEscalate(),
+		svcmgr.CanEscalate(),
 		term.IsTerminal(int(os.Stdin.Fd())),
 	) {
 		return nil
@@ -49,10 +49,10 @@ func maybeEscalateForPrivilegedPort() error {
 		return nil
 	}
 	args := privilegedPortReexecArgs(processArguments(), cfg.Server.Port, cfg.Server.HTTPSPort)
-	if err := service.ReExecWithPrivilegesArgs(args); err != nil {
+	if err := svcmgr.ReExecWithPrivilegesArgs(args); err != nil {
 		return fmt.Errorf("privileged port elevation failed: %w", err)
 	}
-	return service.ErrEscalationHandled
+	return svcmgr.ErrEscalationHandled
 }
 
 func privilegedPort(httpPort, httpsPort int) int {

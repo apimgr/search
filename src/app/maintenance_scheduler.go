@@ -102,7 +102,7 @@ func runMaintenanceScheduler(action, taskID string) {
 				err = cfg.SaveServerConfigToFile(config.GetConfigPath())
 				if err == nil {
 					event, details := schedulerTaskStateAudit(action, oldEnabled, newEnabled)
-					logging.NewManager(config.GetLogDir()).Audit().LogEvent(
+					configuredLogManager().Audit().LogEvent(
 						event, logging.AuditCategorySystem, logging.AuditSeverityInfo,
 						logging.AuditActor{Type: "operator", Username: pgpActor(), IP: pgpAuditIP},
 						&logging.AuditTarget{Type: "scheduler_task", Name: taskID}, "success", details, "")

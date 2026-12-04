@@ -61,7 +61,8 @@
       "science": "علوم",
       "it": "فناوری اطلاعات",
       "social": "اجتماعی"
-    }
+    },
+    "download": "دانلود"
   },
   "auth": {
     "login": "ورود",
@@ -369,6 +370,7 @@
       "linked_updated": "توکن پیوندشده به‌روز شد",
       "reveal": "نمایش توکن",
       "new_token": "توکن جدید",
+      "new_token_help": "با ارسال فرم، یک توکن خصوصی ساخته و در این مرورگر ذخیره می‌شود و فقط یک‌بار اینجا نمایش داده می‌شود.",
       "revoke_primary_heading": "لغو توکن اصلی",
       "revoke_primary_summary": "{linked_count} توکن پیوندشده و {resource_count} {resources} حذف می‌شوند، از جمله هر چیزی که با توکن پیوندشده ایجاد شده باشد.",
       "revoke_primary_button": "لغو توکن اصلی و حذف همه‌چیز",
@@ -1237,7 +1239,8 @@
     "input_value": "مقدار ورودي",
     "copy_to_clipboard": "کپی در کليپ بورد",
     "skip_to_main_content": "رفتن به محتواي اصلي",
-    "breadcrumb": "مسیر راهنما"
+    "breadcrumb": "مسیر راهنما",
+    "notifications": "اعلان‌ها"
   },
   "header": {
     "theme_label_dark": "حالت روشن",
@@ -2342,7 +2345,15 @@
     "ios_share": "در Safari روی دکمهٔ اشتراک‌گذاری بزنید.",
     "ios_add_to_home": "«افزودن به صفحهٔ اصلی» را انتخاب کنید.",
     "ios_add": "بالا سمت چپ روی «افزودن» بزنید.",
-    "offline_title": "آفلاین"
+    "install_why": "برنامه در پنجره‌ای جدا باز می‌شود، نمادی به راه‌انداز یا صفحهٔ اصلی می‌افزاید، سریع اجرا می‌شود و صفحه‌های ذخیره‌شده را آفلاین در دسترس نگه می‌دارد.",
+    "install_no_account": "به فروشگاه برنامه، حساب کاربری یا مجوز اضافی نیاز نیست. برنامه را با کنترل‌های معمول مرورگر یا دستگاه حذف کنید.",
+    "install_steps_heading": "مراحل نصب",
+    "install_chrome_edge": "Chrome و Edge: نماد نصب را در نوار نشانی انتخاب کنید یا از منوی مرورگر گزینهٔ نصب را بزنید.",
+    "install_safari_macos": "Safari در macOS: از منوی File گزینهٔ Add to Dock را انتخاب کنید.",
+    "install_firefox_android": "Firefox در Android: منو را باز کنید و Install را انتخاب کنید.",
+    "install_firefox_desktop": "Firefox دسکتاپ از نصب برنامه پشتیبانی نمی‌کند؛ از مرورگر به‌صورت معمول استفاده کنید.",
+    "offline_title": "آفلاین",
+    "install_action": "نصب"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "پرس و جو جستجو",
       "search_query_response_1a896081c8ca": "پاسخ سوال جستجو",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "کشف سرویس بدون نسخه مطابق با GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "شناسایی ریشهٔ API",
       "whether_the_answer_was_found_a39e56aa5ba7": "آیا پاسخ پیدا شد",
       "video_duration_in_seconds_when_known_90ec888b5534": "مدت زمان ویدیو در صورت مشخص شدن بر حسب ثانیه",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "تاریخ شروع محدوده سفارشی (YYYY-MM-DD)",

@@ -3997,18 +3997,17 @@ func TestBingTransportConfig(t *testing.T) {
 	if !ok {
 		t.Fatalf("transport = %T, want retryhttp.RetryTransport", engine.client.Transport)
 	}
-	base, ok := transport.Base.(*http.Transport)
-	if !ok || base != SharedTransport {
-		t.Fatalf("retry base transport = %T (%p), want shared transport %p", transport.Base, transport.Base, SharedTransport)
+	if _, ok := transport.Base.(outboundRoundTripper); !ok {
+		t.Fatalf("retry base transport = %T, want outbound transport dispatcher", transport.Base)
 	}
-	if base.MaxIdleConns != 100 {
-		t.Errorf("MaxIdleConns = %d, want 100", base.MaxIdleConns)
+	if SharedTransport.MaxIdleConns != 100 {
+		t.Errorf("MaxIdleConns = %d, want 100", SharedTransport.MaxIdleConns)
 	}
-	if base.MaxIdleConnsPerHost != 10 {
-		t.Errorf("MaxIdleConnsPerHost = %d, want 10", base.MaxIdleConnsPerHost)
+	if SharedTransport.MaxIdleConnsPerHost != 10 {
+		t.Errorf("MaxIdleConnsPerHost = %d, want 10", SharedTransport.MaxIdleConnsPerHost)
 	}
-	if base.IdleConnTimeout != 90*time.Second {
-		t.Errorf("IdleConnTimeout = %v, want 90s", base.IdleConnTimeout)
+	if SharedTransport.IdleConnTimeout != 90*time.Second {
+		t.Errorf("IdleConnTimeout = %v, want 90s", SharedTransport.IdleConnTimeout)
 		return
 	}
 }

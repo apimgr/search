@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newBlocklistTempDir(t *testing.T) string {
@@ -34,7 +35,9 @@ func newBlocklistTempDir(t *testing.T) string {
 // The sources slice uses the server URL so no real network access is needed.
 func newTestBlocklistManager(t *testing.T, dataDir string, sources []BlocklistSource) *BlocklistManager {
 	t.Helper()
-	return NewBlocklistManager(dataDir, sources)
+	manager := NewBlocklistManager(dataDir, sources)
+	manager.client = &http.Client{Timeout: 30 * time.Second}
+	return manager
 }
 
 // TestBlocklistManager_Update_Success verifies a full successful update cycle:
@@ -83,7 +86,7 @@ func TestBlocklistManager_Update_CIDR(t *testing.T) {
 	defer srv.Close()
 
 	sources := []BlocklistSource{
-		{Name: "test_cidr", URL: srv.URL + "/cidr.txt", Type: "cidr", Enabled: true},
+		{Name: "test_cidr", URL: srv.URL + "/cidr.txt", Type: "ip", Format: "cidr", Enabled: true},
 	}
 	m := newTestBlocklistManager(t, t.TempDir(), sources)
 
@@ -111,7 +114,7 @@ func TestBlocklistManager_Update_CIDR(t *testing.T) {
 
 func TestBlocklistManager_UpdateAndReload_DomainEntries(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("# domain feed\nphish.example\n0.0.0.0 malware.example\n"))
+		_, _ = w.Write([]byte("# domain feed\n*.phish.example\nmalware.example\n"))
 	}))
 	defer server.Close()
 

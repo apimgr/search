@@ -113,7 +113,7 @@ func pgpSensitiveConfirm(cfg *config.ServerConfig) (reasonText string, exitCode 
 
 // pgpAuditLogger opens the audit logger used by every pgp subcommand.
 func pgpAuditLogger() *logging.AuditLogger {
-	return logging.NewManager(config.GetLogDir()).Audit()
+	return configuredLogManager().Audit()
 }
 
 // pgpOpenDB opens (and schema-initializes) the server database so PGP

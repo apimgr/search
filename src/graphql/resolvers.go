@@ -3,16 +3,12 @@ package graphql
 import (
 	"context"
 	"errors"
-	"net/http"
-	"strings"
 	"time"
 
-	"github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/config"
 	"github.com/apimgr/search/src/direct"
 	"github.com/apimgr/search/src/model"
-	"github.com/apimgr/search/src/widget"
 	"github.com/graphql-go/graphql"
 )
 
@@ -147,30 +143,6 @@ func resolveAutocomplete(p graphql.ResolveParams) (interface{}, error) {
 	return dependencies.Autocomplete(p.Context, query), nil
 }
 
-func resolveRelatedSearches(p graphql.ResolveParams) (interface{}, error) {
-	dependencies := dependenciesFromContext(p.Context)
-	if dependencies.RelatedSearches == nil {
-		return []string{}, nil
-	}
-	query, _ := p.Args["q"].(string)
-	limit := 8
-	if requested, ok := p.Args["limit"].(int); ok {
-		if requested < 1 || requested > 20 {
-			return nil, errors.New("limit must be between 1 and 20")
-		}
-		limit = requested
-	}
-	return dependencies.RelatedSearches(p.Context, query, limit)
-}
-
-func resolvePreferences(p graphql.ResolveParams) (interface{}, error) {
-	resolver := dependenciesFromContext(p.Context).Preferences
-	if resolver == nil {
-		return nil, errors.New("preferences are unavailable")
-	}
-	return resolver(), nil
-}
-
 func resolveHealth(p graphql.ResolveParams) (interface{}, error) {
 	dependencies := dependenciesFromContext(p.Context)
 	if dependencies.API != nil {
@@ -252,161 +224,4 @@ func resolveInstant(p graphql.ResolveParams) (interface{}, error) {
 		"content": answer.Content, "source": answer.Source, "found": true,
 		"details": output.AllowAnswerFields("instant", string(answer.Type), answer.Data),
 	}}, nil
-}
-
-func resolveWidgets(p graphql.ResolveParams) (interface{}, error) {
-	manager := dependenciesFromContext(p.Context).Widgets
-	if manager == nil {
-		return map[string]interface{}{"enabled": false, "widgets": []interface{}{}, "defaults": []string{}}, nil
-	}
-	widgets := manager.GetAllWidgets()
-	category, _ := p.Args["category"].(string)
-	if category != "" {
-		filtered := make([]*widget.Widget, 0, len(widgets))
-		for _, item := range widgets {
-			if string(item.Category) == category {
-				filtered = append(filtered, item)
-			}
-		}
-		widgets = filtered
-	}
-	return map[string]interface{}{"enabled": manager.IsEnabled(), "widgets": widgets, "defaults": manager.GetDefaultWidgets()}, nil
-}
-
-func resolveWidgetData(p graphql.ResolveParams) (interface{}, error) {
-	manager := dependenciesFromContext(p.Context).Widgets
-	if manager == nil {
-		return map[string]interface{}{"type": p.Args["type"], "error": "Widget data not available - configure in widget settings"}, nil
-	}
-	widgetType := widget.WidgetType(strings.TrimSpace(p.Args["type"].(string)))
-	if !manager.IsWidgetEnabled(widgetType) {
-		return nil, errors.New("widget not available")
-	}
-	params := make(map[string]string)
-	if raw, ok := p.Args["params"].(map[string]interface{}); ok {
-		for key, value := range raw {
-			text, valid := value.(string)
-			if !valid {
-				return nil, errors.New("widget parameters must be strings")
-			}
-			params[key] = text
-		}
-	}
-	ctx, cancel := context.WithTimeout(p.Context, 10*time.Second)
-	defer cancel()
-	return manager.FetchWidgetData(ctx, widgetType, params)
-}
-
-func resolveCategories(graphql.ResolveParams) (interface{}, error) {
-	return api.AvailableCategories(), nil
-}
-
-func resolveBangs(params graphql.ResolveParams) (interface{}, error) {
-	category, _ := params.Args["category"].(string)
-	searchTerm, _ := params.Args["search"].(string)
-	searchTerm = strings.ToLower(strings.TrimSpace(searchTerm))
-	dependencies := dependenciesFromContext(params.Context)
-	bangs := api.AvailableBangs()
-	if dependencies.API != nil {
-		bangs = dependencies.API.AvailableBangs()
-	}
-	filtered := make([]api.BangInfo, 0, len(bangs))
-	for _, bang := range bangs {
-		if category != "" && bang.Category != category {
-			continue
-		}
-		if searchTerm != "" && !strings.Contains(strings.ToLower(bang.Shortcut), searchTerm) && !strings.Contains(strings.ToLower(bang.Name), searchTerm) {
-			continue
-		}
-		filtered = append(filtered, bang)
-	}
-	return filtered, nil
-}
-
-func resolveEngines(params graphql.ResolveParams) (interface{}, error) {
-	dependencies := dependenciesFromContext(params.Context)
-	if dependencies.EngineInventory == nil {
-		return []api.EngineInfo{}, nil
-	}
-	return dependencies.EngineInventory(), nil
-}
-
-func resolveEngine(params graphql.ResolveParams) (interface{}, error) {
-	dependencies := dependenciesFromContext(params.Context)
-	if dependencies.EngineInventory == nil {
-		return nil, nil
-	}
-	id, _ := params.Args["id"].(string)
-	for _, engineInfo := range dependencies.EngineInventory() {
-		if engineInfo.ID == id {
-			return engineInfo, nil
-		}
-	}
-	return nil, nil
-}
-
-func resolveServerPage(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("server page service is unavailable")
-	}
-	name, _ := p.Args["name"].(string)
-	page, err := deps.API.ServerPageForGraphQL(p.Context, request, name)
-	if err != nil {
-		return nil, errors.New("server page is unavailable")
-	}
-	return page, nil
-}
-
-func resolveContactInfo(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("contact service is unavailable")
-	}
-	contact, err := deps.API.ContactForGraphQL(p.Context, request, http.MethodGet, nil)
-	if err != nil {
-		return nil, errors.New("contact information is unavailable")
-	}
-	return contact, nil
-}
-
-func resolvePreferenceTools(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("search tools are unavailable")
-	}
-	tools, err := deps.API.PreferencesToolsForGraphQL(p.Context, request)
-	if err != nil {
-		return nil, errors.New("search tools are unavailable")
-	}
-	return tools, nil
-}
-
-func resolveExportPreferences(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("preferences are unavailable")
-	}
-	result, err := deps.API.PreferencesExportForGraphQL(p.Context, request)
-	if err != nil {
-		return nil, errors.New("preferences are unavailable")
-	}
-	return result, nil
-}
-
-func resolveAutodiscover(p graphql.ResolveParams) (interface{}, error) {
-	deps := dependenciesFromContext(p.Context)
-	request := requestFromContext(p.Context)
-	if deps.API == nil || request == nil {
-		return nil, errors.New("service discovery is unavailable")
-	}
-	result, err := deps.API.AutodiscoverForGraphQL(p.Context, request)
-	if err != nil {
-		return nil, errors.New("service discovery is unavailable")
-	}
-	return result, nil
 }

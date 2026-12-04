@@ -269,6 +269,7 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 		path      string
 		cookie    *http.Cookie
 		language  string
+		variant   string
 		wantCache bool
 	}{
 		{name: "public about page", path: "/server/about", wantCache: true},
@@ -280,6 +281,7 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 		{name: "consent cookie uses a variant cache key", path: "/server/about", cookie: &http.Cookie{Name: "cookie_consent", Value: "accepted"}, wantCache: true},
 		{name: "ccpa cookie varies body", path: "/server/privacy", cookie: &http.Cookie{Name: "ccpa_opt_out", Value: "true"}},
 		{name: "language header uses a variant cache key", path: "/server/about", language: "fr,en;q=0.8", wantCache: true},
+		{name: "invalid variant cannot be cached", path: "/server/about", variant: "dark.en.invalid/variant"},
 		{name: "search form page", path: "/search"},
 		{name: "contact form page", path: "/server/contact"},
 		{name: "owner token page", path: "/server/about", cookie: &http.Cookie{Name: ownerTokenCookie, Value: "owner-token"}},
@@ -287,7 +289,12 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			handler := HTMLCacheHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte("<!doctype html><html><body>page</body></html>"))
+				variant := tc.variant
+				if variant == "" {
+					variant = "dark.en.unset"
+				}
+				w.Header().Set("X-Offline-Variant", variant)
+				_, _ = w.Write([]byte("<!doctype html><html><head><meta name=\"offline-variant\" content=\"" + variant + "\"></head><body>page</body></html>"))
 			}))
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			req.Header.Set("Accept", "text/html")
@@ -302,6 +309,49 @@ func TestHTMLOfflineCacheHeaderOnlyMarksPublicInformationalPages(t *testing.T) {
 			got := response.Header().Get("X-Offline-Cache") == "public"
 			if got != tc.wantCache {
 				t.Errorf("X-Offline-Cache public = %v, want %v", got, tc.wantCache)
+			}
+			wantVariant := ""
+			if tc.wantCache {
+				wantVariant = "dark.en.unset"
+			}
+			if tc.variant != "" && !tc.wantCache {
+				wantVariant = ""
+			}
+			if got := response.Header().Get("X-Offline-Variant"); got != wantVariant {
+				t.Errorf("X-Offline-Variant = %q, want %q", got, wantVariant)
+			}
+			if tc.wantCache {
+				vary := strings.ToLower(response.Header().Get("Vary"))
+				if !strings.Contains(vary, "cookie") || !strings.Contains(vary, "accept-language") {
+					t.Errorf("Vary = %q, want Cookie and Accept-Language", response.Header().Get("Vary"))
+				}
+			} else if response.Header().Get("Vary") != "" {
+				t.Errorf("private or uncacheable response has Vary = %q", response.Header().Get("Vary"))
+			}
+		})
+	}
+}
+
+func TestOfflineVariantEncodesRenderedThemeLanguageAndConsent(t *testing.T) {
+	tests := []struct {
+		name                          string
+		theme, language               string
+		hasConsent, preferences, analytics bool
+		want                          string
+	}{
+		{name: "default rendering", theme: "dark", language: "en", want: "dark.en.unset"},
+		{name: "consented preferences", theme: "light", language: "fr", hasConsent: true, preferences: true, want: "light.fr.p1a0"},
+		{name: "consented analytics", theme: "auto", language: "zh", hasConsent: true, analytics: true, want: "auto.zh.p0a1"},
+		{name: "unsafe components are removed", theme: "Light / auto", language: "fr-CA;q=1", want: "lightauto.fr-caq1.unset"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := offlineVariant(test.theme, test.language, test.hasConsent, test.preferences, test.analytics)
+			if got != test.want {
+				t.Errorf("offlineVariant() = %q, want %q", got, test.want)
+			}
+			if !validOfflineVariant(got) {
+				t.Errorf("offlineVariant() returned unsafe value %q", got)
 			}
 		})
 	}

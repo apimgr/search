@@ -84,6 +84,7 @@ func TestCVEManagerSnapshotReadsDuringUpdate(t *testing.T) {
 	defer server.Close()
 
 	manager := NewCVEManager(t.TempDir(), []CVESource{{Name: "cisa_known_exploited", URL: server.URL}})
+	manager.client = &http.Client{}
 	updateDone := make(chan error, 1)
 	go func() { updateDone <- manager.UpdateCVEData(context.Background()) }()
 

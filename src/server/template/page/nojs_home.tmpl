@@ -1,73 +1,26 @@
-{{define "public"}}
-<!DOCTYPE html>
-<html lang="{{.Lang}}" dir="{{if .Dir}}{{.Dir}}{{else}}ltr{{end}}" class="theme-{{noJSTheme .Theme}}">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{.Title}}</title>
-    <link rel="stylesheet" href="{{asset "/static/css/common.css"}}">
-    <link rel="stylesheet" href="{{asset "/static/css/components.css"}}">
-    <link rel="stylesheet" href="{{asset "/static/css/public.css"}}">
-  </head>
-  <body>
-    <a href="#main-content" class="skip-link">{{index .Labels "accessibility.skip_to_main_content"}}</a>
-    <a href="#navigation" class="skip-link">{{index .Labels "accessibility.skip_to_navigation"}}</a>
-    <header class="site-header">
-      <nav class="nav-links" id="navigation" aria-label="{{index .Labels "accessibility.keyboard_navigation_heading"}}">
-        <a class="site-brand" href="/">{{.Title}}</a>
-      </nav>
-      <div class="site-header-actions">
-        <a href="/server/preferences" class="site-header-link" aria-label="{{index .Labels "preferences.title"}}">{{index .Labels "nav.preferences"}}</a>
-        <form action="/theme" method="POST" class="theme-toggle-form">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="redirect" value="{{.RequestPath}}">
-          <input type="hidden" name="theme" value="{{.NextTheme}}">
-          <button type="submit" class="site-header-link theme-button" aria-label="{{index .Labels "nav.toggle_theme"}}">{{index .Labels "nav.toggle_theme"}}</button>
-        </form>
-      </div>
-    </header>
-    <main id="main-content" class="container">
-      <h1 class="page-title">{{.Title}}</h1>
-      {{if .Tagline}}
-      <p class="tagline">{{.Tagline}}</p>
+{{define "content"}}
+<div class="container container-lg">
+  <h1 class="page-title">{{.Title}}</h1>
+  {{if .Tagline}}
+  <p class="page-lead">{{.Tagline}}</p>
+  {{end}}
+  {{range .Homepage.Sections}}
+  <section class="section-card" aria-labelledby="homepage-section-{{.ID}}">
+    <h2 class="section-card-title" id="homepage-section-{{.ID}}">{{.Title}}</h2>
+    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    {{if .Items}}
+    <ul>
+      {{range .Items}}
+      <li><a href="{{.URL}}">{{.Label}}</a>{{if .Description}} — {{.Description}}{{end}}</li>
       {{end}}
-      {{range .Homepage.Sections}}
-      <section class="section-card" aria-labelledby="homepage-section-{{.ID}}">
-        <h2 class="section-card-title" id="homepage-section-{{.ID}}">{{.Title}}</h2>
-        {{if .Description}}<p>{{.Description}}</p>{{end}}
-        {{if .Items}}
-        <ul>
-          {{range .Items}}
-          <li><a href="{{.URL}}">{{.Label}}</a>{{if .Description}} — {{.Description}}{{end}}</li>
-          {{end}}
-        </ul>
-        {{end}}
-      </section>
-      {{end}}
-      <form class="search-box" method="GET" action="/search" role="search">
-        <label for="q">{{index .Labels "search.placeholder"}}</label>
-        <input class="search-input input" id="q" type="search" name="q" required autofocus>
-        <button class="search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
-      </form>
-    </main>
-    <footer class="site-footer">
-      <p class="footer-row">
-        <a class="footer-link" href="/">{{.Title}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/about">{{index .Labels "nav.about"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/privacy">{{index .Labels "nav.privacy"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/help">{{index .Labels "nav.help"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/preferences">{{index .Labels "nav.preferences"}}</a>
-      </p>
-      {{if .BuildDate}}
-      <p class="footer-row">
-        <a class="footer-link" href="/server/healthz">{{index .Labels "footer.last_update"}} {{.BuildDate}}</a>
-      </p>
-      {{end}}
-    </footer>
-  </body>
-</html>
+    </ul>
+    {{end}}
+  </section>
+  {{end}}
+  <form class="search-form" method="GET" action="/search" role="search">
+    <label for="q">{{index .Labels "search.placeholder"}}</label>
+    <input class="search-input input" id="q" type="search" name="q" required autofocus>
+    <button class="search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
+  </form>
+</div>
 {{end}}

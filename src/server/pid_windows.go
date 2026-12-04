@@ -4,31 +4,35 @@
 package server
 
 import (
-	"fmt"
-	"os/exec"
-	"strconv"
-	"strings"
+	"golang.org/x/sys/windows"
 )
 
+const stillActive = 259
+
 // isProcessRunning checks if a process with the given PID exists (Windows).
-// Uses tasklist to avoid requiring Windows API CGO bindings.
+// Uses the Windows process API without CGO bindings.
 func isProcessRunning(pid int) bool {
-	cmd := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/FO", "CSV", "/NH")
-	output, err := cmd.Output()
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(output), strconv.Itoa(pid))
+	defer windows.CloseHandle(handle)
+	var exitCode uint32
+	return windows.GetExitCodeProcess(handle, &exitCode) == nil && exitCode == stillActive
 }
 
 // isOurProcess verifies the process is actually our binary (not a PID reuse) on Windows.
-// Uses wmic to get the process image name.
+// Uses the Windows process API to get the process image name.
 func isOurProcess(pid int) bool {
-	cmd := exec.Command("wmic", "process", "where",
-		fmt.Sprintf("processid=%d", pid), "get", "name", "/value")
-	output, err := cmd.Output()
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(string(output)), "search")
+	defer windows.CloseHandle(handle)
+	var buffer [windows.MAX_PATH]uint16
+	size := uint32(len(buffer))
+	if err := windows.QueryFullProcessImageName(handle, 0, &buffer[0], &size); err != nil {
+		return false
+	}
+	return sameExecutableName(windows.UTF16ToString(buffer[:size]))
 }

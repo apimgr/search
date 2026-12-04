@@ -1,10 +1,10 @@
 package engine
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,9 +12,9 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
+	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/model"
 	"github.com/apimgr/search/src/search"
-	commonhttputil "github.com/apimgr/search/src/common/httputil"
 )
 
 // ArXiv implements the arXiv search engine for scientific papers
@@ -35,7 +35,7 @@ func NewArXiv() *ArXiv {
 		BaseEngine: search.NewBaseEngine(config),
 		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout:   time.Duration(config.GetTimeout()) * time.Second,
-			Transport: SharedTransport,
+			Transport: SearchEngineTransport(),
 		}),
 	}
 }

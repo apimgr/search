@@ -61,7 +61,8 @@
       "science": "Science",
       "it": "IT",
       "social": "Social"
-    }
+    },
+    "download": "Download"
   },
   "auth": {
     "login": "Log In",
@@ -369,6 +370,7 @@
       "linked_updated": "Linked token updated",
       "reveal": "Reveal",
       "new_token": "New token",
+      "new_token_help": "A private token is created and saved in this browser when you submit, and shown here once.",
       "revoke_primary_heading": "Revoke primary token",
       "revoke_primary_summary": "{linked_count} linked tokens and {resource_count} {resources} will be deleted, including anything created with a linked token.",
       "revoke_primary_button": "Revoke primary token and delete everything",
@@ -1237,7 +1239,8 @@
     "input_value": "Input value",
     "copy_to_clipboard": "Copy to clipboard",
     "skip_to_main_content": "Skip to main content",
-    "breadcrumb": "Breadcrumb"
+    "breadcrumb": "Breadcrumb",
+    "notifications": "Notifications"
   },
   "header": {
     "theme_label_dark": "Light Mode",
@@ -2342,7 +2345,15 @@
     "ios_share": "Tap the Share button in Safari.",
     "ios_add_to_home": "Select ‘Add to Home Screen.’",
     "ios_add": "Tap ‘Add’ in the top right.",
-    "offline_title": "Offline"
+    "install_why": "It opens in its own window, adds a launcher or Home Screen icon, starts quickly, and keeps cached pages available offline.",
+    "install_no_account": "No app store, account, or extra permission is required. Remove it with your browser or device’s usual app controls.",
+    "install_steps_heading": "Install steps",
+    "install_chrome_edge": "Chrome and Edge: select the install icon in the address bar, or choose Install from the browser menu.",
+    "install_safari_macos": "Safari on macOS: choose File, then Add to Dock.",
+    "install_firefox_android": "Firefox on Android: open the menu and choose Install.",
+    "install_firefox_desktop": "Firefox on desktop does not support app installation; use the browser normally.",
+    "offline_title": "Offline",
+    "install_action": "Install"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "Search query",
       "search_query_response_1a896081c8ca": "Search query response",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "Versionless service discovery matching GET /api/autodiscover",
+      "api_root_discovery_0f46f67bcd47": "API root discovery",
       "whether_the_answer_was_found_a39e56aa5ba7": "Whether the answer was found",
       "video_duration_in_seconds_when_known_90ec888b5534": "Video duration in seconds when known",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "Start date for custom range (YYYY-MM-DD)",

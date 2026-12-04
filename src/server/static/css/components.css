@@ -638,14 +638,18 @@ dialog.modal.mobile-preferences-sheet .modal-body {
 
 .cookie-banner {
     container-type: inline-size;
-    position: fixed;
-    inset-block-end: 0;
-    inset-inline-start: 0;
-    inset-inline-end: 0;
-    inline-size: 100%;
     background: var(--color-accent);
     color: var(--color-on-overlay);
+}
+
+.banner-dock {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
     z-index: var(--z-banner);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
 }
 
 .cookie-banner-content {
@@ -1002,36 +1006,10 @@ dialog.modal.mobile-preferences-sheet .modal-body {
     text-decoration: none;
 }
 
-.pwa-install-button[hidden] {
-    display: none;
-}
-
-.pwa-install-dialog {
-    inline-size: min(32rem, calc(100% - 2rem));
-    max-inline-size: none;
-    border: var(--border-width) solid var(--color-border);
-    border-start-start-radius: var(--radius-lg);
-    border-start-end-radius: var(--radius-lg);
-    border-end-end-radius: var(--radius-lg);
-    border-end-start-radius: var(--radius-lg);
-    padding-block: var(--space-5);
-    padding-inline: var(--space-5);
-    background: var(--color-bg);
-    color: var(--color-text);
-}
-
-.pwa-install-dialog::backdrop {
-    background: var(--color-overlay-strong);
-}
-
-.pwa-install-dialog__steps {
+.install-steps {
     display: grid;
     gap: var(--space-3);
     padding-inline-start: var(--space-6);
-}
-
-.pwa-install-dialog__step-icon {
-    vertical-align: middle;
 }
 
 /* No-JS theme switch form (header partial fallback per AI.md PART 16) */
@@ -1230,55 +1208,9 @@ dialog.modal.mobile-preferences-sheet .modal-body {
     color: var(--color-primary);
 }
 
-/* Hidden checkbox controls menu state - NO JavaScript per AI.md PART 16 */
-.nav-checkbox {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
-
-.nav-checkbox:focus-visible ~ .site-header .nav-toggle {
-    outline: var(--border-width-strong) solid var(--color-primary);
-    outline-offset: 2px;
-}
-
-/* Hamburger toggle (label) - visible on mobile, hidden on desktop */
-.nav-toggle {
-    display: flex;
-    flex-direction: row;
-    justify-content: center;
-    gap: var(--space-1);
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding-block: var(--space-3);
-    padding-inline: var(--space-3);
-    inline-size: 44px;
-    block-size: 44px;
-    border-start-start-radius: var(--radius-lg);
-    border-start-end-radius: var(--radius-lg);
-    border-end-end-radius: var(--radius-lg);
-    border-end-start-radius: var(--radius-lg);
-    color: var(--color-text);
-    font-size: var(--font-size-xl);
-    transition: background-color var(--transition-base);
-}
-
-.nav-toggle:hover {
-    background-color: var(--color-bg-active);
-}
-
-/* Hamburger animation when open - works with checkbox at header level */
-.nav-checkbox:checked ~ .site-header .nav-toggle {
-    background-color: var(--color-bg-active);
-}
-
-/* Desktop navigation links share the drawer's link order. */
+/* The single application section remains inline at every viewport width. */
 .nav-links {
-    display: none;
+    display: flex;
     align-items: center;
     gap: var(--space-4);
     min-inline-size: 0;
@@ -1288,113 +1220,22 @@ dialog.modal.mobile-preferences-sheet .modal-body {
     min-block-size: 44px;
     display: inline-flex;
     align-items: center;
-    color: var(--color-text);
-    text-decoration: none;
-}
-
-.nav-link[aria-current="page"] {
-    color: var(--color-primary);
-    text-decoration: underline;
-    text-underline-offset: 0.25em;
-}
-
-/* The body-level drawer is hidden without widening the document. */
-.nav-panel {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-end: 0;
-    inline-size: min(280px, 85vw);
-    block-size: 100dvh;
-    overflow-y: auto;
-    padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--space-0) env(safe-area-inset-bottom);
-    background: var(--color-bg);
-    border-inline-start: var(--border-width) solid var(--color-border);
-    box-shadow: var(--shadow-xl);
-    clip-path: inset(0 0 0 100%);
-    visibility: hidden;
-    transition: clip-path var(--transition-slow), visibility var(--transition-instant) linear var(--transition-delay-base);
-    z-index: var(--z-drawer);
-}
-
-[dir="rtl"] .nav-panel {
-    clip-path: inset(0 100% 0 0);
-}
-
-.nav-checkbox:checked ~ .nav-panel {
-    clip-path: inset(0);
-    visibility: visible;
-    transition: clip-path var(--transition-slow);
-}
-
-.nav-link {
-    display: flex;
-    align-items: center;
-    min-block-size: 44px;
-    padding-block: var(--space-3);
-    padding-inline: var(--space-5);
+    padding-block: var(--space-2);
+    padding-inline: var(--space-3);
     color: var(--color-text);
     text-decoration: none;
 }
 
 .nav-link:hover,
 .nav-link[aria-current="page"] {
-    background: var(--color-bg-active);
     color: var(--color-primary);
-}
-
-.nav-link[aria-current="page"] {
-    border-inline-start: var(--border-width-strong) solid var(--color-primary);
-}
-
-.nav-close {
-    position: absolute;
-    inset-block-start: env(safe-area-inset-top);
-    inset-inline-end: var(--space-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    inline-size: 44px;
-    block-size: 44px;
-    border-start-start-radius: var(--radius-full);
-    border-start-end-radius: var(--radius-full);
-    border-end-end-radius: var(--radius-full);
-    border-end-start-radius: var(--radius-full);
-    color: var(--color-muted);
-    cursor: pointer;
-}
-
-.nav-close:hover {
-    background: var(--color-bg-secondary);
-    color: var(--color-text);
-}
-
-.nav-overlay {
-    display: none;
-    position: fixed;
-    inset-block: var(--space-0);
-    inset-inline: var(--space-0);
-    background: var(--color-overlay);
-    z-index: var(--z-overlay);
-    cursor: pointer;
-}
-
-.nav-checkbox:checked ~ .nav-overlay {
-    display: block;
-}
-
-body:has(.nav-checkbox:checked) {
-    overflow: hidden;
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
 }
 
 
 
 
-
-/* Main Content */
-.main-content {
-    flex: 1;
-    inline-size: 100%;
-}
 
 /* Flash Messages */
 .flash {
@@ -2418,20 +2259,20 @@ body:has(.nav-checkbox:checked) {
 }
 
 .result-link {
-    color: var(--color-primary);
-    text-decoration: none;
+    color: var(--color-info-text);
+    text-decoration: underline;
     transition: color var(--transition-base);
     overflow-wrap: anywhere;
     word-break: break-word;
 }
 
 .result-link:hover {
-    color: var(--color-secondary);
+    color: var(--color-success-text);
     text-decoration: underline;
 }
 
 .result-url {
-    color: var(--color-success);
+    color: var(--color-success-text);
     font-size: var(--font-size-xs);
     margin-block-end: var(--space-2);
     display: flex;
@@ -2471,7 +2312,7 @@ body:has(.nav-checkbox:checked) {
     min-block-size: var(--tap-target);
     align-items: center;
     gap: var(--space-1);
-    color: var(--color-primary);
+    color: var(--color-info-text);
     cursor: pointer;
     text-decoration: underline;
     text-underline-offset: 0.15em;
@@ -5965,14 +5806,6 @@ body:has(.nav-checkbox:checked) {
     border-end-start-radius: var(--radius-full);
 }
 
-/* Navigation RTL */
-[dir="rtl"] .nav-toggle {
-    margin-inline-start: var(--space-0);
-    margin-inline-end: auto;
-    margin-inline-start: auto;
-    margin-inline-end: var(--space-0);
-}
-
 /* Result items RTL */
 [dir="rtl"] .result-item {
     flex-direction: row-reverse;
@@ -7209,37 +7042,7 @@ textarea.form-input + .form-help {
 
 /* md */
 @media (min-width: 768px) {
-    .nav-toggle,
-    .nav-panel,
-    .nav-overlay,
-    .nav-close {
-        display: none;
-    }
-
-    html:not(.is-nav-collapsed) .nav-checkbox {
-        display: none;
-    }
-
     .nav-links {
-        display: flex;
-    }
-}
-
-/* md */
-@media (min-width: 768px) {
-    html.is-nav-collapsed .nav-toggle {
-        display: flex;
-    }
-
-    html.is-nav-collapsed .nav-links {
-        display: none;
-    }
-
-    html.is-nav-collapsed .nav-panel {
-        display: block;
-    }
-
-    html.is-nav-collapsed .nav-close {
         display: flex;
     }
 }

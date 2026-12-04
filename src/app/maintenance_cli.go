@@ -1072,7 +1072,7 @@ func printComplianceReport(cfg *config.ServerConfig) error {
 		}
 	}
 
-	auditPath := filepath.Join(config.GetLogDir(), "audit.log")
+	auditPath := filepath.Join(config.GetLogDir(), config.AuditLogFilename(cfg))
 	effectiveAuditKeep, err := effectiveAuditLogKeep(cfg)
 	if err != nil {
 		return fmt.Errorf("resolve audit log retention: %w", err)

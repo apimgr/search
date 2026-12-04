@@ -3,15 +3,21 @@
   <header class="page-header">
     <h1 class="page-title">{{t "alerts.created_title"}}</h1>
   </header>
+  {{if or .OwnerToken .OwnerTokenMasked}}
+  <section class="section-card" aria-labelledby="created-owner-token-heading">
+    <h2 class="section-card-title" id="created-owner-token-heading">{{t "preferences.owner_tokens.primary_token"}}</h2>
+    {{if .OwnerToken}}
+    <p>{{t "preferences.owner_tokens.shown_once"}}</p>
+    <code id="created-owner-token-value" class="copy-value">{{.OwnerToken}}</code>
+    <button type="button" class="btn btn-secondary" data-copy-target="created-owner-token-value">{{t "common.copy"}}</button>
+    {{else}}
+    <code class="copy-value">{{.OwnerTokenMasked}}</code>
+    {{end}}
+    <p><a href="/server/preferences/tokens">{{t "preferences.owner_tokens.heading"}}</a></p>
+  </section>
+  {{end}}
   <section class="section-card" aria-labelledby="alert-created-heading">
     <h2 class="section-card-title" id="alert-created-heading">{{t "alerts.alert_active"}}</h2>
-    {{if .OwnerToken}}
-    <div class="owner-token-issued" role="status">
-      <h3>{{t "preferences.owner_tokens.primary_token"}}</h3>
-      <p>{{t "preferences.owner_tokens.restore_description"}}</p>
-      <code class="token-value">{{.OwnerToken}}</code>
-    </div>
-    {{end}}
     {{if .ManageURL}}
     <p><strong>{{t "alerts.manage_link_label"}}</strong> <a class="btn btn-secondary" href="{{.ManageURL}}">{{.ManageURL}}</a></p>
     {{end}}

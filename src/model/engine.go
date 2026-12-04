@@ -9,8 +9,9 @@ type EngineConfig struct {
 	Categories  []string `yaml:"categories" json:"categories"`
 	Language    string   `yaml:"language" json:"language"`
 	// seconds
-	Timeout    int `yaml:"timeout" json:"timeout"`
-	MaxResults int `yaml:"max_results" json:"max_results"`
+	Timeout    int    `yaml:"timeout" json:"timeout"`
+	MaxResults int    `yaml:"max_results" json:"max_results"`
+	ProxyChain string `yaml:"proxy_chain,omitempty" json:"-"`
 
 	// Tor support
 	SupportsTor bool `yaml:"supports_tor" json:"supports_tor"`

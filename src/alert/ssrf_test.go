@@ -3,6 +3,7 @@ package alert
 import (
 	"errors"
 	"net"
+	"net/url"
 	"testing"
 )
 
@@ -47,6 +48,9 @@ func TestValidateWebhookURLScheme(t *testing.T) {
 		{"ftp scheme", "ftp://example.com/hook", true},
 		{"file scheme", "file:///etc/passwd", true},
 		{"gopher scheme", "gopher://example.com", true},
+		{"http scheme", "http://example.com/hook", true},
+		{"URL credentials", "https://user:password@example.com/hook", true},
+		{"URL fragment", "https://example.com/hook#fragment", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,6 +60,34 @@ func TestValidateWebhookURLScheme(t *testing.T) {
 			}
 			if err != nil && !errors.Is(err, ErrInvalidInput) {
 				t.Errorf("validateWebhookURL(%q) err = %v, want ErrInvalidInput", tt.url, err)
+			}
+		})
+	}
+}
+
+func TestSameWebhookOrigin(t *testing.T) {
+	first, err := url.Parse("https://Example.com/hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "same host case insensitive", raw: "https://example.com/next", want: true},
+		{name: "explicit default port", raw: "https://example.com:443/next", want: true},
+		{name: "different port", raw: "https://example.com:8443/next"},
+		{name: "different host", raw: "https://other.example/next"},
+		{name: "different scheme", raw: "http://example.com/next"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			next, parseErr := url.Parse(test.raw)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			if got := sameWebhookOrigin(first, next); got != test.want {
+				t.Errorf("sameWebhookOrigin() = %v, want %v", got, test.want)
 			}
 		})
 	}

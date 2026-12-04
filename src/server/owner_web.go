@@ -37,8 +37,8 @@ func (s *Server) strictRateLimit(next http.HandlerFunc) http.HandlerFunc {
 			if allowed, retry := s.rateLimiter.AllowStrict(identity); !allowed {
 				setRateLimitRetryAfter(w, retry)
 				localizedHTTPError(w, r, http.StatusTooManyRequests, "errors.rate_limit")
-			return
-		}
+				return
+			}
 		}
 		next(w, r)
 	}
@@ -106,18 +106,25 @@ func (s *Server) clearOwnerCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookie, Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.cookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
-func (s *Server) setOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request, card string) bool {
-	value, err := s.signOwnerTokenView(r, card)
+func (s *Server) setOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request, card, pagePath string) bool {
+	if !strings.HasPrefix(pagePath, "/") || strings.ContainsAny(pagePath, "?#\r\n") {
+		s.handleInternalError(w, r, "owner token view path", errors.New("invalid token-view page path"))
+		return false
+	}
+	value, err := s.signOwnerTokenView(r, card, pagePath)
 	if err != nil {
 		s.handleInternalError(w, r, "owner token view signing", err)
 		return false
 	}
-	http.SetCookie(w, &http.Cookie{Name: ownerTokenViewCookie, Value: value, Path: "/server/preferences/tokens", MaxAge: 60, HttpOnly: true, Secure: s.cookieSecure(r), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenViewCookie, Value: value, Path: pagePath, MaxAge: 60, HttpOnly: true, Secure: s.cookieSecure(r), SameSite: http.SameSiteStrictMode})
 	return true
 }
 
-func (s *Server) clearOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: ownerTokenViewCookie, Value: "", Path: "/server/preferences/tokens", MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.cookieSecure(r), SameSite: http.SameSiteStrictMode})
+func (s *Server) clearOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request, pagePath string) {
+	if !strings.HasPrefix(pagePath, "/") || strings.ContainsAny(pagePath, "?#\r\n") {
+		pagePath = "/server/preferences/tokens"
+	}
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenViewCookie, Value: "", Path: pagePath, MaxAge: -1, Expires: time.Unix(1, 0), HttpOnly: true, Secure: s.cookieSecure(r), SameSite: http.SameSiteStrictMode})
 }
 
 func (s *Server) takeOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request) string {
@@ -125,12 +132,12 @@ func (s *Server) takeOwnerTokenViewCookie(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return ""
 	}
-	s.clearOwnerTokenViewCookie(w, r)
-	return s.verifyOwnerTokenView(r, strings.TrimSpace(cookie.Value))
+	s.clearOwnerTokenViewCookie(w, r, r.URL.Path)
+	return s.verifyOwnerTokenView(r, strings.TrimSpace(cookie.Value), r.URL.Path)
 }
 
-func (s *Server) signOwnerTokenView(r *http.Request, card string) (string, error) {
-	if card == "" || strings.ContainsAny(card, ".\r\n") {
+func (s *Server) signOwnerTokenView(r *http.Request, card, pagePath string) (string, error) {
+	if card == "" || strings.ContainsAny(card, ".\r\n") || !strings.HasPrefix(pagePath, "/") || strings.ContainsAny(pagePath, "?#\r\n") {
 		return "", errors.New("invalid token-view card")
 	}
 	if s.dbManager == nil || s.dbManager.ServerDB() == nil {
@@ -144,32 +151,35 @@ func (s *Server) signOwnerTokenView(r *http.Request, card string) (string, error
 	if err != nil {
 		return "", err
 	}
-	issued := time.Now().UTC().Unix()
+	expires := time.Now().UTC().Add(60 * time.Second).Unix()
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
 	nonceText := base64.RawURLEncoding.EncodeToString(nonce)
-	payload := fmt.Sprintf("%s:%d:%s", card, issued, nonceText)
+	payload := fmt.Sprintf("%s:%s:%d:%s", card, pagePath, expires, nonceText)
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(payload))
-	return fmt.Sprintf("%s.%d.%s.%s", card, issued, nonceText, base64.RawURLEncoding.EncodeToString(mac.Sum(nil))), nil
+	return fmt.Sprintf("%s.%s.%d.%s", card, nonceText, expires, base64.RawURLEncoding.EncodeToString(mac.Sum(nil))), nil
 }
 
-func (s *Server) verifyOwnerTokenView(r *http.Request, value string) string {
+func (s *Server) verifyOwnerTokenView(r *http.Request, value, pagePath string) string {
 	parts := strings.Split(value, ".")
 	if len(parts) != 4 || parts[0] == "" || strings.ContainsAny(parts[0], "\r\n") {
 		return ""
 	}
-	issued, err := strconv.ParseInt(parts[1], 10, 64)
+	if !strings.HasPrefix(pagePath, "/") || strings.ContainsAny(pagePath, "?#\r\n") {
+		return ""
+	}
+	expires, err := strconv.ParseInt(parts[2], 10, 64)
 	if err != nil {
 		return ""
 	}
 	now := time.Now().UTC().Unix()
-	if issued > now || now-issued > 60 {
+	if expires <= now || expires > now+60 {
 		return ""
 	}
-	nonce, err := base64.RawURLEncoding.DecodeString(parts[2])
+	nonce, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || len(nonce) != 16 {
 		return ""
 	}
@@ -181,7 +191,7 @@ func (s *Server) verifyOwnerTokenView(r *http.Request, value string) string {
 	if err != nil {
 		return ""
 	}
-	payload := fmt.Sprintf("%s:%d:%s", parts[0], issued, parts[2])
+	payload := fmt.Sprintf("%s:%s:%d:%s", parts[0], pagePath, expires, parts[1])
 	for _, encodedKey := range []string{secret.Value, secret.PreviousValue} {
 		if encodedKey == "" {
 			continue
@@ -193,7 +203,11 @@ func (s *Server) verifyOwnerTokenView(r *http.Request, value string) string {
 		mac := hmac.New(sha256.New, key)
 		_, _ = mac.Write([]byte(payload))
 		if hmac.Equal(signature, mac.Sum(nil)) {
-			return parts[0]
+			consumed, consumeErr := s.dbManager.ServerDB().ConsumeTokenViewNonce(r.Context(), parts[1], expires)
+			if consumeErr == nil && consumed {
+				return parts[0]
+			}
+			return ""
 		}
 	}
 	return ""
@@ -223,20 +237,24 @@ func (s *Server) clearOwnerTokenNoticeCookie(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) redirectOwnerTokenAction(w http.ResponseWriter, r *http.Request, card, message, tokenCard string) {
+	s.redirectOwnerTokenActionToPage(w, r, "/server/preferences/tokens", card, message, tokenCard)
+}
+
+func (s *Server) redirectOwnerTokenActionToPage(w http.ResponseWriter, r *http.Request, pagePath, card, message, tokenCard string) {
 	if message != "" {
 		s.setOwnerTokenNoticeCookie(w, r, message)
 	} else {
 		s.clearOwnerTokenNoticeCookie(w, r)
 	}
 	if tokenCard != "" {
-		if !s.setOwnerTokenViewCookie(w, r, tokenCard) {
+		if !s.setOwnerTokenViewCookie(w, r, tokenCard, pagePath) {
 			return
 		}
 	} else {
-		s.clearOwnerTokenViewCookie(w, r)
+		s.clearOwnerTokenViewCookie(w, r, pagePath)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, "/server/preferences/tokens#"+card, http.StatusSeeOther)
+	http.Redirect(w, r, pagePath+"#"+card, http.StatusSeeOther)
 }
 
 func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +445,7 @@ func (s *Server) handleOwnerRestore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.RequestString(r, "errors.server_error"), http.StatusServiceUnavailable)
 		return
 	}
-	token := strings.TrimSpace(r.FormValue("token"))
+	token := strings.TrimSpace(r.FormValue("owner_token"))
 	if _, err := s.currentOwnerManager().Restore(r.Context(), token); err != nil {
 		s.clearOwnerCookie(w, r)
 		http.Error(w, i18n.RequestString(r, "errors.invalid_token"), http.StatusUnauthorized)

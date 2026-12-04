@@ -719,6 +719,67 @@ func TestRemoteLokiCredentialsAreSavedOnlyInSecretsFile(t *testing.T) {
 	}
 }
 
+func TestSOCKS5ProxyChainCredentialsAreSavedOnlyInSecretsFile(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	cfg := DefaultServerConfig()
+	cfg.Server.ProxyChains = map[string]SOCKS5ProxyChainConfig{
+		"research": {Hops: []SOCKS5ProxyHopConfig{{
+			Address: "proxy.example:1080", Username: "hop-user", Password: "hop-password",
+		}}},
+	}
+	engineConfig := cfg.Engines["google"]
+	engineConfig.ProxyChain = "research"
+	cfg.Engines["google"] = engineConfig
+	if err := cfg.SaveServerConfigToFile(configPath); err != nil {
+		t.Fatalf("SaveServerConfigToFile(): %v", err)
+	}
+	mainConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretsConfig, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mainConfig), "hop-user") || strings.Contains(string(mainConfig), "hop-password") {
+		t.Fatal("proxy hop credentials were written to server.yml")
+	}
+	if !strings.Contains(string(secretsConfig), "hop-user") || !strings.Contains(string(secretsConfig), "hop-password") {
+		t.Fatal("proxy hop credentials were not written to secrets.yml")
+	}
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile(): %v", err)
+	}
+	if loaded.Server.ProxyChains["research"].Hops[0].Username != "hop-user" || loaded.Server.ProxyChains["research"].Hops[0].Password != "hop-password" {
+		t.Fatal("proxy hop credentials did not load from secrets.yml")
+	}
+	if loaded.Engines["google"].ProxyChain != "research" {
+		t.Fatalf("engine proxy chain = %q, want research", loaded.Engines["google"].ProxyChain)
+	}
+}
+
+func TestValidateSOCKS5ProxyChain(t *testing.T) {
+	tests := []struct {
+		name  string
+		chain SOCKS5ProxyChainConfig
+		valid bool
+	}{
+		{name: "valid", chain: SOCKS5ProxyChainConfig{Hops: []SOCKS5ProxyHopConfig{{Address: "127.0.0.1:1080"}}}, valid: true},
+		{name: "empty", chain: SOCKS5ProxyChainConfig{}},
+		{name: "invalid address", chain: SOCKS5ProxyChainConfig{Hops: []SOCKS5ProxyHopConfig{{Address: "proxy.example"}}}},
+		{name: "partial credentials", chain: SOCKS5ProxyChainConfig{Hops: []SOCKS5ProxyHopConfig{{Address: "proxy.example:1080", Username: "user"}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateSOCKS5ProxyChain(test.chain)
+			if (err == nil) != test.valid {
+				t.Fatalf("validateSOCKS5ProxyChain() error = %v, valid = %v", err, test.valid)
+			}
+		})
+	}
+}
+
 func TestSEOVerificationConfigValidatesProviderAndCustomTags(t *testing.T) {
 	seo := SEOConfig{Verification: SEOVerificationConfig{
 		Google:    strings.Repeat("a", 43),

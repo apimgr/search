@@ -61,7 +61,8 @@
       "science": "科学",
       "it": "IT",
       "social": "ソーシャル"
-    }
+    },
+    "download": "ダウンロード"
   },
   "auth": {
     "login": "ログイン",
@@ -369,6 +370,7 @@
       "linked_updated": "リンク済みトークンを更新しました",
       "reveal": "トークンを表示",
       "new_token": "新しいトークン",
+      "new_token_help": "送信すると非公開トークンが作成され、このブラウザーに保存されて、ここに一度だけ表示されます。",
       "revoke_primary_heading": "プライマリートークンを失効",
       "revoke_primary_summary": "リンク済みトークン{linked_count}個と{resources}{resource_count}件が削除されます。リンク済みトークンで作成したものも含まれます。",
       "revoke_primary_button": "プライマリートークンを失効してすべて削除",
@@ -1237,7 +1239,8 @@
     "input_value": "入力値",
     "copy_to_clipboard": "クリップボードにコピー",
     "skip_to_main_content": "メインコンテンツへスキップ",
-    "breadcrumb": "パンくずリスト"
+    "breadcrumb": "パンくずリスト",
+    "notifications": "通知"
   },
   "header": {
     "theme_label_dark": "ライトモード",
@@ -2342,7 +2345,15 @@
     "ios_share": "Safariの共有ボタンをタップします。",
     "ios_add_to_home": "「ホーム画面に追加」を選択します。",
     "ios_add": "右上の「追加」をタップします。",
-    "offline_title": "オフライン"
+    "install_why": "専用のウィンドウで開き、ランチャーやホーム画面にアイコンを追加し、すばやく起動して、キャッシュ済みページをオフラインでも利用できます。",
+    "install_no_account": "アプリストア、アカウント、追加の権限は不要です。ブラウザーまたは端末の通常のアプリ管理機能から削除できます。",
+    "install_steps_heading": "インストール手順",
+    "install_chrome_edge": "Chrome と Edge: アドレスバーのインストールアイコンを選ぶか、ブラウザーメニューからインストールを選択します。",
+    "install_safari_macos": "macOS の Safari: ファイルメニューから Dock に追加を選択します。",
+    "install_firefox_android": "Android の Firefox: メニューを開いてインストールを選択します。",
+    "install_firefox_desktop": "デスクトップ版 Firefox はアプリのインストールに対応していません。通常どおりブラウザーをご利用ください。",
+    "offline_title": "オフライン",
+    "install_action": "インストール"
   },
   "email": {
     "preview_samples": {
@@ -2869,6 +2880,7 @@
       "search_query_9eef05233ecf": "検索クエリ",
       "search_query_response_1a896081c8ca": "検索クエリの応答",
       "versionless_service_discovery_matching_get_api_a_118da8228b26": "GET /api/autodiscover に一致するバージョンレス サービス検出",
+      "api_root_discovery_0f46f67bcd47": "API ルートの検出",
       "whether_the_answer_was_found_a39e56aa5ba7": "答えは見つかったかどうか",
       "video_duration_in_seconds_when_known_90ec888b5534": "わかっている場合の動画の長さ (秒)",
       "start_date_for_custom_range_yyyy_mm_dd_a92e766f91da": "カスタム範囲の開始日 (YYYY-MM-DD)",

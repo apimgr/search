@@ -10,26 +10,21 @@
     TrackingHTML renders nothing — no third-party script is fetched. */}}
     {{if .TrackingHTML}}{{.TrackingHTML}}{{end}}
   </head>
-  <body class="public-page {{.Page}}-page" data-toast-duration="{{.Config.Server.Notifications.WebUI.Duration}}" data-toast-warning-duration="{{.Config.Server.Notifications.WebUI.WarningDuration}}">
-    {{if .TrackingNoscriptHTML}}{{.TrackingNoscriptHTML}}{{end}}
+  <body class="page-{{.Page}}">
     {{/* Skip link for keyboard navigation - WCAG 2.1 AA */}}
     <a href="#main-content" class="skip-link">{{t "accessibility.skip_to_main_content"}}</a>
     <a href="#navigation" class="skip-link">{{t "accessibility.skip_to_navigation"}}</a>
 
-    {{/* Site banners: first elements in body, before <main>, per AI.md PART 16 */}}
-    {{/* Stacking order: cookie consent → announcements → PWA update */}}
-    {{template "cookie_consent" .}}
+    {{/* Announcements remain above the bottom banner dock. */}}
     {{template "announcements" .}}
+    <div class="banner-dock">
+      {{template "cookie_consent" .}}
+    </div>
 
     {{/* Public header */}}
     {{template "public/header" .}}
 
-    {{/* Sub-header search bar (non-home pages) */}}
-    {{template "public/subheader" .}}
-
-    {{/* Public navigation */}}
-    {{template "public/nav" .}}
-    <main id="main-content" class="main-content" role="main">
+    <main id="main-content" class="main-content page-{{.Page}}">
       {{/* Flash messages */}}
       {{if .Flash}}
       <div class="flash flash-{{.Flash.Type}}" role="alert">
@@ -40,34 +35,28 @@
 
       {{/* Main content area */}}
       {{block "content" .}}{{end}}
-      {{template "public/pwa_install" .}}
     </main>
+    {{template "public/footer" .}}
 
-    {{/* Body-level siblings keep fixed drawer and scrim viewport-relative, per AI.md PART 16. */}}
-    <nav class="nav-panel" id="nav-panel" aria-label="{{t "accessibility.keyboard_navigation_heading"}}">
-      <a href="/" class="nav-link"{{if eq .Page "home"}} aria-current="page"{{end}}>{{t "nav.home"}}</a>
-    </nav>
-    <label for="nav-toggle" class="nav-overlay" aria-label="{{t "accessibility.close_menu"}}"></label>
-
+    <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-label="{{t "accessibility.notifications"}}" data-toast-duration="{{.Config.Server.Notifications.WebUI.Duration}}" data-toast-warning-duration="{{.Config.Server.Notifications.WebUI.WarningDuration}}"></div>
+    {{template "public/cookie_consent_dialog" .}}
     <dialog class="modal mobile-preferences-sheet" data-js-mobile-preferences role="dialog" aria-modal="true" aria-labelledby="mobile-preferences-title">
       <div class="modal-content">
-        <header class="modal-header">
+        <div class="dialog-header modal-header">
           <h2 class="modal-title" id="mobile-preferences-title">{{t "preferences.title"}}</h2>
           <form method="dialog">
             <button type="submit" class="modal-close" aria-label="{{t "common.close"}}" autofocus>&times;</button>
           </form>
-        </header>
-        <div class="modal-body" data-js-mobile-preferences-content aria-busy="false">
+        </div>
+        <div class="dialog-body modal-body" data-js-mobile-preferences-content aria-busy="false">
           <p role="status" data-js-mobile-preferences-loading>{{t "common.loading"}}</p>
         </div>
       </div>
     </dialog>
-
-    {{/* Public footer */}}
-    {{template "public/footer" .}}
+    {{template "public/page_dialogs" .}}
+    {{if .TrackingNoscriptHTML}}{{.TrackingNoscriptHTML}}{{end}}
 
     {{template "scripts" .}}
-    {{block "extra_scripts" .}}{{end}}
   </body>
 </html>
 {{end}}

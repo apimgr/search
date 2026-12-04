@@ -50,6 +50,8 @@ func HTMLCacheHeadersWithCSRF(csrfCookieName string, i2pRequestMatchers ...func(
 				capture.header.Set("Content-Type", contentType)
 			}
 			if !strings.HasPrefix(strings.ToLower(contentType), "text/html") {
+				capture.header.Del("X-Offline-Cache")
+				capture.header.Del("X-Offline-Variant")
 				copyHeader(w.Header(), capture.header)
 				if capture.status != 0 {
 					w.WriteHeader(capture.status)
@@ -78,8 +80,12 @@ func HTMLCacheHeadersWithCSRF(csrfCookieName string, i2pRequestMatchers ...func(
 				status = http.StatusOK
 			}
 			capture.header.Del("X-Offline-Cache")
-			if isOfflineCachePublicPage(r, status, csrfCookieName) {
+			variant := capture.header.Get("X-Offline-Variant")
+			capture.header.Del("X-Offline-Variant")
+			if isOfflineCachePublicPage(r, status, csrfCookieName) && validOfflineVariant(variant) {
 				capture.header.Set("X-Offline-Cache", "public")
+				capture.header.Set("X-Offline-Variant", variant)
+				addVaryHeaders(capture.header, "Cookie", "Accept-Language")
 			}
 			if status == http.StatusOK && htmlETagMatches(r.Header.Values("If-None-Match"), capture.header.Get("ETag")) {
 				copyHeader(w.Header(), capture.header)
@@ -159,8 +165,12 @@ func (c *htmlResponseCapture) flushToWriter() {
 			c.header.Set("ETag", fmt.Sprintf("\"html-%s\"", buildAssetStamp()))
 		}
 		c.header.Del("X-Offline-Cache")
-		if isOfflineCachePublicPage(c.request, status, c.csrfCookieName) {
+		variant := c.header.Get("X-Offline-Variant")
+		c.header.Del("X-Offline-Variant")
+		if isOfflineCachePublicPage(c.request, status, c.csrfCookieName) && validOfflineVariant(variant) {
 			c.header.Set("X-Offline-Cache", "public")
+			c.header.Set("X-Offline-Variant", variant)
+			addVaryHeaders(c.header, "Cookie", "Accept-Language")
 		}
 		applyBuildStampCookie(c.header, c.request, status, c.isI2PRequest)
 	}
@@ -171,6 +181,80 @@ func (c *htmlResponseCapture) flushToWriter() {
 	}
 	c.body.Reset()
 	c.passthrough = true
+}
+
+func offlineVariant(theme, language string, hasConsent, preferences, analytics bool) string {
+	component := func(value, fallback string) string {
+		var sanitized strings.Builder
+		for _, character := range strings.ToLower(value) {
+			if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' || character == '_' {
+				sanitized.WriteRune(character)
+			}
+		}
+		if sanitized.Len() == 0 {
+			return fallback
+		}
+		return sanitized.String()
+	}
+	consent := "unset"
+	if hasConsent {
+		preferencesValue, analyticsValue := "0", "0"
+		if preferences {
+			preferencesValue = "1"
+		}
+		if analytics {
+			analyticsValue = "1"
+		}
+		consent = "p" + preferencesValue + "a" + analyticsValue
+	}
+	return strings.Join([]string{component(theme, "dark"), component(language, "en"), consent}, ".")
+}
+
+func validOfflineVariant(variant string) bool {
+	parts := strings.Split(variant, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, character := range part {
+			if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' || character == '_' {
+				continue
+			}
+			return false
+		}
+	}
+	return true
+}
+
+func addVaryHeaders(header http.Header, names ...string) {
+	seen := make(map[string]struct{})
+	values := make([]string, 0, len(names))
+	for _, value := range header.Values("Vary") {
+		for _, part := range strings.Split(value, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" {
+				continue
+			}
+			key := strings.ToLower(name)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			values = append(values, name)
+		}
+	}
+	for _, name := range names {
+		key := strings.ToLower(name)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		values = append(values, name)
+	}
+	header.Set("Vary", strings.Join(values, ", "))
 }
 
 // isOfflineCachePublicPage limits offline copies to static informational pages

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"github.com/apimgr/search/src/common/requestid"
 	"bufio"
 	"bytes"
 	"context"
@@ -14,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apimgr/search/src/common/requestid"
 	"io"
 	"log/slog"
 	"net/http"
@@ -181,27 +181,29 @@ type Handler struct {
 	// Per AI.md PART 32: Tor service for health status
 	torService *service.TorService
 	// Per AI.md PART 31.2: I2P manager for health status
-	i2pManager          *i2p.I2PManager
-	geoipLookup         *geoip.Lookup
-	startTime           time.Time
-	healthMetrics       HealthMetrics
-	authMetrics         AuthMetrics
-	authFailureRecorder func(*http.Request)
-	strictRateLimit     func(*http.Request) (bool, time.Duration, map[string]any)
-	healthProvider      HealthProvider
-	contactSubmitter    ContactSubmitter
-	contactCaptcha      ContactCaptchaProvider
-	securityContact     SecurityContactSubmitter
-	securityPages       SecurityPagesProvider
-	alertManager        *alert.Manager
-	ownerManager        *owner.Manager
-	managerMu           sync.RWMutex
-	strictMu            sync.Mutex
-	strictAttempts      map[string][]time.Time
-	mcpOriginAllowed    func(*http.Request, *url.URL) bool
-	apiRoutes           http.Handler
-	routeRegistry       *swagger.RouteRegistry
-	thumbnailRewriter   func(string) string
+	i2pManager            *i2p.I2PManager
+	geoipLookup           *geoip.Lookup
+	startTime             time.Time
+	healthMetrics         HealthMetrics
+	authMetrics           AuthMetrics
+	authFailureRecorder   func(*http.Request)
+	strictRateLimit       func(*http.Request) (bool, time.Duration, map[string]any)
+	healthProvider        HealthProvider
+	contactSubmitter      ContactSubmitter
+	contactCaptcha        ContactCaptchaProvider
+	securityContact       SecurityContactSubmitter
+	securityPages         SecurityPagesProvider
+	autocompleteProvider  func(context.Context, string) []string
+	relatedSearchProvider func(context.Context, string, int) ([]string, error)
+	alertManager          *alert.Manager
+	ownerManager          *owner.Manager
+	managerMu             sync.RWMutex
+	strictMu              sync.Mutex
+	strictAttempts        map[string][]time.Time
+	mcpOriginAllowed      func(*http.Request, *url.URL) bool
+	apiRoutes             http.Handler
+	routeRegistry         *swagger.RouteRegistry
+	thumbnailRewriter     func(string) string
 	// scheduler supplies the health check and internal runtime status.
 	scheduler *scheduler.Scheduler
 	// bangManager provides the public tools-page descriptor and available bang metadata.
@@ -367,7 +369,17 @@ func (h *Handler) SetDirectManager(dm *direct.Manager) {
 
 // SetRelatedSearches sets the related searches provider for the API handler
 func (h *Handler) SetRelatedSearches(rs *search.RelatedSearches) {
+	h.managerMu.Lock()
 	h.relatedSearches = rs
+	h.managerMu.Unlock()
+}
+
+// SetSuggestionProviders supplies deterministic or shared providers for public suggestion routes.
+func (h *Handler) SetSuggestionProviders(autocomplete func(context.Context, string) []string, related func(context.Context, string, int) ([]string, error)) {
+	h.managerMu.Lock()
+	h.autocompleteProvider = autocomplete
+	h.relatedSearchProvider = related
+	h.managerMu.Unlock()
 }
 
 // SetTorService sets the Tor service for the API handler
@@ -619,7 +631,7 @@ type FeaturesInfo struct {
 	// PART 31.2: I2P eepsite
 	I2P I2PInfo `json:"i2p"`
 	// GeoIP is always active; dataset availability is reported by checks.geoip_*.
-	GeoIP string          `json:"geoip"`
+	GeoIP string           `json:"geoip"`
 	Cache CacheFeatureInfo `json:"cache"`
 }
 
@@ -944,11 +956,11 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 			Date:   version.HealthBuildDate(),
 		},
 		// 4. Runtime
-		Uptime:    h.formatDuration(time.Since(h.startTime)),
-		Mode:      h.config.Server.Mode,
-		DBType:    "unknown",
+		Uptime:     h.formatDuration(time.Since(h.startTime)),
+		Mode:       h.config.Server.Mode,
+		DBType:     "unknown",
 		DBLocality: "unknown",
-		Timestamp: time.Now().UTC().Truncate(time.Second),
+		Timestamp:  time.Now().UTC().Truncate(time.Second),
 		// 5. Features per AI.md PART 13
 		Features: FeaturesInfo{
 			Tor: TorInfo{
@@ -1448,7 +1460,16 @@ func (h *Handler) handleAutocomplete(w http.ResponseWriter, r *http.Request) {
 	// Offer local search features before forwarding a query to the suggestion provider.
 	suggestions := h.localAutocompleteSuggestions(query)
 	if len(suggestions) < maximumAutocompleteSuggestions {
-		for _, suggestion := range h.fetchAutocompleteSuggestions(r.Context(), query) {
+		h.managerMu.RLock()
+		provider := h.autocompleteProvider
+		h.managerMu.RUnlock()
+		var provided []string
+		if provider != nil {
+			provided = provider(r.Context(), query)
+		} else {
+			provided = h.fetchAutocompleteSuggestions(r.Context(), query)
+		}
+		for _, suggestion := range provided {
 			if !containsString(suggestions, suggestion) {
 				suggestions = append(suggestions, suggestion)
 			}
@@ -2416,7 +2437,11 @@ func (h *Handler) handleRelatedSearches(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// If related searches provider not set, return empty
-	if h.relatedSearches == nil {
+	h.managerMu.RLock()
+	provider := h.relatedSearchProvider
+	relatedSearches := h.relatedSearches
+	h.managerMu.RUnlock()
+	if provider == nil && relatedSearches == nil {
 		h.jsonResponse(w, http.StatusOK, &routeAPIResponse[RelatedSearchResponse]{
 			OK: true,
 			Data: RelatedSearchResponse{
@@ -2435,7 +2460,13 @@ func (h *Handler) handleRelatedSearches(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	suggestions, err := h.relatedSearches.GetRelated(ctx, query, limit)
+	var suggestions []string
+	var err error
+	if provider != nil {
+		suggestions, err = provider(ctx, query, limit)
+	} else {
+		suggestions, err = relatedSearches.GetRelated(ctx, query, limit)
+	}
 	if err != nil {
 		h.errorResponse(w, http.StatusInternalServerError, "Failed to fetch related searches", err.Error(), r)
 		return

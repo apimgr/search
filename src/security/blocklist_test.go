@@ -42,13 +42,55 @@ func TestParseDomainBlocklist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseDomainBlocklist() error = %v", err)
 	}
-	for _, domain := range []string{"example.com", "ads.example", "xn--bcher-kva.example"} {
+	for _, domain := range []string{"example.com", "xn--bcher-kva.example"} {
 		if !domains[domain] {
 			t.Errorf("parsed domains missing %q: %#v", domain, domains)
 		}
 	}
 	if domains["not-a-domain"] || domains["invalid.example"] {
 		t.Errorf("parser accepted a malformed or URL entry: %#v", domains)
+	}
+}
+
+func TestDomainBlocklistWildcardMatchesSubdomainsOnly(t *testing.T) {
+	domains, err := parseDomainBlocklist(strings.NewReader("example.com\n*.blocked.example\n*.com\n0.0.0.0 ads.example\n"))
+	if err != nil {
+		t.Fatalf("parseDomainBlocklist() error = %v", err)
+	}
+	if domains["*.com"] || domains["ads.example"] {
+		t.Fatalf("parser accepted a public-suffix wildcard or hosts-file record: %#v", domains)
+	}
+	manager := NewBlocklistManager("", nil)
+	manager.blockedDomains = domains
+	for _, test := range []struct {
+		host string
+		want bool
+	}{
+		{host: "example.com", want: true},
+		{host: "child.example.com", want: false},
+		{host: "blocked.example", want: false},
+		{host: "child.blocked.example", want: true},
+	} {
+		if got := manager.IsBlockedDomain(test.host); got != test.want {
+			t.Errorf("IsBlockedDomain(%q) = %v, want %v", test.host, got, test.want)
+		}
+	}
+}
+
+func TestParseHostsBlocklistReadsAddressFieldOnly(t *testing.T) {
+	manager := NewBlocklistManager("", nil)
+	input := "203.0.113.7 bad.example.com alias.example.com\n2001:db8::1 host.example\n10.0.0.1 private.example\n203.0.113.8\n203.0.113.9/32 host.example\n"
+	ips, nets, err := manager.parseBlocklistFormat(strings.NewReader(input), "ip", "hosts")
+	if err != nil {
+		t.Fatalf("parseBlocklistFormat() error = %v", err)
+	}
+	if len(ips) != 3 || len(nets) != 0 {
+		t.Fatalf("parsed addresses = %#v, networks = %#v; want three addresses and no networks", ips, nets)
+	}
+	for _, ip := range []string{"203.0.113.7", "2001:db8::1", "203.0.113.8"} {
+		if !ips[ip] {
+			t.Errorf("parsed hosts list missing address %q: %#v", ip, ips)
+		}
 	}
 }
 
@@ -61,7 +103,7 @@ func TestBlocklistManager_IsBlockedDomain(t *testing.T) {
 		want bool
 	}{
 		{"exact host", "blocked.example", true},
-		{"subdomain", "WWW.BLOCKED.EXAMPLE.:443", true},
+		{"subdomain", "WWW.BLOCKED.EXAMPLE.:443", false},
 		{"suffix boundary", "notblocked.example", false},
 		{"IP literal", "192.0.2.1", false},
 		{"malformed host", "blocked.example/path", false},
@@ -208,7 +250,7 @@ func TestBlocklistManager_LoadFromDisk(t *testing.T) {
 
 	// Create manager with source matching the file name
 	sources := []BlocklistSource{
-		{Name: "test_list", Type: "cidr", Enabled: true},
+		{Name: "test_list", Type: "ip", Format: "cidr", Enabled: true},
 	}
 	m := NewBlocklistManager(tmpDir, sources)
 

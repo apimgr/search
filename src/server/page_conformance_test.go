@@ -54,7 +54,7 @@ func TestServerPageConformance(t *testing.T) {
 		"/alerts/new",
 		"/server/about",
 		"/server/privacy",
-		"/server/contact",
+		"/server/contact?type=abuse",
 		"/server/dpo",
 		"/server/help",
 		"/server/terms",
@@ -88,6 +88,12 @@ func TestServerPageConformance(t *testing.T) {
 				t.Fatalf("GET %s status = %d, want %d; body=%q", path, response.Code, http.StatusOK, response.Body.String())
 			}
 			assertServerPageConformance(t, path, response.Body.String(), subpages[path])
+			if path == "/server/contact" {
+				assertContactHoneypotPattern(t, response.Body.String())
+			}
+			if path == "/server/preferences/tokens" {
+				assertOwnerTokenRestoreDisclosure(t, response.Body.String())
+			}
 			assertInternalLinksResolve(t, router, path, response.Body.String())
 			if path == "/server/healthz" {
 				assertHealthPageStructure(t, response.Body.String())
@@ -203,15 +209,22 @@ func TestServerPageConformance(t *testing.T) {
 		if got := createResponse.Header().Get("Location"); got != "/alerts/created" {
 			t.Fatalf("POST /alerts redirect = %q, want /alerts/created", got)
 		}
-		var alertResultCookie *http.Cookie
+		var alertResultCookie, alertOwnerCookie, alertViewCookie *http.Cookie
 		for _, cookie := range createResponse.Result().Cookies() {
-			if cookie.Name == alertCreateResultCookie {
+			switch cookie.Name {
+			case alertCreateResultCookie:
 				alertResultCookie = cookie
-				break
+			case ownerTokenCookie:
+				alertOwnerCookie = cookie
+			case ownerTokenViewCookie:
+				alertViewCookie = cookie
 			}
 		}
 		if alertResultCookie == nil || strings.Contains(alertResultCookie.Value, "conformance@example.test") {
 			t.Fatal("POST /alerts did not issue an encrypted one-use result cookie")
+		}
+		if alertOwnerCookie == nil || alertOwnerCookie.Value == "" || alertViewCookie == nil || alertViewCookie.Path != "/alerts/created" {
+			t.Fatalf("POST /alerts did not issue owner and destination-scoped view cookies: owner=%v view=%v", alertOwnerCookie != nil, alertViewCookie)
 		}
 		missingResult := httptest.NewRecorder()
 		router.ServeHTTP(missingResult, newHTMLPageRequest(http.MethodGet, "/alerts/created", nil))
@@ -221,6 +234,8 @@ func TestServerPageConformance(t *testing.T) {
 		createdRequest := newHTMLPageRequest(http.MethodGet, "/alerts/created", nil)
 		createdRequest.Header.Set("Accept", "text/html")
 		createdRequest.AddCookie(alertResultCookie)
+		createdRequest.AddCookie(alertOwnerCookie)
+		createdRequest.AddCookie(alertViewCookie)
 		createdResponse := httptest.NewRecorder()
 		router.ServeHTTP(createdResponse, createdRequest)
 		if createdResponse.Code != http.StatusOK {
@@ -228,6 +243,9 @@ func TestServerPageConformance(t *testing.T) {
 		}
 		if createdResponse.Header().Get("Cache-Control") != "no-store" || createdResponse.Header().Get("Referrer-Policy") != "no-referrer" {
 			t.Fatal("GET /alerts/created must prevent caching and referrer disclosure")
+		}
+		if !strings.Contains(createdResponse.Body.String(), `class="copy-value"`) || !strings.Contains(createdResponse.Body.String(), alertOwnerCookie.Value) {
+			t.Fatal("GET /alerts/created did not display the newly issued owner token from its one-use view cookie")
 		}
 		managePath := conformanceLinkPath(t, createdResponse.Body.String(), "/alerts/manage/")
 		manageToken := strings.TrimPrefix(managePath, "/alerts/manage/")
@@ -1382,6 +1400,9 @@ func TestOwnerTokenCreationUsesOneUseViewCookie(t *testing.T) {
 	if strings.Contains(response.Header().Get("Location"), ownerCookie.Value) || strings.Contains(response.Body.String(), ownerCookie.Value) {
 		t.Fatal("raw primary token appeared in the redirect or response body")
 	}
+	if got := s.verifyOwnerTokenView(newHTMLPageRequest(http.MethodGet, "/alerts/created", nil), viewCookie.Value, "/alerts/created"); got != "" {
+		t.Fatalf("token-view cookie was accepted for a different destination page: %q", got)
+	}
 
 	viewRequest := newHTMLPageRequest(http.MethodGet, "/server/preferences/tokens", nil)
 	viewRequest.AddCookie(ownerCookie)
@@ -1402,6 +1423,15 @@ func TestOwnerTokenCreationUsesOneUseViewCookie(t *testing.T) {
 	}
 	if !cleared {
 		t.Fatal("token page did not clear the one-use view cookie")
+	}
+
+	replayRequest := newHTMLPageRequest(http.MethodGet, "/server/preferences/tokens", nil)
+	replayRequest.AddCookie(ownerCookie)
+	replayRequest.AddCookie(viewCookie)
+	replayResponse := httptest.NewRecorder()
+	router.ServeHTTP(replayResponse, replayRequest)
+	if replayResponse.Code != http.StatusOK || strings.Contains(replayResponse.Body.String(), ownerCookie.Value) {
+		t.Fatalf("replayed one-use view cookie revealed the token: status=%d", replayResponse.Code)
 	}
 
 	tamperedCookie := *viewCookie
@@ -1526,6 +1556,9 @@ func TestContactExternalCaptchaHasNoJSFallbackChallenge(t *testing.T) {
 			t.Errorf("reCAPTCHA contact form is missing no-JavaScript fallback element %q", expected)
 		}
 	}
+	if strings.Contains(response.Body.String(), `src="https://www.google.com/recaptcha/api.js"`) || strings.Contains(response.Body.String(), `src="https://js.hcaptcha.com/1/api.js"`) {
+		t.Fatal("contact page rendered an extra CAPTCHA script element instead of using the shared app module")
+	}
 
 	form := url.Values{
 		"captcha_id":     {conformanceInputValue(t, response.Body.String(), "captcha_id")},
@@ -1640,6 +1673,50 @@ func TestContactTypeSurvivesReviewEdit(t *testing.T) {
 	if !strings.Contains(edit.Body.String(), `value="Example Reporter"`) {
 		t.Error("edited DMCA form did not preserve submitted values")
 	}
+}
+
+func assertContactHoneypotPattern(t *testing.T, body string) {
+	t.Helper()
+	document, err := xhtml.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("parse contact page for honeypot conformance: %v", err)
+	}
+	input := findHTMLNode(document, "input", "id", "website")
+	if input == nil {
+		t.Fatal("contact form is missing its website honeypot")
+	}
+	container := input.Parent
+	if container == nil || !hasHTMLAttribute(container, "aria-hidden", "true") || !strings.Contains(" "+htmlNodeAttributeValue(container, "class")+" ", " contact-honeypot ") {
+		t.Fatal("website honeypot is not inside its aria-hidden contact-honeypot container")
+	}
+	if htmlNodeAttributeValue(input, "tabindex") != "-1" || htmlNodeAttributeValue(input, "autocomplete") != "off" {
+		t.Errorf("website honeypot tabindex=%q autocomplete=%q; want -1 and off", htmlNodeAttributeValue(input, "tabindex"), htmlNodeAttributeValue(input, "autocomplete"))
+	}
+	for _, attribute := range input.Attr {
+		if attribute.Key == "disabled" {
+			t.Error("website honeypot must remain part of form submission")
+		}
+	}
+	label := findHTMLNode(container, "label", "for", "website")
+	if label == nil || strings.TrimSpace(textContent(label)) == "" {
+		t.Error("website honeypot has no associated non-empty label")
+	}
+	var walk func(*xhtml.Node)
+	walk = func(node *xhtml.Node) {
+		if node != container && node != input && node.Type == xhtml.ElementNode {
+			focusable := node.Data == "a" && nodeHasAttribute(node, "href") || node.Data == "button" || node.Data == "select" || node.Data == "textarea"
+			if node.Data == "input" && htmlNodeAttributeValue(node, "type") != "hidden" {
+				focusable = true
+			}
+			if focusable || nodeHasAttribute(node, "tabindex") {
+				t.Errorf("aria-hidden honeypot contains another focusable element <%s>", node.Data)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(container)
 }
 
 func assertContactPageFormFields(t *testing.T, body string, want, forbid, required []string) {
@@ -2171,6 +2248,59 @@ func hasHTMLAttribute(node *xhtml.Node, name, value string) bool {
 	return false
 }
 
+func TestTrackingNoscriptIsAfterDialogsBeforeFinalScript(t *testing.T) {
+	s := newTestServer(t)
+	previousTracking := s.config.Server.Tracking
+	s.config.Server.Tracking = config.TrackingConfig{Type: "simple"}
+	t.Cleanup(func() { s.config.Server.Tracking = previousTracking })
+	request := newHTMLPageRequest(http.MethodGet, "/server/about", nil)
+	request.AddCookie(&http.Cookie{
+		Name:  "cookie_consent",
+		Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":true,"timestamp":1704067200}`),
+	})
+	response := httptest.NewRecorder()
+	s.setupRoutes().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /server/about with analytics consent status = %d, want %d", response.Code, http.StatusOK)
+	}
+	if got := response.Header().Get("X-Offline-Variant"); got != "dark.en.p1a1" {
+		t.Errorf("X-Offline-Variant = %q, want rendered variant dark.en.p1a1", got)
+	}
+	if !strings.Contains(response.Body.String(), `<meta name="offline-variant" content="dark.en.p1a1">`) {
+		t.Error("public page omitted the offline variant meta tag")
+	}
+	document, err := xhtml.Parse(strings.NewReader(response.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertBodyChromeConformance(t, "/server/about with tracking", document)
+	body := findHTMLTag(document, "body")
+	var toastIndex, noscriptIndex, scriptIndex, lastDialogIndex int
+	toastIndex, noscriptIndex, scriptIndex, lastDialogIndex = -1, -1, -1, -1
+	elementIndex := 0
+	for child := body.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != xhtml.ElementNode {
+			continue
+		}
+		switch child.Data {
+		case "div":
+			if hasHTMLAttribute(child, "id", "toast-container") {
+				toastIndex = elementIndex
+			}
+		case "dialog":
+			lastDialogIndex = elementIndex
+		case "noscript":
+			noscriptIndex = elementIndex
+		case "script":
+			scriptIndex = elementIndex
+		}
+		elementIndex++
+	}
+	if noscriptIndex <= toastIndex || noscriptIndex <= lastDialogIndex || noscriptIndex >= scriptIndex || scriptIndex != elementIndex-1 {
+		t.Fatalf("body chrome indexes toast=%d dialog=%d noscript=%d script=%d total=%d; want noscript after toast/dialogs and before final script", toastIndex, lastDialogIndex, noscriptIndex, scriptIndex, elementIndex)
+	}
+}
+
 func assertServerPageConformance(t *testing.T, path, body string, subpage bool) {
 	t.Helper()
 	assertHTMLTagIndentation(t, body)
@@ -2185,6 +2315,7 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 		t.Errorf("%s HTML does not expose the configured API base path %q", path, version.APIPrefix)
 	}
 	assertHeaderConformance(t, path, document, false)
+	assertBodyChromeConformance(t, path, document)
 	mainCount, h1Count, titleCount, containerCount, breadcrumbCount := 0, 0, 0, 0, 0
 	csrfForms := make([]bool, 0)
 	labelIDs := make(map[string]bool)
@@ -2455,14 +2586,14 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 			children = append(children, child)
 		}
 	}
-	wantCount := 4
+	wantCount := 3
 	if hasConfiguredFragment {
 		wantCount++
 	}
 	if len(children) != wantCount {
 		t.Errorf("%s header has %d element children, want %d", path, len(children), wantCount)
 	}
-	if len(children) < 4 {
+	if len(children) < 3 {
 		return
 	}
 	if children[0].Data != "a" || !hasHTMLAttribute(children[0], "class", "site-brand") {
@@ -2471,30 +2602,173 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 	if children[1].Data != "nav" || !hasHTMLAttribute(children[1], "class", "nav-links") {
 		t.Errorf("%s header child 2 is not the application navigation", path)
 	}
-	if children[2].Data != "label" || !hasHTMLAttribute(children[2], "class", "nav-toggle") {
-		t.Errorf("%s header child 3 is not the navigation toggle label", path)
+	if !hasHTMLAttribute(children[1], "id", "navigation") {
+		t.Errorf("%s application navigation has no skip-link target", path)
 	}
-	if children[3].Data != "div" || !hasHTMLAttribute(children[3], "class", "site-header-actions") {
-		t.Errorf("%s header child 4 is not the header actions group", path)
+	if children[2].Data != "div" || !hasHTMLAttribute(children[2], "class", "site-header-actions") {
+		t.Errorf("%s header child 3 is not the header actions group", path)
+	}
+	if navLinks := countDescendants(children[1], "a"); navLinks != 1 {
+		t.Errorf("%s single-section navigation has %d links, want one and no drawer", path, navLinks)
 	}
 	actions := make([]*xhtml.Node, 0, 2)
-	for child := children[3].FirstChild; child != nil; child = child.NextSibling {
+	for child := children[2].FirstChild; child != nil; child = child.NextSibling {
 		if child.Type == xhtml.ElementNode {
 			actions = append(actions, child)
 		}
 	}
-	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", "/server/preferences") || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "theme-toggle-form") || !hasHTMLAttribute(actions[1], "action", "/theme") {
+	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", "/server/preferences") || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "theme-toggle-form") || !hasHTMLAttribute(actions[1], "action", "/server/preferences") {
 		t.Errorf("%s header actions must contain only the preferences link followed by the theme form", path)
 	}
-	if hasConfiguredFragment && len(children) >= 5 && !hasHTMLAttribute(children[4], "id", "configured-header-fragment") {
+	if len(actions) == 2 {
+		var fields []string
+		for child := actions[1].FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == xhtml.ElementNode && child.Data == "input" {
+				fields = append(fields, htmlNodeAttributeValue(child, "name"))
+			}
+		}
+		if len(fields) != 2 || fields[0] != "csrf_token" || fields[1] != "theme" {
+			t.Errorf("%s theme form fields = %v, want csrf_token then theme", path, fields)
+		}
+	}
+	if hasConfiguredFragment && len(children) >= 4 && !hasHTMLAttribute(children[3], "id", "configured-header-fragment") {
 		t.Errorf("%s configured branding content is not the last header child", path)
 	}
+}
+
+func assertBodyChromeConformance(t *testing.T, path string, document *xhtml.Node) {
+	t.Helper()
+	body := findHTMLTag(document, "body")
+	if body == nil {
+		t.Errorf("%s has no body", path)
+		return
+	}
+	if len(body.Attr) != 1 || body.Attr[0].Key != "class" {
+		t.Errorf("%s body attributes = %v, want class only", path, body.Attr)
+	}
+	children := make([]*xhtml.Node, 0, 12)
+	for child := body.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == xhtml.ElementNode {
+			children = append(children, child)
+		}
+	}
+	if len(children) < 8 {
+		t.Errorf("%s body has %d element children, want at least 8", path, len(children))
+		return
+	}
+	if children[0].Data != "a" || !hasHTMLAttribute(children[0], "href", "#main-content") || children[1].Data != "a" || !hasHTMLAttribute(children[1], "href", "#navigation") {
+		t.Errorf("%s body does not start with the two skip links", path)
+	}
+	index := 2
+	for index < len(children) && hasClass(htmlNodeAttributeValue(children[index], "class"), "site-banner") {
+		index++
+	}
+	if index >= len(children) || !hasHTMLAttribute(children[index], "class", "banner-dock") {
+		t.Errorf("%s body does not place the banner dock after announcements", path)
+		return
+	}
+	index++
+	if index >= len(children) || children[index].Data != "header" || !hasHTMLAttribute(children[index], "class", "site-header") {
+		t.Errorf("%s body does not place the site header after the banner dock", path)
+		return
+	}
+	index++
+	if index >= len(children) || children[index].Data != "main" || !hasHTMLAttribute(children[index], "id", "main-content") {
+		t.Errorf("%s body does not place its main content after the header", path)
+		return
+	}
+	index++
+	if index >= len(children) || children[index].Data != "footer" || !hasHTMLAttribute(children[index], "class", "site-footer") {
+		t.Errorf("%s body does not place its footer after main content", path)
+		return
+	}
+	index++
+	if index >= len(children) || !hasHTMLAttribute(children[index], "id", "toast-container") {
+		t.Errorf("%s body does not place the toast region directly after the footer", path)
+		return
+	}
+	index++
+	scriptCount := 0
+	noscriptSeen := false
+	for ; index < len(children); index++ {
+		if children[index].Data == "script" {
+			scriptCount++
+			if index != len(children)-1 {
+				t.Errorf("%s body script is not the final child", path)
+			}
+			continue
+		}
+		if children[index].Data == "noscript" {
+			if noscriptSeen {
+				t.Errorf("%s body has more than one tracking noscript pixel", path)
+			}
+			noscriptSeen = true
+			continue
+		}
+		if children[index].Data != "dialog" {
+			t.Errorf("%s has unexpected body child %q after the toast region", path, children[index].Data)
+			continue
+		}
+		if noscriptSeen {
+			t.Errorf("%s body renders a dialog after the tracking noscript pixel", path)
+		}
+		for _, forbidden := range []string{"header", "main", "footer"} {
+			if hasDescendant(children[index], forbidden) {
+				t.Errorf("%s dialog contains forbidden <%s> structure", path, forbidden)
+			}
+		}
+	}
+	if children[len(children)-1].Data != "script" {
+		t.Errorf("%s body does not end with its single script element", path)
+	}
+	if scriptCount != 1 {
+		t.Errorf("%s body has %d direct script elements, want one", path, scriptCount)
+	}
+}
+
+func assertOwnerTokenRestoreDisclosure(t *testing.T, body string) {
+	t.Helper()
+	document, err := xhtml.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("parse owner-token page: %v", err)
+	}
+	restore := findHTMLNode(document, "section", "id", "restore")
+	if restore == nil {
+		t.Fatal("owner-token page has no restore section")
+	}
+	details := findHTMLTag(restore, "details")
+	if details == nil {
+		t.Fatal("owner-token restore form is not inside native details")
+	}
+	for _, attribute := range details.Attr {
+		if attribute.Key == "open" {
+			t.Error("owner-token restore details are open by default")
+		}
+	}
+	input := findHTMLNode(restore, "input", "name", "owner_token")
+	if input == nil {
+		t.Fatal("owner-token restore input does not use name=owner_token")
+	}
+	for _, attribute := range input.Attr {
+		if attribute.Key == "placeholder" {
+			t.Error("owner-token restore input has placeholder text")
+		}
+	}
+}
+
+func htmlNodeAttributeValue(node *xhtml.Node, name string) string {
+	for _, attribute := range node.Attr {
+		if attribute.Key == name {
+			return attribute.Val
+		}
+	}
+	return ""
 }
 
 func headerCoreSignature(header *xhtml.Node) string {
 	var signature strings.Builder
 	count := 0
-	for child := header.FirstChild; child != nil && count < 4; child = child.NextSibling {
+	for child := header.FirstChild; child != nil && count < 3; child = child.NextSibling {
 		if child.Type != xhtml.ElementNode {
 			continue
 		}

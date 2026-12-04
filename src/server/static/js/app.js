@@ -1,5 +1,18 @@
 const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
+function appendBodyDialog(dialog) {
+    const bodyScript = Array.from(document.body.children).find(function(child) {
+        return child.tagName === 'SCRIPT';
+    });
+    if (bodyScript) document.body.insertBefore(dialog, bodyScript);
+    else document.body.appendChild(dialog);
+}
+
+function appendBanner(banner) {
+    const dock = document.querySelector('.banner-dock');
+    (dock || document.body).appendChild(banner);
+}
+
 /**
  * Search Application - Consolidated JavaScript
  * Per AI.md PART 17: Single app.js with event delegation (no inline handlers)
@@ -126,7 +139,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         message.className = 'update-banner-text';
         message.textContent = t('pwa.reconnecting', 'Reconnecting to the server…');
         reconnectBanner.appendChild(message);
-        document.body.appendChild(reconnectBanner);
+        appendBanner(reconnectBanner);
     }
 
     function clearReconnectBanner() {
@@ -200,7 +213,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             window.location.reload();
         });
         banner.append(message, button);
-        document.body.appendChild(banner);
+        appendBanner(banner);
     }
 
     async function fetchWithTimeout(input, init) {
@@ -620,105 +633,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     }
 
     // ========================================================================
-    // MOBILE NAVIGATION - CSS-only per AI.md PART 16
-    // ========================================================================
-    // The checkbox is the complete no-JS navigation baseline. These additions
-    // improve the wide-screen breakpoint and keyboard focus when scripts run.
-    function toggleNav() {
-        const checkbox = document.getElementById('nav-toggle');
-        if (checkbox) checkbox.checked = !checkbox.checked;
-    }
-
-    function closeNav() {
-        const checkbox = document.getElementById('nav-toggle');
-        if (checkbox && checkbox.checked) {
-            checkbox.checked = false;
-            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-    }
-
-    const navCheckbox = document.getElementById('nav-toggle');
-    const navPanel = document.getElementById('nav-panel');
-    const navToggle = document.querySelector('.nav-toggle');
-    const navLinks = document.querySelector('.nav-links');
-    const navActions = document.querySelector('.site-header-actions');
-
-    function navFocusableElements() {
-        if (!navPanel) return [];
-        return Array.from(navPanel.querySelectorAll('a[href], button, [tabindex="0"]'))
-            .filter(element => !element.disabled && element.getClientRects().length > 0);
-    }
-
-    function measureNavigation() {
-        if (!navLinks || !navActions) return;
-        const wide = window.innerWidth >= 768;
-        const linksRect = navLinks.getBoundingClientRect();
-        const actionsRect = navActions.getBoundingClientRect();
-        const overflow = navLinks.scrollWidth > navLinks.clientWidth + 1 || linksRect.right > actionsRect.left;
-        document.documentElement.classList.toggle('is-nav-collapsed', wide && overflow);
-    }
-
-    let navMeasureFrame = 0;
-    function scheduleNavigationMeasure() {
-        if (navMeasureFrame) cancelAnimationFrame(navMeasureFrame);
-        navMeasureFrame = requestAnimationFrame(function() {
-            navMeasureFrame = 0;
-            measureNavigation();
-        });
-    }
-
-    if (navCheckbox && navPanel) {
-        scheduleNavigationMeasure();
-        window.addEventListener('resize', scheduleNavigationMeasure, { passive: true });
-        window.addEventListener('load', scheduleNavigationMeasure, { once: true });
-
-        navCheckbox.addEventListener('change', function() {
-            const open = navCheckbox.checked;
-            if (navToggle) navToggle.setAttribute('aria-expanded', String(open));
-            document.querySelectorAll('.main-content, .site-footer, .subheader, [data-site-banner]').forEach(function(element) {
-                element.inert = open;
-            });
-            if (open) {
-                const focusable = navFocusableElements();
-                if (focusable.length) focusable[0].focus();
-            } else if (navToggle) {
-                navToggle.focus();
-            }
-        });
-    }
-
-    document.addEventListener('keydown', function(event) {
-        if (navToggle && event.target === navToggle && (event.key === 'Enter' || event.key === ' ')) {
-            event.preventDefault();
-            toggleNav();
-            navCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
-        }
-        if (!navCheckbox || !navCheckbox.checked || !navPanel) return;
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            closeNav();
-            return;
-        }
-        const focusable = navFocusableElements();
-        if (event.key === 'Tab' && focusable.length) {
-            const first = focusable[0];
-            const last = focusable[focusable.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-            }
-        }
-        if ((event.key === 'Enter' || event.key === ' ') && event.target.classList.contains('nav-close')) {
-            event.preventDefault();
-            closeNav();
-        }
-    });
-
-    // ========================================================================
     // ACCESSIBILITY (A11Y) - Per AI.md PART 31
     // ========================================================================
 
@@ -732,7 +646,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             srAnnouncer.setAttribute('aria-atomic', 'true');
             srAnnouncer.className = 'visually-hidden';
             srAnnouncer.id = 'sr-announcer';
-            document.body.appendChild(srAnnouncer);
+            const main = document.getElementById('main-content');
+            (main || document.body).appendChild(srAnnouncer);
         }
     }
 
@@ -1888,9 +1803,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 return;
             }
 
-            // Escape to close nav/unfocus
             if (e.key === 'Escape') {
-                closeNav();
                 if (isInputFocused()) {
                     var activeElement = document.activeElement;
                     if (activeElement.matches('.search-input, .header-search-input, input[name="q"]')) {
@@ -2081,8 +1994,8 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var keyboardHelpShow = escapeHtml(t('accessibility.keyboard_help_show', 'Show this help'));
         var keyboardClose = escapeHtml(t('common.close', 'Close'));
         modal.innerHTML =
-            '<header class="keyboard-help-header"><h2 class="keyboard-help-title" id="keyboard-help-title">' + keyboardShortcutsTitle + '</h2></header>' +
-            '<main class="keyboard-help-content">' +
+            '<div class="dialog-header keyboard-help-header"><h2 class="keyboard-help-title" id="keyboard-help-title">' + keyboardShortcutsTitle + '</h2></div>' +
+            '<div class="dialog-body keyboard-help-content">' +
                 '<div class="shortcut-group">' +
                     '<h3 class="shortcut-group-title">' + keyboardNavigationHeading + '</h3>' +
                     '<div class="shortcut"><kbd class="shortcut-key">j</kbd> / <kbd class="shortcut-key">k</kbd> <span class="shortcut-description">' + keyboardNavigationNextPrevious + '</span></div>' +
@@ -2105,11 +2018,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '<div class="shortcut"><kbd class="shortcut-key">?</kbd> <span class="shortcut-description">' + keyboardHelpShow + '</span></div>' +
                 '</div>' +
             '</main>' +
-            '<footer class="keyboard-help-footer">' +
+            '<div class="dialog-actions keyboard-help-footer">' +
                 '<button type="button" class="btn btn-primary" data-action="close-help">' + keyboardClose + '</button>' +
-            '</footer>';
+            '</div>';
 
-        document.body.appendChild(modal);
+        appendBodyDialog(modal);
 
         modal.querySelector('[data-action="close-help"]').addEventListener('click', function() {
             modal.close();
@@ -2483,16 +2396,21 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     var toastQueue = [];
 
     function getToastContainer() {
-        let container = document.getElementById('toast-container');
-        if (!container) {
-            container = document.createElement('div');
-            container.id = 'toast-container';
-            container.className = 'toast-container';
-            container.setAttribute('aria-label', t('accessibility.notifications', 'Notifications'));
-            document.body.appendChild(container);
-        }
-        return container;
+        return document.getElementById('toast-container');
     }
+
+    function configuredToastDuration(value, fallback) {
+        const seconds = Number.parseInt(value, 10);
+        return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : fallback;
+    }
+
+    const toastContainer = getToastContainer();
+    const TOAST_DURATIONS = Object.freeze({
+        success: configuredToastDuration(toastContainer && toastContainer.dataset.toastDuration, 3000),
+        error: 0,
+        warning: configuredToastDuration(toastContainer && toastContainer.dataset.toastWarningDuration, 5000),
+        info: configuredToastDuration(toastContainer && toastContainer.dataset.toastDuration, 3000)
+    });
 
     function visibleToastCount(container) {
         return container.querySelectorAll('.toast:not(.toast-removing)').length;
@@ -2573,15 +2491,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     // callers select a type but cannot override its duration.
     function showToast(message, type) {
         type = type || 'info';
-        const configuredDuration = Number.parseInt(document.body && document.body.dataset.toastDuration, 10);
-        const configuredWarning = Number.parseInt(document.body && document.body.dataset.toastWarningDuration, 10);
-        const defaults = {
-            success: Number.isFinite(configuredDuration) && configuredDuration >= 0 ? configuredDuration * 1000 : 3000,
-            error: 0,
-            warning: Number.isFinite(configuredWarning) && configuredWarning >= 0 ? configuredWarning * 1000 : 5000,
-            info: Number.isFinite(configuredDuration) && configuredDuration >= 0 ? configuredDuration * 1000 : 3000
-        };
-        const duration = (type in defaults) ? defaults[type] : defaults.info;
+        const duration = TOAST_DURATIONS[type] ?? TOAST_DURATIONS.info;
 
         var toastEl;
         var pending = {
@@ -2643,15 +2553,15 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
             dialog.setAttribute('aria-modal', 'true');
             dialog.setAttribute('aria-labelledby', 'confirm-dialog-title');
             dialog.innerHTML =
-                '<header>' +
+                '<div class="dialog-header modal-header">' +
                     '<h2 id="confirm-dialog-title">' + escapeHtml(t('common.confirm', 'Confirm')) + '</h2>' +
-                '</header>' +
-                '<main id="confirm-dialog-message"></main>' +
-                '<footer>' +
+                '</div>' +
+                '<div class="dialog-body modal-body" id="confirm-dialog-message"></div>' +
+                '<div class="dialog-actions modal-footer">' +
                     '<button type="button" class="btn btn-secondary" data-action="cancel">' + escapeHtml(t('common.cancel', 'Cancel')) + '</button>' +
                     '<button type="button" class="btn btn-danger" data-action="confirm">' + escapeHtml(t('common.confirm', 'Confirm')) + '</button>' +
-                '</footer>';
-            document.body.appendChild(dialog);
+                '</div>';
+            appendBodyDialog(dialog);
         }
         return dialog;
     }
@@ -2726,12 +2636,12 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     '<form method="dialog">' +
                         '<label id="prompt-dialog-label"></label>' +
                         '<input type="text" id="prompt-dialog-input" class="form-control" aria-describedby="prompt-dialog-label">' +
-                        '<footer>' +
+                        '<div class="dialog-actions modal-footer">' +
                             '<button type="button" class="btn btn-secondary" data-action="cancel">' + escapeHtml(t('common.cancel', 'Cancel')) + '</button>' +
                             '<button type="submit" class="btn btn-primary">' + escapeHtml(t('common.ok', 'OK')) + '</button>' +
-                        '</footer>' +
+                        '</div>' +
                     '</form>';
-                document.body.appendChild(dialog);
+                appendBodyDialog(dialog);
             }
 
             const label = dialog.querySelector('#prompt-dialog-label');
@@ -2785,11 +2695,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 dialog.setAttribute('aria-modal', 'true');
                 dialog.setAttribute('aria-describedby', 'alert-dialog-message');
                 dialog.innerHTML =
-                    '<main id="alert-dialog-message"></main>' +
-                    '<footer>' +
+                    '<div class="dialog-body modal-body" id="alert-dialog-message"></div>' +
+                    '<div class="dialog-actions modal-footer">' +
                         '<button type="button" class="btn btn-primary" data-action="ok">' + escapeHtml(t('common.ok', 'OK')) + '</button>' +
-                    '</footer>';
-                document.body.appendChild(dialog);
+                    '</div>';
+                appendBodyDialog(dialog);
             }
 
             const messageEl = dialog.querySelector('#alert-dialog-message');
@@ -2896,11 +2806,24 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         window.location.reload();
     }
 
+    function postOfflineVariant(registration) {
+        var meta = document.querySelector('meta[name="offline-variant"]');
+        var variant = meta ? meta.content : '';
+        if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(variant)) {
+            return;
+        }
+        var worker = navigator.serviceWorker.controller || (registration && registration.active);
+        if (worker) {
+            worker.postMessage({ type: 'OFFLINE_VARIANT', variant: variant });
+        }
+    }
+
     function initServiceWorker() {
         if (!('serviceWorker' in navigator)) {
             return;
         }
         navigator.serviceWorker.addEventListener('controllerchange', function() {
+            postOfflineVariant();
             if (serviceWorkerUpdateAccepted) {
                 reloadServiceWorkerUpdateOnce();
             }
@@ -2908,6 +2831,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
         window.addEventListener('load', function() {
             navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function(registration) {
+                postOfflineVariant(registration);
                 // Detect a new worker installing while an old one still controls the page
                 registration.addEventListener('updatefound', function() {
                     var newWorker = registration.installing;
@@ -2964,7 +2888,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         });
 
         banner.append(label, updateBtn, laterBtn);
-        document.body.appendChild(banner);
+        appendBanner(banner);
     }
 
     // Apply a waiting service-worker update and always reload after acceptance.
@@ -2987,82 +2911,37 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     var deferredInstallPrompt = null;
 
     function initInstallPrompt() {
-        // Already running as an installed PWA: no prompt UI is needed
-        if (isInstalledPWA()) {
-            hideInstallButton();
+        var installButton = document.querySelector('[data-install-action]');
+        if (!installButton) {
             return;
         }
-
-        if (isIOSDevice()) {
-            showInstallButton();
-            document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
-                btn.addEventListener('click', showIOSInstallInstructions);
-            });
-        } else {
-            document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
-                btn.addEventListener('click', installApp);
-            });
-        }
+        installButton.hidden = true;
+        installButton.addEventListener('click', installApp);
 
         window.addEventListener('beforeinstallprompt', function(event) {
-            // Prevent the automatic mini-infobar; show custom UI instead
             event.preventDefault();
             deferredInstallPrompt = event;
-            showInstallButton();
+            installButton.hidden = false;
         });
 
         window.addEventListener('appinstalled', function() {
             deferredInstallPrompt = null;
-            hideInstallButton();
+            installButton.hidden = true;
         });
-
-    }
-
-    function isIOSDevice() {
-        return /iPad|iPhone|iPod/.test(navigator.userAgent)
-            || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    }
-
-    function showIOSInstallInstructions() {
-        var dialog = document.getElementById('pwa-install-dialog');
-        if (dialog && !dialog.open && typeof dialog.showModal === 'function') {
-            dialog.showModal();
-        }
-    }
-
-    function isInstalledPWA() {
-        return window.matchMedia('(display-mode: standalone)').matches
-            || window.navigator.standalone === true;
-    }
-
-    function showInstallButton() {
-        var section = document.querySelector('[data-pwa-install-section]');
-        if (section) {
-            section.hidden = false;
-        }
-        document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
-            btn.hidden = false;
-        });
-    }
-
-    function hideInstallButton() {
-        document.querySelectorAll('[data-pwa-install]').forEach(function(btn) {
-            btn.hidden = true;
-        });
-        var section = document.querySelector('[data-pwa-install-section]');
-        if (section) {
-            section.hidden = true;
-        }
     }
 
     function installApp() {
         if (!deferredInstallPrompt) {
             return;
         }
-        deferredInstallPrompt.prompt();
-        deferredInstallPrompt.userChoice.then(function() {
+        var prompt = deferredInstallPrompt;
+        prompt.prompt();
+        prompt.userChoice.then(function() {
             deferredInstallPrompt = null;
-            hideInstallButton();
+            var installButton = document.querySelector('[data-install-action]');
+            if (installButton) {
+                installButton.hidden = true;
+            }
         });
     }
 
@@ -3272,13 +3151,6 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                 return;
             }
 
-            // Close nav on outside click
-            const header = document.querySelector('.site-header');
-            if (header && header.classList.contains('nav-open')) {
-                if (!target.closest('.nav-links') && !target.closest('.nav-toggle')) {
-                    closeNav();
-                }
-            }
         });
 
         // Form submit handlers for token revoke
@@ -3392,13 +3264,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         // Category tab switching
         var categoryTabs = document.querySelectorAll('.category-tab');
         var categoryInput = document.getElementById('categoryInput');
-        var advancedCategoryInput = document.querySelector('.advanced-search-content input[name="category"]');
         var prefs = getActiveSearchPreferences();
 
         if (categoryTabs.length > 0 && categoryInput) {
             if (prefs.default_category) {
                 categoryInput.value = prefs.default_category;
-                if (advancedCategoryInput) advancedCategoryInput.value = prefs.default_category;
                 categoryTabs.forEach(function(tab) {
                     var active = tab.dataset.category === prefs.default_category;
                     tab.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -3412,104 +3282,9 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                     });
                     this.setAttribute('aria-selected', 'true');
                     categoryInput.value = this.dataset.category;
-                    if (advancedCategoryInput) advancedCategoryInput.value = this.dataset.category;
                 });
             });
         }
-
-        // Advanced search modal controls
-        var advancedModal = document.getElementById('advancedSearchModal');
-        var advancedSearchBtn = document.getElementById('advancedSearchBtn');
-        var advancedSearchClose = document.getElementById('advancedSearchClose');
-        var advancedSearchCancel = document.getElementById('advancedSearchCancel');
-        var advancedSearchSubmit = document.getElementById('advancedSearchSubmit');
-
-        if (advancedSearchBtn && advancedModal) {
-            advancedSearchBtn.addEventListener('click', function() {
-                advancedModal.showModal();
-            });
-        }
-
-        if (advancedSearchClose && advancedModal) {
-            advancedSearchClose.addEventListener('click', function() {
-                advancedModal.close();
-            });
-        }
-
-        if (advancedSearchCancel && advancedModal) {
-            advancedSearchCancel.addEventListener('click', function() {
-                advancedModal.close();
-            });
-        }
-
-        // Advanced search query building
-        function buildAdvancedQuery() {
-            var parts = [];
-            var allWords = document.getElementById('as-allwords');
-            var exactPhrase = document.getElementById('as-exactphrase');
-            var anyWords = document.getElementById('as-anywords');
-            var noneWords = document.getElementById('as-nonewords');
-            var site = document.getElementById('as-site');
-            var filetype = document.getElementById('as-filetype');
-
-            if (allWords && allWords.value.trim()) parts.push(allWords.value.trim());
-            if (exactPhrase && exactPhrase.value.trim()) parts.push('"' + exactPhrase.value.trim() + '"');
-            if (anyWords && anyWords.value.trim()) parts.push('(' + anyWords.value.trim().split(/\s+/).join(' OR ') + ')');
-            if (noneWords && noneWords.value.trim()) parts.push(noneWords.value.trim().split(/\s+/).map(function(w) { return '-' + w; }).join(' '));
-            if (site && site.value.trim()) parts.push('site:' + site.value.trim());
-            if (filetype && filetype.value) parts.push('filetype:' + filetype.value);
-
-            return parts.join(' ');
-        }
-
-        function updateAdvancedPreview() {
-            var preview = document.getElementById('as-preview');
-            if (preview) {
-                var query = buildAdvancedQuery();
-                preview.textContent = query || 'Enter search terms above';
-            }
-        }
-
-        function submitAdvancedSearch() {
-            var query = buildAdvancedQuery();
-            var searchQuery = document.getElementById('searchQuery');
-            var searchForm = document.getElementById('searchForm');
-
-            if (query && searchQuery && searchForm && advancedModal) {
-                searchQuery.value = query;
-                var timeRange = document.getElementById('as-time');
-                var language = document.getElementById('as-lang');
-                var region = document.getElementById('as-region');
-                [
-                    ['time_range', timeRange && timeRange.value],
-                    ['lang', language && language.value],
-                    ['region', region && region.value]
-                ].forEach(function(filter) {
-                    var existing = searchForm.querySelector('input[name="' + filter[0] + '"]');
-                    if (existing) existing.remove();
-                    if (filter[1]) {
-                        var input = document.createElement('input');
-                        input.type = 'hidden';
-                        input.name = filter[0];
-                        input.value = filter[1];
-                        searchForm.appendChild(input);
-                    }
-                });
-                advancedModal.close();
-                searchForm.submit();
-            }
-        }
-
-        if (advancedSearchSubmit) {
-            advancedSearchSubmit.addEventListener('click', submitAdvancedSearch);
-        }
-
-        // Update preview on input changes
-        var advancedInputs = document.querySelectorAll('.advanced-search-content input, .advanced-search-content select');
-        advancedInputs.forEach(function(el) {
-            el.addEventListener('input', updateAdvancedPreview);
-            el.addEventListener('change', updateAdvancedPreview);
-        });
     }
 
     // ========================================================================
@@ -4688,13 +4463,9 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
     window.showPrompt = showPrompt;
     window.showAlert = showAlert;
     window.toggleTheme = toggleTheme;
-    window.toggleNav = toggleNav;
-    window.closeNav = closeNav;
     window.copyToClipboard = copyToClipboard;
     window.getActiveSearchPreferences = getActiveSearchPreferences;
     window.applyTheme = applyTheme;
-    // Export the PWA install trigger so install controls anywhere can invoke it
-    window.installApp = installApp;
     // Export i18n lookup so the widget IIFE and other IIFEs can call t() globally
     window.t = t;
 
@@ -6948,6 +6719,12 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
 
     var advancedSearchModal = null;
 
+    function escapeHtml(text) {
+        var div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
     // Advanced search operators
     var OPERATORS = {
         exact: { label: t('search.advanced_modal.exact_phrase', 'Exact phrase'), prefix: '"', suffix: '"', placeholder: t('search.advanced_modal.operator_exact_placeholder', 'exact words') },
@@ -6999,6 +6776,20 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var advancedBeforeDate = escapeHtml(t('search.advanced_modal.before_date', 'Before date'));
         var advancedRegion = escapeHtml(t('search.region', 'Region'));
         var advancedAnyRegion = escapeHtml(t('search.advanced_modal.any_region', 'Any region'));
+        var advancedTimeRange = escapeHtml(t('search.time_range', 'Time range'));
+        var advancedAnyTime = escapeHtml(t('search.any_time', 'Any time'));
+        var advancedPastDay = escapeHtml(t('search.past_day', 'Past 24 hours'));
+        var advancedPastWeek = escapeHtml(t('search.past_week', 'Past week'));
+        var advancedPastMonth = escapeHtml(t('search.past_month', 'Past month'));
+        var advancedPastYear = escapeHtml(t('search.past_year', 'Past year'));
+        var advancedLanguage = escapeHtml(t('search.language', 'Language'));
+        var advancedAnyLanguage = escapeHtml(t('home.any_language', 'Any language'));
+        var advancedEnglish = escapeHtml(t('home.language_english', 'English'));
+        var advancedSpanish = escapeHtml(t('home.language_spanish', 'Spanish'));
+        var advancedFrench = escapeHtml(t('home.language_french', 'French'));
+        var advancedGerman = escapeHtml(t('home.language_german', 'German'));
+        var advancedChinese = escapeHtml(t('home.language_chinese', 'Chinese'));
+        var advancedJapanese = escapeHtml(t('home.language_japanese', 'Japanese'));
         var advancedUnitedStates = escapeHtml(t('search.advanced_modal.region_us', 'United States'));
         var advancedUnitedKingdom = escapeHtml(t('search.advanced_modal.region_uk', 'United Kingdom'));
         var advancedGermany = escapeHtml(t('search.advanced_modal.region_de', 'Germany'));
@@ -7012,11 +6803,11 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         var advancedCanada = escapeHtml(t('search.advanced_modal.region_ca', 'Canada'));
         var advancedIndia = escapeHtml(t('search.advanced_modal.region_in', 'India'));
         var advancedPreview = escapeHtml(t('search.advanced_modal.query_preview', 'Query preview:'));
-        var html = '<header class="advanced-search-header">' +
+        var html = '<div class="dialog-header advanced-search-header">' +
             '<h2 class="advanced-search-title" id="advanced-search-title">' + advancedTitle + '</h2>' +
             '<button type="button" class="close-btn" data-action="close" aria-label="' + escapeHtml(t('common.close', 'Close')) + '">&times;</button>' +
-        '</header>' +
-        '<main class="advanced-search-content">' +
+            '</div>' +
+            '<div class="dialog-body advanced-search-content">' +
             '<form id="advanced-search-form">' +
                 '<div class="advanced-search-group">' +
                     '<label class="advanced-search-label" for="adv-main">' + advancedAllWords + '</label>' +
@@ -7094,19 +6885,43 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
                         '<option value="in">' + advancedIndia + '</option>' +
                     '</select>' +
                 '</div>' +
+                '<div class="advanced-search-row">' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-time">' + advancedTimeRange + '</label>' +
+                        '<select class="advanced-search-control" id="adv-time" name="time_range">' +
+                            '<option value="">' + advancedAnyTime + '</option>' +
+                            '<option value="day">' + advancedPastDay + '</option>' +
+                            '<option value="week">' + advancedPastWeek + '</option>' +
+                            '<option value="month">' + advancedPastMonth + '</option>' +
+                            '<option value="year">' + advancedPastYear + '</option>' +
+                        '</select>' +
+                    '</div>' +
+                    '<div class="advanced-search-group advanced-search-group--half">' +
+                        '<label class="advanced-search-label" for="adv-lang">' + advancedLanguage + '</label>' +
+                        '<select class="advanced-search-control" id="adv-lang" name="lang">' +
+                            '<option value="">' + advancedAnyLanguage + '</option>' +
+                            '<option value="en">' + advancedEnglish + '</option>' +
+                            '<option value="es">' + advancedSpanish + '</option>' +
+                            '<option value="fr">' + advancedFrench + '</option>' +
+                            '<option value="de">' + advancedGerman + '</option>' +
+                            '<option value="zh">' + advancedChinese + '</option>' +
+                            '<option value="ja">' + advancedJapanese + '</option>' +
+                        '</select>' +
+                    '</div>' +
+                '</div>' +
                 '<div class="advanced-search-preview">' +
                     '<label class="advanced-search-preview-label">' + advancedPreview + '</label>' +
                     '<code id="adv-preview"></code>' +
                 '</div>' +
             '</form>' +
-        '</main>' +
-        '<footer class="advanced-search-footer">' +
+            '</div>' +
+            '<div class="dialog-actions advanced-search-footer">' +
             '<button type="button" class="btn btn-secondary" data-action="clear">Clear</button>' +
             '<button type="button" class="btn btn-primary" data-action="search">Search</button>' +
-        '</footer>';
+            '</div>';
 
         advancedSearchModal.innerHTML = html;
-        document.body.appendChild(advancedSearchModal);
+        appendBodyDialog(advancedSearchModal);
 
         // Event listeners
         advancedSearchModal.querySelector('[data-action="close"]').addEventListener('click', function() {
@@ -7216,9 +7031,17 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         if (!query) return;
 
         var region = document.getElementById('adv-region')?.value;
+        var timeRange = document.getElementById('adv-time')?.value;
+        var language = document.getElementById('adv-lang')?.value;
         var searchUrl = '/search?q=' + encodeURIComponent(query);
         if (region) {
             searchUrl += '&region=' + encodeURIComponent(region);
+        }
+        if (timeRange) {
+            searchUrl += '&time_range=' + encodeURIComponent(timeRange);
+        }
+        if (language) {
+            searchUrl += '&lang=' + encodeURIComponent(language);
         }
 
         advancedSearchModal.close();
@@ -7250,22 +7073,23 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         window.storeOfflineStrings();
         // Add advanced search button to search forms
         document.querySelectorAll('.search-form, form[action*="search"]').forEach(function(form) {
-            if (form.querySelector('.advanced-search-trigger')) return;
+            var trigger = form.querySelector('.advanced-search-trigger');
+            if (!trigger) {
+                trigger = document.createElement('button');
+                trigger.type = 'button';
+                trigger.className = 'advanced-search-trigger';
+                trigger.innerHTML = '&#8942;';
+                trigger.setAttribute('aria-label', t('search.advanced', 'Advanced Search'));
+                trigger.setAttribute('title', t('search.advanced', 'Advanced Search'));
 
-            var trigger = document.createElement('button');
-            trigger.type = 'button';
-            trigger.className = 'advanced-search-trigger';
-            trigger.innerHTML = '&#8942;'; // Vertical ellipsis
-            trigger.setAttribute('aria-label', t('search.advanced', 'Advanced Search'));
-            trigger.setAttribute('title', t('search.advanced', 'Advanced Search'));
-            trigger.addEventListener('click', showAdvancedSearch);
-
-            var searchBtn = form.querySelector('button[type="submit"], .search-btn');
-            if (searchBtn) {
-                searchBtn.parentNode.insertBefore(trigger, searchBtn);
-            } else {
-                form.appendChild(trigger);
+                var searchBtn = form.querySelector('button[type="submit"], .search-btn');
+                if (searchBtn) {
+                    searchBtn.parentNode.insertBefore(trigger, searchBtn);
+                } else {
+                    form.appendChild(trigger);
+                }
             }
+            trigger.addEventListener('click', showAdvancedSearch);
         });
     }
 
@@ -7305,6 +7129,7 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         relatedContainer = document.createElement('div');
         relatedContainer.id = 'related-searches';
         relatedContainer.className = 'related-searches';
+        relatedContainer.setAttribute('role', 'region');
         relatedContainer.setAttribute('aria-labelledby', 'related-title');
 
         // Find the best place to insert (after results, before pagination)
@@ -7466,11 +7291,66 @@ const API_BASE_PATH = document.documentElement.dataset.apiBase;
         }
     }
 
+    function loadClassicScript(path) {
+        const source = new URL(path, import.meta.url);
+        const version = new URL(import.meta.url).searchParams.get('v');
+        if (version) source.searchParams.set('v', version);
+        return new Promise(function(resolve, reject) {
+            const script = document.createElement('script');
+            script.src = source.href;
+            script.onload = resolve;
+            script.onerror = function() { reject(new Error('Unable to load ' + path)); };
+            document.head.appendChild(script);
+        });
+    }
+
+    async function initializeDocumentationPage() {
+        if (document.getElementById('swagger-ui')) {
+            try {
+                await loadClassicScript('../vendor/swagger-ui/swagger-ui-bundle.js');
+                await loadClassicScript('../vendor/swagger-ui/swagger-ui-standalone-preset.js');
+                const source = new URL('docs-swagger.js', import.meta.url);
+                const version = new URL(import.meta.url).searchParams.get('v');
+                if (version) source.searchParams.set('v', version);
+                await import(source.href);
+            } catch (error) {
+                console.error('Unable to initialize the API reference', error);
+            }
+            return;
+        }
+
+        if (document.getElementById('graphiql')) {
+            try {
+                await loadClassicScript('../vendor/graphiql/graphiql.js');
+                const source = new URL('docs-graphql.js', import.meta.url);
+                const version = new URL(import.meta.url).searchParams.get('v');
+                if (version) source.searchParams.set('v', version);
+                await import(source.href);
+            } catch (error) {
+                console.error('Unable to initialize the GraphQL explorer', error);
+            }
+        }
+    }
+
+    function initializeContactCaptcha() {
+        if (document.querySelector('.g-recaptcha')) {
+            loadClassicScript('https://www.google.com/recaptcha/api.js').catch(function(error) {
+                console.error('Unable to load the contact verification widget', error);
+            });
+        } else if (document.querySelector('.h-captcha')) {
+            loadClassicScript('https://js.hcaptcha.com/1/api.js').catch(function(error) {
+                console.error('Unable to load the contact verification widget', error);
+            });
+        }
+    }
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
         init();
     }
+    initializeDocumentationPage();
+    initializeContactCaptcha();
 
     // Expose for external use
     window.RelatedSearches = {

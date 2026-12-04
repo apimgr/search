@@ -284,7 +284,7 @@ func runMaintenanceSecurity(action string, args []string) {
 			exitFunc(1)
 			return
 		}
-		logging.NewManager(config.GetLogDir()).Security().Log(logging.SecurityEntry{Timestamp: time.Now().UTC(), Event: logging.SecurityEventReportExported, IP: "-", Details: "tracking_id=" + id})
+		configuredLogManager().Security().Log(logging.SecurityEntry{Timestamp: time.Now().UTC(), Event: logging.SecurityEventReportExported, IP: "-", Details: "tracking_id=" + id})
 	case "update":
 		fs := flag.NewFlagSet("security update", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -366,7 +366,7 @@ func runMaintenanceSecurity(action string, args []string) {
 		if *status != "" {
 			newStatus = *status
 		}
-		logging.NewManager(config.GetLogDir()).Security().Log(logging.SecurityEntry{Timestamp: time.Now().UTC(), Event: logging.SecurityEventReportUpdated, IP: "-", Details: fmt.Sprintf("tracking_id=%s old_status=%s new_status=%s", id, oldStatus, newStatus)})
+		configuredLogManager().Security().Log(logging.SecurityEntry{Timestamp: time.Now().UTC(), Event: logging.SecurityEventReportUpdated, IP: "-", Details: fmt.Sprintf("tracking_id=%s old_status=%s new_status=%s", id, oldStatus, newStatus)})
 		if cfg.Server.Notifications.Email.Enabled {
 			sendSecurityStatusNotice(cfg, db, table, id, *status)
 		}

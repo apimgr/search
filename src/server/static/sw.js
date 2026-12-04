@@ -17,6 +17,7 @@
 const CACHE_VERSION = '__CACHE_VERSION__';
 const CACHE_NAME = 'search-cache-' + CACHE_VERSION;
 const STRINGS_CACHE = 'search-offline-strings';
+const OFFLINE_VARIANT_KEY = '/__offline/current-variant';
 const MAX_CACHE_BYTES = 50 * 1024 * 1024;
 const STATIC_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const LARGE_CACHE_CHECK_BYTES = 1024 * 1024;
@@ -174,10 +175,17 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// SKIP_WAITING - let the page activate a waiting worker on demand
+// Store the last rendered variant in Cache API state so it survives worker restarts.
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
+  const data = event.data || {};
+  if (data.type === 'SKIP_WAITING') {
     self.skipWaiting();
+    return;
+  }
+  if (data.type === 'OFFLINE_VARIANT' && validOfflineVariant(data.variant || '')) {
+    event.waitUntil(caches.open(CACHE_NAME).then((cache) =>
+      cache.put(OFFLINE_VARIANT_KEY, new Response(data.variant))
+    ));
   }
 });
 
@@ -237,36 +245,33 @@ function isPotentialBangNavigation(url) {
   return /(^|\s)![^\s]+/.test(query);
 }
 
-function cacheDigest(value) {
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)).then((digest) =>
-    Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-  );
+function validOfflineVariant(variant) {
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(variant);
 }
 
-async function pageCacheKey(request) {
-  if (!self.cookieStore || typeof self.cookieStore.getAll !== 'function') return null;
-  const cookies = await self.cookieStore.getAll();
-  const allowedCookies = new Set(['theme', 'lang', 'cookie_consent', 'csrf_token', 'search_build']);
-  if (cookies.some((cookie) => !allowedCookies.has(cookie.name))) return null;
-  const values = Object.fromEntries(cookies.map((cookie) => [cookie.name, cookie.value]));
-  const theme = values.theme || 'dark';
-  const language = values.lang || request.headers.get('Accept-Language') || '';
-  const consent = values.cookie_consent || '';
-  const url = new URL(request.url);
-  const canonicalURL = url.origin + url.pathname + url.search;
-  const [urlDigest, variantDigest] = await Promise.all([
-    cacheDigest(canonicalURL),
-    cacheDigest(JSON.stringify([theme, language, consent]))
-  ]);
-  return new Request(url.origin + '/__offline_pages__/' + urlDigest + '/' + variantDigest);
+function offlineKey(variant, url) {
+  return new Request(url.origin + '/__offline/' + variant + url.pathname + url.search);
 }
 
-async function deletePageCacheVariants(cache, request) {
+async function currentOfflineVariant(cache) {
+  const stored = await cache.match(OFFLINE_VARIANT_KEY);
+  return stored ? stored.text() : '';
+}
+
+async function deleteOfflineCopies(cache, url) {
+  const wanted = url.pathname + url.search;
+  for (const key of await cache.keys()) {
+    const path = new URL(key.url).pathname + new URL(key.url).search;
+    if (!path.startsWith('/__offline/')) continue;
+    const remainder = path.slice('/__offline/'.length);
+    const separator = remainder.indexOf('/');
+    if (separator > 0 && remainder.slice(separator) === wanted) await cache.delete(key);
+  }
+}
+
+function offlineRequestKey(variant, request) {
   const url = new URL(request.url);
-  const urlDigest = await cacheDigest(url.origin + url.pathname + url.search);
-  const prefix = '/__offline_pages__/' + urlDigest + '/';
-  const keys = await cache.keys();
-  await Promise.all(keys.filter((key) => new URL(key.url).pathname.startsWith(prefix)).map((key) => cache.delete(key)));
+  return offlineKey(variant, url);
 }
 
 // FETCH - every response path resolves to a real Response
@@ -302,15 +307,11 @@ self.addEventListener('fetch', (event) => {
           }
           try {
             const cache = await caches.open(CACHE_NAME);
-            if (response.ok && response.headers.get('X-Offline-Cache') === 'public') {
-              const key = await pageCacheKey(request);
-              if (key) {
-                await putBoundedCacheResponse(cache, key, response);
-              } else {
-                await deletePageCacheVariants(cache, request);
-              }
+            const variant = response.headers.get('X-Offline-Variant') || '';
+            if (response.ok && response.headers.get('X-Offline-Cache') === 'public' && validOfflineVariant(variant)) {
+              await putBoundedCacheResponse(cache, offlineRequestKey(variant, request), response);
             } else {
-              await deletePageCacheVariants(cache, request);
+              await deleteOfflineCopies(cache, url);
             }
           } catch (error) {
             // Cache failures must not replace a valid network response.
@@ -319,8 +320,11 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           try {
-            const key = await pageCacheKey(request);
-            const cached = key ? await caches.match(key) : null;
+            const cache = await caches.open(CACHE_NAME);
+            const variant = await currentOfflineVariant(cache);
+            const cached = validOfflineVariant(variant)
+              ? await cache.match(offlineRequestKey(variant, request))
+              : null;
             if (cached) return cached;
           } catch (error) {
             // Fall through to the synthesized response if cache lookup fails.

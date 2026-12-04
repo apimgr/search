@@ -2,14 +2,18 @@ package app
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/apimgr/search/src/config"
 )
 
 func TestRootStartupSetupCreatesAccountBeforeDirectories(t *testing.T) {
 	tests := []struct {
-		name        string
-		container   bool
+		name         string
+		container    bool
 		wantSequence []string
 	}{
 		{
@@ -22,7 +26,7 @@ func TestRootStartupSetupCreatesAccountBeforeDirectories(t *testing.T) {
 			},
 		},
 		{
-			name: "container",
+			name:      "container",
 			container: true,
 			wantSequence: []string{
 				"account",
@@ -54,6 +58,33 @@ func TestRootStartupSetupCreatesAccountBeforeDirectories(t *testing.T) {
 				t.Fatalf("startup sequence = %v, want %v", sequence, test.wantSequence)
 			}
 		})
+	}
+}
+
+func TestPrepareSystemAuditLogPermissionsUsesRestrictedDefaults(t *testing.T) {
+	configDir := t.TempDir()
+	config.SetConfigDirOverride(configDir)
+	defer config.SetConfigDirOverride("")
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte("server:\n  logs:\n    audit:\n      filename: audit-custom.jsonl\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(t.TempDir(), "logs")
+	if err := prepareSystemAuditLogPermissions(logDir); err != nil {
+		t.Fatalf("prepareSystemAuditLogPermissions() error = %v", err)
+	}
+	directoryInfo, err := os.Stat(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := directoryInfo.Mode().Perm(); got != 0o755 {
+		t.Fatalf("log directory mode = %04o, want 0755", got)
+	}
+	fileInfo, err := os.Stat(filepath.Join(logDir, "audit-custom.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o600 {
+		t.Fatalf("audit file mode = %04o, want 0600", got)
 	}
 }
 

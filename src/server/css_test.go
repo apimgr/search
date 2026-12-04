@@ -14,12 +14,12 @@ import (
 )
 
 var (
-	cssLiteralSize = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:\d*\.)?\d+(?:px|rem|em|ex|ch|cap|ic|lh|rlh|vh|vw|vmin|vmax|svh|svw|lvh|lvw|dvh|dvw|pt|pc|cm|mm|in|ms|s)(?:\b|$)`)
-	cssLiteralColor = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\()`)
-	cssNamedColor = regexp.MustCompile(`(?i)\b(?:black|white|red|green|blue|yellow|purple|orange|gray|grey|silver|maroon|navy|teal|olive|lime|aqua|fuchsia)\b`)
-	cssSelectorClass = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
-	cssSelectorID = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
-	cssTypeSelector = regexp.MustCompile(`(?:^|[\s>+~])([a-zA-Z][a-zA-Z0-9-]*)`)
+	cssLiteralSize      = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:\d*\.)?\d+(?:px|rem|em|ex|ch|cap|ic|lh|rlh|vh|vw|vmin|vmax|svh|svw|lvh|lvw|dvh|dvw|pt|pc|cm|mm|in|ms|s)(?:\b|$)`)
+	cssLiteralColor     = regexp.MustCompile(`(?i)(#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\s*\()`)
+	cssNamedColor       = regexp.MustCompile(`(?i)\b(?:black|white|red|green|blue|yellow|purple|orange|gray|grey|silver|maroon|navy|teal|olive|lime|aqua|fuchsia)\b`)
+	cssSelectorClass    = regexp.MustCompile(`\.([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssSelectorID       = regexp.MustCompile(`#([a-zA-Z_][a-zA-Z0-9_-]*)`)
+	cssTypeSelector     = regexp.MustCompile(`(?:^|[\s>+~])([a-zA-Z][a-zA-Z0-9-]*)`)
 	cssPhysicalProperty = regexp.MustCompile(`^(?:(?:scroll-)?(?:margin|padding)|border)-(?:top|right|bottom|left)(?:-|$)|^(?:top|right|bottom|left|inset|width|height|min-width|max-width|min-height|max-height)$`)
 )
 
@@ -450,7 +450,7 @@ func TestCSSMediaQueriesUseNamedMobileFirstBreakpoints(t *testing.T) {
 			lastWidth := 0
 			for index, line := range lines {
 				trimmed := strings.TrimSpace(line)
-				if !strings.HasPrefix(trimmed, "@media") || strings.Contains(trimmed, "prefers-color-scheme") || strings.Contains(trimmed, "prefers-reduced-motion") || strings.HasPrefix(trimmed, "@media print") {
+				if !strings.HasPrefix(trimmed, "@media") || strings.Contains(trimmed, "prefers-color-scheme") || strings.Contains(trimmed, "prefers-reduced-motion") || strings.Contains(trimmed, "display-mode") || strings.HasPrefix(trimmed, "@media print") {
 					continue
 				}
 				match := query.FindStringSubmatch(line)
@@ -644,6 +644,20 @@ func TestToastProgressUsesConfiguredStylesheetVariables(t *testing.T) {
 	} {
 		if !strings.Contains(css, required) {
 			t.Errorf("components stylesheet is missing configured toast rule %q", required)
+		}
+	}
+	javascript, err := os.ReadFile("static/js/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"const TOAST_DURATIONS = Object.freeze({",
+		"success: configuredToastDuration(toastContainer && toastContainer.dataset.toastDuration, 3000)",
+		"warning: configuredToastDuration(toastContainer && toastContainer.dataset.toastWarningDuration, 5000)",
+		"const duration = TOAST_DURATIONS[type] ?? TOAST_DURATIONS.info",
+	} {
+		if !strings.Contains(string(javascript), required) {
+			t.Errorf("app.js is missing configured toast duration rule %q", required)
 		}
 	}
 }

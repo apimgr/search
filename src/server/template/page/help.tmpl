@@ -509,6 +509,7 @@ curl "{{.ServerURL}}{{.APIBasePath}}/direct/rules/34"</code></pre>
     <p>{{t "help.need_more.text_prefix"}} <a href="/server/security">{{t "help.need_more.link"}}</a>{{t "help.need_more.text_suffix"}}</p>
   </section>
   {{end}}
+  {{template "public/pwa_install" .}}
   <section class="section-card" aria-labelledby="more-help-heading">
     <h2 class="section-card-title" id="more-help-heading">{{t "help.more_title"}}</h2>
     <ul class="hub-list">

@@ -9,58 +9,79 @@ import (
 	xhtml "golang.org/x/net/html"
 )
 
-func TestPWAInstallControlsRenderInMainBodySection(t *testing.T) {
+func TestPWAInstallActionIsHelpOnlyAndStatic(t *testing.T) {
 	server := newTestServer(t)
-	request := newHTMLPageRequest(http.MethodGet, "/", nil)
-	response := httptest.NewRecorder()
-	server.setupRoutes().ServeHTTP(response, request)
-
-	if response.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d, want %d", response.Code, http.StatusOK)
-	}
-	body := response.Body.String()
-	mainStart := strings.Index(body, "<main ")
-	mainEnd := strings.Index(body, "</main>")
-	section := strings.Index(body, `data-pwa-install-section`)
-	button := strings.Index(body, `data-pwa-install hidden`)
-	dialog := strings.Index(body, `id="pwa-install-dialog"`)
-	footer := strings.Index(body, "<footer")
-	sectionEnd := -1
-	if section >= 0 {
-		if offset := strings.Index(body[section:], "</section>"); offset >= 0 {
-			sectionEnd = section + offset
+	for _, page := range []struct {
+		path          string
+		wantInstallUI bool
+	}{
+		{path: "/", wantInstallUI: false},
+		{path: "/server/help", wantInstallUI: true},
+	} {
+		request := newHTMLPageRequest(http.MethodGet, page.path, nil)
+		response := httptest.NewRecorder()
+		server.setupRoutes().ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want %d", page.path, response.Code, http.StatusOK)
 		}
-	}
-	if mainStart < 0 || mainEnd <= mainStart || section < mainStart || section > mainEnd {
-		t.Fatal("PWA install section is not inside main")
-	}
-	if sectionEnd <= section || button < section || button > sectionEnd || dialog < section || dialog > sectionEnd {
-		t.Fatal("PWA install control or instructions are outside the install section")
-	}
-	if footer >= 0 {
+
+		body := response.Body.String()
+		if !page.wantInstallUI {
+			for _, forbidden := range []string{`id="install"`, `data-install-action`, `data-pwa-install`, "Install app"} {
+				if strings.Contains(body, forbidden) {
+					t.Errorf("GET %s contains install UI %q", page.path, forbidden)
+				}
+			}
+			continue
+		}
+
 		document, err := xhtml.Parse(strings.NewReader(body))
 		if err != nil {
-			t.Fatalf("parse public page: %v", err)
+			t.Fatalf("parse %s: %v", page.path, err)
 		}
-		footerNode := findHTMLTag(document, "footer")
-		var hasInstallControl func(*xhtml.Node) bool
-		hasInstallControl = func(node *xhtml.Node) bool {
-			if node.Type == xhtml.ElementNode {
-				for _, attribute := range node.Attr {
-					if attribute.Key == "data-pwa-install" {
-						return true
-					}
+		section := findHTMLNode(document, "section", "id", "install")
+		if section == nil {
+			t.Fatal("Help page is missing its install section")
+		}
+		main := findHTMLTag(document, "main")
+		if main == nil || !htmlNodeContains(main, section) {
+			t.Fatal("install section is not inside the Help page main element")
+		}
+		if hasHTMLAttribute(section, "hidden", "") {
+			t.Fatal("install section must show static instructions without JavaScript")
+		}
+
+		buttonCount := 0
+		var inspect func(*xhtml.Node)
+		inspect = func(node *xhtml.Node) {
+			if node.Type == xhtml.ElementNode && node.Data == "button" && hasHTMLAttribute(node, "data-install-action", "") {
+				buttonCount++
+				if !hasHTMLAttribute(node, "hidden", "") {
+					t.Error("install action must be hidden until beforeinstallprompt")
 				}
 			}
 			for child := node.FirstChild; child != nil; child = child.NextSibling {
-				if hasInstallControl(child) {
-					return true
-				}
+				inspect(child)
 			}
-			return false
 		}
-		if footerNode != nil && hasInstallControl(footerNode) {
-			t.Fatal("PWA install control appears in the footer")
+		inspect(section)
+		if buttonCount != 1 {
+			t.Fatalf("Help page has %d install actions, want exactly one", buttonCount)
+		}
+		if findHTMLNode(section, "ol", "class", "install-steps") == nil {
+			t.Fatal("Help install section is missing its server-rendered browser steps")
+		}
+		if findHTMLTag(section, "dialog") != nil {
+			t.Fatal("Help install section must not use a dialog")
 		}
 	}
+}
+
+func htmlNodeContains(parent, target *xhtml.Node) bool {
+	for child := parent.FirstChild; child != nil; child = child.NextSibling {
+		if child == target || htmlNodeContains(child, target) {
+			return true
+		}
+	}
+	return false
 }

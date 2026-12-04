@@ -323,7 +323,8 @@ func (m *Middleware) SecurityHeaders(next http.Handler) http.Handler {
 
 		// HSTS — only when SSL is enabled per AI.md PART 11 (max-age 2 years + preload)
 		hsts := m.config.Server.Security.HSTS
-		if m.config.Server.SSL.Enabled && hsts.Enabled && !isOnion {
+		_, isOverlay := httputil.OverlayURLFromRequest(r)
+		if m.config.Server.SSL.Enabled && hsts.Enabled && !isOverlay {
 			maxAge := hsts.MaxAgeSeconds
 			if maxAge <= 0 {
 				maxAge = 63072000
@@ -1265,7 +1266,11 @@ func (c *CSRFMiddleware) validateToken(r *http.Request) (bool, string) {
 }
 
 func csrfOriginMatchesRequest(r *http.Request) bool {
-	wantURL, err := url.Parse(httputil.BuildURL(r, "/"))
+	resolvedOrigin := httputil.BuildURL(r, "/")
+	if resolvedOrigin == "" {
+		resolvedOrigin = loopbackRequestOrigin(r)
+	}
+	wantURL, err := url.Parse(resolvedOrigin)
 	if err != nil || wantURL.Scheme == "" || wantURL.Host == "" {
 		return false
 	}
@@ -1283,6 +1288,44 @@ func csrfOriginMatchesRequest(r *http.Request) bool {
 	}
 	fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
 	return fetchSite == "" || strings.EqualFold(fetchSite, "same-origin")
+}
+
+func loopbackRequestOrigin(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	remoteHost, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		return ""
+	}
+	remoteIP := net.ParseIP(remoteHost)
+	if remoteIP == nil || !remoteIP.IsLoopback() {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(r.Host))
+	if err != nil {
+		host = strings.TrimSpace(r.Host)
+		port = ""
+	}
+	host = strings.Trim(host, "[]")
+	requestIP := net.ParseIP(host)
+	if !strings.EqualFold(host, "localhost") && (requestIP == nil || !requestIP.IsLoopback()) {
+		return ""
+	}
+	if port != "" {
+		portNumber, err := strconv.Atoi(port)
+		if err != nil || portNumber < 1 || portNumber > 65535 {
+			return ""
+		}
+		host = net.JoinHostPort(host, port)
+	} else if requestIP != nil && requestIP.To4() == nil {
+		host = "[" + host + "]"
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + host
 }
 
 // Protect applies CSRF protection to handlers. Safe/bypassed requests get a

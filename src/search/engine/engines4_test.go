@@ -42,7 +42,7 @@ func (r *redirectToTestServer) RoundTrip(req *http.Request) (*http.Response, err
 // dialToTransport returns an *http.Transport whose DialContext always connects
 // to the given test server address, regardless of the requested host/port.
 // Used for engines (Wikipedia) that create their own http.Client internally
-// using SharedTransport, which is typed as *http.Transport (not http.RoundTripper).
+// using the outbound transport dispatcher, which reads SharedTransport at request time.
 // NOTE: only suitable for tests that expect an error, since TLS negotiation will
 // fail when the server speaks plain HTTP.
 func dialToTransport(srv *httptest.Server) *http.Transport {

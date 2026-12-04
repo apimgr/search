@@ -222,6 +222,7 @@ func TestRenderNoJSSearch_NoResults(t *testing.T) {
 	}
 	body := rec.Body.String()
 	assertHTMLTagIndentation(t, body)
+	assertServerPageConformance(t, "no-JS search", body, false)
 	if !strings.Contains(body, "<!DOCTYPE html>") {
 		t.Error("expected DOCTYPE html in no-js search output")
 	}
@@ -273,15 +274,15 @@ func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 		`<h1 class="page-title">`,
 		`<header class="site-header">`,
 		`<div class="site-header-actions">`,
-		`<form action="/theme" method="POST" class="theme-toggle-form">`,
+		`<form action="/server/preferences" method="POST" class="theme-toggle-form">`,
 		`name="csrf_token"`,
 		`class="site-header-link theme-button"`,
-		`class="header-search"`,
-		`class="header-search-input input"`,
-		`class="header-search-btn btn btn-primary"`,
+		`class="search-form"`,
+		`class="search-input input"`,
+		`class="search-btn btn btn-primary"`,
 		`href="#main-content" class="skip-link"`,
 		`href="#navigation" class="skip-link"`,
-		`id="main-content" class="container"`,
+		`id="main-content" class="main-content page-search"`,
 		`class="result-item"`,
 		`class="result-title"`,
 		`href="/server/privacy"`,
@@ -405,6 +406,7 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 	}
 	body := rec.Body.String()
 	assertHTMLTagIndentation(t, body)
+	assertServerPageConformance(t, "no-JS home", body, false)
 	if !strings.Contains(body, "<!DOCTYPE html>") {
 		t.Error("expected DOCTYPE html in no-js home output")
 	}
@@ -420,12 +422,12 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 		`class="page-title"`,
 		`<header class="site-header">`,
 		`<div class="site-header-actions">`,
-		`<form action="/theme" method="POST" class="theme-toggle-form">`,
+		`<form action="/server/preferences" method="POST" class="theme-toggle-form">`,
 		`class="site-header-link theme-button"`,
 		`<footer class="site-footer">`,
 		`href="#main-content" class="skip-link"`,
 		`href="#navigation" class="skip-link"`,
-		`id="main-content" class="container"`,
+		`id="main-content" class="main-content page-home"`,
 		`id="navigation"`,
 	} {
 		if !strings.Contains(body, required) {

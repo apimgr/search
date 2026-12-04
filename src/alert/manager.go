@@ -149,6 +149,12 @@ func NewManager(db database.Reader, serverConfig *config.ServerConfig, aggregato
 		templates:    email.NewEmailTemplate(),
 		client: commonhttputil.RetryingClient(&http.Client{
 			Timeout: 15 * time.Second,
+			CheckRedirect: func(request *http.Request, via []*http.Request) error {
+				if len(via) == 0 || !sameWebhookOrigin(via[0].URL, request.URL) {
+					return http.ErrUseLastResponse
+				}
+				return validateWebhookURL(request.URL.String())
+			},
 			// SSRF guard: reject connections to internal addresses at dial time,
 			// closing the DNS-rebinding gap left by up-front URL validation.
 			Transport: &http.Transport{
@@ -748,6 +754,9 @@ func (m *Manager) sendWebhook(ctx context.Context, alert *Alert, results []Alert
 	delay = delay * time.Minute
 
 	for attempt := 0; attempt < retries; attempt++ {
+		if err := validateWebhookURL(alert.WebhookURL); err != nil {
+			return fmt.Errorf("webhook destination is no longer permitted")
+		}
 		req, err := requestid.NewRequestWithContext(context.Background(), http.MethodPost, alert.WebhookURL, strings.NewReader(string(data)))
 		if err != nil {
 			return err

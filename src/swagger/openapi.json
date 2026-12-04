@@ -19,7 +19,7 @@
   "paths": {
     "/api/autodiscover": {
       "get": {
-        "operationId": "getApiAutodiscover",
+        "operationId": "getAutodiscover",
         "summary": "Autodiscover server settings",
         "description": "Autodiscover server settings",
         "responses": {
@@ -4078,6 +4078,452 @@
         }
       }
     },
+    "/api/v1": {
+      "get": {
+        "operationId": "getApiV1Root",
+        "summary": "API root discovery",
+        "description": "API root discovery",
+        "responses": {
+          "200": {
+            "description": "API root discovery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "_debug": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "api": {
+                          "type": "object",
+                          "properties": {
+                            "current_version": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "cli_min_version": {
+                          "type": "string"
+                        },
+                        "cli_versions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "i2p": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "onion": {
+                          "type": "string"
+                        },
+                        "urls": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "details": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "process_time_ms": {
+                          "type": "number"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "pagination": {
+                      "type": "object",
+                      "properties": {
+                        "limit": {
+                          "type": "integer"
+                        },
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pages": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request format or validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Resource already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported media type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Upstream service failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "details": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string",
+                      "example": "BAD_REQUEST"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "Human readable message"
+                    },
+                    "ok": {
+                      "type": "boolean",
+                      "example": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/alerts": {
       "post": {
         "operationId": "postApiV1Alerts",
@@ -6382,7 +6828,7 @@
     },
     "/api/v1/autocomplete": {
       "get": {
-        "operationId": "getApiV1Autocomplete",
+        "operationId": "getAutocomplete",
         "summary": "Autocomplete suggestions",
         "description": "Autocomplete suggestions",
         "parameters": [
@@ -6798,7 +7244,7 @@
     },
     "/api/v1/bangs": {
       "get": {
-        "operationId": "getApiV1Bangs",
+        "operationId": "getBangs",
         "summary": "List bang shortcuts",
         "description": "List bang shortcuts",
         "parameters": [
@@ -7301,7 +7747,7 @@
     },
     "/api/v1/categories": {
       "get": {
-        "operationId": "getApiV1Categories",
+        "operationId": "getCategories",
         "summary": "List categories",
         "description": "List categories",
         "responses": {
@@ -8075,7 +8521,7 @@
     },
     "/api/v1/direct/{type}/{term}": {
       "get": {
-        "operationId": "getApiV1DirectTypeTerm",
+        "operationId": "getDirectAnswer",
         "summary": "Direct answer lookup",
         "description": "Direct answer lookup",
         "parameters": [
@@ -8534,7 +8980,7 @@
     },
     "/api/v1/engines": {
       "get": {
-        "operationId": "getApiV1Engines",
+        "operationId": "getEngines",
         "summary": "List search engines",
         "description": "List search engines",
         "parameters": [
@@ -9040,7 +9486,7 @@
     },
     "/api/v1/engines/{engine_id}": {
       "get": {
-        "operationId": "getApiV1EnginesEngineId",
+        "operationId": "getEngine",
         "summary": "Get search engine",
         "description": "Get search engine",
         "parameters": [
@@ -9517,7 +9963,7 @@
     },
     "/api/v1/homepage": {
       "get": {
-        "operationId": "getApiV1Homepage",
+        "operationId": "getHomepage",
         "summary": "Homepage data",
         "description": "Homepage data",
         "responses": {
@@ -9963,9 +10409,30 @@
     },
     "/api/v1/instant": {
       "get": {
-        "operationId": "getApiV1Instant",
+        "operationId": "getInstant",
         "summary": "Instant answer",
         "description": "Instant answer",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Search query"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum suggestions (default: 8, maximum: 20)",
+            "schema": {
+              "type": "integer",
+              "description": "Maximum suggestions (default: 8, maximum: 20)"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Instant answer",
@@ -10388,7 +10855,7 @@
     },
     "/api/v1/search": {
       "get": {
-        "operationId": "getApiV1Search",
+        "operationId": "getSearch",
         "summary": "Search",
         "description": "Search",
         "parameters": [
@@ -11502,7 +11969,7 @@
     },
     "/api/v1/search/related": {
       "get": {
-        "operationId": "getApiV1SearchRelated",
+        "operationId": "getRelatedSearches",
         "summary": "Related searches",
         "description": "Related searches",
         "parameters": [
@@ -11938,7 +12405,7 @@
     },
     "/api/v1/server/about": {
       "get": {
-        "operationId": "getApiV1ServerAbout",
+        "operationId": "getAboutPage",
         "summary": "About page content",
         "description": "About page content",
         "responses": {
@@ -12390,7 +12857,7 @@
     },
     "/api/v1/server/auth/check": {
       "get": {
-        "operationId": "getApiV1ServerAuthCheck",
+        "operationId": "getAuthCheck",
         "summary": "Validate an operator or owner token",
         "description": "Validate an operator or owner token",
         "responses": {
@@ -12796,7 +13263,7 @@
     },
     "/api/v1/server/contact": {
       "get": {
-        "operationId": "getApiV1ServerContact",
+        "operationId": "getContactInfo",
         "summary": "Contact information",
         "description": "Contact information",
         "responses": {
@@ -13909,7 +14376,7 @@
     },
     "/api/v1/server/dpo": {
       "get": {
-        "operationId": "getApiV1ServerDpo",
+        "operationId": "getDpoContact",
         "summary": "Data Protection Officer contact",
         "description": "Data Protection Officer contact",
         "responses": {
@@ -15174,7 +15641,7 @@
     },
     "/api/v1/server/healthz": {
       "get": {
-        "operationId": "getApiV1ServerHealthz",
+        "operationId": "getHealth",
         "summary": "Health check",
         "description": "Health check",
         "tags": [
@@ -15715,7 +16182,7 @@
     },
     "/api/v1/server/help": {
       "get": {
-        "operationId": "getApiV1ServerHelp",
+        "operationId": "getHelpPage",
         "summary": "Help page content",
         "description": "Help page content",
         "responses": {
@@ -16167,7 +16634,7 @@
     },
     "/api/v1/server/help/mcp": {
       "get": {
-        "operationId": "getApiV1ServerHelpMcp",
+        "operationId": "getMcpHelp",
         "summary": "MCP connection help",
         "description": "MCP connection help",
         "responses": {
@@ -17016,7 +17483,7 @@
     },
     "/api/v1/server/preferences": {
       "get": {
-        "operationId": "getApiV1ServerPreferences",
+        "operationId": "getPreferences",
         "summary": "Get preferences",
         "description": "Get preferences",
         "responses": {
@@ -17872,7 +18339,7 @@
     },
     "/api/v1/server/preferences/sync": {
       "get": {
-        "operationId": "getApiV1ServerPreferencesSync",
+        "operationId": "getPreferencesExport",
         "summary": "Export preferences",
         "description": "Export preferences",
         "responses": {
@@ -18293,7 +18760,7 @@
     },
     "/api/v1/server/preferences/sync/import": {
       "get": {
-        "operationId": "getApiV1ServerPreferencesSyncImport",
+        "operationId": "getPreferencesImport",
         "summary": "Import preferences",
         "description": "Import preferences",
         "parameters": [
@@ -23012,7 +23479,7 @@
     },
     "/api/v1/server/preferences/tools": {
       "get": {
-        "operationId": "getApiV1ServerPreferencesTools",
+        "operationId": "getPreferenceTools",
         "summary": "Describe preferences tools",
         "description": "Describe preferences tools",
         "responses": {
@@ -23462,7 +23929,7 @@
     },
     "/api/v1/server/privacy": {
       "get": {
-        "operationId": "getApiV1ServerPrivacy",
+        "operationId": "getPrivacyPolicy",
         "summary": "Privacy policy content",
         "description": "Privacy policy content",
         "responses": {
@@ -24396,7 +24863,7 @@
     },
     "/api/v1/server/security": {
       "get": {
-        "operationId": "getApiV1ServerSecurity",
+        "operationId": "getSecurity",
         "summary": "Security disclosure contacts and metadata",
         "description": "Security disclosure contacts and metadata",
         "responses": {
@@ -24839,7 +25306,7 @@
     },
     "/api/v1/server/security/policy": {
       "get": {
-        "operationId": "getApiV1ServerSecurityPolicy",
+        "operationId": "getSecurityPolicy",
         "summary": "Security disclosure policy",
         "description": "Security disclosure policy",
         "responses": {
@@ -25245,7 +25712,7 @@
     },
     "/api/v1/server/security/thanks": {
       "get": {
-        "operationId": "getApiV1ServerSecurityThanks",
+        "operationId": "getSecurityThanks",
         "summary": "Security researcher acknowledgments",
         "description": "Security researcher acknowledgments",
         "responses": {
@@ -27493,7 +27960,7 @@
     },
     "/api/v1/server/terms": {
       "get": {
-        "operationId": "getApiV1ServerTerms",
+        "operationId": "getTermsOfService",
         "summary": "Terms of service content",
         "description": "Terms of service content",
         "responses": {
@@ -27945,7 +28412,7 @@
     },
     "/api/v1/widgets": {
       "get": {
-        "operationId": "getApiV1Widgets",
+        "operationId": "getWidgets",
         "summary": "List widgets",
         "description": "List widgets",
         "parameters": [
@@ -28394,7 +28861,7 @@
     },
     "/api/v1/widgets/{widget_id}": {
       "get": {
-        "operationId": "getApiV1WidgetsWidgetId",
+        "operationId": "getWidgetData",
         "summary": "Get widget data",
         "description": "Get widget data",
         "parameters": [

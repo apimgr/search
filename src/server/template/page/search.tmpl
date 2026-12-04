@@ -104,20 +104,7 @@
     </div>
     {{end}}
   </div>
-  <dialog id="image-preview-dialog" class="image-preview-dialog" aria-labelledby="image-preview-title">
-    <header class="image-preview-header">
-      <h2 class="image-preview-title" id="image-preview-title" data-image-preview-title>{{t "search.image_preview"}}</h2>
-      <form method="dialog"><button type="submit" class="btn-secondary" aria-label="{{t "common.close"}}">{{t "common.close"}}</button></form>
-    </header>
-    <figure class="image-preview-figure">
-      <img class="image-preview-image" data-image-preview-image alt="">
-      <figcaption class="image-preview-caption" data-image-preview-dimensions></figcaption>
-    </figure>
-    <div class="image-preview-actions">
-      <a class="image-preview-link" href="#" target="_blank" rel="noopener noreferrer" data-image-preview-source>{{t "search.image_visit_source"}}</a>
-      <a class="image-preview-link" href="#" download data-image-preview-download>{{t "search.image_download"}}</a>
-    </div>
-  </dialog>
+
   {{else if eq .Category "videos"}}
   {{/* Video Grid Layout */}}
   <div class="video-results" id="results-container">

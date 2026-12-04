@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -102,23 +103,95 @@ func TestServerTimingEmitsForEmptyResponsesAndDoesNotShareRequestSpans(t *testin
 	}
 }
 
-func TestServerTimingPadsWriteAndSensitiveResponses(t *testing.T) {
+func TestServerTimingPadsOnlyExistenceSensitiveResponses(t *testing.T) {
 	previousDebug := mode.IsDebugEnabled()
 	mode.SetDebugEnabled(false)
 	defer mode.SetDebugEnabled(previousDebug)
 
-	handler := ServerTiming(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.WriteHeader(http.StatusBadRequest)
-	}))
-	for _, request := range []*http.Request{
-		httptest.NewRequest(http.MethodPost, "/api/v1/contact", nil),
-		httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil),
+	for _, test := range []struct {
+		path string
+		want time.Duration
+	}{
+		{path: "/api/v1/server/auth/check", want: 100 * time.Millisecond},
+		{path: "/api/v1/server/preferences/tokens", want: 100 * time.Millisecond},
+		{path: "/api/v1/server/security/report/opaque", want: 100 * time.Millisecond},
+		{path: "/api/v1/alerts/manage/opaque/update", want: 100 * time.Millisecond},
+		{path: "/alerts/opaque.rss", want: 100 * time.Millisecond},
+		{path: "/api/v1/server/contact?security_id=opaque", want: 100 * time.Millisecond},
+		{path: "/server/security/report/abc123", want: 100 * time.Millisecond},
+		{path: "/api/v1/contact", want: 0},
+		{path: "/api/v1/search", want: 0},
 	} {
-		response := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, test.path, nil)
 		started := time.Now()
-		handler.ServeHTTP(response, request)
-		if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
-			t.Errorf("%s %s response took %s, want at least 100ms", request.Method, request.URL.Path, elapsed)
+		ServerTiming(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			writer.WriteHeader(http.StatusBadRequest)
+		})).ServeHTTP(httptest.NewRecorder(), request)
+		elapsed := time.Since(started)
+		if elapsed < test.want || test.want == 0 && elapsed >= 100*time.Millisecond {
+			t.Errorf("%s took %s, want minimum %s", test.path, elapsed, test.want)
 		}
+	}
+}
+
+func TestSecurityResponseTimeFloorAlternatesTokenAndResourceOutcomes(t *testing.T) {
+	previousDebug := mode.IsDebugEnabled()
+	mode.SetDebugEnabled(false)
+	defer mode.SetDebugEnabled(previousDebug)
+
+	for _, endpoint := range []struct {
+		name string
+		path string
+	}{
+		{name: "operator token check", path: "/api/v1/server/auth/check"},
+		{name: "owner token list", path: "/api/v1/server/preferences/tokens"},
+		{name: "security report status", path: "/server/security/report/opaque"},
+		{name: "alert management", path: "/alerts/manage/opaque"},
+	} {
+		t.Run(endpoint.name, func(t *testing.T) {
+			latencies := [2][]time.Duration{make([]time.Duration, 0, 200), make([]time.Duration, 0, 200)}
+			for requestIndex := 0; requestIndex < 400; requestIndex++ {
+				outcome := requestIndex % 2
+				request := httptest.NewRequest(http.MethodGet, endpoint.path, nil)
+				started := time.Now()
+				ServerTiming(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+					if outcome == 0 {
+						time.Sleep(time.Millisecond)
+						writer.WriteHeader(http.StatusOK)
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+					writer.WriteHeader(http.StatusNotFound)
+				})).ServeHTTP(httptest.NewRecorder(), request)
+				latencies[outcome] = append(latencies[outcome], time.Since(started))
+			}
+			medians := [2]time.Duration{}
+			for outcome := range latencies {
+				sort.Slice(latencies[outcome], func(left, right int) bool {
+					return latencies[outcome][left] < latencies[outcome][right]
+				})
+				medians[outcome] = latencies[outcome][len(latencies[outcome])/2]
+				if medians[outcome] < 100*time.Millisecond {
+					t.Errorf("outcome %d median = %s, want at least 100ms", outcome, medians[outcome])
+				}
+			}
+			if difference := medians[0] - medians[1]; difference > 25*time.Millisecond || difference < -25*time.Millisecond {
+				t.Errorf("outcome medians differ by %s, want at most 25ms (medians %s and %s)", difference, medians[0], medians[1])
+			}
+		})
+	}
+}
+
+func TestServerTimingDoesNotPadRateLimitedResponse(t *testing.T) {
+	previousDebug := mode.IsDebugEnabled()
+	mode.SetDebugEnabled(false)
+	defer mode.SetDebugEnabled(previousDebug)
+
+	started := time.Now()
+	ServerTiming(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusTooManyRequests)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/server/auth/check", nil))
+	if elapsed := time.Since(started); elapsed >= 100*time.Millisecond {
+		t.Fatalf("rate-limited response took %s, want no timing floor", elapsed)
 	}
 }

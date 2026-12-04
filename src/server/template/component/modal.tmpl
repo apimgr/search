@@ -4,51 +4,51 @@
 {{/* Confirmation Modal */}}
 <dialog id="confirm-modal" class="modal" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-message" aria-modal="true">
   <div class="modal-content">
-    <header class="modal-header">
+    <div class="dialog-header modal-header">
       <h2 id="confirm-title" class="modal-title">{{t "common.confirm_action"}}</h2>
       <button type="button" class="modal-close" aria-label="{{t "accessibility.close_dialog"}}">✕</button>
-    </header>
-    <main class="modal-body">
+    </div>
+    <div class="dialog-body modal-body">
       <p class="modal-body-text" id="confirm-message"></p>
-    </main>
-    <footer class="modal-footer">
+    </div>
+    <div class="dialog-actions modal-footer">
       <button type="button" class="btn btn-secondary" data-action="modal-cancel">{{t "common.cancel"}}</button>
       <button type="button" class="btn btn-primary" id="confirm-ok" autofocus>{{t "common.confirm"}}</button>
-    </footer>
+    </div>
   </div>
 </dialog>
 
 {{/* Prompt Modal (for text input) */}}
 <dialog id="prompt-modal" class="modal" role="dialog" aria-labelledby="prompt-title" aria-describedby="prompt-message" aria-modal="true">
   <div class="modal-content">
-    <header class="modal-header">
+    <div class="dialog-header modal-header">
       <h2 id="prompt-title" class="modal-title">{{t "modal.prompt_title"}}</h2>
       <button type="button" class="modal-close" aria-label="{{t "accessibility.close_dialog"}}">✕</button>
-    </header>
-    <main class="modal-body">
+    </div>
+    <div class="dialog-body modal-body">
       <p class="modal-body-text" id="prompt-message"></p>
       <input class="modal-body-input" type="text" id="prompt-input" class="form-control" aria-label="{{t "accessibility.input_value"}}" autofocus />
-    </main>
-    <footer class="modal-footer">
+    </div>
+    <div class="dialog-actions modal-footer">
       <button type="button" class="btn btn-secondary" data-action="modal-cancel">{{t "common.cancel"}}</button>
       <button type="button" class="btn btn-primary" id="prompt-ok">{{t "common.ok"}}</button>
-    </footer>
+    </div>
   </div>
 </dialog>
 
 {{/* Alert Modal (for notifications) */}}
 <dialog id="alert-modal" class="modal" role="alertdialog" aria-labelledby="alert-title" aria-describedby="alert-message" aria-modal="true">
   <div class="modal-content">
-    <header class="modal-header">
+    <div class="dialog-header modal-header">
       <h2 id="alert-title" class="modal-title">{{t "modal.alert_title"}}</h2>
       <button type="button" class="modal-close" aria-label="{{t "accessibility.close_dialog"}}">✕</button>
-    </header>
-    <main class="modal-body">
+    </div>
+    <div class="dialog-body modal-body">
       <p class="modal-body-text" id="alert-message"></p>
-    </main>
-    <footer class="modal-footer">
+    </div>
+    <div class="dialog-actions modal-footer">
       <button type="button" class="btn btn-primary modal-close" autofocus>{{t "common.ok"}}</button>
-    </footer>
+    </div>
   </div>
 </dialog>
 {{/* Per AI.md PART 16: NO inline CSS/JS - all styles in main.css, scripts in app.js */}}

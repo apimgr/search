@@ -502,7 +502,7 @@ func TestBlocklistMiddleware(t *testing.T) {
 		if err := os.MkdirAll(blocklistDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(blocklistDir, "domains.txt"), []byte("bad.example\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(blocklistDir, "domains.txt"), []byte("bad.example\n*.bad.example\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		manager := security.NewBlocklistManager(dataDir, []security.BlocklistSource{{Name: "domains", Type: "domain", Enabled: true}})

@@ -731,11 +731,11 @@ func TestRSSFetchSingleFeed(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(tt.handler))
+			srv := httptest.NewTLSServer(http.HandlerFunc(tt.handler))
 			defer srv.Close()
 
 			f := NewRSSFetcher(&config.RSSWidgetConfig{MaxFeeds: 5, MaxItems: 10})
-			f.client = &http.Client{}
+			f.client = srv.Client()
 
 			items, err := f.fetchSingleFeed(context.Background(), srv.URL)
 
@@ -773,14 +773,14 @@ func TestRSSFetcherFetchWithRealFeed(t *testing.T) {
   </channel>
 </rss>`
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/rss+xml")
 		fmt.Fprint(w, rssXML)
 	}))
 	defer srv.Close()
 
 	f := NewRSSFetcher(&config.RSSWidgetConfig{MaxFeeds: 5, MaxItems: 10})
-	f.client = &http.Client{}
+	f.client = srv.Client()
 
 	data, err := f.Fetch(context.Background(), map[string]string{
 		"feeds": srv.URL,

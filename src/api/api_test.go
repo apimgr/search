@@ -3258,6 +3258,7 @@ func TestRegisterRoutes(t *testing.T) {
 		method string
 	}{
 		{"/api/autodiscover", http.MethodGet},
+		{APIPrefix, http.MethodGet},
 		{"/api/v1/server/healthz", http.MethodGet},
 		{"/api/v1/server/healthz.txt", http.MethodGet},
 		{"/api/v1/server/auth/check", http.MethodGet},
@@ -3281,6 +3282,29 @@ func TestRegisterRoutes(t *testing.T) {
 				t.Errorf("Route %s not registered", route.path)
 			}
 		})
+	}
+}
+
+func TestVersionedAPIRootReturnsDiscoveryEnvelope(t *testing.T) {
+	handler := newTestHandler()
+	mux := chi.NewRouter()
+	handler.RegisterRoutes(mux)
+
+	request := httptest.NewRequest(http.MethodGet, APIPrefix, nil)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET %s status = %d, want %d: %s", APIPrefix, recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	var response struct {
+		OK   bool                 `json:"ok"`
+		Data AutodiscoverResponse `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode API root response: %v", err)
+	}
+	if !response.OK || response.Data.Name == "" || response.Data.API.CurrentVersion == "" {
+		t.Fatalf("API root response is not discovery data: %#v", response)
 	}
 }
 

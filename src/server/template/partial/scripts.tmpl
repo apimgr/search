@@ -1,9 +1,3 @@
 {{define "scripts"}}
-{{/* Project interactions use one app module; API documentation boots from its page-only module. */}}
 <script type="module" src="{{asset "/static/js/app.js"}}"></script>
-{{if eq .Page "swagger"}}<script src="{{asset "/static/vendor/swagger-ui/swagger-ui-bundle.js"}}"></script><script src="{{asset "/static/vendor/swagger-ui/swagger-ui-standalone-preset.js"}}"></script><script type="module" src="{{asset "/static/js/docs-swagger.js"}}"></script>{{end}}
-{{if eq .Page "graphql"}}
-<script src="{{asset "/static/vendor/graphiql/graphiql.js"}}"></script>
-<script type="module" src="{{asset "/static/js/docs-graphql.js"}}"></script>
-{{end}}
 {{end}}

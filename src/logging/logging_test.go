@@ -94,6 +94,22 @@ func TestNewManager(t *testing.T) {
 	}
 }
 
+func TestNewManagerUsesConfiguredAuditFilenameAndAnchor(t *testing.T) {
+	directory := t.TempDir()
+	manager := NewManagerWithAuditFilename(directory, "audit-custom.jsonl")
+	defer manager.Close()
+	manager.Audit().LogEventQuiet(AuditActionConfigChange, AuditCategoryConfig, AuditSeverityInfo, AuditActor{Type: "operator"}, nil, "success", nil, "")
+	if err := manager.Audit().Rotate(); err != nil {
+		t.Fatalf("Rotate() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "audit-custom.jsonl")); err != nil {
+		t.Fatalf("custom audit log missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, "audit-custom.anchor")); err != nil {
+		t.Fatalf("custom audit anchor missing: %v", err)
+	}
+}
+
 func TestNewManagerDefaultDir(t *testing.T) {
 	m := NewManager("")
 	closeLoggerOnCleanup(t, m.Close)

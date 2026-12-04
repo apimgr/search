@@ -12,7 +12,7 @@ import (
 
 func TestHandleMCPHelpReturnsLiveToolsAndRequestURL(t *testing.T) {
 	cfg := config.DefaultServerConfig()
-	cfg.Server.Pages.Help.MCP = "Search the web with `getApiV1Search`."
+	cfg.Server.Pages.Help.MCP = "Search the web with `getSearch`."
 	handler := NewHandler(cfg, nil, nil)
 	request := httptest.NewRequest(http.MethodGet, "https://search.example.test/api/v1/server/help/mcp", nil)
 	response := httptest.NewRecorder()
@@ -53,11 +53,11 @@ func TestHandleMCPHelpReturnsLiveToolsAndRequestURL(t *testing.T) {
 		t.Fatalf("project markdown = %q", body.Data.Project)
 	}
 	for _, tool := range body.Data.Tools {
-		if tool.Name == "getApiV1Search" {
+		if tool.Name == "getSearch" {
 			return
 		}
 	}
-	t.Fatalf("live MCP tool list omitted getApiV1Search: %s", response.Body.String())
+	t.Fatalf("live MCP tool list omitted getSearch: %s", response.Body.String())
 }
 
 func TestHandleMCPHelpIsAlwaysAvailable(t *testing.T) {

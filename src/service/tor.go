@@ -481,23 +481,44 @@ func (t *TorService) newSOCKSDialer() (proxy.ContextDialer, error) {
 	if len(values) == 0 {
 		return nil, fmt.Errorf("tor did not report a SOCKS listener")
 	}
-	address := strings.TrimSpace(values[0].Val)
-	if strings.HasPrefix(address, "unix:") {
-		return nil, fmt.Errorf("tor SOCKS listener must use loopback TCP")
+	addresses := make([]string, 0, len(values))
+	for _, value := range values {
+		addresses = append(addresses, value.Val)
 	}
-	host, _, err := net.SplitHostPort(address)
+	address, err := firstLoopbackSOCKSListener(addresses)
 	if err != nil {
-		return nil, fmt.Errorf("invalid Tor SOCKS listener: %w", err)
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return nil, fmt.Errorf("tor SOCKS listener is not loopback")
+		return nil, err
 	}
 	dialer, err := proxy.SOCKS5("tcp", address, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	return contextSOCKSDialer{Dialer: dialer}, nil
+}
+
+func firstLoopbackSOCKSListener(addresses []string) (string, error) {
+	if len(addresses) == 0 {
+		return "", fmt.Errorf("tor did not report a SOCKS listener")
+	}
+	first := ""
+	for _, rawAddress := range addresses {
+		address := strings.TrimSpace(rawAddress)
+		if strings.HasPrefix(address, "unix:") {
+			return "", fmt.Errorf("tor SOCKS listener must use loopback TCP")
+		}
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return "", fmt.Errorf("invalid Tor SOCKS listener")
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return "", fmt.Errorf("tor SOCKS listener is not loopback")
+		}
+		if first == "" {
+			first = address
+		}
+	}
+	return first, nil
 }
 
 // StartTorService starts the app-owned Tor process and its hidden service.

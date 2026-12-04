@@ -198,6 +198,7 @@
   {{else}}
   <section class="section-card" id="new-token" aria-labelledby="new-owner-token-heading">
     <h2 class="section-card-title" id="new-owner-token-heading">{{t "preferences.owner_tokens.new_token"}}</h2>
+    <p>{{t "preferences.owner_tokens.new_token_help"}}</p>
     <form action="/server/preferences/token/create" method="POST">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="actions"><button class="btn btn-primary" type="submit">{{t "preferences.owner_tokens.create"}}</button></div>
@@ -205,13 +206,16 @@
   </section>
   <section class="section-card owner-token-restore" id="restore" aria-labelledby="restore-owner-heading">
     <h2 class="section-card-title" id="restore-owner-heading">{{t "preferences.owner_tokens.restore_existing"}}</h2>
-    <form action="/server/preferences/token/restore" method="POST">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <label for="restore-owner-token">{{t "preferences.owner_tokens.primary_token"}}</label>
-      <p class="form-help" id="restore-owner-token-help">{{t "preferences.owner_tokens.restore_description"}}</p>
-      <input class="input" id="restore-owner-token" name="token" type="password" autocomplete="off" placeholder="{{t "preferences.owner_tokens.restore_hint"}}" required aria-describedby="restore-owner-token-help">
-      <div class="actions"><button class="btn btn-primary" type="submit">{{t "preferences.owner_tokens.restore_owner"}}</button></div>
-    </form>
+    <details>
+      <summary>{{t "preferences.owner_tokens.restore_existing"}}</summary>
+      <form action="/server/preferences/token/restore" method="POST">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <label for="restore-owner-token">{{t "preferences.owner_tokens.primary_token"}}</label>
+        <p class="form-help" id="restore-owner-token-help">{{t "preferences.owner_tokens.restore_description"}}</p>
+        <input class="input" id="restore-owner-token" name="owner_token" type="password" autocomplete="off" required aria-describedby="restore-owner-token-help">
+        <div class="actions"><button class="btn btn-primary" type="submit">{{t "preferences.owner_tokens.restore_owner"}}</button></div>
+      </form>
+    </details>
   </section>
   {{end}}
 </div>

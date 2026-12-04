@@ -70,7 +70,7 @@ func TestMCPToolsList(t *testing.T) {
 	}
 	found := false
 	for _, tool := range payload.Result.Tools {
-		if tool.Name == "getApiV1Search" {
+		if tool.Name == "getSearch" {
 			found = true
 		}
 	}
@@ -118,7 +118,7 @@ func TestMCPReadScopeFiltersWriteToolsAndRejectsWriteCalls(t *testing.T) {
 	}
 	readFound, writeFound := false, false
 	for _, tool := range listed.Result.Tools {
-		readFound = readFound || tool.Name == "getApiV1Search"
+		readFound = readFound || tool.Name == "getSearch"
 		writeFound = writeFound || tool.Name == "postApiV1Alerts"
 	}
 	if !readFound || writeFound {

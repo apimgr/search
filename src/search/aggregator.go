@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/cache"
+	"github.com/apimgr/search/src/common/proxychain"
 	"github.com/apimgr/search/src/model"
 )
 
@@ -28,6 +29,8 @@ type Aggregator struct {
 	rotationOffset      atomic.Uint64
 	blockedDomainMu     sync.RWMutex
 	blockedDomainLookup func(string) bool
+	proxyChainMu        sync.RWMutex
+	proxyChains         map[string]string
 	metrics             SearchMetrics
 }
 
@@ -102,6 +105,35 @@ func (a *Aggregator) SetBlockedDomainLookup(lookup func(string) bool) {
 // search package to a specific metrics implementation.
 func (a *Aggregator) SetMetrics(metrics SearchMetrics) {
 	a.metrics = metrics
+}
+
+// SetEngineProxyChains atomically replaces the named chain assigned to each engine.
+func (a *Aggregator) SetEngineProxyChains(chains map[string]string) {
+	copyOfChains := make(map[string]string, len(chains))
+	for engineName, chainName := range chains {
+		copyOfChains[engineName] = chainName
+	}
+	a.proxyChainMu.Lock()
+	a.proxyChains = copyOfChains
+	a.proxyChainMu.Unlock()
+}
+
+func (a *Aggregator) proxyChainFor(engine Engine) string {
+	a.proxyChainMu.RLock()
+	chainName, configured := a.proxyChains[engine.Name()]
+	chainsInitialized := a.proxyChains != nil
+	a.proxyChainMu.RUnlock()
+	if chainsInitialized {
+		return chainName
+	}
+	if configured {
+		return chainName
+	}
+	engineConfig := engine.GetConfig()
+	if engineConfig == nil {
+		return ""
+	}
+	return engineConfig.ProxyChain
 }
 
 func (a *Aggregator) filterBlockedDomains(results *model.SearchResults) *model.SearchResults {
@@ -221,7 +253,8 @@ func (a *Aggregator) Search(ctx context.Context, query *model.Query) (*model.Sea
 			start := time.Now()
 			engineQuery := *query
 			engineQuery.Text = engineQueryText
-			results, err := eng.Search(searchCtx, &engineQuery)
+			engineCtx := proxychain.WithName(searchCtx, a.proxyChainFor(eng))
+			results, err := eng.Search(engineCtx, &engineQuery)
 			if metrics := a.metrics; metrics != nil {
 				metrics.RecordEngineRequest(eng.Name())
 				if err != nil {
@@ -450,6 +483,7 @@ func (a *Aggregator) RefreshEngineHealth(ctx context.Context) error {
 			defer cancel()
 
 			start := time.Now()
+			probeCtx = proxychain.WithName(probeCtx, a.proxyChainFor(engine))
 			_, err := engine.Search(probeCtx, probeQuery)
 			if metrics := a.metrics; metrics != nil {
 				metrics.RecordEngineRequest(engine.Name())

@@ -13,16 +13,19 @@ import (
 
 func TestShowStatusContainerUsesHealthWithoutPID(t *testing.T) {
 	tests := []struct {
-		name       string
-		statusCode int
-		body       string
-		wantExit   int
-		wantStatus string
-		wantError  bool
+		name          string
+		statusCode    int
+		body          string
+		containerMode bool
+		wantExit      int
+		wantStatus    string
+		wantHealth    string
+		wantError     bool
 	}{
-		{name: "healthy", statusCode: http.StatusOK, body: `{"status":"healthy"}`, wantExit: 0, wantStatus: serverCLIText("health.healthy")},
-		{name: "degraded", statusCode: http.StatusServiceUnavailable, body: `{"status":"degraded"}`, wantExit: 1, wantStatus: serverCLIText("health.degraded"), wantError: true},
-		{name: "missing health endpoint", wantExit: 1, wantStatus: serverCLIText("server_cli.status.server_not_running"), wantError: true},
+		{name: "healthy container", statusCode: http.StatusOK, body: `{"status":"healthy"}`, containerMode: true, wantExit: 0, wantStatus: serverCLIText("server_cli.status.server_running"), wantHealth: serverCLIText("health.healthy")},
+		{name: "degraded container", statusCode: http.StatusServiceUnavailable, body: `{"status":"degraded"}`, containerMode: true, wantExit: 1, wantStatus: serverCLIText("health.degraded"), wantHealth: serverCLIText("health.degraded"), wantError: true},
+		{name: "missing container health endpoint", containerMode: true, wantExit: 1, wantStatus: serverCLIText("server_cli.status.server_not_running"), wantError: true},
+		{name: "healthy health endpoint without PID", statusCode: http.StatusOK, body: `{"status":"healthy"}`, wantExit: 0, wantStatus: serverCLIText("server_cli.status.server_not_running"), wantHealth: serverCLIText("health.healthy")},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -79,7 +82,7 @@ func TestShowStatusContainerUsesHealthWithoutPID(t *testing.T) {
 			}
 
 			originalContainerDetector := statusContainerDetector
-			statusContainerDetector = func() bool { return true }
+			statusContainerDetector = func() bool { return test.containerMode }
 			t.Cleanup(func() { statusContainerDetector = originalContainerDetector })
 			withExitFunc(t)
 			withArgs(t, []string{"search", "--status"})
@@ -97,7 +100,10 @@ func TestShowStatusContainerUsesHealthWithoutPID(t *testing.T) {
 			if !strings.Contains(standardOutput, test.wantStatus) {
 				t.Errorf("stdout %q does not contain status %q", standardOutput, test.wantStatus)
 			}
-			if strings.Contains(standardOutput, serverCLIText("server_cli.status.pid")) || strings.Contains(standardOutput, serverCLIText("server_cli.status.uptime")) {
+			if test.wantHealth != "" && !strings.Contains(standardOutput, test.wantHealth) {
+				t.Errorf("stdout %q does not contain health %q", standardOutput, test.wantHealth)
+			}
+			if test.containerMode && (strings.Contains(standardOutput, serverCLIText("server_cli.status.pid")) || strings.Contains(standardOutput, serverCLIText("server_cli.status.uptime"))) {
 				t.Errorf("container status printed PID/uptime: %q", standardOutput)
 			}
 			if test.wantError != (standardError != "") {

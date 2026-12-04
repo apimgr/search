@@ -1,160 +1,113 @@
-{{define "public"}}
-<!DOCTYPE html>
-<html lang="{{.Lang}}" dir="{{if .Dir}}{{.Dir}}{{else}}ltr{{end}}" class="theme-{{noJSTheme .Theme}}">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{.Title}}</title>
-    <link rel="stylesheet" href="{{asset "/static/css/common.css"}}">
-    <link rel="stylesheet" href="{{asset "/static/css/components.css"}}">
-    <link rel="stylesheet" href="{{asset "/static/css/public.css"}}">
-  </head>
-  <body>
-    <a href="#main-content" class="skip-link">{{index .Labels "accessibility.skip_to_main_content"}}</a>
-    <a href="#navigation" class="skip-link">{{index .Labels "accessibility.skip_to_navigation"}}</a>
-    <header class="site-header">
-      <nav class="nav-links" id="navigation" aria-label="{{index .Labels "accessibility.keyboard_navigation_heading"}}">
-        <a class="site-brand" href="/">{{.ServerTitle}}</a>
-      </nav>
-      <div class="site-header-actions">
-        <a href="/server/preferences" class="site-header-link" aria-label="{{index .Labels "preferences.title"}}">{{index .Labels "nav.preferences"}}</a>
-        <form action="/theme" method="POST" class="theme-toggle-form">
-          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-          <input type="hidden" name="redirect" value="{{.RequestPath}}">
-          <input type="hidden" name="theme" value="{{.NextTheme}}">
-          <button type="submit" class="site-header-link theme-button" aria-label="{{index .Labels "nav.toggle_theme"}}">{{index .Labels "nav.toggle_theme"}}</button>
-        </form>
-      </div>
-      <form class="header-search" method="GET" action="/search" role="search">
-        <label for="q">{{index .Labels "search.placeholder"}}</label>
-        <input class="header-search-input input" id="q" type="search" name="q" value="{{.Search.Query}}" required autofocus>
-        <input type="hidden" name="category" value="{{.Search.Category}}">
-        <button class="header-search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
-      </form>
-    </header>
-    <main id="main-content" class="container">
-      <h1 class="page-title">{{.Title}}</h1>
-      <nav aria-label="{{index .Labels "search.categories_label"}}">
-        <ul class="hub-list">
-          {{range .Categories}}
-          <li class="hub-item">
-            <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{.Key}}"{{if eq .Key $.Search.Category}} aria-current="page"{{end}}>{{.Label}}</a>
-          </li>
-          {{end}}
-        </ul>
-      </nav>
-      {{if .Answer}}
-      <section class="instant-answer-box" data-type="{{.Answer.Type}}">
-        <h2>{{.Answer.Title}}</h2>
-        <div class="instant-answer-content">{{safeHTML .Answer.Content}}</div>
-        {{if .Answer.Source}}
-        <p class="instant-answer-source">
-          {{.Answer.Source}}
-          {{if .Answer.SourceURL}}
-          {{if noJSHref .Answer.SourceURL}}<a href="{{noJSHref .Answer.SourceURL}}" rel="noopener noreferrer">{{index .Labels "search.source_label"}}</a>{{end}}
-          {{end}}
-        </p>
+{{define "content"}}
+<div class="container container-lg">
+  <h1 class="page-title">{{.Title}}</h1>
+  <form class="search-form" method="GET" action="/search" role="search">
+    <label for="q">{{index .Labels "search.placeholder"}}</label>
+    <input class="search-input input" id="q" type="search" name="q" value="{{.Search.Query}}" required autofocus>
+    <input type="hidden" name="category" value="{{.Search.Category}}">
+    <button class="search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
+  </form>
+  <nav aria-label="{{index .Labels "search.categories_label"}}">
+    <ul class="hub-list">
+      {{range .Categories}}
+      <li class="hub-item">
+        <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{.Key}}"{{if eq .Key $.Search.Category}} aria-current="page"{{end}}>{{.Label}}</a>
+      </li>
+      {{end}}
+    </ul>
+  </nav>
+  {{if .Answer}}
+  <section class="instant-answer-box" data-type="{{.Answer.Type}}">
+    <h2>{{.Answer.Title}}</h2>
+    <div class="instant-answer-content">{{safeHTML .Answer.Content}}</div>
+    {{if .Answer.Source}}
+    <p class="instant-answer-source">
+      {{.Answer.Source}}
+      {{if .Answer.SourceURL}}
+      {{if noJSHref .Answer.SourceURL}}<a href="{{noJSHref .Answer.SourceURL}}" rel="noopener noreferrer">{{index .Labels "search.source_label"}}</a>{{end}}
+      {{end}}
+    </p>
+    {{end}}
+  </section>
+  {{end}}
+  {{if .ResultCount}}
+  <p class="result-count">{{.ResultCount}}</p>
+  {{end}}
+  {{if not .Results}}
+  <div class="empty-state">
+    <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="11" cy="11" r="7"/>
+      <path d="m20 20-4-4"/>
+    </svg>
+    <h2 class="empty-state-title">{{.NoResults}}</h2>
+    <p class="empty-state-message">{{index .Labels "search.no_results_hint"}}</p>
+    <a class="btn btn-secondary" href="/search?q={{urlquery .Search.Query}}">{{index .Labels "common.clear"}}</a>
+  </div>
+  {{else}}
+  <ol class="results-list">
+    {{range .Results}}
+    <li>
+      <article class="result-item">
+        {{if .Thumbnail}}
+        <div class="result-favicon">
+          <img class="result-favicon-image" src="{{noJSImage .Thumbnail}}" alt="" loading="lazy">
+        </div>
         {{end}}
-      </section>
-      {{end}}
-      {{if .ResultCount}}
-      <p class="result-count">{{.ResultCount}}</p>
-      {{end}}
-      {{if not .Results}}
-      <div class="empty-state">
-        <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-          <circle cx="11" cy="11" r="7"/>
-          <path d="m20 20-4-4"/>
-        </svg>
-        <h2 class="empty-state-title">{{.NoResults}}</h2>
-        <p class="empty-state-message">{{index .Labels "search.no_results_hint"}}</p>
-        <a class="btn btn-secondary" href="/search?q={{urlquery .Search.Query}}">{{index .Labels "common.clear"}}</a>
-      </div>
-      {{else}}
-      <ol class="results">
-        {{range .Results}}
-        <li>
-          <article class="result-item">
-            {{if .Thumbnail}}
-            <div class="result-favicon">
-              <img class="result-favicon-image" src="{{noJSImage .Thumbnail}}" alt="" loading="lazy">
-            </div>
-            {{end}}
-            <div class="result-body">
-              <h2 class="result-title">
-                {{if noJSHref .URL}}<a class="result-link" href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}
-              </h2>
-              {{if .Domain}}
-              <p class="result-url">{{.Domain}}</p>
-              {{end}}
-              {{if .Content}}
-              <p class="result-description">{{.Content}}</p>
-              {{end}}
-              {{if or .URL .Author .Category .Language (gt .DuplicateCount 1) .FileType (gt .FileSize 0) .ImageFormat (gt .ImageWidth 0) (gt .ImageHeight 0) (gt .Duration 0) (gt .ViewCount 0)}}
-              <details class="result-details">
-                <summary class="result-details-summary"><span class="result-details-more">{{index $.Labels "search.show_more"}}</span><span class="result-details-less">{{index $.Labels "search.show_less"}}</span></summary>
-                <dl class="result-details-list">
-                  {{if .Author}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.author_label"}}</dt><dd class="result-detail-value">{{.Author}}</dd></div>{{end}}
-                  {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
-                  {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.category"}}</dt><dd class="result-detail-value">{{index $.Labels (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
-                  {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
-                  {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
-                  {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
-                  {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
-                  {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
-                  {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
-                  {{if gt .Duration 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.video_duration"}}</dt><dd class="result-detail-value">{{formatVideoDuration .Duration}}</dd></div>{{end}}
-                  {{if gt .ViewCount 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.views_label"}}</dt><dd class="result-detail-value">{{formatViewCount .ViewCount}}</dd></div>{{end}}
-                  {{if .URL}}<div class="result-detail result-detail-url"><dt class="result-detail-label">{{index $.Labels "search.destination_url"}}</dt><dd class="result-detail-value">{{if noJSHref .URL}}<a href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.URL}}{{end}}</dd></div>{{end}}
-                </dl>
-              </details>
-              {{end}}
-            </div>
-          </article>
-        </li>
-        {{end}}
-      </ol>
-      {{end}}
-      {{if .Pagination}}
-      <nav aria-label="{{index .Labels "search.pagination_label"}}">
-        <ul class="hub-list">
-          {{if .Pagination.HasPrev}}
-          <li class="hub-item">
-            <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.PrevPage}}" rel="prev">{{index .Labels "search.prev_page"}}</a>
-          </li>
+        <div class="result-body">
+          <h2 class="result-title">
+            {{if noJSHref .URL}}<a class="result-link" href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+          </h2>
+          {{if .Domain}}
+          <p class="result-url">{{.Domain}}</p>
           {{end}}
-          {{range .Pagination.Pages}}
-          <li class="hub-item">
-            <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{$.Search.Category}}&amp;page={{.}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
-          </li>
+          {{if .Content}}
+          <p class="result-description">{{.Content}}</p>
           {{end}}
-          {{if .Pagination.HasNext}}
-          <li class="hub-item">
-            <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.NextPage}}" rel="next">{{index .Labels "search.next_page"}}</a>
-          </li>
+          {{if or .URL .Author .Category .Language (gt .DuplicateCount 1) .FileType (gt .FileSize 0) .ImageFormat (gt .ImageWidth 0) (gt .ImageHeight 0) (gt .Duration 0) (gt .ViewCount 0)}}
+          <details class="result-details">
+            <summary class="result-details-summary"><span class="result-details-more">{{index $.Labels "search.show_more"}}</span><span class="result-details-less">{{index $.Labels "search.show_less"}}</span></summary>
+            <dl class="result-details-list">
+              {{if .Author}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.author_label"}}</dt><dd class="result-detail-value">{{.Author}}</dd></div>{{end}}
+              {{if .Domain}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.domain_label"}}</dt><dd class="result-detail-value">{{.Domain}}</dd></div>{{end}}
+              {{if .Category}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.category"}}</dt><dd class="result-detail-value">{{index $.Labels (printf "search.categories.%s" .Category)}}</dd></div>{{end}}
+              {{if .Language}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.language"}}</dt><dd class="result-detail-value">{{.Language}}</dd></div>{{end}}
+              {{if gt .DuplicateCount 1}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.source_label"}}</dt><dd class="result-detail-value">{{tf "search.duplicate_count_label" "count" .DuplicateCount}}</dd></div>{{end}}
+              {{if .FileType}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_type_label"}}</dt><dd class="result-detail-value">{{.FileType}}</dd></div>{{end}}
+              {{if gt .FileSize 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.file_size_label"}}</dt><dd class="result-detail-value">{{formatSearchFileSize .FileSize}}</dd></div>{{end}}
+              {{if .ImageFormat}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_format_label"}}</dt><dd class="result-detail-value">{{.ImageFormat}}</dd></div>{{end}}
+              {{if and (gt .ImageWidth 0) (gt .ImageHeight 0)}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.image_dimensions"}}</dt><dd class="result-detail-value">{{.ImageWidth}} × {{.ImageHeight}}</dd></div>{{end}}
+              {{if gt .Duration 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.video_duration"}}</dt><dd class="result-detail-value">{{formatVideoDuration .Duration}}</dd></div>{{end}}
+              {{if gt .ViewCount 0}}<div class="result-detail"><dt class="result-detail-label">{{index $.Labels "search.views_label"}}</dt><dd class="result-detail-value">{{formatViewCount .ViewCount}}</dd></div>{{end}}
+              {{if .URL}}<div class="result-detail result-detail-url"><dt class="result-detail-label">{{index $.Labels "search.destination_url"}}</dt><dd class="result-detail-value">{{if noJSHref .URL}}<a href="{{noJSHref .URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.URL}}{{end}}</dd></div>{{end}}
+            </dl>
+          </details>
           {{end}}
-        </ul>
-      </nav>
+        </div>
+      </article>
+    </li>
+    {{end}}
+  </ol>
+  {{end}}
+  {{if .Pagination}}
+  <nav aria-label="{{index .Labels "search.pagination_label"}}">
+    <ul class="hub-list">
+      {{if .Pagination.HasPrev}}
+      <li class="hub-item">
+        <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.PrevPage}}" rel="prev">{{index .Labels "search.prev_page"}}</a>
+      </li>
       {{end}}
-    </main>
-    <footer class="site-footer">
-      <p class="footer-row">
-        <a class="footer-link" href="/">{{.ServerTitle}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/about">{{index .Labels "nav.about"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/privacy">{{index .Labels "nav.privacy"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/help">{{index .Labels "nav.help"}}</a>
-        <span class="footer-separator"> • </span>
-        <a class="footer-link" href="/server/preferences">{{index .Labels "nav.preferences"}}</a>
-      </p>
-      {{if .BuildDate}}
-      <p class="footer-row">
-        <a class="footer-link" href="/server/healthz">{{index .Labels "footer.last_update"}} {{.BuildDate}}</a>
-      </p>
+      {{range .Pagination.Pages}}
+      <li class="hub-item">
+        <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{$.Search.Category}}&amp;page={{.}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
+      </li>
       {{end}}
-    </footer>
-  </body>
-</html>
+      {{if .Pagination.HasNext}}
+      <li class="hub-item">
+        <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.NextPage}}" rel="next">{{index .Labels "search.next_page"}}</a>
+      </li>
+      {{end}}
+    </ul>
+  </nav>
+  {{end}}
+</div>
 {{end}}

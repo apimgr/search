@@ -330,13 +330,13 @@ func (tr *TemplateRenderer) loadTemplates() error {
 
 		// Load page templates from template/page/ (index, healthz, error, etc.)
 		tr.loadPagesRecursive("template/page", "", string(layoutContent), partials, tr.templates[lang], funcMap)
-		tr.loadStandalonePages(lang, funcMap)
+		tr.loadStandalonePages(lang, string(layoutContent), partials, funcMap)
 	}
 
 	return nil
 }
 
-func (tr *TemplateRenderer) loadStandalonePages(lang string, funcMap template.FuncMap) {
+func (tr *TemplateRenderer) loadStandalonePages(lang, layoutContent string, partials map[string]string, funcMap template.FuncMap) {
 	for _, name := range []string{"nojs_home", "nojs_search"} {
 		path := "template/page/" + name + ".tmpl"
 		content, err := fs.ReadFile(EmbeddedFS, path)
@@ -344,7 +344,12 @@ func (tr *TemplateRenderer) loadStandalonePages(lang string, funcMap template.Fu
 			slog.Error("failed to read standalone page template", "path", path, "error", err)
 			continue
 		}
-		tmpl, err := template.New(name).Funcs(funcMap).Parse(string(content))
+		combined := layoutContent
+		for _, partialContent := range partials {
+			combined += "\n" + partialContent
+		}
+		combined += "\n" + string(content)
+		tmpl, err := template.New(name).Funcs(funcMap).Parse(combined)
 		if err != nil {
 			slog.Error("failed to parse standalone page template", "path", path, "error", err)
 			continue
@@ -721,9 +726,10 @@ type PageData struct {
 	// TrackingHTML contains only external tracking tags for this request; inline
 	// provider code is fetched from the same-origin /server/tracking.js endpoint.
 	TrackingHTML template.HTML
-	// TrackingNoscriptHTML is rendered as the first child of <body> when
-	// consented Simple Analytics tracking is enabled.
+	// TrackingNoscriptHTML is rendered after the toast region and dialogs and
+	// before the single closing script when consented Simple Analytics is enabled.
 	TrackingNoscriptHTML template.HTML
+	OfflineVariant      string
 	Extra                map[string]interface{}
 	SEO                  SEOPageData
 	ServerURL            string
