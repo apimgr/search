@@ -243,7 +243,8 @@ PID_FILE="/var/run/apimgr/search/search.pid"
 ```
 
 The values above are read at every startup; matching CLI flags take precedence.
-`SMTP_*`, `I2P_ENABLED`, `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`,
+`SMTP_*`, `I2P_ENABLED`, `DB_TYPE`, `DB_HOST`, `DB_TOKEN`, `DATABASE_URL`,
+`CACHE_URL`,
 `APPLICATION_NAME`, and `APPLICATION_TAGLINE` are read only on the first run
 to seed files. Their values are ignored on subsequent starts.
 

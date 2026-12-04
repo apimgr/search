@@ -779,7 +779,10 @@ configuration. Saved values take precedence on later starts; change them in
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DATABASE_DRIVER` | SQLite (`sqlite`, `sqlite2`, `sqlite3`) or libSQL/Turso (`libsql`, `turso`); used when `DATABASE_URL` is absent | `sqlite` |
+| `DB_TYPE` | SQLite (`sqlite`, `sqlite3`) or libSQL/Turso (`libsql`, `turso`); used with `DB_HOST` | inferred from `DB_HOST` or `sqlite` |
+| `DB_HOST` | libSQL host or SQLite absolute file path / `file:` URL; builds `server.database.url` | unset |
+| `DB_TOKEN` | libSQL authentication token; saved to `secrets.yml` | unset |
+| `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE`; used when `DB_TYPE` is unset | deprecated |
 | `DATABASE_URL` | SQLite file path or `file:` URL, or a libSQL `libsql://` / `https://` URL; the URL scheme selects the driver | `{data_dir}/db/server.db` |
 | `CACHE_URL` | Valkey (`valkey://`, `valkeys://`, `unix://`) or Redis (`redis://`, `rediss://`) connection URL | unset (in-memory cache) |
 | `I2P_ENABLED` | Initial value for `server.i2p.enabled` | false outside containers; container default applies when unset |
@@ -792,8 +795,11 @@ configuration. Saved values take precedence on later starts; change them in
 | `APPLICATION_NAME` | Application title | `Search` |
 | `APPLICATION_TAGLINE` | Application tagline | project default |
 
-The URL scheme wins if `DATABASE_DRIVER` disagrees with `DATABASE_URL`; the
-server logs one warning without printing either value. URLs containing a
+`DB_TYPE` takes precedence over its deprecated `DATABASE_DRIVER` alias.
+`DATABASE_URL` takes precedence over `DB_TYPE` and `DB_HOST`, and its scheme
+selects the driver. The server logs warnings for ignored or mismatched
+settings without printing their values. `DB_TOKEN` still applies to libSQL
+when `DATABASE_URL` is used because the URL does not contain its token. URLs containing a
 password or token are stored in `secrets.yml`; credential-free URLs stay in
 `server.yml`. Connection URLs are never written to logs or returned by APIs.
 Database connection pools are configured under `server.database.pool` with
