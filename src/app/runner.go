@@ -821,10 +821,8 @@ func runServerServiceBody() {
 			exitFunc(1)
 			return
 		}
-		if err := prepareSystemAuditLogPermissions(config.GetLogDir()); err != nil {
-			slog.Error("Failed to prepare audit log permissions", "err", err)
-			exitFunc(1)
-			return
+		if err := prepareSystemAuditLogPermissions(config.GetLogDir(), svcUser.UID, svcUser.GID); err != nil {
+			slog.Error("Failed to prepare audit log permissions; continuing with degraded audit logging", "err", err)
 		}
 
 		// Set environment for the service user (HOME points to data dir)
@@ -887,6 +885,15 @@ func runServerServiceBody() {
 		exitFunc(1)
 		return
 	}
+	bootstrapLog, bootstrapLogErr := initializeBootstrapLogging()
+	if bootstrapLogErr != nil {
+		slog.Warn("could not initialize startup logging; continuing with console logging", "err", bootstrapLogErr)
+	}
+	defer func() {
+		if bootstrapLog != nil {
+			_ = bootstrapLog.Close()
+		}
+	}()
 
 	// Step 11: Check PID file for existing running instance (stale PID detection)
 	// Per AI.md PART 8: Startup sequence step 11 — check before writing
@@ -925,9 +932,6 @@ func runServerServiceBody() {
 	applyLoadedConfigMode(cfg)
 	loadedServerConfig = cfg
 	display.ApplyOutputConfig(os.Getenv("SEARCH_OUTPUT_COLOR"), cfg.Output.Color, cfg.Output.EmojiOverride())
-	if cfg.IsFirstRun() {
-		slog.Info("First-run configuration created", "path", config.GetConfigPath())
-	}
 
 	// Show the operator token once, at first creation, so it can be saved.
 	setupToken := setupTokenForBanner(cfg.Server.Token, cfg.ServerTokenRegenerated())
@@ -937,23 +941,15 @@ func runServerServiceBody() {
 
 	// Create server (initialises DB, scheduler, etc. — steps 13-16 per AI.md PART 8)
 	srv := server.NewServer(cfg)
+	if bootstrapLog != nil {
+		if err := bootstrapLog.Close(); err != nil {
+			slog.Warn("could not close bootstrap server log", "err", err)
+		}
+		bootstrapLog = nil
+	}
 	srv.SetPreboundListeners(startupListeners, startupRedirectListener)
 	startupListeners = nil
 	startupRedirectListener = nil
-
-	// Step 19: Setup signal handling per AI.md PART 7.
-	// Registered before the server goroutine so signals arriving during Tor startup
-	// (step 17, up to 3 min) are handled correctly.
-	shutdownDone := sigsvc.Setup(sigsvc.ShutdownConfig{
-		ShutdownFunc: srv.Shutdown,
-		PIDFile:      config.GetPIDFile(),
-		OnReopenLogs: func() {
-			if err := srv.ReopenLogs(); err != nil {
-				slog.Error("log reopen failed", "err", err)
-			}
-		},
-		OnDumpStatus: srv.DumpStatus,
-	})
 
 	// Steps 17-18: Start Tor then bind HTTP socket in a goroutine.
 	// readyCh is closed once the TCP socket is accepting connections.
@@ -980,6 +976,49 @@ func runServerServiceBody() {
 		slog.Error("Server failed to start within 5-minute timeout")
 		exitFunc(1)
 	}
+	// Step 19: Register signal handlers after the listener is ready.
+	shutdownDone := sigsvc.Setup(sigsvc.ShutdownConfig{
+		ShutdownFunc: srv.Shutdown,
+		PIDFile:      config.GetPIDFile(),
+		OnReopenLogs: func() {
+			if err := srv.ReopenLogs(); err != nil {
+				slog.Error("log reopen failed", "err", err)
+			}
+		},
+		OnDumpStatus: srv.DumpStatus,
+	})
+
+	// Step 20: Print responsive startup banner per AI.md PART 7 and PART 8.
+	// The server is already listening; wait up to five seconds for overlay identity files.
+	srv.WaitForOverlayAddresses(5 * time.Second)
+	bannerInfo := server.BuildBannerInfo(cfg, srv.TorAddress())
+	bannerInfo.Language = serverCLILanguage()
+	bannerInfo.I2PAddr = srv.I2PAddress()
+	bannerInfo.Debug = serverBannerDebugEnabled(cfg)
+	if bannerInfo.HTTPAddr == "" && bannerInfo.HTTPSAddr == "" {
+		slog.Warn("public hostname is unresolved; set DOMAIN to configure the startup URL")
+	}
+	bannerInfo.SetupToken = setupToken
+	server.PrintBanner(bannerInfo)
+
+	// Step 21: Emit the required startup log lines only after the banner.
+	for _, port := range []int{cfg.Server.Port, cfg.Server.HTTPSPort} {
+		if port <= 0 {
+			continue
+		}
+		slog.Info("Listening on " + net.JoinHostPort(strings.Trim(cfg.Server.Address, "[]"), strconv.Itoa(port)))
+	}
+	slog.Info("Mode: " + cfg.Server.Mode)
+	if address := srv.TorAddress(); address != "" {
+		slog.Info("Tor: " + address)
+	}
+	if address := srv.I2PAddress(); address != "" {
+		slog.Info("I2P: " + address)
+	}
+	if cfg.IsFirstRun() {
+		slog.Info("First-run configuration created", "path", config.GetConfigPath())
+	}
+
 	hostname, _ := os.Hostname()
 	srv.NotifyStartup(hostname)
 	previousVersion := os.Getenv("_SEARCH_UPDATE_PREVIOUS_VERSION")
@@ -1001,19 +1040,6 @@ func runServerServiceBody() {
 	if cfg.Server.Scheduler.Tasks.CVEUpdate.Enabled {
 		srv.StartCVEUpdateIfMissing()
 	}
-
-	// Step 20: Print responsive startup banner per AI.md PART 7 and PART 8.
-	// The server is already listening; wait up to five seconds for overlay identity files.
-	srv.WaitForOverlayAddresses(5 * time.Second)
-	bannerInfo := server.BuildBannerInfo(cfg, srv.TorAddress())
-	bannerInfo.Language = serverCLILanguage()
-	bannerInfo.I2PAddr = srv.I2PAddress()
-	bannerInfo.Debug = serverBannerDebugEnabled(cfg)
-	if bannerInfo.HTTPAddr == "" && bannerInfo.HTTPSAddr == "" {
-		slog.Warn("public hostname is unresolved; set DOMAIN to configure the startup URL")
-	}
-	bannerInfo.SetupToken = setupToken
-	server.PrintBanner(bannerInfo)
 
 	// Step 21: Wait for an OS signal or the caller's cancellation context.
 	// Per AI.md PART 7: os.Exit() belongs only in main().
@@ -1042,7 +1068,7 @@ func runServerServiceBody() {
 	}
 }
 
-func prepareSystemAuditLogPermissions(logDir string) error {
+func prepareSystemAuditLogPermissions(logDir string, serviceUID, serviceGID int) error {
 	filename, groupName, err := config.PeekServerAuditSettings(config.GetConfigPath())
 	if err != nil {
 		slog.Warn("could not read early audit permission settings", "err", err)
@@ -1053,7 +1079,8 @@ func prepareSystemAuditLogPermissions(logDir string) error {
 		slog.Warn("configured audit reader group is malformed; treating it as unset", "group", groupName)
 		groupName = ""
 	}
-	var groupID = -1
+	groupID := serviceGID
+	readerGroupValid := false
 	if groupName != "" {
 		group, lookupErr := user.LookupGroup(groupName)
 		if lookupErr != nil {
@@ -1062,19 +1089,18 @@ func prepareSystemAuditLogPermissions(logDir string) error {
 			slog.Warn("configured audit reader group has an invalid id; treating it as unset", "group", groupName)
 		} else {
 			groupID = parsedID
+			readerGroupValid = true
 		}
 	}
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return fmt.Errorf("create log directory: %w", err)
 	}
 	logMode, fileMode := os.FileMode(0o755), os.FileMode(0o600)
-	if groupID >= 0 {
+	if readerGroupValid {
 		logMode, fileMode = 0o2750, 0o640
 	}
-	if groupID >= 0 {
-		if err := os.Chown(logDir, -1, groupID); err != nil {
-			return fmt.Errorf("set audit reader group on log directory: %w", err)
-		}
+	if err := os.Chown(logDir, serviceUID, groupID); err != nil {
+		return fmt.Errorf("set service ownership on log directory: %w", err)
 	}
 	if err := os.Chmod(logDir, logMode); err != nil {
 		return fmt.Errorf("set log directory mode: %w", err)
@@ -1088,15 +1114,24 @@ func prepareSystemAuditLogPermissions(logDir string) error {
 	if closeErr != nil {
 		return fmt.Errorf("close audit log: %w", closeErr)
 	}
-	if groupID >= 0 {
-		if err := os.Chown(auditPath, -1, groupID); err != nil {
-			return fmt.Errorf("set audit reader group on audit log: %w", err)
-		}
+	if err := os.Chown(auditPath, serviceUID, groupID); err != nil {
+		return fmt.Errorf("set service ownership on audit log: %w", err)
 	}
 	if err := os.Chmod(auditPath, fileMode); err != nil {
 		return fmt.Errorf("set audit log mode: %w", err)
 	}
 	return nil
+}
+
+func initializeBootstrapLogging() (*os.File, error) {
+	path := filepath.Join(config.GetLogDir(), "server.log")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+	if err != nil {
+		return nil, err
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, file), &slog.HandlerOptions{Level: slog.LevelInfo})))
+	slog.Info("Server starting, version " + config.Version)
+	return file, nil
 }
 
 func applyLoadedConfigMode(cfg *config.ServerConfig) {

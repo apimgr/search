@@ -18,6 +18,7 @@ import (
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/netutil"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/logging"
 	"github.com/apimgr/search/src/mode"
 	"golang.org/x/term"
 )
@@ -119,6 +120,10 @@ func PrintBanner(info *BannerInfo) {
 }
 
 func writeBanner(destination io.Writer, info *BannerInfo) error {
+	return writeBannerWithTokenDisclosure(destination, info, term.IsTerminal(int(os.Stdout.Fd())))
+}
+
+func writeBannerWithTokenDisclosure(destination io.Writer, info *BannerInfo, discloseSetupToken bool) error {
 	bannerOutputMu.Lock()
 	defer bannerOutputMu.Unlock()
 	previousOutput := bannerOutput
@@ -143,10 +148,13 @@ func writeBanner(destination io.Writer, info *BannerInfo) error {
 			printBannerMicro(info)
 		}
 	}
-	if info != nil && info.SetupToken != "" {
+	if discloseSetupToken && info != nil && info.SetupToken != "" {
 		bannerPrintf("%s\n", bannerTextf(info, "admin_token_once", "token", info.SetupToken))
 	}
-	_, err := destination.Write(output.Bytes())
+	var err error
+	logging.WithConsoleOutputLock(func() {
+		_, err = destination.Write(output.Bytes())
+	})
 	return err
 }
 

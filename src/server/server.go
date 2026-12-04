@@ -1449,7 +1449,6 @@ func (s *Server) StartHTTPServer(readyCh chan<- struct{}) error {
 	// Resolve HTTP port (0 means random port in 64xxx range)
 	httpPort := s.config.Server.GetHTTPPort()
 	if httpPort != s.config.Server.Port {
-		slog.Info("Using random HTTP port", "port", httpPort)
 		s.config.Server.Port = httpPort
 	}
 
@@ -1553,10 +1552,6 @@ func (s *Server) startDualPortMode(mux http.Handler, httpPort int, readyCh chan<
 		s.httpsServer.TLSConfig = s.tlsManager.GetTLSConfig()
 	}
 
-	slog.Info("Dual port mode enabled")
-	slog.Info("HTTP server listening", "addr", "http://"+httpAddr)
-	slog.Info("HTTPS server listening", "addr", "https://"+httpsAddr)
-
 	// Both sockets bound — signal readiness before blocking
 	s.startNotifyWorkers()
 	if readyCh != nil {
@@ -1608,8 +1603,6 @@ func (s *Server) startSinglePortMode(mux http.Handler, port int, readyCh chan<- 
 			return fmt.Errorf("server listen error: %w", err)
 		}
 
-		slog.Info("Server listening", "addr", "https://"+addr)
-
 		// Start HTTP->HTTPS redirect server on port 80 if configured
 		if s.config.Server.SSL.AutoTLS {
 			redirectAddr := netutil.JoinHostPort(s.config.Server.Address, "80")
@@ -1649,8 +1642,6 @@ func (s *Server) startSinglePortMode(mux http.Handler, port int, readyCh chan<- 
 		if err != nil {
 			return fmt.Errorf("server listen error: %w", err)
 		}
-
-		slog.Info("Server listening", "addr", "http://"+addr)
 
 		// Socket is bound — signal readiness
 		s.startNotifyWorkers()
@@ -2120,10 +2111,12 @@ func (s *Server) SetShutdownReason(reason string) {
 	s.shutdownReason.Store(reason)
 }
 
-// NotifyStartup logs every successful startup and sends the optional lifecycle
-// email after the server is ready.
+// NotifyStartup sends the optional lifecycle email after startup output is
+// complete.
 func (s *Server) NotifyStartup(hostname string) {
-	slog.Info("Server started", "version", config.Version, "mode", s.config.Server.Mode)
+	if s.logManager != nil && s.logManager.Audit() != nil {
+		s.logManager.Audit().LogServerStarted(config.Version, hostname, s.config.Server.Mode)
+	}
 	if mailer := s.currentMailer(); mailer != nil {
 		if err := mailer.SendStartup(hostname, config.Version, s.config.Server.Mode); err != nil {
 			slog.Error("startup notification email failed", "err", err)

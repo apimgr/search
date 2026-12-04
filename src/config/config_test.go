@@ -589,6 +589,30 @@ func TestLoadInvalidPortUsesRandom64xxxAndWarnsWithProvenance(t *testing.T) {
 	}
 }
 
+func TestLoadInvalidConfiguredPortReportsAndAppliesPORTOverride(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 0\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("PORT", "80")
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
+	}
+	loaded.ApplyRuntimeEnv(LoadFromEnv())
+	if loaded.Server.Port != 80 {
+		t.Fatalf("effective server.port = %d, want PORT override 80", loaded.Server.Port)
+	}
+	if !strings.Contains(logs.String(), "valid PORT override takes precedence") || strings.Contains(logs.String(), "using random port") {
+		t.Fatalf("invalid config warning does not explain PORT precedence: %s", logs.String())
+	}
+}
+
 func TestLoadInvalidYAMLBooleanUsesConfiguredDefaultAndWarnsOnce(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "server.yml")
 	if err := os.WriteFile(configPath, []byte("server:\n  ssl:\n    enabled: maybe\n"), 0o600); err != nil {

@@ -2,9 +2,11 @@ package app
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/apimgr/search/src/config"
@@ -69,7 +71,7 @@ func TestPrepareSystemAuditLogPermissionsUsesRestrictedDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	logDir := filepath.Join(t.TempDir(), "logs")
-	if err := prepareSystemAuditLogPermissions(logDir); err != nil {
+	if err := prepareSystemAuditLogPermissions(logDir, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatalf("prepareSystemAuditLogPermissions() error = %v", err)
 	}
 	directoryInfo, err := os.Stat(logDir)
@@ -85,6 +87,40 @@ func TestPrepareSystemAuditLogPermissionsUsesRestrictedDefaults(t *testing.T) {
 	}
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("audit file mode = %04o, want 0600", got)
+	}
+	stat := reflect.ValueOf(fileInfo.Sys())
+	if stat.Kind() == reflect.Pointer {
+		stat = stat.Elem()
+	}
+	uid, gid := stat.FieldByName("Uid"), stat.FieldByName("Gid")
+	if !uid.IsValid() || !gid.IsValid() {
+		t.Fatal("audit file stat has no ownership metadata")
+	}
+	if int(uid.Uint()) != os.Getuid() || int(gid.Uint()) != os.Getgid() {
+		t.Fatalf("audit file ownership = %d:%d, want service identity %d:%d", uid.Uint(), gid.Uint(), os.Getuid(), os.Getgid())
+	}
+}
+
+func TestInitializeBootstrapLoggingWritesStartupLine(t *testing.T) {
+	logDir := t.TempDir()
+	config.SetLogDirOverride(logDir)
+	defer config.SetLogDirOverride("")
+	previousLogger := slog.Default()
+	defer slog.SetDefault(previousLogger)
+
+	file, err := initializeBootstrapLogging()
+	if err != nil {
+		t.Fatalf("initializeBootstrapLogging() error = %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(filepath.Join(logDir, "server.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(contents), "Server starting, version "+config.Version) {
+		t.Fatalf("bootstrap server log missing startup line: %s", contents)
 	}
 }
 

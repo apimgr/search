@@ -3066,7 +3066,7 @@ func TestLogServerStarted(t *testing.T) {
 	logger := NewAuditLogger(path)
 	closeLoggerOnCleanup(t, logger.Close)
 
-	logger.LogServerStarted("1.2.3", "node-42")
+	logger.LogServerStarted("1.2.3", "node-42", "production")
 
 	result, err := logger.QueryAuditLogs(AuditQueryOptions{})
 	if err != nil {
@@ -3081,6 +3081,9 @@ func TestLogServerStarted(t *testing.T) {
 	}
 	if entry.Category != AuditCategorySystem {
 		t.Errorf("LogServerStarted() Category = %q, want %q", entry.Category, AuditCategorySystem)
+	}
+	if entry.Details["version"] != "1.2.3" || entry.Details["mode"] != "production" {
+		t.Errorf("LogServerStarted() details = %#v, want version and mode", entry.Details)
 	}
 }
 

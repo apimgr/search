@@ -25,8 +25,17 @@ import (
 
 // Testable variables for error path testing
 var (
-	osHostname = os.Hostname
+	osHostname      = os.Hostname
+	consoleOutputMu sync.Mutex
 )
+
+// WithConsoleOutputLock keeps a multi-line console write contiguous with
+// respect to server log records written to stdout.
+func WithConsoleOutputLock(write func()) {
+	consoleOutputMu.Lock()
+	defer consoleOutputMu.Unlock()
+	write()
+}
 
 // LogType represents different log types
 type LogType string
@@ -864,7 +873,9 @@ func (l *ServerLogger) logWithConsole(level LogLevel, msg string, fields map[str
 	}
 
 	if console && l.stdout {
+		consoleOutputMu.Lock()
 		fmt.Println(line)
+		consoleOutputMu.Unlock()
 	}
 	if l.file != nil {
 		_, err := l.file.WriteString(line + "\n")
@@ -2924,14 +2935,18 @@ func (l *AuditLogger) LogPGPPrivateKeyDelete(actor, operatorIP, fingerprint, rea
 }
 
 // LogServerStarted logs server startup
-func (l *AuditLogger) LogServerStarted(version, nodeID string) {
+func (l *AuditLogger) LogServerStarted(version, nodeID string, modes ...string) {
+	details := map[string]interface{}{"version": version}
+	if len(modes) > 0 && modes[0] != "" {
+		details["mode"] = modes[0]
+	}
 	l.Log(AuditEntry{
 		Event:    AuditActionServerStarted,
 		Category: AuditCategorySystem,
 		Severity: AuditSeverityInfo,
 		Actor:    AuditActor{Type: "system", Username: "system"},
 		Result:   "success",
-		Details:  map[string]interface{}{"version": version},
+		Details:  details,
 		NodeID:   nodeID,
 	})
 }

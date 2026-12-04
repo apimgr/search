@@ -5254,7 +5254,11 @@ func normalizeInvalidPortNode(server, port *yaml.Node, winners map[string]string
 	if source == "" {
 		source = "configuration"
 	}
-	slog.Warn("invalid port, using random port", "setting", "server.port", "value", port.Value, "default", defaultPort, "source", source, "line", port.Line)
+	if envPort, _, envErr := ParsePortValue(strings.TrimSpace(os.Getenv("PORT"))); envErr == nil && envPort > 0 {
+		slog.Warn("invalid configured port; valid PORT override takes precedence", "setting", "server.port", "value", port.Value, "override", envPort, "source", source, "line", port.Line)
+	} else {
+		slog.Warn("invalid port, using random port", "setting", "server.port", "value", port.Value, "default", defaultPort, "source", source, "line", port.Line)
+	}
 	port.Kind = yaml.ScalarNode
 	port.Tag = "!!int"
 	port.Value = strconv.Itoa(defaultPort)

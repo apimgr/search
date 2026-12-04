@@ -94,6 +94,16 @@ func TestSafeRedirectPath(t *testing.T) {
 	}
 }
 
+func TestConsentActionRejectsDirectGet(t *testing.T) {
+	server := &Server{config: &config.ServerConfig{}}
+	request := httptest.NewRequest(http.MethodGet, "/server/consent", nil)
+	response := httptest.NewRecorder()
+	server.handleConsent(response, request)
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /server/consent status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
+	}
+}
+
 // TestSafeRedirectPathNeverReturnsCrossOrigin is the invariant restated as a
 // property rather than a list: whatever goes in, what comes out is always a
 // path on this origin. A single missed case in the table above would still be

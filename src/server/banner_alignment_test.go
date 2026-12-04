@@ -91,7 +91,7 @@ func TestBannerLabelsUseLocalizedCatalogKeys(t *testing.T) {
 	}
 }
 
-func TestBannerPrintsSetupTokenOnceOutsideBanner(t *testing.T) {
+func TestBannerOmitsSetupTokenWithoutInteractiveTerminal(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	previous := os.Stdout
 	reader, writer, err := os.Pipe()
@@ -112,19 +112,18 @@ func TestBannerPrintsSetupTokenOnceOutsideBanner(t *testing.T) {
 	if err := reader.Close(); err != nil {
 		t.Fatal(err)
 	}
-	line := "Admin token (shown once): adm_test-token"
-	if count := strings.Count(string(output), line); count != 1 {
-		t.Fatalf("setup token disclosure count = %d, want 1; output:\n%s", count, output)
+	if strings.Contains(string(output), "adm_test-token") {
+		t.Fatalf("setup token was disclosed without an interactive terminal: %s", output)
 	}
 }
 
 func TestStartupBannerUsesOneWrite(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	writer := &bannerWriteCounter{}
-	if err := writeBanner(writer, &BannerInfo{
+	if err := writeBannerWithTokenDisclosure(writer, &BannerInfo{
 		AppName: "Search", Language: "en", Version: "1.0.0", Mode: "production",
 		SetupToken: "adm_example",
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatalf("writeBanner() error = %v", err)
 	}
 	if writer.writes != 1 {
