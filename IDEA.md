@@ -175,6 +175,17 @@ The following inventory records product-specific API capabilities and routes dec
 | GET | `/api/v1/alerts/{token}/rss` | Signed RSS token | Read alert RSS feed | Token in path; returns RSS XML | `-` (Binary) |
 | GET | `/api/v1/server/preferences/sync/import` | None | Import shared browser preferences | Validated preference values in the query; applies accepted values as cookies | `-` (state-changing GET) |
 
+### Homepage
+
+- `title`: `app_name` (`search`)
+- `description`: the configured branding tagline
+- `actions`: none
+- `sections`, in order:
+  - `id: search`, `title: Search`, `component: Search form and suggestions`
+  - `id: history`, `title: Recent searches`, `component: Search history`
+  - `id: widgets`, `title: Homepage Widgets`, `description: Enable widgets to display on the homepage. These let you access useful information at a glance.`, `component: Homepage widget shell`
+- Search history and widgets are optional browser-facing enhancements. The text-browser homepage omits those JavaScript-only components and retains the search form.
+
 ---
 
 ### Features
@@ -2054,6 +2065,7 @@ used by these features.
 |-----------|-------------------|----------|--------|
 | Search form and suggestions | `.search-form`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
 | Search categories and controls | `.search-categories`, `.search-engines`, `.category-tabs`, `.filter-btn`, `.category-tab`, `.category-link`, `.cat-icon`, `.tab-icon`, `.tab-text`, `.header-search`, `.header-search-input`, `.header-search-btn`, `.subheader`, `.subheader-form`, `.subheader-input`, `.subheader-btn`, `.subheader-adv-btn`, `.advanced-search-trigger`, `.advanced-search-modal`, `.advanced-search-header`, `.advanced-search-title`, `.advanced-search-content`, `.advanced-search-group`, `.advanced-search-group--half`, `.advanced-search-label`, `.advanced-search-control`, `.advanced-search-row`, `.advanced-search-preview`, `.advanced-search-preview-label`, `.advanced-search-preview-value`, `.advanced-search-footer`, `.advanced-search-fallback`, `.advanced-search-fallback-title`, `.advanced-search-fallback-label`, `.advanced-search-fallback-control`, `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link`, `.results-density-compact`, `.results-density-spacious` | Current category | `[aria-current="page"]`, `[aria-selected="true"]`, expanded, collapsed, `.filter-btn[aria-pressed="true"]` |
+| Search history | `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link` | None | Hidden until local history exists |
 | Search results and pagination | `.results-list`, `.result`, `.result-item`, `.result-body`, `.result-title`, `.result-url`, `.result-url-text`, `.result-description`, `.result-date`, `.result-meta`, `.result-engine`, `.result-favicon`, `.result-favicon-image`, `.result-favicon-placeholder`, `.result-link`, `.result-details`, `.result-details-summary`, `.result-details-more`, `.result-details-less`, `.result-details-list`, `.result-detail`, `.result-detail-url`, `.result-detail-label`, `.result-detail-value`, `.search-info`, `.search-info-sep`, `.pagination`, `.end-of-results`, `.loading-more`, `.infinite-scroll-trigger`, `.create-alert-link` | Result density | Loading, empty, end-of-results, `.is-keyboard-selected`, `.result-details[open]` |
 | Shared section-card heading | `.section-card-title` | None | None |
 | Related answers and knowledge results | `.instant-answer-box`, `.instant-answer-header`, `.instant-answer-title`, `.instant-answer-content`, `.instant-answer-source`, `.instant-answer-emphasis`, `.instant-answer-emphasis-muted`, `.people-also-ask`, `.paa-title`, `.paa-item`, `.paa-question`, `.paa-answer`, `.paa-link`, `.paa-arrow`, `.related-searches`, `.related-list`, `.related-item`, `.related-title`, `.related-icon`, `.wiki-result`, `.wiki-title`, `.wiki-content`, `.wiki-extract`, `.wiki-section`, `.wiki-link`, `.wiki-thumb`, `.wiki-infobox`, `.wiki-field-name`, `.wiki-field-value`, `.wiki-toc`, `.wiki-toc-title`, `.wiki-toc-list`, `.wiki-section-summary`, `.wiki-section-content`, `.wiki-language`, `.wiki-language-label`, `.wiki-language-select`, `.wiki-placeholder` | None | Expanded, collapsed, unavailable |
