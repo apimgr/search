@@ -1326,6 +1326,7 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.privacy.consent.preferences_text` | `Manage Preferences` |
 | `server.privacy.consent.show_preferences` | `true` |
 | `server.privacy.consent.show_until_acknowledged` | `true` |
+| `server.privacy.hash_report_ips` | `true` |
 | `server.privacy.cookies.analytics.description_suffix_not_sold` | `Analytics data is anonymized and never sold.` |
 | `server.privacy.cookies.analytics.description_suffix_sold` | `Analytics data may be shared with third parties.` |
 | `server.privacy.cookies.analytics.description` | `Help us understand how visitors use our site to improve the experience.` |

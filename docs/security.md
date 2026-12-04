@@ -240,7 +240,10 @@ handler accepts legacy `application/csp-report` and modern
 `application/reports+json` bodies, returns `204 No Content`, and never echoes
 report fields in its response. CSP security-log entries retain only the
 directive token and a sanitized blocked-URI origin/category; paths, queries,
-fragments, raw bodies, and client IP addresses are excluded. All report names
+fragments, raw bodies, and raw client IP addresses are excluded. By default,
+`server.privacy.hash_report_ips` stores a keyed hash of the client IP in browser
+report log entries; the salt rotates daily so it correlates requests only within
+one UTC day. Setting it to `false` opts into raw client IP logging. All report names
 share the `web.reports` per-IP token bucket: 60 refill tokens per minute with a
 burst capacity of 10 by default. Bodies larger than 64 KiB are discarded while
 still receiving the required empty 204 response. The limiter uses the shared
@@ -248,7 +251,7 @@ atomic cache when available and falls back to process-local buckets when it is
 not. CSP violations use `security.csp_violation` with only a directive token
 and sanitized origin/category; other valid reports use
 `security.browser_report` with the route, media type, report count, and client
-IP, without retaining report payload fields.
+IP hash by default, without retaining report payload fields.
 
 The default security.txt contact is the project's GitHub private
 vulnerability-reporting page. Operators can set `web.security.report_url`
