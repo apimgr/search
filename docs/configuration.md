@@ -89,8 +89,10 @@ uses the nearest valid hop to its right, or the TCP peer when none exists.
 Matched configured Tor and enabled I2P hosts take priority over these headers
 and always resolve to plain HTTP without a port.
 
-Cache connections accept `redis://`, `rediss://`, `valkey://`, and
-`valkeys://` URLs. The URL scheme or its `tls=true|false` query option
+Cache connections accept `redis://`, `rediss://`, `valkey://`, `valkeys://`,
+and Unix-socket URLs such as `unix:///run/valkey/valkey.sock?db=0`. A Unix
+socket URL may include a password without a username, has no TLS options, and
+selects the Valkey-compatible protocol. TCP URL scheme or its `tls=true|false` query option
 determines TLS when a URL is set; otherwise `server.cache.tls` controls it.
 TLS defaults to accepting an unverified certificate. Set
 `server.cache.tls_skip_verify: false` or configure `tls_ca` to verify the
@@ -779,7 +781,7 @@ configuration. Saved values take precedence on later starts; change them in
 |----------|-------------|---------|
 | `DATABASE_DRIVER` | SQLite (`sqlite`, `sqlite2`, `sqlite3`) or libSQL/Turso (`libsql`, `turso`); used when `DATABASE_URL` is absent | `sqlite` |
 | `DATABASE_URL` | SQLite file path or `file:` URL, or a libSQL `libsql://` / `https://` URL; the URL scheme selects the driver | `{data_dir}/db/server.db` |
-| `CACHE_URL` | Valkey (`valkey://`, `valkeys://`) or Redis (`redis://`, `rediss://`) connection URL | unset (in-memory cache) |
+| `CACHE_URL` | Valkey (`valkey://`, `valkeys://`, `unix://`) or Redis (`redis://`, `rediss://`) connection URL | unset (in-memory cache) |
 | `I2P_ENABLED` | Initial value for `server.i2p.enabled` | false outside containers; container default applies when unset |
 | `SMTP_HOST` | SMTP server hostname; unset leaves autodetection enabled | unset |
 | `SMTP_PORT` | SMTP server port | `587` |
@@ -836,7 +838,16 @@ server:
       max_idle: 5
       max_lifetime: 5m
       max_idle_time: 1m
+    cache:
+      path: /var/lib/search/db/cache.db
+      sync_interval: 30s
+      max_age: 1h
 ```
+
+The SQLite mirror is always enabled with a remote primary. It is ignored when
+the primary is local SQLite. The default mirror path is `cache.db` in the
+database directory; set `path` only when the mirror needs a different local
+location.
 
 ```yaml
 # secrets.yml
@@ -914,6 +925,7 @@ Client-side (`search-cli` talking to a remote server):
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
 | `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_EMOJI` | Emoji output override (`true` or `false`) |
 | `SEARCH_PAGE` | Default client result page when `--page` is omitted |
 | `SEARCH_LIMIT` | Default client results per page when `--limit` is omitted |
 

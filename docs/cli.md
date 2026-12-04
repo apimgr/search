@@ -629,6 +629,7 @@ search-cli "!ddg privacy"
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
 | `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `yes`, or `no`) |
+| `SEARCH_OUTPUT_EMOJI` | Emoji output override (`true` or `false`) |
 | `SEARCH_PAGE` | Default result page when `--page` is omitted |
 | `SEARCH_LIMIT` | Default results per page when `--limit` is omitted |
 | `SEARCH_LANG` | Output language code (e.g. `en`, `es`, `zh`) |
