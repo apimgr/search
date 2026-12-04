@@ -33,10 +33,12 @@ To let a server distribute CLI updates, provision the release artifacts in
 `{data_dir}/cli/`: `search-cli-{os}-{arch}[.exe]`, `version.txt`, and
 `sha256.txt`. The server recomputes each binary's SHA-256 before publishing it
 or serving `GET /api/v1/cli/binaries/search-cli-{os}-{arch}`. Set
-`cli.binary_download.dir` in `yaml.d/maintenance.yml` to override the directory,
+`cli.binary_download.dir` in `server.yml` or a `server.d/` drop-in to override
+the directory,
 or set `cli.binary_download.require_auth: true` there to require the operator
 Bearer token. Downloads are public by default. `update.cli_min_version` in the
-same area file optionally rejects older clients; it defaults to empty, which
+same configuration layer optionally rejects older clients; it defaults to
+empty, which
 enforces no minimum.
 
 The CLI client (`search-cli`) reads this endpoint on every startup to check for
@@ -255,5 +257,5 @@ configuration.
 
 Search serves a `/.well-known/security.txt` file for responsible disclosure.
 Operators configure the contact and PGP publication settings under
-`web.security` in `yaml.d/web.yml`. Manage the keypair with
+`web.security` in `server.yml` or any `server.d/` drop-in. Manage the keypair with
 `search --maintenance pgp`; see [Security](security.md) for details.

@@ -1,12 +1,11 @@
 # Configuration
 
-Search stores server settings in `server.yml`, area settings in `yaml.d/`, and
-credentials in `secrets.yml`. Only the named environment variables documented
-below are read; there is no generic environment-variable override for server
-settings. For settings with an explicit command-line flag, that flag takes
-precedence over its matching environment variable and saved configuration.
-Other command-line options apply only to the operation documented in the CLI
-reference.
+Search merges configuration from `server.yml`, optional ordered `server.d/`
+drop-ins, and `secrets.yml`. Any non-secret setting may be placed in
+`server.yml` or a drop-in; credentials belong in `secrets.yml`. Only the
+environment variables documented below are read. Every-start environment
+values override files, and command-line flags override both. Init-only
+environment variables seed configuration on first run and are ignored later.
 
 ## Configuration File
 
@@ -21,7 +20,39 @@ Default location:
 - FreeBSD (user): `~/.config/apimgr/search/server.yml`
 - Docker: `/config/search/server.yml`
 
-The file is auto-generated with defaults on first run. There is no admin web UI — all configuration is file-only.
+On first run, Search creates a minimal `server.yml` and `secrets.yml` for
+generated credentials. There is no admin web UI; configuration is file-only.
+
+### Configuration layers
+
+The effective configuration is merged in this order, from lowest to highest:
+built-in defaults, `server.yml`, each `server.d/*.yml` or `*.yaml` file in
+byte-wise filename order, `secrets.yml`, every-start environment variables,
+then command-line flags. Maps merge recursively by key. A scalar or list
+replaces the lower value as a whole; lists are never appended.
+
+Missing and `null` values do not override lower layers. Empty strings, lists,
+and maps also behave as missing unless the setting explicitly defines an empty
+value. Invalid values are ignored with one warning naming the file, line, and
+key; the lower layer applies. A malformed file contributes nothing at startup.
+While the process is running, a malformed edit leaves that file's last valid
+in-memory copy active. The source file is never rewritten to hide an error.
+
+The server watches `server.yml`, `server.d/`, `secrets.yml`, and branding
+assets for changes. A reload re-merges the layers. The server never splits
+`server.yml` or moves ordinary settings between files. When it changes a
+setting itself, it updates only the file that currently supplies that value;
+when only a built-in default supplies it, it writes to `server.yml`. Secrets
+always go to `secrets.yml`. Writes preserve the rest of the file, including key
+order and comments, and use a 0600 temporary file, fsync, and atomic rename.
+If the supplying file cannot be written, the change fails rather than being
+saved to another layer. The first run never creates a `server.d/` file.
+
+Earlier releases used `yaml.d/`. At startup, if `server.d/` is absent and
+`yaml.d/` exists, it is renamed once to `server.d/`. If both exist,
+`server.d/` wins and one warning is logged. If the config directory is
+read-only, the old directory remains and is read as the drop-in directory with
+one warning.
 
 The native configuration roots are `server`, `search`, `engines`, `data`,
 `web`, `tor`, and `cli`. Server settings are grouped under `server`: `tokens`,
@@ -33,20 +64,11 @@ The native configuration roots are `server`, `search`, `engines`, `data`,
 `debug`. The sections below document settings with additional operational
 requirements; the server validates all configuration on load and reports
 invalid values without exposing secrets. Invalid individual values use their
-built-in defaults with a warning; a malformed file uses its last-good snapshot
-or is skipped when no snapshot exists.
-
-Each successfully parsed configuration source has an owner-only atomic
-`*.last-good` snapshot beside it. If `server.yml`, a `yaml.d/` drop-in, or
-`secrets.yml` is malformed, the loader warns and uses its last-good snapshot.
-Without a snapshot, it uses built-in defaults for `server.yml` and secrets,
-and skips a malformed drop-in. The malformed source is left in place for the
-operator to inspect and correct.
-
-The `yaml.d/` directory is secured to `0700`, and accepted configuration files
-are secured to `0600`. Drop-ins whose permissions cannot be secured, or whose
-symlink targets leave `yaml.d/`, are ignored with a warning so an unsafe file
-cannot override the merged configuration.
+lower-layer values or built-in defaults with a warning. Configuration files
+are secured to 0600 and `server.d/` to 0700. A drop-in that remains group- or
+world-writable when permissions cannot be fixed is ignored. Read-only files
+with restrictive permissions are used with one warning. Drop-in symlinks are
+followed only when their targets remain inside `server.d/`.
 
 `server.trusted_proxies.additional` accepts IP addresses, CIDR ranges, and DNS
 names for upstream proxies. `server.trusted_proxies.client_ip_header` defaults
@@ -91,7 +113,7 @@ content is reset to the built-in page with one configuration warning. The
 
 ### Branding and operator-authored page content
 
-Place branding settings in `{config_dir}/yaml.d/branding.yml`. The optional
+Place branding settings in `server.yml` or any `{config_dir}/server.d/` drop-in. The optional
 `server.branding.content` entries extend or override built-in page content;
 they never replace the built-in About or Privacy text. Content is sanitized
 before rendering, and `header` and `footer` accept HTML only.
@@ -109,7 +131,7 @@ visitors do not contact the configured image host. Cache files are derived data
 under `{cache_dir}/branding` and are not backed up or synced. With an empty or
 unusable value, the embedded image is used.
 
-Search-engine verification values also live in `yaml.d/branding.yml` under
+Search-engine verification values live in the merged configuration under
 `server.seo.verification`. Provider values are checked against the format and
 length required by AI.md; invalid values are ignored with a configuration
 warning. Custom tags accept exactly the `name` or `property` attribute plus a
@@ -159,7 +181,7 @@ The server can distribute operator-provisioned CLI release binaries. The
 default directory is `{data_dir}/cli`; it must contain platform binaries plus
 `version.txt` and `sha256.txt` from the same release. The server verifies each
 binary's checksum before publishing metadata or serving it. Store the top-level
-`cli` settings and `server.update` settings in `yaml.d/maintenance.yml`.
+`cli` settings and `server.update` settings in the merged configuration.
 
 ```yaml
 cli:
@@ -186,7 +208,8 @@ Reddit search uses Reddit's OAuth API. It becomes available automatically when
 all required credentials are present; operators cannot manually enable or
 disable a search engine. A legacy `engines.<id>.enabled` key is ignored with
 one warning and preserved in its source file. Register an application with
-Reddit. Put the public client ID and contact username in `yaml.d/app.yml`:
+Reddit. Put the public client ID and contact username in `server.yml` or a
+`server.d/` drop-in:
 
 Request and receive explicit approval before accessing Reddit's Data API.
 Before configuring credentials, review Reddit's current [developer access and
@@ -665,16 +688,9 @@ file on first run. CLI flags override environment values where both exist.
 | `PORT` | Listen port; `--port` takes precedence, then this value, then the saved configuration | configured port (random `64000-64999` on first run) |
 | `LISTEN` | Listen address; `--address` takes precedence, then this value, then the saved configuration | `[::]` |
 | `MODE` | `production`, `development`, or explicit `debug` mode | `production` |
-| `DEBUG` | Enable debug features; accepts the truthy/falsy values in AI.md PART 5/6 | `false` |
-| `SMTP_HOST` | SMTP server hostname; when set, skips autodetect | unset |
-| `SMTP_PORT` | SMTP server port | `587` |
-| `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP authentication | unset |
-| `SMTP_FROM_NAME` | Sender name | application title |
-| `SMTP_FROM_EMAIL` | Sender email | `no-reply@{fqdn}` |
-| `SMTP_TLS` | `auto`, `starttls`, `tls`, or `none` | `auto` |
-| `I2P_ENABLED` | Explicitly enable or disable the I2P eepsite | `true` in application containers; otherwise `false` |
-| `CACHE_DIR` | Cache directory; checked at each startup | platform default |
-| `PID_FILE` | Server PID file path; `--pid` takes precedence and the saved `server.pidfile: false` setting disables it when no path override is supplied | platform default |
+| `DEBUG` | Debug flag; `--debug` takes precedence | `false` |
+| `PID_FILE` | PID file path; `--pid` takes precedence | platform default |
+| `TZ` | Time zone used for server formatting | `America/New_York` |
 
 `DOMAIN` supplies the primary public hostname for generated URLs. The saved
 `server.fqdn` value is informational and does not override hostname resolution.
@@ -736,18 +752,41 @@ submitted report content.
 PID file, and `server.pidfile: false` disables PID-file handling outside
 containers. The `--pid` flag takes precedence over `PID_FILE`.
 
-### Init-only connection variables
+### Directory variables
+
+These values are read on every startup. The matching CLI flag takes precedence
+where one exists. They locate application files and are never saved in
+`server.yml`.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `CONFIG_DIR` | Configuration directory (`--config`) | platform default |
+| `DATA_DIR` | Data directory (`--data`) | platform default |
+| `LOG_DIR` | Log directory (`--log`) | platform default |
+| `DATABASE_DIR` | SQLite database directory | `{data_dir}/db` |
+| `BACKUP_DIR` | Backup directory (`--backup`) | platform default |
+| `CACHE_DIR` | Cache directory (`--cache`) | platform default |
+
+### Init-only variables
 
 These variables are read only when the installation first creates its
-configuration. The saved connection in `server.yml` or `secrets.yml` takes
-precedence on later starts; changing a connection afterward means editing the
-saved configuration.
+configuration. Saved values take precedence on later starts; change them in
+`server.yml`, a `server.d/` drop-in, or `secrets.yml` afterward.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `DATABASE_DRIVER` | SQLite (`sqlite`, `sqlite2`, `sqlite3`) or libSQL/Turso (`libsql`, `turso`); used when `DATABASE_URL` is absent | `sqlite` |
 | `DATABASE_URL` | SQLite file path or `file:` URL, or a libSQL `libsql://` / `https://` URL; the URL scheme selects the driver | `{data_dir}/db/server.db` |
 | `CACHE_URL` | Valkey (`valkey://`, `valkeys://`) or Redis (`redis://`, `rediss://`) connection URL | unset (in-memory cache) |
+| `I2P_ENABLED` | Initial value for `server.i2p.enabled` | false outside containers; container default applies when unset |
+| `SMTP_HOST` | SMTP server hostname; unset leaves autodetection enabled | unset |
+| `SMTP_PORT` | SMTP server port | `587` |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP authentication | unset |
+| `SMTP_TLS` | `auto`, `starttls`, `tls`, or `none` | `auto` |
+| `SMTP_FROM_NAME` | Sender name | application title |
+| `SMTP_FROM_EMAIL` | Sender email | `no-reply@{fqdn}` |
+| `APPLICATION_NAME` | Application title | `Search` |
+| `APPLICATION_TAGLINE` | Application tagline | project default |
 
 The URL scheme wins if `DATABASE_DRIVER` disagrees with `DATABASE_URL`; the
 server logs one warning without printing either value. URLs containing a
@@ -810,31 +849,18 @@ form the full credential-bearing URL or token belongs in `secrets.yml`.
 `DEBUG` controls diagnostics independently of `MODE`. `MODE=debug` enables
 debug mode by default; an explicit `DEBUG=false` disables debug endpoints.
 
-### Directory variables
-
-These are checked at every startup. The matching CLI flag takes precedence.
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `CONFIG_DIR` | Configuration directory (`--config`) | platform default |
-| `DATA_DIR` | Data directory (`--data`) | platform default |
-| `LOG_DIR` | Log directory (`--log`) | platform default |
-| `DATABASE_DIR` | SQLite database directory | platform default |
-| `BACKUP_DIR` | Backup directory (`--backup`) | platform default |
-
-`CACHE_DIR` and `PID_FILE` are read on each startup. The matching `--cache` and
-`--pid` flags take precedence over their environment values. Containers do not
+Containers do not
 create or check a server PID file; `server.pidfile: false` disables PID-file
 handling outside containers when no path override is supplied.
 
-### Init-only variables
+### Command-scoped and terminal variables
 
-These values are used only to seed a new `server.yml`:
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `APPLICATION_NAME` | Application title | `Search` |
-| `APPLICATION_TAGLINE` | Application description | project default |
+`NO_COLOR` and `TERM` affect terminal output at each invocation. The CLI also
+reads `SEARCH_OUTPUT_COLOR` and `SEARCH_OUTPUT_FORMAT`; `SEARCH_OUTPUT_COLOR`
+selects the client color mode, while the server's saved `output.color` and
+`output.emoji` values apply to server output. `--color` overrides the matching
+client setting on a terminal, except that `TERM=dumb` always disables terminal
+control sequences.
 
 ### Backup password
 
@@ -864,11 +890,9 @@ warning thresholds are accepted and logged.
 | `TERM` | `dumb` disables ANSI output and selects CLI mode |
 | `SEARCH_OUTPUT_COLOR` | Server `output.color` override (`auto`, `yes`, or `no`) |
 
-The server reads `output.color` and `output.emoji` from `yaml.d/app.yml`.
-Explicit color settings override `NO_COLOR`, but not `TERM=dumb`; only
-`--color=yes` may force ANSI color on that terminal. Explicit `output.emoji`
-overrides `NO_COLOR`, but emojis remain disabled for `TERM=dumb`. Output to
-pipes and files is always plain.
+Explicit server color settings override `NO_COLOR`, but not `TERM=dumb`.
+Explicit `output.emoji` overrides `NO_COLOR`, but emojis remain disabled for
+`TERM=dumb`. Output to pipes and files is always plain.
 
 ```yaml
 output:

@@ -9,7 +9,7 @@
 
 Search is a privacy-respecting metasearch engine that aggregates results from multiple search engines without tracking you. Built in Go for enhanced performance, security, and ease of deployment.
 
-Single self-contained binary. Runs with zero configuration on first start. No admin web UI — node settings live in `server.yml`, area settings in `yaml.d/`, and credentials in `secrets.yml`.
+Single self-contained binary. Runs with zero configuration on first start. No admin web UI — settings live in `server.yml` or ordered `server.d/` drop-ins, and credentials live in `secrets.yml`.
 
 ## Official Site
 
@@ -34,7 +34,7 @@ Single self-contained binary. Runs with zero configuration on first start. No ad
 - Installable PWA: Add Search to your home screen; the service worker stores the current language's offline message and can show it when a page is unavailable
 - Dark, Light, and Auto Themes: Choose the theme, font size, results density, and accent color in Preferences
 - Custom CSS: Save a server-rendered stylesheet override in a browser cookie, included in preference sync, limited to 64 characters
-- File-only Configuration: Hot-reloaded `server.yml` and `yaml.d/` area files, with credentials isolated in `secrets.yml`
+- File-only Configuration: Hot-reloaded `server.yml` and `server.d/` drop-ins, with credentials isolated in `secrets.yml`
 - Multi-Category Search: Web, images, videos, news, maps, files, music, science, IT, and social
 - Built-in SSL: Let's Encrypt integration for automatic HTTPS
 - Monitoring: Prometheus metrics and health endpoints
@@ -187,12 +187,12 @@ native screen readers. Use the TUI or CLI for assistive-technology workflows.
 
 ## Configuration
 
-On first run, Search creates `server.yml` with node settings and stores credentials
-in `secrets.yml`. The operator token is shown once in the startup banner. Area
-settings are stored in `{config_dir}/yaml.d/` as needed; for example,
-`branding.yml`, `web.yml`, `security.yml`, and `app.yml`. Existing all-in-one
-`server.yml` files are split automatically on startup, with a `server.yml.bak`
-backup kept before migration.
+On first run, Search creates a minimal `server.yml` and stores credentials in
+`secrets.yml`. The operator token is shown once in the startup banner. Any
+non-secret setting may be stored in `server.yml` or an ordered `server.d/`
+drop-in. The server does not split files or move ordinary settings between
+them. Existing `yaml.d/` directories are renamed to `server.d/` at startup
+when the new directory does not exist.
 
 **Config file locations:**
 
@@ -220,17 +220,19 @@ server:
 
 ```
 
-Search engines and other application settings belong in `yaml.d/app.yml`.
-Do not copy credentials into `server.yml`; the server moves supported secret
-keys to `secrets.yml` on startup. The token and other generated credentials are
-written there with private file permissions.
+Search engines and other application settings may be stored in `server.yml` or
+any `server.d/` drop-in. Credentials belong in `secrets.yml`. The server moves
+supported secret keys found elsewhere into that file on startup.
 
 ### Environment Variables
 
 ```bash
 MODE=production
+DEBUG=false
 PORT=64080
 LISTEN="0.0.0.0"
+DOMAIN="scour.li"
+TZ="America/New_York"
 CONFIG_DIR="/etc/apimgr/search"
 DATA_DIR="/var/lib/apimgr/search"
 LOG_DIR="/var/log/apimgr/search"
@@ -238,23 +240,24 @@ DATABASE_DIR="/var/lib/apimgr/search/db"
 BACKUP_DIR="/var/backups/apimgr/search"
 CACHE_DIR="/var/cache/apimgr/search"
 PID_FILE="/var/run/apimgr/search/search.pid"
-I2P_ENABLED=false
 ```
 
-`CACHE_DIR` and `PID_FILE` are read on every startup. The `--cache` and `--pid`
-flags take precedence over their corresponding environment variables.
+The values above are read at every startup; matching CLI flags take precedence.
+`SMTP_*`, `I2P_ENABLED`, `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`,
+`APPLICATION_NAME`, and `APPLICATION_TAGLINE` are read only on the first run
+to seed files. Their values are ignored on subsequent starts.
 
 ### Operator Access
 
 There is **no admin web UI**. Configuration is file-driven: changes to
-`server.yml`, `yaml.d/`, and `secrets.yml` are hot-reloaded automatically via a
+`server.yml`, `server.d/`, and `secrets.yml` are hot-reloaded automatically via a
 file watcher (no signal required). The operator bearer token is stored at
 `server.token` in `secrets.yml`; generated metrics tokens are under
 `server.metrics.auth.tokens` in the same file.
 The operator token uses the `adm_` prefix, metrics tokens use `mtr_`, and new
 owner tokens use `own_`; previously issued `tok_` owner tokens remain valid.
 Scheduled task settings under `server.scheduler.tasks` in
-`yaml.d/maintenance.yml` support per-task
+a configuration file support per-task
 `enabled`, `schedule`, `retry_on_fail`, `retry_delay`, and `timeout` values.
 
 ```bash
@@ -276,7 +279,7 @@ search --maintenance scheduler history backup_daily
 Scheduler maintenance uses the local configuration and shared scheduler
 database. `run` executes the task in the maintenance process with the same task
 lock and history as the server. Enabling or disabling a skippable task updates
-its `enabled` setting in `yaml.d/maintenance.yml`; the running server applies
+its `enabled` setting in the file that supplies it; the running server applies
 the change on its next configuration reload.
 
 ```bash
@@ -392,7 +395,7 @@ Quick redirects with `!` prefix: `!g` Google, `!w` Wikipedia, `!gh` GitHub, `!yt
 When the Tor binary is available, Search starts and manages its own isolated Tor
 process for the hidden service; it does not use a system Tor daemon. The binary
 is discovered from `server.tor.binary` or `PATH`. Configuration in the merged
-server config (`yaml.d/tor.yml`):
+server config (in `server.yml` or any `server.d/` drop-in):
 
 When outbound SOCKS5 is enabled, its listener binds only to `127.0.0.1` and
 rejects non-loopback clients. Incoming visitors cannot use it to relay requests

@@ -240,7 +240,8 @@ search --maintenance --help
 Scheduler maintenance uses the local configuration and shared scheduler
 database. `run` executes the same task code in the maintenance process with the
 same task lock and persisted history; it does not start the recurring scheduler
-loop. Enabled-state changes are written to `yaml.d/maintenance.yml` and applied
+loop. Enabled-state changes are written to the configuration file that supplies the
+setting and applied
 by the running server on its next configuration reload.
 
 PGP rotation keeps the retired encrypted private key in
@@ -347,7 +348,8 @@ Scheduler status and task execution use the local configuration and shared
 scheduler database; no running server or operator token is required. `run`
 executes the task in the maintenance process with the same database lock and
 history as a server run. Enabling or disabling a skippable task updates its
-`enabled` setting under `server.scheduler.tasks` in `yaml.d/maintenance.yml`,
+`enabled` setting under `server.scheduler.tasks` in the configuration file that
+supplies it,
 and the running server applies the change on its next configuration reload.
 Required tasks cannot be disabled.
 
