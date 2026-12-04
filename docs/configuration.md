@@ -119,6 +119,8 @@ Place branding settings in `server.yml` or any `{config_dir}/server.d/` drop-in.
 `server.branding.content` entries extend or override built-in page content;
 they never replace the built-in About or Privacy text. Content is sanitized
 before rendering, and `header` and `footer` accept HTML only.
+Custom footer HTML appears before the Application Footer rows. The default
+"Made with" branding and version row remains visible when custom content is set.
 
 `server.branding.logo`, `server.branding.favicon`, and `server.seo.og_image`
 accept an HTTPS URL, a `data:` image URI, or a filename directly inside
