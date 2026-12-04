@@ -787,6 +787,12 @@ configuration. Saved values take precedence on later starts; change them in
 | `DATABASE_DRIVER` | Deprecated alias for `DB_TYPE`; used when `DB_TYPE` is unset | deprecated |
 | `DATABASE_URL` | SQLite file path or `file:` URL, or a libSQL `libsql://` / `https://` URL; the URL scheme selects the driver | `{data_dir}/db/server.db` |
 | `CACHE_URL` | Valkey (`valkey://`, `valkeys://`, `unix://`) or Redis (`redis://`, `rediss://`) connection URL | unset (in-memory cache) |
+| `CACHE_TYPE` | `valkey`, `redis`, `memory`, or `none`; defaults to Valkey when `CACHE_HOST` is set | unset |
+| `CACHE_HOST` | Cache hostname/IP or absolute Unix socket (`unix:///run/valkey/valkey.sock`) | unset |
+| `CACHE_PORT` | Cache port; ignored for Unix sockets | `6379` |
+| `CACHE_DB` | Nonnegative cache database index | `0` |
+| `CACHE_USER` | Redis/Valkey ACL username | unset |
+| `CACHE_PASSWORD` | Redis/Valkey password; saved to `secrets.yml` | unset |
 | `I2P_ENABLED` | Initial value for `server.i2p.enabled` | false outside containers; container default applies when unset |
 | `SMTP_HOST` | SMTP server hostname; unset leaves autodetection enabled | unset |
 | `SMTP_PORT` | SMTP server port | `587` |

@@ -2,6 +2,14 @@
 
 Search uses direct upstream search engines and combines their results. Search operators are normalized before a query is sent to each engine.
 
+Each provider is asked for up to its configured `max_results` value (100 by
+default) where its upstream interface supports that request size; providers
+with fixed native pages return what that page supplies. Supported provider
+offsets are used for later pages. The visitor's **Results per page** preference
+controls how many aggregated results are displayed at once; it does not reduce
+provider fetch size. Actual totals vary with provider availability, filtering,
+upstream limits, and URL deduplication.
+
 ## Bang shortcuts
 
 Use `!shortcut terms` to redirect a search to a built-in engine or site. In Preferences → Search tools, custom bangs are stored in this browser and use a URL template containing `{query}`. The autocomplete suggests matching custom bangs; submitting one replaces `{query}` with the URL-encoded search terms. Custom targets must be HTTP or HTTPS URLs without embedded credentials. The Search tools page also lets you filter the built-in bang list and copy the OpenSearch URL. Custom CSS is edited on the main Preferences page, stored in the `search_pref_custom_css` cookie, limited to 64 characters, rendered by the server, and included in preference sync. Other browser customizations remain local and are not included in preference sync URLs or codes.

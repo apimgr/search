@@ -197,6 +197,7 @@ The following inventory records product-specific API capabilities and routes dec
 #### Core Search
 
 - **Multi-Engine Aggregation**: Query multiple engines simultaneously, merge and deduplicate results
+- **Provider Result Windows**: Request up to each engine's configured `max_results` (default 100), bounded by that provider's supported request size. Provider page offsets use the same window size; `results_per_page` controls how many aggregated results the visitor sees per page.
 - **Smart Ranking**: Weight and rank results based on engine reliability, result position, and frequency across engines
 - **Multi-Category Search**: Web, images, videos, news, maps, files, music, science, IT, social media
 - **Search Operators**: AND, OR, NOT, quotes, site:, filetype:, intitle:, inurl:, daterange:. Boolean operators are case-insensitive; adjacency means AND; NOT binds before AND, and AND binds before OR; parentheses group expressions. Quoted phrases are single terms. Negation applies to one term, phrase, or parenthesized expression. Queries are normalized to equivalent common syntax before they reach each upstream search engine.
