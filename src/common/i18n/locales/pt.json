@@ -3272,6 +3272,8 @@
       "authentication_failed": "Falha na autenticação.",
       "resource_not_found": "O recurso solicitado não foi encontrado.",
       "invalid_input": "O servidor rejeitou a entrada.",
+      "server_mismatch": "O servidor não se identificou como este projeto.",
+      "invalid_server_url": "O URL do servidor é inválido.",
       "invalid_response": "O servidor retornou uma resposta inválida.",
       "server_error": "O servidor retornou um erro.",
       "request_failed": "O cliente não conseguiu criar uma solicitação válida.",

@@ -173,7 +173,7 @@ func runWizard(in io.Reader, out io.Writer) error {
 	}
 	for {
 		probe := api.NewClient(serverAddr, tokenVal, 10)
-		if _, err := probe.GetVersion(); err == nil {
+		if discovery, err := probe.VerifyProjectServer(); err == nil {
 			if tokenVal != "" {
 				kind, authErr := probe.CheckAuth()
 				if authErr != nil {
@@ -200,6 +200,9 @@ func runWizard(in io.Reader, out io.Writer) error {
 				if _, writeErr := fmt.Fprintln(out, surface.Text("client.setup.auth_valid", kind)); writeErr != nil {
 					return writeErr
 				}
+			}
+			if _, writeErr := fmt.Fprintln(out, surface.Text("client.setup.server_version", discovery.Version)); writeErr != nil {
+				return writeErr
 			}
 			break
 		} else {

@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -372,21 +374,24 @@ func runSearch(query string) error {
 
 // initClient initializes the API client
 func initClient() error {
-	// Server address resolution priority:
-	// 1. --server flag (if provided)
-	// 2. server.primary in cli.yml (if set)
-	// 3. Error with setup instructions
-	serverAddr, shouldSave := resolveServerAddress()
+	api.ProjectName = ProjectName
+	serverAddr, shouldSave, tried, resolveErr := resolveVerifiedServerAddress()
+	if resolveErr != nil {
+		return resolveErr
+	}
 	if serverAddr == "" {
-		// Per AI.md PART 32: run the first-run wizard when nothing is
-		// configured; a headless environment cannot prompt and must error.
-		if err := setup.EnsureConfigured(); err != nil {
-			return fmt.Errorf("%w: %s (%v)", ErrConfiguration, localizedCLIText("no server configured; set server.primary in cli.yml or run the setup wizard"), err)
+		if err := setup.RunSetupWizard(); err != nil {
+			message := localizedCLIText("no server configured; set server.primary in cli.yml or run the setup wizard")
+			if len(tried) > 0 {
+				return fmt.Errorf("%w: %s; %s; %v", ErrConfiguration, strings.Join(tried, "; "), message, err)
+			}
+			return fmt.Errorf("%w: %s (%v)", ErrConfiguration, message, err)
 		}
-		serverAddr, shouldSave = resolveServerAddress()
-		if serverAddr == "" {
+		serverAddr, resolveErr = api.NormalizeServerURL(clicfg.GetString("server.primary"))
+		if resolveErr != nil {
 			return fmt.Errorf("%w: %s", ErrConfiguration, localizedCLITextf("no server configured; set server.primary in cli.yml or run '{binary}' to complete setup", "binary", getBinaryName()))
 		}
+		shouldSave = false
 	}
 
 	// Per AI.md PART 32 line 41436-41469: Token sources (priority order)
@@ -620,40 +625,147 @@ func localizedClientUpdateFailure(err error) error {
 	return localizedFailure{message: localizedCLIText(message), cause: err}
 }
 
-// resolveServerAddress resolves server address with priority order.
-// Per AI.md PART 32: priority is --server flag → SEARCH_SERVER_PRIMARY env var → cli.yml → compiled default.
-// Returns server address and whether to save it to config.
+// resolveServerAddress returns the highest-priority unverified address for display.
 func resolveServerAddress() (string, bool) {
-	// 1. --server flag (explicit override)
+	candidates := serverAddressCandidates()
+	if len(candidates) == 0 || candidates[0].prepareErr != nil {
+		return "", false
+	}
+	return candidates[0].address, candidates[0].save
+}
+
+type serverAddressCandidate struct {
+	address    string
+	source     string
+	explicit   bool
+	save       bool
+	prepareErr error
+}
+
+func serverAddressCandidates() []serverAddressCandidate {
 	if server != "" {
-		// Per AI.md PART 32: save to config if current config is empty
-		currentPrimary := clicfg.GetString("server.primary")
-		if currentPrimary == "" {
-			currentPrimary = clicfg.GetString("server.address")
+		primary := strings.TrimSpace(clicfg.GetString("server.primary"))
+		_, primaryErr := api.NormalizeServerURL(primary)
+		return []serverAddressCandidate{{address: server, source: "--server", explicit: true, save: primary == "" || primaryErr != nil}}
+	}
+	if envServer := strings.TrimSpace(os.Getenv("SEARCH_SERVER_PRIMARY")); envServer != "" {
+		return []serverAddressCandidate{{address: envServer, source: "SEARCH_SERVER_PRIMARY", explicit: true}}
+	}
+	if domain := strings.TrimSpace(os.Getenv("DOMAIN")); domain != "" {
+		address, err := domainServerAddress(domain, os.Getenv("PORT"))
+		if err != nil {
+			address = domain
 		}
-		return server, currentPrimary == ""
+		return []serverAddressCandidate{{address: address, source: "DOMAIN", explicit: true, prepareErr: err}}
 	}
 
-	// 2. SEARCH_SERVER_PRIMARY environment variable
-	if envServer := os.Getenv("SEARCH_SERVER_PRIMARY"); envServer != "" {
-		return envServer, false
+	var candidates []serverAddressCandidate
+	if primary := strings.TrimSpace(clicfg.GetString("server.primary")); primary != "" {
+		candidates = append(candidates, serverAddressCandidate{address: primary, source: "server.primary"})
 	}
+	if site := strings.TrimSpace(OfficialSite); site != "" {
+		candidates = append(candidates, serverAddressCandidate{address: site, source: "OfficialSite"})
+	}
+	return candidates
+}
 
-	// 3. cli.yml → server.primary
-	if primary := clicfg.GetString("server.primary"); primary != "" {
-		return primary, false
+func resolveVerifiedServerAddress() (string, bool, []string, error) {
+	var tried []string
+	for _, candidate := range serverAddressCandidates() {
+		address := candidate.address
+		err := candidate.prepareErr
+		if err == nil {
+			address, err = api.NormalizeServerURL(address)
+		}
+		if err == nil {
+			probe := api.NewClient(address, "", 10)
+			_, err = probe.VerifyProjectServer()
+		}
+		if err != nil {
+			detail := fmt.Sprintf("%s=%s: %v", candidate.source, safeServerAddress(candidate.address), err)
+			if candidate.explicit {
+				return "", false, tried, fmt.Errorf("%w: %s", ErrConfiguration, detail)
+			}
+			tried = append(tried, detail)
+			continue
+		}
+		shouldSave := candidate.save
+		if candidate.source == "--server" && !shouldSave {
+			configuredAddress, normalizeErr := api.NormalizeServerURL(clicfg.GetString("server.primary"))
+			if normalizeErr == nil {
+				probe := api.NewClient(configuredAddress, "", 10)
+				_, verifyErr := probe.VerifyProjectServer()
+				shouldSave = verifyErr != nil
+			}
+		}
+		return address, shouldSave, tried, nil
 	}
-	// Also check legacy address key
-	if addr := clicfg.GetString("server.address"); addr != "" {
-		return addr, false
-	}
+	return "", false, tried, nil
+}
 
-	// 4. Compiled default (if set via ldflags)
-	if OfficialSite != "" {
-		return OfficialSite, false
+func safeServerAddress(address string) string {
+	address = strings.TrimSpace(address)
+	if !strings.Contains(address, "://") {
+		address = "https://" + address
 	}
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return "[invalid URL]"
+	}
+	parsed.User = nil
+	parsed.Path = ""
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	if (parsed.Scheme == "" && parsed.Host == "") || ((parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() == "") {
+		return "[invalid URL]"
+	}
+	return parsed.String()
+}
 
-	return "", false
+func domainServerAddress(domain, port string) (string, error) {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return "", nil
+	}
+	if strings.Contains(domain, "://") {
+		return api.NormalizeServerURL(domain)
+	}
+	if strings.ContainsAny(domain, "/?#@") {
+		return "", api.ErrInvalidServerURL
+	}
+	hostInput := domain
+	if strings.Count(domain, ":") > 1 && !strings.HasPrefix(domain, "[") {
+		hostInput = "[" + domain + "]"
+	}
+	parsed, err := url.Parse("https://" + hostInput)
+	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
+		return "", api.ErrInvalidServerURL
+	}
+	selectedPort := strings.TrimSpace(port)
+	if selectedPort == "" {
+		selectedPort = parsed.Port()
+	}
+	scheme := "https"
+	if selectedPort != "" {
+		portNumber, parseErr := strconv.Atoi(selectedPort)
+		if parseErr != nil || portNumber < 1 || portNumber > 65535 {
+			return "", api.ErrInvalidServerURL
+		}
+		if portNumber == 80 {
+			scheme = "http"
+		}
+	}
+	host := parsed.Hostname()
+	if selectedPort != "" {
+		host = net.JoinHostPort(host, selectedPort)
+	} else if net.ParseIP(host) != nil && strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if host == "" {
+		return "", api.ErrInvalidServerURL
+	}
+	return api.NormalizeServerURL(scheme + "://" + host)
 }
 
 // saveServerToConfig saves server address to config file
@@ -766,6 +878,9 @@ func getToken() (string, error) {
 
 	// 3. Environment variable: SEARCH_TOKEN
 	if envToken := os.Getenv("SEARCH_TOKEN"); envToken != "" {
+		return envToken, nil
+	}
+	if envToken := os.Getenv("TOKEN"); envToken != "" {
 		return envToken, nil
 	}
 
@@ -941,7 +1056,11 @@ func printRootHelp() {
 		originalUsage[flag] = flag.Usage
 		flag.Usage = localizedCLIText(flag.Usage)
 	})
+	serverFlag := rootCmd.flags.Lookup("server")
+	originalServerDefault := serverFlag.DefValue
+	serverFlag.DefValue = strings.TrimSpace(OfficialSite)
 	rootCmd.flags.PrintDefaults()
+	serverFlag.DefValue = originalServerDefault
 	rootCmd.flags.VisitAll(func(flag *flag.Flag) {
 		flag.Usage = originalUsage[flag]
 	})

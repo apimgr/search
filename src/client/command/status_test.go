@@ -52,7 +52,7 @@ func TestStatusCommandRegistered(t *testing.T) {
 // Tests for runStatus - note: these tests need to handle os.Exit behavior
 
 func TestRunStatusHealthy(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == searchapi.APIPrefix+"/server/healthz" {
 			// Per AI.md PART 14: Wrapped response format
 			json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
@@ -88,7 +88,7 @@ func TestRunStatusHealthy(t *testing.T) {
 }
 
 func TestRunStatusHealthyJSON(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "ok",
@@ -113,7 +113,7 @@ func TestRunStatusHealthyJSON(t *testing.T) {
 }
 
 func TestRunStatusWithUptime(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -139,7 +139,7 @@ func TestRunStatusWithUptime(t *testing.T) {
 }
 
 func TestRunStatusWithChecks(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -169,7 +169,7 @@ func TestRunStatusWithChecks(t *testing.T) {
 }
 
 func TestRunStatusNoVersion(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status: "ok",
@@ -194,7 +194,7 @@ func TestRunStatusNoVersion(t *testing.T) {
 }
 
 func TestRunStatusNoUptime(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -220,7 +220,7 @@ func TestRunStatusNoUptime(t *testing.T) {
 }
 
 func TestRunStatusNoChecks(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -285,7 +285,7 @@ func TestRunStatusConnectionFailurePreservesConnectionExitCode(t *testing.T) {
 // Tests for the status command's run function
 
 func TestStatusCmdRunE(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -312,7 +312,7 @@ func TestStatusCmdRunE(t *testing.T) {
 // Tests for output format variations
 
 func TestRunStatusOutputFormats(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:    "healthy",
@@ -350,7 +350,7 @@ func TestRunStatusOutputFormats(t *testing.T) {
 // Tests for response time measurement
 
 func TestRunStatusResponseTime(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status: "healthy",
@@ -377,7 +377,7 @@ func TestRunStatusResponseTime(t *testing.T) {
 // Tests for status values
 
 func TestRunStatusOkStatus(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status: "ok",
@@ -401,7 +401,7 @@ func TestRunStatusOkStatus(t *testing.T) {
 }
 
 func TestRunStatusHealthyStatus(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status: "healthy",
@@ -427,7 +427,7 @@ func TestRunStatusHealthyStatus(t *testing.T) {
 // Tests for existing client
 
 func TestRunStatusExistingClient(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status: "healthy",
@@ -453,7 +453,7 @@ func TestRunStatusExistingClient(t *testing.T) {
 // Tests for multiple health checks display
 
 func TestRunStatusMultipleChecks(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",
@@ -489,7 +489,7 @@ func TestRunStatusMultipleChecks(t *testing.T) {
 // Tests for JSON output structure
 
 func TestRunStatusJSONOutput(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format
 		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": api.HealthResponse{
 			Status:  "healthy",

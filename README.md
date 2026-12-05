@@ -171,7 +171,11 @@ The CLI checks server candidates in this order: `--server`,
 `SEARCH_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary` in
 `cli.yml`, then the embedded official-site URL. It accepts a candidate only
 when `GET /api/autodiscover` identifies the Search project. `SEARCH_TOKEN`
-takes precedence over `TOKEN`; neither environment value is saved.
+takes precedence over `TOKEN`; neither environment value is saved. An invalid
+explicit address reports an error. Invalid configured defaults are skipped;
+if no candidate identifies a Search server, the CLI starts its setup wizard.
+Autodiscovery is performed without an API token, and only a verified address
+may be saved as `server.primary`.
 
 ### Usage
 

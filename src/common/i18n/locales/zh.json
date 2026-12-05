@@ -3272,6 +3272,8 @@
       "authentication_failed": "身份验证失败。",
       "resource_not_found": "未找到请求的资源。",
       "invalid_input": "服务器拒绝了输入。",
+      "server_mismatch": "服务器未表明它属于此项目。",
+      "invalid_server_url": "服务器 URL 无效。",
       "invalid_response": "服务器返回了无效响应。",
       "server_error": "服务器返回了错误。",
       "request_failed": "客户端无法创建有效请求。",

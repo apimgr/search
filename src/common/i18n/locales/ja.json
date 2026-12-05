@@ -3272,6 +3272,8 @@
       "authentication_failed": "認証に失敗しました。",
       "resource_not_found": "要求されたリソースが見つかりません。",
       "invalid_input": "サーバーが入力を拒否しました。",
+      "server_mismatch": "サーバーはこのプロジェクトとして識別されませんでした。",
+      "invalid_server_url": "サーバー URL が無効です。",
       "invalid_response": "サーバーが無効な応答を返しました。",
       "server_error": "サーバーがエラーを返しました。",
       "request_failed": "クライアントは有効なリクエストを作成できませんでした。",

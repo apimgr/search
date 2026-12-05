@@ -3272,6 +3272,8 @@
       "authentication_failed": "توثیق ناکام ہوئی۔",
       "resource_not_found": "درخواست کردہ وسیلہ نہیں ملا۔",
       "invalid_input": "سرور نے ان پٹ مسترد کر دیا۔",
+      "server_mismatch": "سرور نے خود کو اس منصوبے کے طور پر شناخت نہیں کیا۔",
+      "invalid_server_url": "سرور کا URL درست نہیں ہے۔",
       "invalid_response": "سرور نے غلط جواب دیا۔",
       "server_error": "سرور نے خرابی واپس کی۔",
       "request_failed": "کلائنٹ درست درخواست نہیں بنا سکا۔",

@@ -3272,6 +3272,8 @@
       "authentication_failed": "فشل التوثيق.",
       "resource_not_found": "لم يُعثر على المورد المطلوب.",
       "invalid_input": "رفض الخادم الإدخال.",
+      "server_mismatch": "لم يعرّف الخادم نفسه على أنه هذا المشروع.",
+      "invalid_server_url": "عنوان URL للخادم غير صالح.",
       "invalid_response": "أعاد الخادم استجابة غير صالحة.",
       "server_error": "أعاد الخادم خطأً.",
       "request_failed": "تعذر على العميل إنشاء طلب صالح.",

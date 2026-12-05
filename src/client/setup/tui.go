@@ -211,7 +211,7 @@ func (m *setupModel) testConnection() (string, bool) {
 		return surface.Text("client.setup.invalid_url_retry"), false
 	}
 	client := api.NewClient(address, strings.TrimSpace(m.inputs[setupToken].Value()), 10)
-	version, err := client.GetVersion()
+	discovery, err := client.VerifyProjectServer()
 	if err != nil {
 		return surface.Text("client.setup.connection_failed", err), false
 	}
@@ -220,9 +220,9 @@ func (m *setupModel) testConnection() (string, bool) {
 		if authErr != nil {
 			return surface.Text("client.setup.auth_failed", authErr), false
 		}
-		return surface.Text("client.setup.auth_valid", kind) + " " + surface.Text("client.setup.server_version", version), true
+		return surface.Text("client.setup.auth_valid", kind) + " " + surface.Text("client.setup.server_version", discovery.Version), true
 	}
-	return surface.Text("client.setup.connection_ready") + " " + surface.Text("client.setup.server_version", version), true
+	return surface.Text("client.setup.connection_ready") + " " + surface.Text("client.setup.server_version", discovery.Version), true
 }
 
 func normalizeSetupURL(value string) string {

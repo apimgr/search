@@ -287,6 +287,9 @@ func Configure() error {
 }
 
 func validateSetupConnection(client *api.Client, token string) (version, tokenKind string, err error) {
+	if _, err = client.VerifyProjectServer(); err != nil {
+		return "", "", err
+	}
 	version, err = client.GetVersion()
 	if err != nil || strings.TrimSpace(token) == "" {
 		return version, "", err

@@ -3272,6 +3272,8 @@
       "authentication_failed": "Uwierzytelnianie nie powiodło się.",
       "resource_not_found": "Nie znaleziono żądanego zasobu.",
       "invalid_input": "Serwer odrzucił dane wejściowe.",
+      "server_mismatch": "Serwer nie zidentyfikował się jako ten projekt.",
+      "invalid_server_url": "Adres URL serwera jest nieprawidłowy.",
       "invalid_response": "Serwer zwrócił nieprawidłową odpowiedź.",
       "server_error": "Serwer zwrócił błąd.",
       "request_failed": "Klient nie mógł utworzyć prawidłowego żądania.",

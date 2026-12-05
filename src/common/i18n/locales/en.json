@@ -3272,6 +3272,8 @@
       "authentication_failed": "Authentication failed.",
       "resource_not_found": "The requested resource was not found.",
       "invalid_input": "The server rejected the input.",
+      "server_mismatch": "The server did not identify as this project.",
+      "invalid_server_url": "The server URL is invalid.",
       "invalid_response": "The server returned an invalid response.",
       "server_error": "The server returned an error.",
       "request_failed": "The client could not create a valid request.",

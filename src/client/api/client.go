@@ -30,6 +30,10 @@ var (
 	ErrNotFound error = catalogError{key: "client.api.resource_not_found", fallback: "The requested resource was not found."}
 	// ErrInvalidInput indicates that the server rejected a value as invalid (exit 65).
 	ErrInvalidInput error = catalogError{key: "client.api.invalid_input", fallback: "The server rejected the input."}
+	// ErrInvalidServerURL indicates a malformed server address.
+	ErrInvalidServerURL error = catalogError{key: "client.api.invalid_server_url", fallback: "The server URL is invalid."}
+	// ErrWrongServer indicates the autodiscovery identity does not match this project.
+	ErrWrongServer error = catalogError{key: "client.api.server_mismatch", fallback: "The server did not identify as this project."}
 )
 
 type catalogError struct {
@@ -138,6 +142,26 @@ func NewClient(baseURL, token string, timeout int) *Client {
 			Timeout: time.Duration(timeout) * time.Second,
 		}),
 	}
+}
+
+// NormalizeServerURL validates and normalizes a CLI server address.
+func NormalizeServerURL(value string) (string, error) {
+	address := strings.TrimSpace(value)
+	if address == "" {
+		return "", ErrInvalidServerURL
+	}
+	urlText := address
+	if !strings.Contains(urlText, "://") {
+		urlText = "https://" + urlText
+	}
+	parsed, err := url.Parse(urlText)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidServerURL, err)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", ErrInvalidServerURL
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
 // SearchResult represents a search result
@@ -827,6 +851,20 @@ func (c *Client) Autodiscover() (*AutodiscoverResponse, error) {
 	}
 
 	return &result, nil
+}
+
+// VerifyProjectServer confirms this URL serves the expected project.
+func (c *Client) VerifyProjectServer() (*AutodiscoverResponse, error) {
+	verificationClient := *c
+	verificationClient.Token = ""
+	result, err := verificationClient.Autodiscover()
+	if err != nil {
+		return nil, err
+	}
+	if result.Name != ProjectName {
+		return nil, ErrWrongServer
+	}
+	return result, nil
 }
 
 // CurrentPlatform returns the "{os}-{arch}" key used in autodiscover cli_versions.

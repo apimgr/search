@@ -3272,6 +3272,8 @@
       "authentication_failed": "האימות נכשל.",
       "resource_not_found": "המשאב המבוקש לא נמצא.",
       "invalid_input": "השרת דחה את הקלט.",
+      "server_mismatch": "השרת לא זיהה את עצמו כפרויקט הזה.",
+      "invalid_server_url": "כתובת השרת אינה תקינה.",
       "invalid_response": "השרת החזיר תגובה לא תקינה.",
       "server_error": "השרת החזיר שגיאה.",
       "request_failed": "הלקוח לא הצליח ליצור בקשה תקינה.",

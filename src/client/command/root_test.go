@@ -148,6 +148,8 @@ func TestVersionStringStartsWithCanonicalBuildMetadata(t *testing.T) {
 	langFlag = "en"
 	clicfg.Reset()
 	t.Setenv("SEARCH_SERVER_PRIMARY", "")
+	t.Setenv("DOMAIN", "")
+	t.Setenv("PORT", "")
 
 	lines := strings.Split(strings.TrimSuffix(versionString(), "\n"), "\n")
 	if len(lines) < 4 {
@@ -258,11 +260,14 @@ func TestResolveServerAddressFromLegacy(t *testing.T) {
 	clicfg.Reset()
 	server = ""
 	clicfg.SetCLIConfigValue("server.address", "https://legacy.example.com")
+	savedSite := OfficialSite
+	OfficialSite = ""
+	defer func() { OfficialSite = savedSite }()
 
 	addr, shouldSave := resolveServerAddress()
 
-	if addr != "https://legacy.example.com" {
-		t.Errorf("resolveServerAddress() = %q", addr)
+	if addr != "" {
+		t.Errorf("resolveServerAddress() = %q, want legacy key ignored", addr)
 	}
 	if shouldSave {
 		t.Error("shouldSave should be false for legacy config")
@@ -274,6 +279,8 @@ func TestResolveServerAddressEmpty(t *testing.T) {
 	server = ""
 	// Clear env and compiled default so the empty-case test remains meaningful
 	t.Setenv("SEARCH_SERVER_PRIMARY", "")
+	t.Setenv("DOMAIN", "")
+	t.Setenv("PORT", "")
 	savedSite := OfficialSite
 	OfficialSite = ""
 	defer func() { OfficialSite = savedSite }()
@@ -581,6 +588,8 @@ func TestInitClientNoServer(t *testing.T) {
 	apiClient = nil
 	// Clear env and compiled default so that no server is found
 	t.Setenv("SEARCH_SERVER_PRIMARY", "")
+	t.Setenv("DOMAIN", "")
+	t.Setenv("PORT", "")
 	savedSite := OfficialSite
 	OfficialSite = ""
 	defer func() { OfficialSite = savedSite }()
@@ -596,9 +605,7 @@ func TestInitClientWithServer(t *testing.T) {
 	// Create test server
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/autodiscover" {
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"server": map[string]interface{}{"name": "test"},
-			})
+			json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": map[string]interface{}{"name": "search", "version": "1.0.0"}})
 		} else {
 			w.WriteHeader(http.StatusOK)
 		}
@@ -623,7 +630,7 @@ func TestInitClientWithServer(t *testing.T) {
 
 func TestInitClientWithUserContext(t *testing.T) {
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]interface{}{})
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": map[string]interface{}{"name": "search", "version": "1.0.0"}})
 	}))
 	defer testServer.Close()
 
@@ -647,7 +654,7 @@ func TestInitClientWithUserContext(t *testing.T) {
 
 func TestInitClientWithTimeout(t *testing.T) {
 	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]interface{}{})
+		json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": map[string]interface{}{"name": "search", "version": "1.0.0"}})
 	}))
 	defer testServer.Close()
 
@@ -824,7 +831,7 @@ func TestRunSearchTableOutput(t *testing.T) {
 }
 
 func TestRunSearchInitializesClient(t *testing.T) {
-	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	testServer := httptest.NewServer(projectDiscoveryHandler(func(w http.ResponseWriter, r *http.Request) {
 		// Per AI.md PART 14: Wrapped response format {"ok": true, "data": {...}}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"ok":   true,

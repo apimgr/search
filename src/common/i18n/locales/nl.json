@@ -3272,6 +3272,8 @@
       "authentication_failed": "Authenticatie mislukt.",
       "resource_not_found": "De gevraagde bron is niet gevonden.",
       "invalid_input": "De server heeft de invoer afgewezen.",
+      "server_mismatch": "De server heeft zich niet als dit project geïdentificeerd.",
+      "invalid_server_url": "De server-URL is ongeldig.",
       "invalid_response": "De server heeft een ongeldig antwoord geretourneerd.",
       "server_error": "De server heeft een fout geretourneerd.",
       "request_failed": "De client kon geen geldig verzoek maken.",

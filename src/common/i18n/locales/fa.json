@@ -3272,6 +3272,8 @@
       "authentication_failed": "احراز هویت ناموفق بود.",
       "resource_not_found": "منبع درخواستی پیدا نشد.",
       "invalid_input": "سرور ورودی را رد کرد.",
+      "server_mismatch": "سرور خود را به‌عنوان این پروژه معرفی نکرد.",
+      "invalid_server_url": "نشانی وب سرور نامعتبر است.",
       "invalid_response": "سرور پاسخ نامعتبری برگرداند.",
       "server_error": "سرور خطایی برگرداند.",
       "request_failed": "کارخواه نتوانست درخواست معتبری ایجاد کند.",

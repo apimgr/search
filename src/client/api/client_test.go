@@ -382,6 +382,72 @@ func TestAutodiscover(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{name: "host defaults to https", input: "example.com", want: "https://example.com"},
+		{name: "host with port defaults to https", input: "localhost:8080", want: "https://localhost:8080"},
+		{name: "trailing slash removed", input: "https://example.com/", want: "https://example.com"},
+		{name: "base path retained", input: "https://example.com/search/", want: "https://example.com/search"},
+		{name: "empty", wantErr: true},
+		{name: "unsupported scheme", input: "ftp://example.com", wantErr: true},
+		{name: "userinfo", input: "https://user:pass@example.com", wantErr: true},
+		{name: "query", input: "https://example.com/?token=secret", wantErr: true},
+		{name: "fragment", input: "https://example.com/#section", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := NormalizeServerURL(test.input)
+			if test.wantErr {
+				if !errors.Is(err, ErrInvalidServerURL) {
+					t.Fatalf("NormalizeServerURL() error = %v, want ErrInvalidServerURL", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NormalizeServerURL() error = %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("NormalizeServerURL() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestVerifyProjectServerOmitsTokenAndChecksIdentity(t *testing.T) {
+	previousName := ProjectName
+	ProjectName = "search"
+	t.Cleanup(func() { ProjectName = previousName })
+
+	identity := "search"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("autodiscovery leaked Authorization header %q", got)
+		}
+		if r.URL.Path != "/api/autodiscover" {
+			t.Errorf("request path = %q, want /api/autodiscover", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":   true,
+			"data": map[string]string{"name": identity},
+		})
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "must-not-be-sent", 5)
+	if _, err := client.VerifyProjectServer(); err != nil {
+		t.Fatalf("VerifyProjectServer() error = %v", err)
+	}
+	identity = "another-project"
+	if _, err := client.VerifyProjectServer(); !errors.Is(err, ErrWrongServer) {
+		t.Fatalf("VerifyProjectServer() error = %v, want ErrWrongServer", err)
+	}
+}
+
 func TestGet(t *testing.T) {
 	requestCount := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
