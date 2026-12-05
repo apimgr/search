@@ -40,8 +40,10 @@ not part of the client inventory.
 ## First-run setup
 
 The setup wizard offers the same server URL, optional token, save-to-config,
-default-server, and connection-test choices in the GUI and TUI. The GUI also
+default-server, and connection-test choices in the GUI and TUI. It verifies
+`GET /api/autodiscover` identifies this project before sending the optional
+token. The GUI also
 offers a per-user autostart entry on Linux, macOS, and Windows. SSH and Mosh
 sessions select the TUI; a `TERM=dumb` or narrow terminal uses the matching
-inline prompts. A non-interactive run without a configured primary server
-reports a usage error rather than attempting to prompt.
+inline prompts. A non-interactive run with no candidate that passes discovery
+reports a configuration error rather than attempting to prompt.

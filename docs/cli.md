@@ -437,8 +437,8 @@ Set `auth.token` for operator-only commands, or set `auth.token_file` to read
 the token from a protected file. Public searches do not require a token. The
 client also accepts `--server`, `--token`, `--token-file`, `--output`, `--page`,
 and `--limit` flags. Explicit token flags take precedence over
-`SEARCH_TOKEN`, which takes precedence over the configured token-file and
-token values.
+`SEARCH_TOKEN`, then `TOKEN`, then the configured token file and `auth.token`.
+Neither environment variable is saved to `cli.yml`.
 
 CLI logs use the server's default rotation policy: rotate at 00:00 UTC Monday
 or when the file reaches 50 MB, whichever comes first. `keep: none` deletes
@@ -449,10 +449,16 @@ On first launch, the setup wizard selects the native GUI for a local display
 and the TUI for a terminal session. SSH and Mosh sessions use the TUI even when
 X forwarding is available. A `TERM=dumb` or narrower-than-40-column terminal
 uses inline prompts instead; without an interactive terminal, configure
-`server.primary` in `cli.yml` or pass `--server`.
+`server.primary` in `cli.yml` or pass `--server`. Server candidates are checked
+with `GET /api/autodiscover`; a candidate is accepted only when its discovery
+document identifies Search. Resolution checks `--server`,
+`SEARCH_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary`, and
+the embedded official site, in that order. An invalid explicit address is an
+error; invalid configured or default addresses are skipped.
 
-The wizard can test the server URL and optional token, then save both values to
-the active `cli.yml`. When using `--config profile.yml`, “Set as default
+The wizard verifies the project identity before checking an optional token,
+then saves the validated URL and token to the active `cli.yml`. When using
+`--config profile.yml`, “Set as default
 server” also writes those values to the default `cli.yml`; leaving “Save to
 configuration” unchecked applies the values only to the current run. The GUI
 also offers a per-user “Start automatically on login” option on supported
@@ -626,7 +632,10 @@ search-cli "!ddg privacy"
 | Variable | Description |
 |----------|-------------|
 | `SEARCH_SERVER_PRIMARY` | Default server URL when `--server` is omitted |
-| `SEARCH_TOKEN` | API token |
+| `DOMAIN` | Server hostname or full URL when `SEARCH_SERVER_PRIMARY` is unset |
+| `PORT` | Port appended to a host in `DOMAIN`; ignored for full URLs |
+| `SEARCH_TOKEN` | API token; takes precedence over `TOKEN` |
+| `TOKEN` | API token when `SEARCH_TOKEN` is unset; never saved |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
 | `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `on`, `off`, or another truthy/falsey value) |

@@ -161,6 +161,10 @@ search-cli config --server https://YOUR_SERVER --token YOUR_API_TOKEN
 # Or via environment variables
 export SEARCH_SERVER_PRIMARY="https://YOUR_SERVER"
 export SEARCH_TOKEN="your-api-token"
+# Or use the same host and port as the server container
+export DOMAIN="search"
+export PORT="80"
+export TOKEN="your-api-token"
 ```
 
 ### Usage
@@ -540,9 +544,10 @@ CI workflows are maintained for GitHub Actions, GitLab CI, Gitea Actions,
 Forgejo Actions, and Jenkins.
 
 For local builds, `site.txt` sets the embedded official site URL when present;
-otherwise `OFFICIAL_SITE` may be set explicitly. If neither is set, the URL
-remains empty and `search-cli` requires `--server`. `make docker` loads a
-host-platform image into the local image store and never publishes it; `REGISTRY`
+otherwise `OFFICIAL_SITE` may be set explicitly. The CLI checks the embedded
+URL with `GET /api/autodiscover` before use and also accepts the server's
+`DOMAIN` and `PORT` variables. `make docker` loads a host-platform image into
+the local image store and never publishes it; `REGISTRY`
 selects the local image tag prefix. CI/CD publishes multi-platform images.
 
 ### Project Structure
