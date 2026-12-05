@@ -167,6 +167,12 @@ export PORT="80"
 export TOKEN="your-api-token"
 ```
 
+The CLI checks server candidates in this order: `--server`,
+`SEARCH_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary` in
+`cli.yml`, then the embedded official-site URL. It accepts a candidate only
+when `GET /api/autodiscover` identifies the Search project. `SEARCH_TOKEN`
+takes precedence over `TOKEN`; neither environment value is saved.
+
 ### Usage
 
 ```bash
