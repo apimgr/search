@@ -297,12 +297,21 @@ type HelpPageResultSectionsItem {
 }
 
 type HomepageResult {
+  actions: [HomepageResultActionsItem]
   description: String
   sections: [HomepageResultSectionsItem]
   title: String
 }
 
+type HomepageResultActionsItem {
+  id: String
+  label: String
+  primary: Boolean
+  url: String
+}
+
 type HomepageResultSectionsItem {
+  component: String
   description: String
   id: String
   items: [HomepageResultSectionsItemItemsItem]

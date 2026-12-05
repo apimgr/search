@@ -1,26 +1,38 @@
 {{define "content"}}
-<div class="container container-lg">
-  <h1 class="page-title">{{.Title}}</h1>
-  {{if .Tagline}}
-  <p class="page-lead">{{.Tagline}}</p>
-  {{end}}
+<div class="container stack">
+  <header class="page-header text-center">
+    <h1 class="page-title">{{.Homepage.Title}}</h1>
+    <p class="page-lead">{{.Homepage.Description}}</p>
+    {{if .Homepage.Actions}}
+    <div class="cluster">
+      {{range .Homepage.Actions}}
+      <a class="btn btn-lg {{if .Primary}}btn-primary{{else}}btn-secondary{{end}}" id="homepage-action-{{.ID}}" href="{{.URL}}">{{.Label}}</a>
+      {{end}}
+    </div>
+    {{end}}
+  </header>
   {{range .Homepage.Sections}}
-  <section class="section-card" aria-labelledby="homepage-section-{{.ID}}">
-    <h2 class="section-card-title" id="homepage-section-{{.ID}}">{{.Title}}</h2>
-    {{if .Description}}<p>{{.Description}}</p>{{end}}
+  {{if or (eq .Component "Search form and suggestions") (not .Component)}}
+  {{$section := .}}
+  <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
+    <h2 class="section-card-title" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+    {{if .Description}}<p class="text-muted">{{.Description}}</p>{{end}}
+    {{if eq .Component "Search form and suggestions"}}
+    <form class="search-form" method="GET" action="/search" role="search">
+      <label for="q">{{index $.Labels "search.placeholder"}}</label>
+      <input class="search-input input" id="q" type="search" name="q" required autofocus>
+      <button class="search-btn btn btn-primary" type="submit">{{index $.Labels "search.button"}}</button>
+    </form>
+    {{end}}
     {{if .Items}}
-    <ul>
+    <ul class="hub-list grid">
       {{range .Items}}
-      <li><a href="{{.URL}}">{{.Label}}</a>{{if .Description}} — {{.Description}}{{end}}</li>
+      <li class="hub-item"><a class="hub-link" id="homepage-item-{{$section.ID}}-{{.ID}}" href="{{.URL}}"><span class="hub-title">{{.Label}}</span><span class="hub-desc">{{.Description}}</span></a></li>
       {{end}}
     </ul>
     {{end}}
   </section>
   {{end}}
-  <form class="search-form" method="GET" action="/search" role="search">
-    <label for="q">{{index .Labels "search.placeholder"}}</label>
-    <input class="search-input input" id="q" type="search" name="q" required autofocus>
-    <button class="search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
-  </form>
+  {{end}}
 </div>
 {{end}}

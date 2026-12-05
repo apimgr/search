@@ -35,15 +35,18 @@ func TestHomepageRouteReturnsCanonicalDefaults(t *testing.T) {
 	if err := json.Unmarshal(payload.Data, &fields); err != nil {
 		t.Fatalf("decode homepage data: %v", err)
 	}
-	if len(fields) != 3 {
-		t.Fatalf("homepage data fields = %v, want exactly title, description, sections", fields)
+	if len(fields) != 4 {
+		t.Fatalf("homepage data fields = %v, want exactly title, description, actions, sections", fields)
 	}
 	var homepage HomepageResponse
 	if err := json.Unmarshal(payload.Data, &homepage); err != nil {
 		t.Fatalf("decode homepage: %v", err)
 	}
-	if homepage.Title != "search" || homepage.Description != "Search the web privately with search." || homepage.Sections == nil || len(homepage.Sections) != 0 {
-		t.Fatalf("homepage defaults = %#v, want localized title, description, and empty array", homepage)
+	if homepage.Title != "search" || homepage.Description != "Search the web privately with search." || homepage.Actions == nil || len(homepage.Actions) != 0 || len(homepage.Sections) != 3 {
+		t.Fatalf("homepage defaults = %#v, want localized title, description, empty actions, and declared sections", homepage)
+	}
+	if homepage.Sections[0].ID != "search" || homepage.Sections[0].Component != "Search form and suggestions" || homepage.Sections[0].Items != nil {
+		t.Fatalf("homepage search component = %#v", homepage.Sections[0])
 	}
 }
 
@@ -79,8 +82,13 @@ func TestLocalizedHomepageHasCompleteTranslations(t *testing.T) {
 		if strings.Contains(homepage.Description, "{") || strings.Contains(homepage.Description, "}") {
 			t.Errorf("%s homepage description has an unresolved placeholder: %q", language, homepage.Description)
 		}
-		if homepage.Description == "homepage.description" || homepage.Sections == nil {
+		if homepage.Description == "homepage.description" || homepage.Sections == nil || homepage.Actions == nil {
 			t.Errorf("%s homepage data is incomplete: %#v", language, homepage)
+		}
+		for _, section := range homepage.Sections {
+			if section.Title == "homepage.sections."+section.ID+".title" || section.Description == "homepage.sections."+section.ID+".description" {
+				t.Errorf("%s homepage section translation is missing: %#v", language, section)
+			}
 		}
 	}
 }
@@ -99,11 +107,36 @@ func TestValidateHomepageSectionIDsAndURLs(t *testing.T) {
 		{name: "protocol relative URL", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "//example.org"}}}}, wantErr: true},
 		{name: "non HTTPS URL", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "http://example.org"}}}}, wantErr: true},
 		{name: "HTTPS URL with credentials", sections: []HomepageSection{{ID: "links", Items: []HomepageItem{{ID: "bad", Label: "Bad", URL: "https://user@example.org"}}}}, wantErr: true},
+		{name: "valid component", sections: []HomepageSection{{ID: "search", Title: "Search", Component: "Search form and suggestions"}}},
+		{name: "component and items", sections: []HomepageSection{{ID: "search", Component: "Search form and suggestions", Items: []HomepageItem{{ID: "local", Label: "Local", URL: "/docs"}}}}, wantErr: true},
+		{name: "unknown component", sections: []HomepageSection{{ID: "search", Component: "Unknown component"}}, wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			homepage := HomepageResponse{Title: "search", Sections: test.sections}
+			homepage := HomepageResponse{Title: "search", Actions: []HomepageAction{}, Sections: test.sections}
 			err := ValidateHomepage(homepage)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("ValidateHomepage() error = %v, wantErr %v", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateHomepageActions(t *testing.T) {
+	tests := []struct {
+		name    string
+		actions []HomepageAction
+		wantErr bool
+	}{
+		{name: "empty actions", actions: []HomepageAction{}},
+		{name: "two actions with primary first", actions: []HomepageAction{{ID: "search", Label: "Search", URL: "/search", Primary: true}, {ID: "about", Label: "About", URL: "/server/about"}}},
+		{name: "primary after first", actions: []HomepageAction{{ID: "search", Label: "Search", URL: "/search"}, {ID: "about", Label: "About", URL: "/server/about", Primary: true}}, wantErr: true},
+		{name: "too many", actions: []HomepageAction{{ID: "one", Label: "One", URL: "/one"}, {ID: "two", Label: "Two", URL: "/two"}, {ID: "three", Label: "Three", URL: "/three"}}, wantErr: true},
+		{name: "duplicate ids", actions: []HomepageAction{{ID: "same", Label: "One", URL: "/one"}, {ID: "same", Label: "Two", URL: "/two"}}, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateHomepage(HomepageResponse{Title: "search", Actions: test.actions, Sections: []HomepageSection{}})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("ValidateHomepage() error = %v, wantErr %v", err, test.wantErr)
 			}

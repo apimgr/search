@@ -341,6 +341,7 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 			URL:           cfg.Server.Cache.URL,
 			Host:          cfg.Server.Cache.Host,
 			Port:          cfg.Server.Cache.Port,
+			Username:      cfg.Server.Cache.Username,
 			Password:      cfg.Server.Cache.Password,
 			DB:            cfg.Server.Cache.DB,
 			TLS:           cfg.Server.Cache.TLS,

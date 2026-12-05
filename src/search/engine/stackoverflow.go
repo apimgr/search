@@ -49,7 +49,12 @@ func (e *StackOverflow) Search(ctx context.Context, query *model.Query) ([]model
 	params.Set("site", "stackoverflow")
 	params.Set("order", "desc")
 	params.Set("sort", "relevance")
-	params.Set("pagesize", "10")
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	params.Set("pagesize", fmt.Sprintf("%d", pageSize))
+	params.Set("page", fmt.Sprintf("%d", max(query.Page, 1)))
 	params.Set("filter", "withbody")
 	// An operator-configured key raises Stack Exchange's strict shared-IP quota.
 	if key := e.GetConfig().GetSetting("api_key"); key != "" {

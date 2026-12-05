@@ -83,7 +83,12 @@ func (e *BingEngine) Search(ctx context.Context, query *model.Query) ([]model.Se
 func (e *BingEngine) buildURL(query *model.Query) string {
 	params := url.Values{}
 	params.Set("q", query.Text)
-	params.Set("first", fmt.Sprintf("%d", (query.Page-1)*10+1))
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 50 {
+		pageSize = 50
+	}
+	params.Set("count", fmt.Sprintf("%d", pageSize))
+	params.Set("first", fmt.Sprintf("%d", (query.Page-1)*pageSize+1))
 
 	return fmt.Sprintf("https://www.bing.com/search?%s", params.Encode())
 }
@@ -107,8 +112,7 @@ func (e *BingEngine) parseResults(html string, query *model.Query) ([]model.Sear
 	matches := resultPattern.FindAllStringSubmatch(html, -1)
 
 	for i, match := range matches {
-		// Limit to 20 results
-		if i >= 20 {
+		if i >= e.GetConfig().GetMaxResults() {
 			break
 		}
 

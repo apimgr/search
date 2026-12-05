@@ -1,5 +1,9 @@
 {{define "public/footer"}}
 <footer class="site-footer">
+  {{if operatorHTMLExists "footer" .}}
+  <div class="container stack">{{operatorHTML "footer" .}}</div>
+  {{end}}
+
   {{/* Onion address row - per AI.md PART 16 "Default Application Footer": only rendered when Tor is enabled, running, and an address is published */}}
   {{if and .TorEnabled .OnionAddress}}
   <p class="footer-onion">
@@ -24,9 +28,7 @@
 
   {{/* Application branding - per AI.md PART 16 "Default Application Footer" */}}
   <p>
-    {{if operatorHTMLExists "footer" .}}{{operatorHTML "footer" .}}{{else}}
     {{if .Config.Server.Branding.SourceCodeURL}}<a class="footer-link" href="{{.Config.Server.Branding.SourceCodeURL}}" target="_blank" rel="noopener">{{t "footer.made_with"}}</a>{{else}}{{t "footer.made_with"}}{{end}} ❤️
-    {{end}}
     <span class="footer-separator">•</span>
     <span>{{version}}</span>
   </p>

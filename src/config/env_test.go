@@ -250,7 +250,7 @@ func TestGetAllDomains(t *testing.T) {
 func TestLoadFromEnvWithEnvVars(t *testing.T) {
 	// Per AI.md PART 5: Only documented env vars are tested
 	// Runtime Variables: DOMAIN, MODE, SMTP_*
-	// Init-Only Variables: DB_TYPE, DB_HOST, DB_TOKEN, DATABASE_DRIVER, DATABASE_URL, CACHE_URL, CONFIG_DIR, DATA_DIR, LOG_DIR, DATABASE_DIR, BACKUP_DIR, PORT, LISTEN, APPLICATION_NAME, APPLICATION_TAGLINE
+	// Init-Only Variables: DB_TYPE, DB_HOST, DB_TOKEN, DATABASE_DRIVER, DATABASE_URL, CACHE_URL, CACHE_TYPE, CACHE_HOST, CACHE_PORT, CACHE_DB, CACHE_USER, CACHE_PASSWORD, CONFIG_DIR, DATA_DIR, LOG_DIR, DATABASE_DIR, BACKUP_DIR, PORT, LISTEN, APPLICATION_NAME, APPLICATION_TAGLINE
 	envVars := []string{
 		"DOMAIN",
 		"MODE",
@@ -260,6 +260,7 @@ func TestLoadFromEnvWithEnvVars(t *testing.T) {
 		"DATABASE_DRIVER",
 		"DATABASE_URL",
 		"CACHE_URL",
+		"CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD",
 		"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD",
 		"SMTP_TLS", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL",
 		"CONFIG_DIR", "DATA_DIR", "LOG_DIR", "DATABASE_DIR", "BACKUP_DIR",
@@ -290,6 +291,12 @@ func TestLoadFromEnvWithEnvVars(t *testing.T) {
 	os.Setenv("DB_TOKEN", "db-token-test-value")
 	os.Setenv("DATABASE_URL", "file:test.db")
 	os.Setenv("CACHE_URL", "valkey://cache.example.com:6379")
+	os.Setenv("CACHE_TYPE", "redis")
+	os.Setenv("CACHE_HOST", "cache.example.com")
+	os.Setenv("CACHE_PORT", "6380")
+	os.Setenv("CACHE_DB", "4")
+	os.Setenv("CACHE_USER", "search")
+	os.Setenv("CACHE_PASSWORD", "cache-secret")
 	os.Setenv("SMTP_HOST", "smtp.example.com")
 	os.Setenv("SMTP_PORT", "587")
 	os.Setenv("SMTP_USERNAME", "user")
@@ -327,6 +334,9 @@ func TestLoadFromEnvWithEnvVars(t *testing.T) {
 	}
 	if cfg.CacheURL != "valkey://cache.example.com:6379" {
 		t.Errorf("CacheURL = %q, want %q", cfg.CacheURL, "valkey://cache.example.com:6379")
+	}
+	if cfg.CacheType != "redis" || cfg.CacheHost != "cache.example.com" || cfg.CachePort != 0 || !cfg.CachePortSet || cfg.CacheDB != 0 || !cfg.CacheDBSet || cfg.CacheUser != "search" || cfg.CachePassword != "cache-secret" {
+		t.Fatalf("cache variables loaded incorrectly: %#v", cfg)
 	}
 	if cfg.SMTPHost != "smtp.example.com" {
 		t.Errorf("SMTPHost = %q, want %q", cfg.SMTPHost, "smtp.example.com")
@@ -377,6 +387,16 @@ func TestLoadFromEnvWithEnvVars(t *testing.T) {
 	}
 	if cfg.ApplicationTagline != "Test tagline" {
 		t.Errorf("ApplicationTagline = %q, want %q", cfg.ApplicationTagline, "Test tagline")
+	}
+}
+
+func TestLoadFromEnvParsesSeparateCacheNumbers(t *testing.T) {
+	t.Setenv("CACHE_URL", "")
+	t.Setenv("CACHE_PORT", "6380")
+	t.Setenv("CACHE_DB", "4")
+	cfg := LoadInitFromEnv()
+	if cfg.CachePort != 6380 || !cfg.CachePortSet || cfg.CacheDB != 4 || !cfg.CacheDBSet {
+		t.Fatalf("cache port/database = %d/%d (set flags %t/%t), want 6380/4", cfg.CachePort, cfg.CacheDB, cfg.CachePortSet, cfg.CacheDBSet)
 	}
 }
 

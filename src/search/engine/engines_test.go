@@ -1211,7 +1211,7 @@ func TestBingBuildURL(t *testing.T) {
 		{
 			name:     "second page",
 			query:    &model.Query{Text: "hello world", Page: 2},
-			contains: []string{"q=hello+world", "first=11"},
+			contains: []string{"q=hello+world", "count=50", "first=51"},
 		},
 		{
 			name:     "special characters",
@@ -2291,12 +2291,12 @@ func TestBingBuildURLComprehensive(t *testing.T) {
 		{
 			name:     "page 3",
 			query:    &model.Query{Text: "test", Page: 3},
-			contains: []string{"first=21"},
+			contains: []string{"count=50", "first=101"},
 		},
 		{
 			name:     "page 5",
 			query:    &model.Query{Text: "hello", Page: 5},
-			contains: []string{"first=41"},
+			contains: []string{"count=50", "first=201"},
 		},
 		{
 			name:     "unicode query",

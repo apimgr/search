@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Search the web privately with {project_name}."
+    "description": "Search the web privately with {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Search",
+        "description": ""
+      },
+      "history": {
+        "title": "Recent searches",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Homepage Widgets",
+        "description": "Enable widgets to display on the homepage. These let you access useful information at a glance."
+      }
+    }
   },
   "common": {
     "save": "Save",

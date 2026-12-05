@@ -9989,6 +9989,26 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "primary": {
+                                "type": "boolean"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
                         "description": {
                           "type": "string"
                         },
@@ -9997,6 +10017,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "component": {
+                                "type": "string"
+                              },
                               "description": {
                                 "type": "string"
                               },

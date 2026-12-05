@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Durchsuche das Web privat mit {project_name}."
+    "description": "Durchsuche das Web privat mit {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Suchen",
+        "description": ""
+      },
+      "history": {
+        "title": "Letzte Suchanfragen",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Startseiten-Widgets",
+        "description": "Aktivieren Sie Widgets fur die Startseite. So erhalten Sie nützliche Informationen auf einen Blick."
+      }
+    }
   },
   "common": {
     "save": "Speichern",

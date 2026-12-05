@@ -1,6 +1,6 @@
 {{define "body"}}
 {{template "public/header" .}}
-<main id="main-content" class="site-main">
+<main id="main-content" class="site-main{{if eq .Page "home"}} page-home{{end}}">
   {{if .Flash}}
   <div class="flash flash-{{.Flash.Type}}" role="alert">
     {{.Flash.Message}}

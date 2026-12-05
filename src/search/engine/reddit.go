@@ -157,7 +157,11 @@ func (e *Reddit) searchAuthenticated(ctx context.Context, query *model.Query, cl
 	params := url.Values{}
 	params.Set("q", query.Text)
 	params.Set("sort", "relevance")
-	params.Set("limit", "10")
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	params.Set("limit", fmt.Sprintf("%d", pageSize))
 	params.Set("type", "link")
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())

@@ -109,6 +109,7 @@ type CacheConfig struct {
 	// Individual connection settings
 	Host     string `yaml:"host"`
 	Port     int    `yaml:"port"`
+	Username string `yaml:"username"`
 	Password string `yaml:"password"`
 	DB       int    `yaml:"db"`
 
@@ -164,6 +165,7 @@ func NewCache(cfg *CacheConfig) (Cache, error) {
 			URL:      cfg.URL,
 			Host:     cfg.Host,
 			Port:     cfg.Port,
+			Username: cfg.Username,
 			Password: cfg.Password,
 			DB:       cfg.DB,
 			PoolSize: cfg.PoolSize,

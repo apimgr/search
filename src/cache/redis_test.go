@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestParseRedisConnectionURLTLSModes(t *testing.T) {
@@ -76,6 +78,30 @@ func TestParseRedisUnixSocketURL(t *testing.T) {
 				t.Fatalf("options = %#v", options)
 			}
 		})
+	}
+}
+
+func TestNewRedisCacheUnixHostUsesSeparateCredentials(t *testing.T) {
+	cache, err := NewRedisCache(&RedisConfig{
+		Type:     "valkey",
+		Host:     "unix:///run/valkey/valkey.sock",
+		Port:     6379,
+		Username: "search",
+		Password: "cache-secret",
+		DB:       4,
+		Timeout:  time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewRedisCache() error = %v", err)
+	}
+	defer cache.Close()
+	client, ok := cache.client.(*redis.Client)
+	if !ok {
+		t.Fatalf("cache client type = %T, want *redis.Client", cache.client)
+	}
+	options := client.Options()
+	if options.Network != "unix" || options.Addr != "/run/valkey/valkey.sock" || options.Username != "search" || options.Password != "cache-secret" || options.DB != 4 {
+		t.Fatalf("Unix host options = %#v", options)
 	}
 }
 

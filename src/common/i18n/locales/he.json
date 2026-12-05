@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "חפשו ברשת באופן פרטי עם {project_name}."
+    "description": "חפשו ברשת באופן פרטי עם {project_name}.",
+    "sections": {
+      "search": {
+        "title": "חפש",
+        "description": ""
+      },
+      "history": {
+        "title": "חיפושים אחרונים",
+        "description": ""
+      },
+      "widgets": {
+        "title": "ווידג׳טים לעמוד הבית",
+        "description": "הפעל ווידג׳טים להצגה בעמוד הבית. הם מספקים גישה מהירה למידע שימושי."
+      }
+    }
   },
   "common": {
     "save": "שמור",

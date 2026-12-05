@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "使用 {project_name} 私密地搜索网页。"
+    "description": "使用 {project_name} 私密地搜索网页。",
+    "sections": {
+      "search": {
+        "title": "搜索",
+        "description": ""
+      },
+      "history": {
+        "title": "最近搜索",
+        "description": ""
+      },
+      "widgets": {
+        "title": "首页小组件",
+        "description": "启用要在首页显示的小组件，便于快速获取有用信息。"
+      }
+    }
   },
   "common": {
     "save": "保存",

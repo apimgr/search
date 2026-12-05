@@ -1832,7 +1832,7 @@ func assertSharedPageComponents(t *testing.T, path, html string) {
 	var required []string
 	switch path {
 	case "/":
-		required = []string{`class="section-card"`, `class="search-form"`, `class="search-box"`}
+		required = []string{`class="section-card stack`, `class="search-form"`, `class="search-box"`}
 	case "/server/about":
 		required = []string{`class="section-card"`, `class="hub-list"`, `class="info-list"`}
 	case "/server/help":
@@ -2431,7 +2431,7 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 							widths++
 						}
 					}
-					if widths != 1 {
+					if widths != 1 && (path != "/" || widths != 0) {
 						t.Errorf("%s container has %d width modifiers, want one", path, widths)
 					}
 				}
@@ -2681,9 +2681,12 @@ func assertBodyChromeConformance(t *testing.T, path string, document *xhtml.Node
 		return
 	}
 	index++
-	if index >= len(children) || children[index].Data != "main" || !hasHTMLAttribute(children[index], "id", "main-content") || !hasHTMLAttribute(children[index], "class", "site-main") {
+	if index >= len(children) || children[index].Data != "main" || !hasHTMLAttribute(children[index], "id", "main-content") || !hasClass(htmlNodeAttributeValue(children[index], "class"), "site-main") {
 		t.Errorf("%s body does not place its main content after the header", path)
 		return
+	}
+	if path == "/" && !hasClass(htmlNodeAttributeValue(children[index], "class"), "page-home") {
+		t.Errorf("%s main element is missing the required page-home class", path)
 	}
 	index++
 	if index >= len(children) || children[index].Data != "footer" || !hasHTMLAttribute(children[index], "class", "site-footer") {

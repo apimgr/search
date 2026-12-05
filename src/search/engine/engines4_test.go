@@ -1262,9 +1262,9 @@ func TestWikipediaSearchPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
-	// page=2 → sroffset=20
-	if !strings.Contains(capturedURL, "sroffset=20") {
-		t.Errorf("expected sroffset=20 in URL, got: %q", capturedURL)
+	// page=2 → sroffset=100 because the configured provider window is 100.
+	if !strings.Contains(capturedURL, "sroffset=100") {
+		t.Errorf("expected sroffset=100 in URL, got: %q", capturedURL)
 	}
 }
 

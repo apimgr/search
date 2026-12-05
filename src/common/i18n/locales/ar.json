@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "ابحث في الويب بخصوصية باستخدام {project_name}."
+    "description": "ابحث في الويب بخصوصية باستخدام {project_name}.",
+    "sections": {
+      "search": {
+        "title": "بحث",
+        "description": ""
+      },
+      "history": {
+        "title": "عمليات البحث الأخيرة",
+        "description": ""
+      },
+      "widgets": {
+        "title": "ادوات الصفحة الرئيسية",
+        "description": "قم بتمكين الادوات لعرضها على الصفحة الرئيسية. تمنحك وصولا سريعا الى معلومات مفيدة."
+      }
+    }
   },
   "common": {
     "save": "حفظ",

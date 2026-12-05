@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Zoek privé op het web met {project_name}."
+    "description": "Zoek privé op het web met {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Zoeken",
+        "description": ""
+      },
+      "history": {
+        "title": "Recente zoekopdrachten",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Startpaginawidgets",
+        "description": "Schakel widgets in om ze op de startpagina te tonen. Zo ziet u nuttige informatie in een oogopslag."
+      }
+    }
   },
   "common": {
     "save": "Opslaan",

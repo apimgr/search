@@ -43,20 +43,7 @@ func NewYahoo() *Yahoo {
 
 // Search performs a Yahoo search
 func (e *Yahoo) Search(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
-	searchURL := "https://search.yahoo.com/search"
-
-	params := url.Values{}
-	params.Set("p", query.Text)
-	params.Set("ei", "UTF-8")
-
-	switch query.Category {
-	case model.CategoryImages:
-		searchURL = "https://images.search.yahoo.com/search/images"
-	case model.CategoryNews:
-		searchURL = "https://news.search.yahoo.com/search"
-	}
-
-	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
+	reqURL := e.buildURL(query)
 
 	req, err := requestid.NewRequestWithContext(ctx, "GET", reqURL, nil)
 	if err != nil {
@@ -83,6 +70,30 @@ func (e *Yahoo) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 	}
 
 	return e.parseResults(string(body), query.Category)
+}
+
+func (e *Yahoo) buildURL(query *model.Query) string {
+	searchURL := "https://search.yahoo.com/search"
+	params := url.Values{}
+	params.Set("p", query.Text)
+	params.Set("ei", "UTF-8")
+	maxResults := e.GetConfig().GetMaxResults()
+	if maxResults > 100 {
+		maxResults = 100
+	}
+	params.Set("n", fmt.Sprintf("%d", maxResults))
+	if query.Page > 1 {
+		params.Set("b", fmt.Sprintf("%d", (query.Page-1)*maxResults+1))
+	}
+
+	switch query.Category {
+	case model.CategoryImages:
+		searchURL = "https://images.search.yahoo.com/search/images"
+	case model.CategoryNews:
+		searchURL = "https://news.search.yahoo.com/search"
+	}
+
+	return fmt.Sprintf("%s?%s", searchURL, params.Encode())
 }
 
 // yahooTagRe strips nested HTML tags (e.g. <span>) from captured title/desc text.

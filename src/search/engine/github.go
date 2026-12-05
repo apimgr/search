@@ -48,7 +48,12 @@ func (e *GitHub) Search(ctx context.Context, query *model.Query) ([]model.Search
 	params.Set("q", query.Text)
 	params.Set("sort", "stars")
 	params.Set("order", "desc")
-	params.Set("per_page", "10")
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	params.Set("per_page", fmt.Sprintf("%d", pageSize))
+	params.Set("page", fmt.Sprintf("%d", max(query.Page, 1)))
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 

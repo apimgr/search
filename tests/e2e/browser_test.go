@@ -237,6 +237,7 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 	sharedSite := newTestSite(t)
 	var retryRequests atomic.Int32
 	var unavailableRequests atomic.Int32
+	var timeoutRequests atomic.Int32
 	closeRequest := func(writer http.ResponseWriter) {
 		hijacker, ok := writer.(http.Hijacker)
 		if !ok {
@@ -262,6 +263,9 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 		case "/__e2e/unavailable-navigation":
 			unavailableRequests.Add(1)
 			closeRequest(writer)
+		case "/__e2e/timeout-navigation":
+			timeoutRequests.Add(1)
+			<-request.Context().Done()
 		default:
 			sharedSite.Config.Handler.ServeHTTP(writer, request)
 		}
@@ -289,7 +293,7 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 	); err != nil {
 		t.Fatalf("service worker did not recover on its navigation retry: %v", err)
 	}
-	if title != "Retry succeeded" || retryRequests.Load() < 2 {
+	if title != "Retry succeeded" || retryRequests.Load() != 2 {
 		t.Fatalf("navigation retries = %d and title = %q; want a retry followed by the page", retryRequests.Load(), title)
 	}
 	if err := chromedp.Run(ctx,
@@ -306,6 +310,15 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 		if !strings.Contains(document, marker) && !strings.Contains(body, marker) {
 			t.Errorf("online failure fallback omitted %q", marker)
 		}
+	}
+	if err := chromedp.Run(ctx,
+		chromedp.Navigate(site.URL+"/__e2e/timeout-navigation"),
+		chromedp.Text("body", &body, chromedp.ByQuery),
+	); err != nil {
+		t.Fatalf("service worker timeout fallback: %v", err)
+	}
+	if timeoutRequests.Load() != 1 || !strings.Contains(body, "The site did not respond") {
+		t.Fatalf("timed out navigation requests = %d and body = %q, want no retry and the unavailable fallback", timeoutRequests.Load(), body)
 	}
 }
 

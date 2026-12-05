@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "{project_name} کے ساتھ ویب پر نجی طور پر تلاش کریں۔"
+    "description": "{project_name} کے ساتھ ویب پر نجی طور پر تلاش کریں۔",
+    "sections": {
+      "search": {
+        "title": "تلاش",
+        "description": ""
+      },
+      "history": {
+        "title": "حالیہ تلاشیں",
+        "description": ""
+      },
+      "widgets": {
+        "title": "ہوم پيج وجيٹس",
+        "description": "ہوم پيج پر دکھانے کے لئے وجيٹس فعال کريں۔ يہ آپ کو مفيد معلومات تک فوری رسائی ديتی ہيں۔"
+      }
+    }
   },
   "common": {
     "save": "محفوظ کریں",

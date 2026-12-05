@@ -102,8 +102,11 @@ func (e *Google) googleDo(ctx context.Context, rawURL string) (*http.Response, e
 }
 
 // googleParams builds the common query parameters for all Google searches.
-func googleParams(query *model.Query) url.Values {
+func googleParams(query *model.Query, maxResults int) url.Values {
 	params := url.Values{}
+	if maxResults <= 0 || maxResults > 100 {
+		maxResults = 100
+	}
 	searchText := query.Text
 	switch query.Category {
 	case model.CategoryFiles:
@@ -112,10 +115,10 @@ func googleParams(query *model.Query) url.Values {
 		searchText += " (filetype:mp3 OR filetype:m4a OR filetype:aac OR filetype:flac OR filetype:ogg OR filetype:wav OR filetype:wma)"
 	}
 	params.Set("q", searchText)
-	params.Set("num", "20")
+	params.Set("num", strconv.Itoa(maxResults))
 	params.Set("hl", "en")
 	if query.Page > 1 {
-		params.Set("start", fmt.Sprintf("%d", (query.Page-1)*20))
+		params.Set("start", fmt.Sprintf("%d", (query.Page-1)*maxResults))
 	}
 	if query.SafeSearch == 2 {
 		params.Set("safe", "active")
@@ -135,7 +138,7 @@ func googleParams(query *model.Query) url.Values {
 
 // searchGeneral performs a general web search
 func (e *Google) searchGeneral(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
-	params := googleParams(query)
+	params := googleParams(query, e.GetConfig().GetMaxResults())
 	reqURL := "https://www.google.com/search?" + params.Encode()
 
 	resp, err := e.googleDo(ctx, reqURL)
@@ -208,7 +211,7 @@ func (e *Google) parseWebResults(html string, query *model.Query) []model.Search
 
 // searchImages performs a Google Images search
 func (e *Google) searchImages(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
-	params := googleParams(query)
+	params := googleParams(query, e.GetConfig().GetMaxResults())
 	params.Set("tbm", "isch")
 	reqURL := "https://www.google.com/search?" + params.Encode()
 
@@ -268,7 +271,7 @@ func (e *Google) parseImageResults(html string, query *model.Query) []model.Sear
 
 // searchNews performs a Google News search
 func (e *Google) searchNews(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
-	params := googleParams(query)
+	params := googleParams(query, e.GetConfig().GetMaxResults())
 	params.Set("tbm", "nws")
 	reqURL := "https://www.google.com/search?" + params.Encode()
 
@@ -339,7 +342,7 @@ func (e *Google) parseNewsResults(html string, query *model.Query) []model.Searc
 
 // searchVideos performs a Google Videos search
 func (e *Google) searchVideos(ctx context.Context, query *model.Query) ([]model.SearchResult, error) {
-	params := googleParams(query)
+	params := googleParams(query, e.GetConfig().GetMaxResults())
 	params.Set("tbm", "vid")
 	reqURL := "https://www.google.com/search?" + params.Encode()
 

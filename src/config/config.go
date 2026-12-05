@@ -5232,6 +5232,54 @@ func (c *ServerConfig) ApplyEnv(env *EnvConfig) {
 		if cacheType := cacheTypeForURL(env.CacheURL); cacheType != "" {
 			c.Server.Cache.Type = cacheType
 		}
+		ignored := make([]string, 0, 6)
+		for _, variable := range []struct {
+			name  string
+			value string
+		}{{"CACHE_TYPE", env.CacheType}, {"CACHE_HOST", env.CacheHost}, {"CACHE_PORT", strconv.Itoa(env.CachePort)}, {"CACHE_DB", strconv.Itoa(env.CacheDB)}, {"CACHE_USER", env.CacheUser}, {"CACHE_PASSWORD", env.CachePassword}} {
+			set := variable.value != ""
+			if variable.name == "CACHE_PORT" {
+				set = env.CachePortSet
+			}
+			if variable.name == "CACHE_DB" {
+				set = env.CacheDBSet
+			}
+			if set {
+				ignored = append(ignored, variable.name)
+			}
+		}
+		if len(ignored) > 0 {
+			slog.Warn("CACHE_URL is set; ignoring separate cache connection variables", "ignored", strings.Join(ignored, ", "))
+		}
+	} else if env.CacheType != "" || env.CacheHost != "" || env.CachePortSet || env.CacheDBSet || env.CacheUser != "" || env.CachePassword != "" {
+		cacheType := strings.ToLower(strings.TrimSpace(env.CacheType))
+		if cacheType == "" && env.CacheHost != "" {
+			cacheType = "valkey"
+		}
+		if cacheType == "" {
+			cacheType = "memory"
+		}
+		switch cacheType {
+		case "valkey", "redis", "memory", "none":
+			c.Server.Cache.Type = cacheType
+		default:
+			slog.Warn("invalid cache type environment variable; using memory cache", "config_key", "server.cache.type", "env", "CACHE_TYPE")
+			cacheType = "memory"
+			c.Server.Cache.Type = cacheType
+		}
+		if cacheType == "valkey" || cacheType == "redis" {
+			c.Server.Cache.URL = ""
+			if env.CacheHost != "" {
+				c.Server.Cache.Host = env.CacheHost
+			}
+			c.Server.Cache.Port = env.CachePort
+			if c.Server.Cache.Port == 0 {
+				c.Server.Cache.Port = 6379
+			}
+			c.Server.Cache.DB = env.CacheDB
+			c.Server.Cache.Username = env.CacheUser
+			c.Server.Cache.Password = env.CachePassword
+		}
 	}
 	if env.I2PEnabled != "" {
 		c.Server.I2P.Enabled = ParseBoolOrDefault("I2P_ENABLED", env.I2PEnabled, c.Server.I2P.Enabled)

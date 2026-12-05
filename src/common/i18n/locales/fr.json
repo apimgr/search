@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Recherchez le Web en privé avec {project_name}."
+    "description": "Recherchez le Web en privé avec {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Rechercher",
+        "description": ""
+      },
+      "history": {
+        "title": "Recherches récentes",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Widgets de la page d'accueil",
+        "description": "Activez des widgets a afficher sur la page d'accueil. Ils vous donnent un acces rapide a des informations utiles."
+      }
+    }
   },
   "common": {
     "save": "Enregistrer",

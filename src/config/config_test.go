@@ -1087,6 +1087,48 @@ func TestConfigApplyEnv(t *testing.T) {
 	}
 }
 
+func TestConfigApplySeparateCacheEnvironment(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.ApplyEnv(&EnvConfig{
+		CacheHost:     "unix:///run/valkey/valkey.sock",
+		CacheUser:     "search",
+		CachePassword: "cache-secret",
+		CacheDB:       3,
+		CacheDBSet:    true,
+	})
+	cacheConfig := cfg.Server.Cache
+	if cacheConfig.Type != "valkey" || cacheConfig.URL != "" || cacheConfig.Host != "unix:///run/valkey/valkey.sock" {
+		t.Fatalf("cache connection = type %q, url %q, host %q", cacheConfig.Type, cacheConfig.URL, cacheConfig.Host)
+	}
+	if cacheConfig.Port != 6379 || cacheConfig.Username != "search" || cacheConfig.Password != "cache-secret" || cacheConfig.DB != 3 {
+		t.Fatalf("cache credentials/settings = port %d username %q db %d", cacheConfig.Port, cacheConfig.Username, cacheConfig.DB)
+	}
+}
+
+func TestConfigApplyCacheTypeKeepsDefaultHost(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.ApplyEnv(&EnvConfig{CacheType: "redis"})
+	if cfg.Server.Cache.Type != "redis" || cfg.Server.Cache.Host != "localhost" || cfg.Server.Cache.Port != 6379 {
+		t.Fatalf("cache config = %#v, want redis at localhost:6379", cfg.Server.Cache)
+	}
+}
+
+func TestConfigApplyCacheURLWinsSeparateEnvironment(t *testing.T) {
+	cfg := DefaultServerConfig()
+	cfg.ApplyEnv(&EnvConfig{
+		CacheURL:     "redis://cache.example.test:6379/2",
+		CacheType:    "valkey",
+		CacheHost:    "ignored.example.test",
+		CachePort:    6380,
+		CachePortSet: true,
+		CacheUser:    "ignored",
+	})
+	cacheConfig := cfg.Server.Cache
+	if cacheConfig.Type != "redis" || cacheConfig.URL != "redis://cache.example.test:6379/2" || cacheConfig.Host != "localhost" || cacheConfig.Port != 6379 {
+		t.Fatalf("CACHE_URL precedence result = %#v", cacheConfig)
+	}
+}
+
 func TestApplyRuntimeEnvIgnoresFirstRunOnlySMTPAndI2P(t *testing.T) {
 	cfg := DefaultServerConfig()
 	originalSMTPHost := cfg.Server.Notifications.Email.SMTP.Host

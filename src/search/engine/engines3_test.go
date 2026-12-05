@@ -225,7 +225,7 @@ func TestBingSearchPagePaginationURL(t *testing.T) {
 
 	// Page 1 → first=1
 	_, _ = engine.Search(ctx, &model.Query{Text: "test", Page: 1, Category: model.CategoryGeneral})
-	// Page 2 → first=11
+	// Page 2 → first=51 because Bing returns up to 50 results per request.
 	_, _ = engine.Search(ctx, &model.Query{Text: "test", Page: 2, Category: model.CategoryGeneral})
 
 	if len(receivedURLs) < 2 {
@@ -234,8 +234,8 @@ func TestBingSearchPagePaginationURL(t *testing.T) {
 	if !strings.Contains(receivedURLs[0], "first=1") {
 		t.Errorf("page 1 URL %q should contain first=1", receivedURLs[0])
 	}
-	if !strings.Contains(receivedURLs[1], "first=11") {
-		t.Errorf("page 2 URL %q should contain first=11", receivedURLs[1])
+	if !strings.Contains(receivedURLs[1], "first=51") {
+		t.Errorf("page 2 URL %q should contain first=51", receivedURLs[1])
 	}
 }
 

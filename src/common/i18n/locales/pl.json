@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Przeszukuj internet prywatnie z {project_name}."
+    "description": "Przeszukuj internet prywatnie z {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Szukaj",
+        "description": ""
+      },
+      "history": {
+        "title": "Ostatnie wyszukiwania",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Widzety strony glownej",
+        "description": "Wlacz widzety, aby wyswietlac je na stronie glownej. Daja szybki dostep do przydatnych informacji."
+      }
+    }
   },
   "common": {
     "save": "Zapisz",

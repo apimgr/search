@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "{project_name} でウェブをプライベートに検索。"
+    "description": "{project_name} でウェブをプライベートに検索。",
+    "sections": {
+      "search": {
+        "title": "検索",
+        "description": ""
+      },
+      "history": {
+        "title": "最近の検索",
+        "description": ""
+      },
+      "widgets": {
+        "title": "ホームページウィジェット",
+        "description": "ホームページに表示するウィジェットを有効にします。役立つ情報にすぐアクセスできます。"
+      }
+    }
   },
   "common": {
     "save": "保存",

@@ -393,7 +393,16 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 		Homepage: api.HomepageResponse{
 			Title:       "Search home",
 			Description: "Homepage description",
+			Actions:     []api.HomepageAction{{ID: "search", Label: "Search now", URL: "/search", Primary: true}},
 			Sections: []api.HomepageSection{{
+				ID:        "search",
+				Title:     "Search",
+				Component: "Search form and suggestions",
+			}, {
+				ID:        "history",
+				Title:     "Recent searches",
+				Component: "Search history",
+			}, {
 				ID:    "resources",
 				Title: "Resources",
 				Items: []api.HomepageItem{{ID: "help", Label: "Help", URL: "/server/help"}},
@@ -414,10 +423,13 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 	if !strings.Contains(body, `action="/search"`) {
 		t.Error("expected search form action")
 	}
-	for _, value := range []string{"Search home", "Homepage description", "Resources", `href="/server/help">Help</a>`} {
+	for _, value := range []string{"Search home", "Homepage description", "Resources", `id="homepage-action-search" href="/search">Search now</a>`, `id="homepage-item-resources-help" href="/server/help"`} {
 		if !strings.Contains(body, value) {
 			t.Errorf("no-JS homepage is missing homepage model value %q", value)
 		}
+	}
+	if strings.Contains(body, `id="homepage-section-history"`) {
+		t.Error("no-JS homepage rendered the JavaScript-only search history component")
 	}
 	for _, required := range []string{
 		`class="page-title"`,
@@ -428,7 +440,7 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 		`<footer class="site-footer">`,
 		`href="#main-content" class="skip-link"`,
 		`href="#navigation" class="skip-link"`,
-		`<main id="main-content" class="site-main">`,
+		`<main id="main-content" class="site-main page-home">`,
 		`<body class="page-home">`,
 		`id="navigation"`,
 	} {

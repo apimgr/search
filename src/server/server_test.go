@@ -925,7 +925,10 @@ func TestServiceWorkerOfflineFallbackUsesStoredTranslations(t *testing.T) {
 		"Object.assign({}, DEFAULT_STRINGS",
 		"async function offlineFallbackResponse(request)",
 		"async function fetchNavigation(request)",
-		"return fetchWithTimeout(request, NAV_TIMEOUT_MS)",
+		"return await fetchWithTimeout(request, NAV_TIMEOUT_MS)",
+		"return fetchWithTimeout(request, remaining)",
+		"timeoutError.name = 'TimeoutError'",
+		"const remaining = deadline - Date.now()",
 		"const offline = self.navigator.onLine === false",
 		"<meta name=\"color-scheme\" content=\"dark light\">",
 		"<meta http-equiv=\"refresh\" content=\"10\">",
@@ -1372,12 +1375,20 @@ func TestHandleHomeAcceptJSON(t *testing.T) {
 		t.Fatalf("JSON response missing success envelope: %s", recorder.Body.String())
 	}
 	homepage, ok := payload["data"].(map[string]interface{})
-	if !ok || len(homepage) != 3 || homepage["title"] != "search" || homepage["description"] != "Search the web privately with search." {
+	if !ok || len(homepage) != 4 || homepage["title"] != "search" || homepage["description"] != "Search the web privately with search." {
 		t.Fatalf("homepage data = %#v, want canonical defaults", payload["data"])
 	}
+	actions, ok := homepage["actions"].([]interface{})
+	if !ok || actions == nil || len(actions) != 0 {
+		t.Fatalf("homepage actions = %#v, want an empty array", homepage["actions"])
+	}
 	sections, ok := homepage["sections"].([]interface{})
-	if !ok || sections == nil || len(sections) != 0 {
-		t.Fatalf("homepage sections = %#v, want an empty array", homepage["sections"])
+	if !ok || sections == nil || len(sections) != 3 {
+		t.Fatalf("homepage sections = %#v, want the declared component sections", homepage["sections"])
+	}
+	first, ok := sections[0].(map[string]interface{})
+	if !ok || first["id"] != "search" || first["component"] != "Search form and suggestions" || first["items"] != nil {
+		t.Fatalf("homepage search section = %#v, want the search component section", sections[0])
 	}
 }
 
@@ -1393,6 +1404,73 @@ func TestHomepageHTMLUsesLocalizedHomepageModel(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), "Recherchez le Web en privé avec search.") {
 		t.Fatal("HTML homepage did not render the request-localized homepage description")
+	}
+	body := response.Body.String()
+	for _, required := range []string{
+		`class="page-home"`,
+		`class="container stack"`,
+		`class="page-header text-center"`,
+		`id="homepage-section-search"`,
+		`aria-labelledby="homepage-section-title-search"`,
+		`class="search-form"`,
+	} {
+		if !strings.Contains(body, required) {
+			t.Errorf("HTML homepage is missing contract markup %q", required)
+		}
+	}
+	if strings.Contains(body, "home-features") || strings.Contains(body, "No Tracking") || strings.Contains(body, "Multiple Engines") {
+		t.Fatal("HTML homepage contains the prohibited features list")
+	}
+}
+
+func TestCustomFooterExtendsDefaultFooter(t *testing.T) {
+	server := newTestServer(t)
+	server.config.Server.Branding.Content = map[string]config.BrandingPageContent{
+		"footer": {Format: "html", Body: "<p>Project footer note</p>"},
+	}
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("User-Agent", "Mozilla/5.0")
+	response := httptest.NewRecorder()
+	server.handleHome(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("home status = %d, want %d", response.Code, http.StatusOK)
+	}
+	body := response.Body.String()
+	footer := strings.Index(body, `<footer class="site-footer">`)
+	custom := strings.Index(body, "Project footer note")
+	if custom < 0 || footer < 0 || custom < footer {
+		t.Fatalf("custom footer block position = %d, application footer position = %d", custom, footer)
+	}
+	branding := strings.Index(body, "Made with")
+	if branding < 0 || custom > branding {
+		t.Fatal("custom footer block was not rendered above the built-in application branding row")
+	}
+	if !strings.Contains(body[footer:], "Made with") {
+		t.Fatal("custom footer content replaced the built-in application branding row")
+	}
+}
+
+func TestEmptyCustomFooterIsOmitted(t *testing.T) {
+	server := newTestServer(t)
+	server.config.Server.Branding.Content = map[string]config.BrandingPageContent{
+		"footer": {Format: "html", Body: " \n\t "},
+	}
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("User-Agent", "Mozilla/5.0")
+	response := httptest.NewRecorder()
+	server.handleHome(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("home status = %d, want %d", response.Code, http.StatusOK)
+	}
+	footer := strings.Index(response.Body.String(), `<footer class="site-footer">`)
+	if footer < 0 {
+		t.Fatal("application footer is missing")
+	}
+	if strings.Contains(response.Body.String()[footer:], `class="container stack">`) {
+		t.Fatal("empty custom footer content rendered an empty block")
+	}
+	if !strings.Contains(response.Body.String(), "Made with") {
+		t.Fatal("empty custom footer content removed the built-in application branding row")
 	}
 }
 

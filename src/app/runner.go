@@ -141,6 +141,11 @@ func Run(ctx context.Context, serverConfig *config.ServerConfig) error {
 	processContext = ctx
 	loadedServerConfig = serverConfig
 	options := serverConfig.Process
+	if needsUnprivilegedCLI(options) {
+		if err := prepareRootCommandPrivileges(); err != nil {
+			return fmt.Errorf("prepare unprivileged command: %w", err)
+		}
+	}
 	flagVersion, flagHelp, flagStatus = options.Version, options.Help, options.Status
 	flagDaemon, flagDebug, flagI2P = options.Daemon, options.Debug, options.I2P
 	flagService, flagMaintenance = options.Service, options.Maintenance
@@ -153,6 +158,91 @@ func Run(ctx context.Context, serverConfig *config.ServerConfig) error {
 	processRawArgs = append([]string{}, options.RawArgs...)
 	runProcess()
 	return nil
+}
+
+func needsUnprivilegedCLI(options config.ProcessOptions) bool {
+	if options.Update == "check" || options.Update == "branch" {
+		return true
+	}
+	if options.Maintenance == "" {
+		return false
+	}
+	if options.Maintenance != "update" {
+		return true
+	}
+	for index, argument := range options.RawArgs {
+		if argument == "--maintenance" && index+2 < len(options.RawArgs) && options.RawArgs[index+1] == "update" {
+			return options.RawArgs[index+2] != "yes"
+		}
+	}
+	return false
+}
+
+type rootCommandPrivilegeHooks struct {
+	containerMode     bool
+	createServiceUser func() (*svcmgr.SystemUser, error)
+	ensureSystemDirs  func() error
+	ensureRuntimeDirs func() error
+	setDirectoryOwner func() error
+	setServiceHome    func() error
+	dropPrivileges    func(string) error
+	verifyPrivileges  func() error
+}
+
+func runRootCommandPrivilegeSetup(hooks rootCommandPrivilegeHooks) error {
+	if hooks.createServiceUser == nil || hooks.ensureRuntimeDirs == nil || hooks.setDirectoryOwner == nil || hooks.setServiceHome == nil || hooks.dropPrivileges == nil || hooks.verifyPrivileges == nil {
+		return errors.New("root command privilege setup is incomplete")
+	}
+	serviceUser, err := hooks.createServiceUser()
+	if err != nil {
+		return fmt.Errorf("create service account: %w", err)
+	}
+	if serviceUser == nil || serviceUser.Name == "" {
+		return errors.New("create service account returned no user")
+	}
+	if !hooks.containerMode {
+		if hooks.ensureSystemDirs == nil {
+			return errors.New("system directory setup is unavailable")
+		}
+		if err := hooks.ensureSystemDirs(); err != nil {
+			return fmt.Errorf("create system directories: %w", err)
+		}
+	}
+	if err := hooks.ensureRuntimeDirs(); err != nil {
+		return fmt.Errorf("create runtime directories: %w", err)
+	}
+	if err := hooks.setDirectoryOwner(); err != nil {
+		return fmt.Errorf("set runtime directory ownership: %w", err)
+	}
+	if err := hooks.setServiceHome(); err != nil {
+		return fmt.Errorf("set service home: %w", err)
+	}
+	if err := hooks.dropPrivileges(serviceUser.Name); err != nil {
+		return fmt.Errorf("drop privileges: %w", err)
+	}
+	if err := hooks.verifyPrivileges(); err != nil {
+		return fmt.Errorf("verify privilege drop: %w", err)
+	}
+	return nil
+}
+
+func prepareRootCommandPrivileges() error {
+	if runtime.GOOS == "windows" || !svcmgr.IsRunningAsRoot() {
+		return nil
+	}
+	containerMode := config.IsRunningInContainer()
+	return runRootCommandPrivilegeSetup(rootCommandPrivilegeHooks{
+		containerMode: containerMode,
+		createServiceUser: func() (*svcmgr.SystemUser, error) {
+			return svcmgr.CreateSystemUser(config.InternalName)
+		},
+		ensureSystemDirs:  func() error { return config.EnsureSystemDirectories(config.InternalName) },
+		ensureRuntimeDirs: config.EnsureDirectories,
+		setDirectoryOwner: func() error { return config.ChownRuntimeDirectories(config.InternalName) },
+		setServiceHome:    func() error { return os.Setenv("HOME", config.GetDataDir()) },
+		dropPrivileges:    svcmgr.DropPrivileges,
+		verifyPrivileges:  svcmgr.VerifyPrivilegesDropped,
+	})
 }
 
 func processArguments() []string {

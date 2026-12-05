@@ -67,6 +67,11 @@ func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 	params := url.Values{}
 	params.Set("wd", query.Text)
 	params.Set("ie", "utf-8")
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 50 {
+		pageSize = 50
+	}
+	params.Set("rn", fmt.Sprintf("%d", pageSize))
 
 	switch query.Category {
 	case model.CategoryImages:
@@ -84,7 +89,7 @@ func (e *Baidu) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 	}
 
 	if query.Page > 1 {
-		params.Set("pn", fmt.Sprintf("%d", (query.Page-1)*10))
+		params.Set("pn", fmt.Sprintf("%d", (query.Page-1)*pageSize))
 	}
 
 	req, err := requestid.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s?%s", searchURL, params.Encode()), nil)

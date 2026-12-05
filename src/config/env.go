@@ -47,6 +47,14 @@ type EnvConfig struct {
 	DatabaseURL string
 	// First-run cache connection URL.
 	CacheURL           string
+	CacheType          string
+	CacheHost          string
+	CachePort          int
+	CachePortSet       bool
+	CacheDB            int
+	CacheDBSet         bool
+	CacheUser          string
+	CachePassword      string
 	ApplicationName    string // Application title
 	ApplicationTagline string // Application description
 }
@@ -70,6 +78,14 @@ func LoadFromEnv() *EnvConfig {
 	cfg.DatabaseToken = initValues.DatabaseToken
 	cfg.DatabaseURL = initValues.DatabaseURL
 	cfg.CacheURL = initValues.CacheURL
+	cfg.CacheType = initValues.CacheType
+	cfg.CacheHost = initValues.CacheHost
+	cfg.CachePort = initValues.CachePort
+	cfg.CachePortSet = initValues.CachePortSet
+	cfg.CacheDB = initValues.CacheDB
+	cfg.CacheDBSet = initValues.CacheDBSet
+	cfg.CacheUser = initValues.CacheUser
+	cfg.CachePassword = initValues.CachePassword
 	cfg.ApplicationName = initValues.ApplicationName
 	cfg.ApplicationTagline = initValues.ApplicationTagline
 	return cfg
@@ -125,6 +141,35 @@ func LoadInitFromEnv() *EnvConfig {
 	cfg.DatabaseDriver = os.Getenv("DATABASE_DRIVER")
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
 	cfg.CacheURL = os.Getenv("CACHE_URL")
+	cfg.CacheType = strings.ToLower(strings.TrimSpace(os.Getenv("CACHE_TYPE")))
+	cfg.CacheHost = strings.TrimSpace(os.Getenv("CACHE_HOST"))
+	cfg.CacheUser = os.Getenv("CACHE_USER")
+	cfg.CachePassword = os.Getenv("CACHE_PASSWORD")
+	rawPort := strings.TrimSpace(os.Getenv("CACHE_PORT"))
+	if rawPort != "" {
+		cfg.CachePortSet = true
+	}
+	if rawPort != "" && cfg.CacheURL == "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port < 1 || port > 65535 {
+			slog.Warn("invalid cache port environment variable; using default", "config_key", "server.cache.port", "env", "CACHE_PORT", "default", 6379)
+			cfg.CachePort = 6379
+		} else {
+			cfg.CachePort = port
+		}
+	}
+	rawDatabase := strings.TrimSpace(os.Getenv("CACHE_DB"))
+	if rawDatabase != "" {
+		cfg.CacheDBSet = true
+	}
+	if rawDatabase != "" && cfg.CacheURL == "" {
+		database, err := strconv.Atoi(rawDatabase)
+		if err != nil || database < 0 {
+			slog.Warn("invalid cache database environment variable; using default", "config_key", "server.cache.db", "env", "CACHE_DB", "default", 0)
+		} else {
+			cfg.CacheDB = database
+		}
+	}
 	cfg.ApplicationName = os.Getenv("APPLICATION_NAME")
 	cfg.ApplicationTagline = os.Getenv("APPLICATION_TAGLINE")
 

@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "با {project_name} وب را به‌صورت خصوصی جست‌وجو کنید."
+    "description": "با {project_name} وب را به‌صورت خصوصی جست‌وجو کنید.",
+    "sections": {
+      "search": {
+        "title": "جستجو",
+        "description": ""
+      },
+      "history": {
+        "title": "جستجوهای اخیر",
+        "description": ""
+      },
+      "widgets": {
+        "title": "ويجت هاي صفحه اصلي",
+        "description": "ويجت ها را براي نمايش در صفحه اصلي فعال کنيد. اين ويجت ها دسترسي سريعي به اطلاعات مفيد مي دهند."
+      }
+    }
   },
   "common": {
     "save": "ذخیره",

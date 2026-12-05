@@ -416,7 +416,7 @@ func TestCommonCSSUsesSharedThemePalettes(t *testing.T) {
 	}
 }
 
-func TestHomepageLogoUsesResponsiveBrandingSizes(t *testing.T) {
+func TestIllustrationsUseResponsiveSizes(t *testing.T) {
 	css, err := GetStaticFile("css/components.css")
 	if err != nil {
 		t.Fatalf("GetStaticFile(components.css) error = %v", err)
@@ -583,20 +583,14 @@ func TestProjectCSSLayersUseRequiredFileOrder(t *testing.T) {
 	}
 }
 
-func TestHomepageBrandingLogoIsBoundedIllustration(t *testing.T) {
+func TestHomepageUsesOnlyDeclaredData(t *testing.T) {
 	template, err := os.ReadFile("template/page/index.tmpl")
 	if err != nil {
 		t.Fatalf("read homepage template: %v", err)
 	}
 	text := string(template)
-	for _, expected := range []string{
-		"class=\"illustration\"",
-		"sizes=\"(max-width: 40rem) 50px, 100px\"",
-		"width=\"200\" height=\"200\"",
-	} {
-		if !strings.Contains(text, expected) {
-			t.Errorf("homepage template is missing bounded branding illustration markup %q", expected)
-		}
+	if strings.Contains(text, "class=\"illustration\"") || strings.Contains(text, "home-features") {
+		t.Fatal("homepage contains content outside the declared homepage model")
 	}
 }
 
@@ -617,16 +611,6 @@ func TestSVGsWithoutDimensionsUseTheIconScale(t *testing.T) {
 		if !strings.Contains(text, rule) {
 			t.Errorf("common.css is missing SVG default sizing rule %q", rule)
 		}
-	}
-}
-
-func TestHomepageFallbackLogoHasExplicitDimensions(t *testing.T) {
-	template, err := os.ReadFile("template/page/index.tmpl")
-	if err != nil {
-		t.Fatalf("read homepage template: %v", err)
-	}
-	if !strings.Contains(string(template), `<svg class="icon" width="20" height="20"`) {
-		t.Fatal("homepage fallback logo SVG must declare 20x20 dimensions")
 	}
 }
 

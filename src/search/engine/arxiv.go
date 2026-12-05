@@ -80,8 +80,9 @@ func (e *ArXiv) Search(ctx context.Context, query *model.Query) ([]model.SearchR
 
 	params := url.Values{}
 	params.Set("search_query", fmt.Sprintf("all:%s", query.Text))
-	params.Set("start", fmt.Sprintf("%d", (query.Page-1)*10))
-	params.Set("max_results", "10")
+	pageSize := e.GetConfig().GetMaxResults()
+	params.Set("start", fmt.Sprintf("%d", (max(query.Page, 1)-1)*pageSize))
+	params.Set("max_results", fmt.Sprintf("%d", pageSize))
 	params.Set("sortBy", "relevance")
 	params.Set("sortOrder", "descending")
 

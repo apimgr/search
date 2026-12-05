@@ -47,7 +47,12 @@ func (e *HackerNews) Search(ctx context.Context, query *model.Query) ([]model.Se
 	params := url.Values{}
 	params.Set("query", query.Text)
 	params.Set("tags", "story")
-	params.Set("hitsPerPage", "10")
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	params.Set("hitsPerPage", fmt.Sprintf("%d", pageSize))
+	params.Set("page", fmt.Sprintf("%d", max(query.Page, 1)-1))
 
 	reqURL := fmt.Sprintf("%s?%s", searchURL, params.Encode())
 

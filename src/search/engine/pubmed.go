@@ -135,7 +135,8 @@ func (e *PubMed) searchIDs(ctx context.Context, query *model.Query) ([]string, e
 	params.Set("db", "pubmed")
 	params.Set("term", query.Text)
 	params.Set("retmode", "xml")
-	params.Set("retmax", "20")
+	pageSize := e.GetConfig().GetMaxResults()
+	params.Set("retmax", fmt.Sprintf("%d", pageSize))
 	params.Set("sort", "relevance")
 	// NCBI E-utilities usage policy: identify the calling tool and, if the
 	// operator provides one, a contact email and API key (raises the rate
@@ -150,7 +151,7 @@ func (e *PubMed) searchIDs(ctx context.Context, query *model.Query) ([]string, e
 
 	// Handle pagination
 	if query.Page > 1 {
-		retstart := (query.Page - 1) * 20
+		retstart := (query.Page - 1) * pageSize
 		params.Set("retstart", fmt.Sprintf("%d", retstart))
 	}
 

@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Ищите в интернете конфиденциально с помощью {project_name}."
+    "description": "Ищите в интернете конфиденциально с помощью {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Искать",
+        "description": ""
+      },
+      "history": {
+        "title": "Недавние запросы",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Виджеты главной страницы",
+        "description": "Включите виджеты для отображения на главной странице. Они дают быстрый доступ к полезной информации."
+      }
+    }
   },
   "common": {
     "save": "Сохранить",

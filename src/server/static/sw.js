@@ -200,22 +200,38 @@ function fetchWithTimeout(request, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const signal = request.signal;
   const abortFromRequest = () => controller.abort();
+  let timedOut = false;
   if (signal) {
     if (signal.aborted) controller.abort();
     else signal.addEventListener('abort', abortFromRequest, { once: true });
   }
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(request, { signal: controller.signal }).finally(() => {
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  return fetch(request, { signal: controller.signal }).catch((error) => {
+    if (timedOut) {
+      const timeoutError = new Error('Request timed out');
+      timeoutError.name = 'TimeoutError';
+      throw timeoutError;
+    }
+    throw error;
+  }).finally(() => {
     clearTimeout(timeout);
     if (signal) signal.removeEventListener('abort', abortFromRequest);
   });
 }
 
 async function fetchNavigation(request) {
+  const deadline = Date.now() + NAV_TIMEOUT_MS;
   try {
     return await fetchWithTimeout(request, NAV_TIMEOUT_MS);
   } catch (error) {
-    return fetchWithTimeout(request, NAV_TIMEOUT_MS);
+    const remaining = deadline - Date.now();
+    if (error.name === 'TimeoutError' || request.signal?.aborted || remaining <= 0) {
+      throw error;
+    }
+    return fetchWithTimeout(request, remaining);
   }
 }
 

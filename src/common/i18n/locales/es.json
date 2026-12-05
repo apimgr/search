@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Busca en la web de forma privada con {project_name}."
+    "description": "Busca en la web de forma privada con {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Buscar",
+        "description": ""
+      },
+      "history": {
+        "title": "Búsquedas recientes",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Widgets de inicio",
+        "description": "Active widgets para mostrarlos en la pagina de inicio. Le permiten acceder rapidamente a informacion util."
+      }
+    }
   },
   "common": {
     "save": "Guardar",

@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Pesquise na web com privacidade usando {project_name}."
+    "description": "Pesquise na web com privacidade usando {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Pesquisar",
+        "description": ""
+      },
+      "history": {
+        "title": "Pesquisas recentes",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Widgets da pagina inicial",
+        "description": "Ative widgets para exibir na pagina inicial. Eles permitem acessar informacoes uteis rapidamente."
+      }
+    }
   },
   "common": {
     "save": "Salvar",

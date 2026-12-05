@@ -41,6 +41,7 @@ type RedisConfig struct {
 	// Individual connection settings
 	Host                   string
 	Port                   int
+	Username               string
 	Password               string
 	DB                     int
 	TLS                    bool
@@ -105,10 +106,10 @@ func NewRedisCache(cfg *RedisConfig) (*RedisCache, error) {
 		}
 	} else {
 		// Host/port based connection
-		addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
 		tlsEnabled = cfg.TLS || cfg.TLSCA != "" || cfg.TLSCert != "" || cfg.TLSKey != ""
 		opts := &redis.Options{
-			Addr:         addr,
+			Addr:         fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+			Username:     cfg.Username,
 			Password:     cfg.Password,
 			DB:           cfg.DB,
 			PoolSize:     cfg.PoolSize,
@@ -116,6 +117,14 @@ func NewRedisCache(cfg *RedisConfig) (*RedisCache, error) {
 			DialTimeout:  cfg.Timeout,
 			ReadTimeout:  cfg.Timeout,
 			WriteTimeout: cfg.Timeout,
+		}
+		if strings.HasPrefix(strings.ToLower(cfg.Host), "unix://") {
+			socketURL, parseErr := url.Parse(strings.TrimSpace(cfg.Host))
+			if parseErr != nil || !strings.EqualFold(socketURL.Scheme, "unix") || socketURL.Host != "" || socketURL.RawQuery != "" || socketURL.Fragment != "" || !filepath.IsAbs(socketURL.Path) || socketURL.Path == "/" {
+				return nil, fmt.Errorf("cache host must be an absolute Unix socket path")
+			}
+			opts.Network = "unix"
+			opts.Addr = filepath.Clean(socketURL.Path)
 		}
 		if tlsEnabled {
 			opts.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: skipVerify}

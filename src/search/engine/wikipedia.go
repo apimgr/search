@@ -58,8 +58,12 @@ func (e *WikipediaEngine) Search(ctx context.Context, query *model.Query) ([]mod
 	// generator=search discovers pages matching the query
 	params.Set("generator", "search")
 	params.Set("gsrsearch", query.Text)
-	params.Set("gsrlimit", "10")
-	params.Set("gsroffset", fmt.Sprintf("%d", query.Page*10))
+	pageSize := e.GetConfig().GetMaxResults()
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	params.Set("gsrlimit", fmt.Sprintf("%d", pageSize))
+	params.Set("gsroffset", fmt.Sprintf("%d", (max(query.Page, 1)-1)*pageSize))
 	// prop=extracts gives the article text
 	params.Set("prop", "extracts")
 	// exintro=true limits to the intro section only

@@ -3318,7 +3318,7 @@ function appendBanner(banner) {
     }
 
     function renderSearchHistory() {
-        var section = document.getElementById('search-history');
+        var section = document.querySelector('[data-js-search-history-section]');
         var list = document.getElementById('search-history-list');
         if (!section || !list) return;
 

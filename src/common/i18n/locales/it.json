@@ -18,7 +18,21 @@
   },
   "homepage": {
     "title": "{project_name}",
-    "description": "Cerca sul web in modo privato con {project_name}."
+    "description": "Cerca sul web in modo privato con {project_name}.",
+    "sections": {
+      "search": {
+        "title": "Cerca",
+        "description": ""
+      },
+      "history": {
+        "title": "Ricerche recenti",
+        "description": ""
+      },
+      "widgets": {
+        "title": "Widget della home page",
+        "description": "Abilita i widget da mostrare nella home page. Ti permettono di vedere rapidamente informazioni utili."
+      }
+    }
   },
   "common": {
     "save": "Salva",
