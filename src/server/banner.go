@@ -121,10 +121,6 @@ func PrintBanner(info *BannerInfo) {
 }
 
 func writeBanner(destination io.Writer, info *BannerInfo) error {
-	return writeBannerWithTokenDisclosure(destination, info, term.IsTerminal(int(os.Stdout.Fd())))
-}
-
-func writeBannerWithTokenDisclosure(destination io.Writer, info *BannerInfo, discloseSetupToken bool) error {
 	bannerOutputMu.Lock()
 	defer bannerOutputMu.Unlock()
 	previousOutput := bannerOutput
@@ -149,7 +145,7 @@ func writeBannerWithTokenDisclosure(destination io.Writer, info *BannerInfo, dis
 			printBannerMicro(info)
 		}
 	}
-	if discloseSetupToken && info != nil && info.SetupToken != "" {
+	if info != nil && info.SetupToken != "" {
 		bannerPrintf("%s\n", bannerTextf(info, "admin_token_once", "token", info.SetupToken))
 	}
 	var err error

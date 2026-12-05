@@ -203,6 +203,8 @@ native screen readers. Use the TUI or CLI for assistive-technology workflows.
 
 On first run, Search creates a minimal `server.yml` and stores credentials in
 `secrets.yml`. The operator token is shown once in the startup banner. Any
+newly generated token is printed on its own line immediately after the banner,
+including in container stdout. Any
 non-secret setting may be stored in `server.yml` or an ordered `server.d/`
 drop-in. The server does not split files or move ordinary settings between
 them. Existing `yaml.d/` directories are renamed to `server.d/` at startup

@@ -136,7 +136,7 @@ and other non-interactive runs never request elevation.
 
 For the Docker command above, access the web interface at `http://172.17.0.1:64580`. A binary installation prints its selected URL when it starts.
 
-On first run, Search auto-generates `server.yml` with defaults and stores the random operator token in the private `secrets.yml` file. The startup banner shows the server URL, startup time, any known Tor/I2P addresses, and the configured SMTP host and port; the first-run token is disclosed once. No setup wizard or admin account is required.
+On first run, Search auto-generates `server.yml` with defaults and stores the random operator token in the private `secrets.yml` file. The startup banner shows the server URL, startup time, any known Tor/I2P addresses, and the configured SMTP host and port. If this start generated the token, it prints once on a separate line immediately after the banner, including to container stdout. No setup wizard or admin account is required for server startup.
 
 ## Installable Browser App
 
