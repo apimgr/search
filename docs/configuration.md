@@ -250,7 +250,7 @@ server:
   # Site description
   description: "Privacy-Respecting Metasearch Engine"
 
-  # Listen port
+  # Example only: 64580 is a random first-run host value, not a default
   port: 64580
 
   # Listen address (empty = all interfaces)
@@ -511,10 +511,12 @@ inbound proxy endpoint.
 ### I2P Eepsite
 
 I2P is enabled by default in application containers and disabled by default on
-bare metal, virtual machines, and system containers. An explicit
-`server.i2p.enabled` setting or `I2P_ENABLED` environment variable overrides
-that default. The server manages its own dedicated `i2pd` process when the
-binary is available. That process has only a private loopback SAM bridge
+bare metal, virtual machines, and system containers. On first run only,
+`I2P_ENABLED=true|false` seeds `server.i2p.enabled`; later changes to the
+environment variable are ignored. Set `server.i2p.enabled` in `server.yml` or
+use `--i2p` / `--i2p=false` for a per-start override. The server manages its
+own dedicated `i2pd` process when the binary is available. That process has
+only a private loopback SAM bridge
 enabled; the server creates the SAM session and stream-forward connection on
 separate sockets. It does not configure an i2pd server tunnel. The destination
 key is stored as one SAM private-key base64 line under the data directory,

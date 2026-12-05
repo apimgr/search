@@ -138,6 +138,18 @@ func TestStartupBannerUsesOneWrite(t *testing.T) {
 	}
 }
 
+func TestStartupBannerOmitsTokenWhenNotGenerated(t *testing.T) {
+	writer := &bannerWriteCounter{}
+	if err := writeBanner(writer, &BannerInfo{
+		AppName: "Search", Language: "en", Version: "1.0.0", Mode: "production",
+	}); err != nil {
+		t.Fatalf("writeBanner() error = %v", err)
+	}
+	if strings.Contains(writer.String(), "Admin token") {
+		t.Fatalf("startup banner disclosed a token without a generated token: %s", writer.String())
+	}
+}
+
 func TestCompactBannerIncludesI2PAddress(t *testing.T) {
 	previous := os.Stdout
 	reader, writer, err := os.Pipe()

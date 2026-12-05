@@ -4990,7 +4990,7 @@ func addConfigComments(node *yaml.Node) {
 	serverSubComments := map[string]string{
 		"title":            "Server title displayed in UI",
 		"description":      "Server description/tagline",
-		"port":             "HTTP port (default: 64580)",
+		"port":             "HTTP listen port (first-run default: random 64000-64999; application container: 80)",
 		"https_port":       "HTTPS port for dual-port mode (optional)",
 		"address":          "Listen address ([::]  for all interfaces)",
 		"mode":             "Application mode: production, development, or debug",

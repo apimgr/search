@@ -193,6 +193,10 @@ func TestAddConfigCommentsServerSubsections(t *testing.T) {
 			subKey := value.Content[j]
 			if subKey.HeadComment != "" {
 				commentedKeys[subKey.Value] = true
+				if subKey.Value == "port" &&
+					(strings.Contains(subKey.HeadComment, "default: 64580") || !strings.Contains(subKey.HeadComment, "random")) {
+					t.Errorf("server.port comment = %q, want context-aware random port description", subKey.HeadComment)
+				}
 			}
 		}
 
