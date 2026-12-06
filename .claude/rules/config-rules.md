@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Use the exact `server.*` configuration keys and documented defaults.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Validate configuration at startup and on reload; keep all settings configurable.
 - Support hot reload through the specified file watcher and preserve safe migration behavior.
 

@@ -57,7 +57,7 @@ Full schemas are documented under `### Data Models` below. Sensitivity classific
 
 | Data | Sensitivity | Storage | Retention |
 |------|------------|---------|-----------|
-| Search queries (per request) | High (potentially identifying) | Transient processing only; never logged or linked to a visitor | Discarded after response |
+| Search queries (per request) | High (potentially identifying) | Never logged or linked to a visitor; only queries passing the `AI.md` recent-search privacy filter enter the bounded in-memory public feed | Request data is discarded after response; filtered feed entries remain until evicted or server restart |
 | User preferences | Low | Stored on the visitor's device; search history and browser-only tools remain local | User-controlled |
 | Search alerts (email + query + tokens) | Medium (PII: email, signed tokens) | Service storage, with tokens protected from disclosure | Until user deletes; opt-in only |
 | Alert deduplication state (URL hashes) | Low | Service storage | Lifetime of alert |
@@ -174,6 +174,24 @@ The following inventory records product-specific API capabilities and routes dec
 | PATCH | `/api/v1/alerts/{token}` | Signed alert token | Update alert settings or pause state | Settings fields or `{"paused": true|false}`; settings updates return alert details and pause-only updates return the paused state | `-` (token-gated REST operation) |
 | GET | `/api/v1/alerts/{token}/rss` | Signed RSS token | Read alert RSS feed | Token in path; returns RSS XML | `-` (Binary) |
 | GET | `/api/v1/server/preferences/sync/import` | None | Import shared browser preferences | Validated preference values in the query; applies accepted values as cookies | `-` (state-changing GET) |
+
+### Page routes
+
+This inventory records the search and alert pages owned by this project and every form action they expose. Shared template pages and actions are defined by AI.md.
+
+| Path | Method | Description |
+|------|--------|-------------|
+| `/` | GET | Search homepage |
+| `/search` | GET | Render search results |
+| `/search` | POST | Search form action; redirects to the shareable GET results page and corresponds to `GET /api/v1/search` |
+| `/direct/{type}/{term}` | GET | Render a direct answer |
+| `/alerts/new` | GET | Render alert creation form |
+| `/alerts` | POST | Create an alert; corresponds to `POST /api/v1/alerts` |
+| `/alerts/created` | GET | Render one-time alert creation result |
+| `/alerts/manage/{token}` | GET | Render alert management page |
+| `/alerts/{token}/update` | POST | Update alert settings; corresponds to `PATCH /api/v1/alerts/{token}` |
+| `/alerts/{token}/pause` | POST | Pause or resume alert; corresponds to `PATCH /api/v1/alerts/{token}` |
+| `/alerts/{token}/delete` | POST | Delete an alert; corresponds to `DELETE /api/v1/alerts/{token}` |
 
 ### Homepage
 

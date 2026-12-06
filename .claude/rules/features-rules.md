@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Use the built-in scheduler for scheduled work and keep its state persistent.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Validate GeoIP MMDB metadata and known-address lookups; treat GeoIP as fail-open risk signal.
 - Keep backup encryption, integrity checks, restore authorization, and rollback behavior per spec.
 - Implement email, metrics, and update behavior with documented configuration and failure handling.

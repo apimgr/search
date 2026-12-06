@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Follow the required project structure and exact OS-specific config/data/cache/log/backup paths.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Keep third-party provenance and required attribution with shipped data and assets.
 - Keep product requirements in IDEA.md and implementation rules in AI.md.
 - Record generated content as owner-owned original content only after the owner explicitly declares it theirs.

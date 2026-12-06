@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Build with `CGO_ENABLED=0` in the prescribed toolchain container.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Provide the `search` server and required `search-cli` companion.
 - Keep CLI behavior, help, errors, and completion surfaces consistent with the spec.
 

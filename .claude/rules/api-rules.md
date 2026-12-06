@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Follow the canonical versioned API route patterns and access rules.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Document every public route with correct methods, schemas, and responses.
 - Keep TLS and Let's Encrypt configuration secure and operator-controlled.
 - Keep GraphQL public and read-only; operator and owner data stays REST-only.

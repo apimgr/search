@@ -9,6 +9,9 @@
 
 ## CRITICAL - ALWAYS DO
 - Render pages with Go templates on the server and make all features work without JavaScript.
+- Keep every state-changing form usable without JavaScript, with a random single-use submit ID; record and replay its response for 10 minutes.
+- Make every submit button show a busy state and reject repeat submits without disabling the button or losing its submitted value.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Build mobile-first responsive layouts with dark/light/auto themes and accessible markup.
 - Bound every SVG; use the prescribed icon sizes and accessible names/hidden decoration.
 - Apply `word-break` rules to prevent long strings from breaking mobile layouts.

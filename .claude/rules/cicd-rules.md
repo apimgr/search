@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Use explicit toolchain-container commands in workflows.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Keep CI behavior aligned across supported providers and use least-privilege permissions.
 - Build/test all required platforms and publish only through the documented workflows.
 

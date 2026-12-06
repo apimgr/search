@@ -4,12 +4,13 @@
 
 ## CRITICAL - NEVER DO
 - Place a Dockerfile in the repository root.
-- Run as root in the final application image or use an unpinned, unsupported build flow.
+- Add a `USER` directive or create a user in the Dockerfile; the binary starts as root and drops privileges after initialization.
 - Put build/runtime secrets in image layers.
 
 ## CRITICAL - ALWAYS DO
 - Store Docker build files under `docker/` and follow the multi-stage image requirements.
-- Use a minimal runtime image, non-root user, health checks, and only required files.
+- Start the application container as root so the binary can initialize permissions and drop privileges itself; keep runtime dependencies minimal and configure health checks.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Keep compose, image labels, build args, and docs consistent with the actual image.
 
 ## Key rules

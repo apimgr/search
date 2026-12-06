@@ -10,6 +10,8 @@
 
 ## CRITICAL - ALWAYS DO
 - Treat AI.md as the read-only implementation source of truth and IDEA.md as product behavior.
+- Change implementation form without removing existing feature behavior; never weaken, skip, or delete a test to make a change pass.
+- For every change, write a regression test from the applicable specification first and verify that it fails before implementing the fix.
 - Keep implementation, IDEA.md, README, API descriptions, and docs synchronized.
 - Finish the current section before following references, then return to the original section.
 - Verify changes against the relevant PARTs and FINAL CHECKPOINT.

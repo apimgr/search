@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Run unit tests through the official Docker toolchain and enforce the configured coverage floor.
+- Derive tests from AI.md and IDEA.md: test ordered steps, observable requirements, defaults, limits, errors, and each UI state; a code change starts with a regression test that fails before the fix.
 - Use local test servers for outbound dependencies and clean project-scoped temporary artifacts.
 - Keep ReadTheDocs documentation, translations, accessibility, and rendered pages aligned with behavior.
 - Run required generators before checking generated API/schema artifacts.

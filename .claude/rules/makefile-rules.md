@@ -9,6 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Keep `help` as the default goal and implement only `build`, `test`, `release`, `docker`, `clean`, `help`.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Run builds and tests through the prescribed Docker Go toolchain with CGO disabled.
 - Keep outputs in the documented locations and ensure cleanup is targeted.
 

@@ -10,6 +10,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Validate all input server-side, use typed errors, and apply the prescribed cache behavior.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Use the canonical database schema, migrations, and transaction boundaries.
 - Hash login passwords with Argon2id; encrypt backup passwords at rest; hash API tokens with SHA-256.
 - Auto-enable Tor support when its binary is found; follow the specified I2P defaults.

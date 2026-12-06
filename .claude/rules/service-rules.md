@@ -8,6 +8,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Complete required privileged initialization before the final privilege drop.
+- Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Detect supported service managers and use exact platform-specific user, unit, and path rules.
 - Keep service install/status/start/stop behavior safe, reversible, and documented.
 
