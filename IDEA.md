@@ -196,9 +196,9 @@ This inventory records the search and alert pages owned by this project and ever
 
 - `title`: `app_name` (`search`)
 - `description`: the configured branding tagline
+- `lead_component`: `Search form and suggestions`
 - `actions`: none
 - `sections`, in order:
-  - `id: search`, `title: Search`, `component: Search form and suggestions`
   - `id: history`, `title: Recent searches`, `component: Search history`
   - `id: widgets`, `title: Homepage Widgets`, `description: Enable widgets to display on the homepage. These let you access useful information at a glance.`, `component: Homepage widget shell`
 - Search history and widgets are optional browser-facing enhancements. The text-browser homepage omits those JavaScript-only components and retains the search form.
