@@ -1,6 +1,6 @@
 {{/* Site banner announcements partial - server-rendered per AI.md PART 16 */}}
 {{/* Each active announcement whose id is absent from dismissed_announcements cookie renders here */}}
-{{/* Forms POST to /announcements/dismiss — works with zero JS; app.js intercepts to skip the reload */}}
+{{/* Forms POST to /server/announcements/dismiss — works with zero JS; app.js intercepts to skip the reload */}}
 {{ define "announcements" }}
 {{ range .Announcements }}
 <div class="site-banner site-banner-{{ .Type }}"
@@ -12,8 +12,8 @@ data-announcement-id="{{ .ID }}">
 <span class="site-banner-text">
   {{ if .Title }}<strong>{{ .Title }}</strong> {{ end }}{{ .Message }}
 </span>
-{{ if .Dismissible }}
-<form method="post" action="/announcements/dismiss" class="site-banner-dismiss">
+{{ if and .Dismissible $.CSRFToken }}
+<form method="post" action="/server/announcements/dismiss" class="site-banner-dismiss">
   <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
   <input type="hidden" name="return_to" value="{{ $.RequestPath }}">
   <input type="hidden" name="id" value="{{ .ID }}">

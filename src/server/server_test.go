@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -187,6 +188,147 @@ func TestAPIRoutesMatchAIAndIDEAContract(t *testing.T) {
 			t.Errorf("API route drift: %s is in OpenAPI but missing from the router", operation)
 		}
 	}
+}
+
+func TestPageRoutesMatchIDEAContract(t *testing.T) {
+	server := newTestServer(t)
+	server.Handler()
+	if server.router == nil {
+		t.Fatal("page route drift: server router was not initialized")
+	}
+
+	want := readIDEAPageInventory(t)
+	for operation := range readAITemplatePageInventory(t) {
+		want[operation] = true
+	}
+	registered := make(map[string]bool)
+	wildcards := make(map[string]bool)
+	var collectRoutes func(chi.Routes, string)
+	collectRoutes = func(routes chi.Routes, prefix string) {
+		for _, route := range routes.Routes() {
+			fullPath := strings.ReplaceAll(prefix+route.Pattern, "/*/", "/")
+			if route.SubRoutes != nil {
+				collectRoutes(route.SubRoutes, prefix+route.Pattern)
+				continue
+			}
+			path := fullPath
+			if !strings.Contains(path, "*") {
+				path = normalizeRoutePath(path)
+			}
+			if strings.HasPrefix(path, "/api/") || path == "/mcp" || strings.HasPrefix(path, "/debug/") {
+				continue
+			}
+			if allMethodsUseSameHandler(route.Handlers) {
+				wildcards[path] = true
+				continue
+			}
+			for method := range route.Handlers {
+				if method == http.MethodHead {
+					continue
+				}
+				if method == "*" {
+					wildcards[path] = true
+					continue
+				}
+				registered[method+" "+path] = true
+			}
+		}
+	}
+	collectRoutes(server.router, "")
+
+	for operation := range want {
+		if operation == "GET /healthz" && !server.config.Server.Healthz.Root.Enabled {
+			continue
+		}
+		if registered[operation] {
+			continue
+		}
+		_, path, _ := strings.Cut(operation, " ")
+		matchedWildcard := false
+		for pattern := range wildcards {
+			if path == pattern || (strings.HasSuffix(pattern, "/*") && strings.HasPrefix(path, strings.TrimSuffix(pattern, "*"))) {
+				matchedWildcard = true
+				break
+			}
+		}
+		if !matchedWildcard {
+			t.Errorf("page route drift: %s is present in AI.md or IDEA.md but missing from the router", operation)
+		}
+	}
+	for operation := range registered {
+		_, path, _ := strings.Cut(operation, " ")
+		if isProjectPageOrActionPath(path) && !want[operation] {
+			t.Errorf("page route drift: %s is registered but missing from AI.md and IDEA.md", operation)
+		}
+	}
+}
+
+func allMethodsUseSameHandler(handlers map[string]http.Handler) bool {
+	if len(handlers) < 8 {
+		return false
+	}
+	var first http.Handler
+	for _, handler := range handlers {
+		if first == nil {
+			first = handler
+			continue
+		}
+		if reflect.ValueOf(handler).Pointer() != reflect.ValueOf(first).Pointer() {
+			return false
+		}
+	}
+	return first != nil
+}
+
+func readIDEAPageInventory(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile("../../IDEA.md")
+	if err != nil {
+		t.Fatalf("read IDEA.md page inventory: %v", err)
+	}
+	lines := strings.Split(string(data), "\n")
+	start := -1
+	for index, line := range lines {
+		if strings.TrimSpace(line) == "### Page routes" {
+			start = index + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatal("page route drift: IDEA.md is missing the ### Page routes inventory")
+	}
+	return parseRouteTable(lines[start:], 2, 1)
+}
+
+func readAITemplatePageInventory(t *testing.T) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile("../../AI.md")
+	if err != nil {
+		t.Fatalf("read AI.md page route inventory: %v", err)
+	}
+	pageRoutes := make(map[string]bool)
+	for operation := range readAITemplateRouteTables(t, strings.Split(string(data), "\n")) {
+		_, path, _ := strings.Cut(operation, " ")
+		if isProjectPageOrActionPath(path) {
+			pageRoutes[operation] = true
+		}
+	}
+	return pageRoutes
+}
+
+func isProjectPageOrActionPath(path string) bool {
+	if strings.HasPrefix(path, "/server/metrics") || strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".txt") {
+		return false
+	}
+	for _, prefix := range []string{"/", "/server/", "/alerts", "/search", "/direct/", "/consent", "/announcements/", "/theme", "/preferences", "/healthz"} {
+		if prefix == "/" && path == "/" {
+			return true
+		}
+		if prefix != "/" && strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func operatorOnlyRoute(routes []swagger.Route, operation string) bool {
@@ -1375,20 +1517,27 @@ func TestHandleHomeAcceptJSON(t *testing.T) {
 		t.Fatalf("JSON response missing success envelope: %s", recorder.Body.String())
 	}
 	homepage, ok := payload["data"].(map[string]interface{})
-	if !ok || len(homepage) != 4 || homepage["title"] != "search" || homepage["description"] != "Search the web privately with search." {
+	if !ok || len(homepage) != 7 || homepage["title"] != "search" || homepage["description"] != "Search the web privately with search." {
 		t.Fatalf("homepage data = %#v, want canonical defaults", payload["data"])
+	}
+	if homepage["badge"] != nil || homepage["lead_component"] != "Search form and suggestions" {
+		t.Fatalf("homepage badge/lead = %#v/%#v, want null badge and search lead", homepage["badge"], homepage["lead_component"])
 	}
 	actions, ok := homepage["actions"].([]interface{})
 	if !ok || actions == nil || len(actions) != 0 {
 		t.Fatalf("homepage actions = %#v, want an empty array", homepage["actions"])
 	}
+	stats, ok := homepage["stats"].([]interface{})
+	if !ok || stats == nil || len(stats) != 0 {
+		t.Fatalf("homepage stats = %#v, want an empty array", homepage["stats"])
+	}
 	sections, ok := homepage["sections"].([]interface{})
-	if !ok || sections == nil || len(sections) != 3 {
+	if !ok || sections == nil || len(sections) != 2 {
 		t.Fatalf("homepage sections = %#v, want the declared component sections", homepage["sections"])
 	}
 	first, ok := sections[0].(map[string]interface{})
-	if !ok || first["id"] != "search" || first["component"] != "Search form and suggestions" || first["items"] != nil {
-		t.Fatalf("homepage search section = %#v, want the search component section", sections[0])
+	if !ok || first["id"] != "history" || first["component"] != "Search history" || first["items"] != nil {
+		t.Fatalf("homepage history section = %#v", sections[0])
 	}
 }
 
@@ -1409,14 +1558,16 @@ func TestHomepageHTMLUsesLocalizedHomepageModel(t *testing.T) {
 	for _, required := range []string{
 		`class="page-home"`,
 		`class="container stack"`,
-		`class="page-header text-center"`,
-		`id="homepage-section-search"`,
-		`aria-labelledby="homepage-section-title-search"`,
-		`class="search-form"`,
+		`class="page-header text-center stack"`,
+		`<form action="/search" method="GET" class="search-form home-search"`,
+		`id="homepage-section-history"`,
 	} {
 		if !strings.Contains(body, required) {
 			t.Errorf("HTML homepage is missing contract markup %q", required)
 		}
+	}
+	if strings.Contains(body, `class="section-card`) {
+		t.Fatal("HTML homepage wrapped the search tool in a section card")
 	}
 	if strings.Contains(body, "home-features") || strings.Contains(body, "No Tracking") || strings.Contains(body, "Multiple Engines") {
 		t.Fatal("HTML homepage contains the prohibited features list")
@@ -5280,6 +5431,29 @@ func TestPreferencesPageKeepsSingleFormActionsAndMovesTools(t *testing.T) {
 			t.Errorf("preference sync page is missing %q", marker)
 		}
 	}
+}
+
+func TestHandleGeneralPreferencesSaveAppliesHeaderThemeForm(t *testing.T) {
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	request := httptest.NewRequest(http.MethodPost, "https://search.example.test/server/preferences", strings.NewReader("theme=light"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Referer", "https://search.example.test/server/about")
+	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1704067200}`)})
+	response := httptest.NewRecorder()
+	server.handleGeneralPreferencesSave(response, request)
+
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/server/about" {
+		t.Fatalf("response = %d, Location %q; want redirect to the referring page", response.Code, response.Header().Get("Location"))
+	}
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "theme" {
+			if cookie.Value != "light" {
+				t.Fatalf("theme cookie = %q, want light", cookie.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("theme cookie was not set")
 }
 
 func TestHandleGeneralPreferencesSavePersistsLocalVideoPreviewPreference(t *testing.T) {

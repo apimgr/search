@@ -298,8 +298,11 @@ type HelpPageResultSectionsItem {
 
 type HomepageResult {
   actions: [HomepageResultActionsItem]
+  badge: HomepageResultBadge
   description: String
+  leadComponent: String
   sections: [HomepageResultSectionsItem]
+  stats: [HomepageResultStatsItem]
   title: String
 }
 
@@ -308,6 +311,11 @@ type HomepageResultActionsItem {
   label: String
   primary: Boolean
   url: String
+}
+
+type HomepageResultBadge {
+  label: String
+  status: String
 }
 
 type HomepageResultSectionsItem {
@@ -323,6 +331,12 @@ type HomepageResultSectionsItemItemsItem {
   id: String
   label: String
   url: String
+}
+
+type HomepageResultStatsItem {
+  id: String
+  label: String
+  value: String
 }
 
 type InstantResult {

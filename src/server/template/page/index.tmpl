@@ -1,9 +1,13 @@
 {{define "content"}}
 {{$root := .}}
 <div class="container stack">
-  <header class="page-header text-center">
+  <header class="page-header text-center stack">
+    {{if .Homepage.Badge}}
+    <p><span class="badge badge-{{.Homepage.Badge.Status}}">{{.Homepage.Badge.Label}}</span></p>
+    {{end}}
     <h1 class="page-title">{{.Homepage.Title}}</h1>
     <p class="page-lead">{{.Homepage.Description}}</p>
+    {{if eq (homepageComponent .Homepage.LeadComponent) "Search form and suggestions"}}{{template "homepage_search" $root}}{{end}}
     {{if .Homepage.Actions}}
     <div class="cluster">
       {{range .Homepage.Actions}}
@@ -13,12 +17,21 @@
     {{end}}
   </header>
 
+  {{if .Homepage.Stats}}
+  <dl class="stats-grid grid text-center">
+    {{range .Homepage.Stats}}
+    <div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
+    {{end}}
+  </dl>
+  {{end}}
+
   {{range .Homepage.Sections}}
   {{$section := .}}
-  <section class="section-card stack{{if eq .Component "Search history"}} search-history{{end}}" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}"{{if eq .Component "Search history"}} hidden data-js-search-history-section{{end}}>
-    <h2 class="section-card-title" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
-    {{if .Description}}<p class="text-muted">{{.Description}}</p>{{end}}
-    {{if eq .Component "Search form and suggestions"}}{{template "homepage_search" $root}}{{end}}
+  <section class="stack{{if eq .Component "Search history"}} search-history{{end}}" id="homepage-section-{{.ID}}"{{if .Title}} aria-labelledby="homepage-section-title-{{.ID}}"{{end}}{{if eq .Component "Search history"}} hidden data-js-search-history-section{{end}}>
+    {{if .Title}}
+    <h2 class="text-center" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
+    {{end}}
+    {{if .Description}}<p class="text-muted text-center">{{.Description}}</p>{{end}}
     {{if eq .Component "Search history"}}
     <div class="search-history-heading">
       <button type="button" class="btn btn-secondary" id="clear-search-history">{{t "preferences.clear_history"}}</button>

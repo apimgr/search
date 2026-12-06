@@ -262,6 +262,9 @@ func (s *Server) ValidateContactShape(r *http.Request, values url.Values, securi
 	if !apiRequest {
 		allowed["website"] = true
 		allowed["csrf_token"] = true
+		if csrfField := strings.TrimSpace(s.config.Server.Security.CSRF.FieldName); csrfField != "" {
+			allowed[csrfField] = true
+		}
 	}
 	for name, entries := range values {
 		if !allowed[name] || len(entries) != 1 {

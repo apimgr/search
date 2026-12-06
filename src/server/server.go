@@ -132,6 +132,8 @@ type Server struct {
 	databaseMirrorSince      time.Time
 	contactSpamMu            sync.Mutex
 	contactSpamState         *contactSpamState
+	submitOnceMu             sync.Mutex
+	submitOnceEntries        map[string]*submitOnceEntry
 	feedQueriesMu            sync.RWMutex
 	feedQueries              []feedQuery
 	blocklistManager         *security.BlocklistManager
@@ -2627,10 +2629,14 @@ func (s *Server) removePIDFile() {
 // mutating browser requests that fail validation receive the canonical 403
 // CSRF_FAILED body.
 func (s *Server) csrfProtect(h http.HandlerFunc) http.HandlerFunc {
+	return s.submitOnce(s.csrfProtectHandler(h)).ServeHTTP
+}
+
+func (s *Server) csrfProtectHandler(h http.Handler) http.Handler {
 	if s.csrf != nil && s.dbManager != nil && s.dbManager.ServerDB() != nil {
 		s.csrf.SetDatabase(s.dbManager.ServerDB())
 	}
-	return s.csrf.Protect(h).ServeHTTP
+	return s.csrf.Protect(h)
 }
 
 // setupRoutes sets up HTTP routes with middleware
@@ -2658,7 +2664,7 @@ func (s *Server) setupRoutes() http.Handler {
 	r.HandleFunc("/", s.handleHome)
 
 	// Search
-	r.HandleFunc("/search", s.handleSearch)
+	r.Get("/search", s.handleSearch)
 	// Alert routes mutate on POST; CSRF-protect them (GET renders pass through).
 	r.HandleFunc("/alerts/new", s.csrfProtect(s.handleAlertNew))
 	r.HandleFunc("/alerts", s.csrfProtect(s.handleAlerts))
@@ -2751,7 +2757,7 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Post("/server/preferences/token/rotate", s.strictRateLimit(s.csrfProtect(s.handleOwnerPrimaryRotate)))
 	r.Post("/server/preferences/token/revoke", s.strictRateLimit(s.csrfProtect(s.handleOwnerPrimaryRevoke)))
 	r.Post("/server/preferences/token/restore", s.strictRateLimit(s.csrfProtect(s.handleOwnerRestore)))
-	r.Post("/server/preferences/tokens/forget", s.csrfProtect(s.handleOwnerTokenForget))
+	r.Post("/server/preferences/token/forget", s.csrfProtect(s.handleOwnerTokenForget))
 	r.Post("/server/preferences/tokens", s.strictRateLimit(s.csrfProtect(s.handleOwnerLinkedCreate)))
 	r.Post("/server/preferences/tokens/{id}/reveal", s.strictRateLimit(s.csrfProtect(s.handleOwnerLinkedReveal)))
 	r.Post("/server/preferences/tokens/{id}/rotate", s.strictRateLimit(s.csrfProtect(s.handleOwnerLinkedRotate)))
@@ -2762,16 +2768,13 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Post("/server/preferences/sync", s.csrfProtect(s.handlePreferencesSync))
 	r.Get("/server/preferences/sync/import", s.handlePreferencesImport)
 
-	// No-JS theme switch (header partial fallback per AI.md PART 16)
-	r.Post("/theme", s.csrfProtect(s.handleThemeSet))
-
 	// Cookie consent and CCPA per AI.md PART 16/PART 12
 	// POST /server/consent: sets cookie_consent JSON cookie (accept/decline/save), redirects back
 	r.Post("/server/consent", s.csrfProtect(s.handleConsent))
 	// POST /server/ccpa: sets/clears ccpa_opt_out cookie, redirects back
 	r.Post("/server/ccpa", s.csrfProtect(s.handleConsentCCPA))
-	// POST /announcements/dismiss: appends id to dismissed_announcements cookie, redirects back
-	r.Post("/announcements/dismiss", s.csrfProtect(s.handleAnnouncementDismiss))
+	// POST /server/announcements/dismiss: appends id to dismissed_announcements cookie, redirects back
+	r.Post("/server/announcements/dismiss", s.csrfProtect(s.handleAnnouncementDismiss))
 
 	// PWA root routes per AI.md PART 16: the service worker must be served from
 	// the root so its scope covers the whole origin; the manifest lives alongside it.

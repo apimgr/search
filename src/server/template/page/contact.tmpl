@@ -26,9 +26,16 @@
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="form_token" value="{{.FormToken}}">
         <input type="hidden" name="review_token" value="{{.ReviewToken}}">
+        <input type="hidden" name="step" value="confirm">
         {{range $key, $value := .ReviewFields}}<input type="hidden" name="{{$key}}" value="{{$value}}">{{end}}
         <label class="form-checkbox"><input type="checkbox" name="confirmed" value="true" required> {{t "contact.confirm_email_statement"}}</label>
-        <button class="btn btn-primary" type="submit" name="step" value="confirm">{{t "common.confirm"}}</button>
+        <button class="btn btn-primary" type="submit">{{t "common.confirm"}}</button>
+      </form>
+      <form class="modal-panel-form" action="/server/contact" method="POST">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="form_token" value="{{.FormToken}}">
+        <input type="hidden" name="review_token" value="{{.ReviewToken}}">
+        {{range $key, $value := .ReviewFields}}<input type="hidden" name="{{$key}}" value="{{$value}}">{{end}}
         <button class="btn btn-secondary" type="submit" name="step" value="edit" formnovalidate>{{t "common.edit"}}</button>
       </form>
     </section>

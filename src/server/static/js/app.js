@@ -23,6 +23,7 @@ function appendBanner(banner) {
     const nativeFetch = window.fetch.bind(window);
     const FETCH_TIMEOUT_MS = 30000;
     const RECOVERY_FLAG = 'search_recovered';
+    const submitButtonStates = new WeakMap();
     const renderedBuildStamp = document.documentElement.dataset.build || '';
     const BOOT_RECOVERY_TIMEOUT_MS = 10000;
     let pendingBuildStamp = '';
@@ -830,6 +831,8 @@ function appendBanner(banner) {
             window.location.reload();
         }).catch(function() {
             form.submit();
+        }).finally(function() {
+            setFormBusy(form, false);
         });
     }
 
@@ -894,6 +897,8 @@ function appendBanner(banner) {
         }).then(function(confirmed) {
             if (confirmed) {
                 form.submit();
+            } else {
+                setFormBusy(form, false);
             }
             return false;
         });
@@ -1564,6 +1569,7 @@ function appendBanner(banner) {
             if (item.type !== 'bang' && !/[:\s]$/.test(item.text)) {
                 var form = input.closest('form');
                 if (form) {
+                    setFormBusy(form, true);
                     form.submit();
                 }
             }
@@ -2741,31 +2747,81 @@ function appendBanner(banner) {
     // ========================================================================
     // FORM DOUBLE-SUBMIT PREVENTION
     // ========================================================================
-    function initFormProtection() {
-        const forms = document.querySelectorAll('form');
-
-        forms.forEach(function(form) {
-            form.addEventListener('submit', function(e) {
-                if (form.dataset.submitting === 'true') {
-                    e.preventDefault();
-                    return false;
-                }
-
-                form.dataset.submitting = 'true';
-
-                const buttons = form.querySelectorAll('button[type="submit"], input[type="submit"], .search-btn');
-                buttons.forEach(function(btn) {
-                    btn.disabled = true;
-                    btn.setAttribute('aria-busy', 'true');
-                });
-
-                setTimeout(function() {
-                    form.dataset.submitting = 'false';
-                    buttons.forEach(function(btn) {
-                        btn.disabled = false;
-                        btn.removeAttribute('aria-busy');
+    function setFormBusy(form, busy, submitter) {
+        if (!form) return;
+        const buttons = Array.from(form.elements).filter(function(element) {
+            return element.type === 'submit';
+        });
+        if (busy) {
+            form.dataset.submitting = 'true';
+            buttons.forEach(function(button) {
+                if (!submitButtonStates.has(button)) {
+                    submitButtonStates.set(button, {
+                        html: button instanceof HTMLInputElement ? '' : button.innerHTML,
+                        value: button instanceof HTMLInputElement ? button.value : '',
+                        name: button instanceof HTMLInputElement ? button.getAttribute('name') : null,
+                        preservedValue: null,
+                        minWidth: button.style.minWidth
                     });
-                }, 5000);
+                }
+                button.style.minWidth = button.offsetWidth + 'px';
+                button.setAttribute('aria-busy', 'true');
+                button.setAttribute('aria-disabled', 'true');
+                const loadingText = button.dataset.loadingText || t('common.submitting', 'Submitting...');
+                if (button instanceof HTMLInputElement) {
+                    const state = submitButtonStates.get(button);
+                    if (button === submitter && state.name) {
+                        const hiddenValue = document.createElement('input');
+                        hiddenValue.type = 'hidden';
+                        hiddenValue.name = state.name;
+                        hiddenValue.value = state.value;
+                        form.appendChild(hiddenValue);
+                        state.preservedValue = hiddenValue;
+                        button.removeAttribute('name');
+                    }
+                    button.value = loadingText;
+                } else {
+                    button.textContent = loadingText;
+                }
+            });
+            return;
+        }
+
+        delete form.dataset.submitting;
+        buttons.forEach(function(button) {
+            const state = submitButtonStates.get(button);
+            button.removeAttribute('aria-busy');
+            button.removeAttribute('aria-disabled');
+            if (!state) return;
+            button.style.minWidth = state.minWidth;
+            if (button instanceof HTMLInputElement) {
+                if (state.preservedValue) state.preservedValue.remove();
+                if (state.name !== null) button.setAttribute('name', state.name);
+                button.value = state.value;
+            } else {
+                button.innerHTML = state.html;
+            }
+            submitButtonStates.delete(button);
+        });
+    }
+
+    function initFormProtection() {
+        document.addEventListener('submit', function(event) {
+            const form = event.target;
+            if (!(form instanceof HTMLFormElement)) return;
+            if (form.method === 'dialog') return;
+            if (form.dataset.submitting === 'true') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            setFormBusy(form, true, event.submitter);
+        }, true);
+
+        window.addEventListener('pageshow', function(event) {
+            if (!event.persisted) return;
+            document.querySelectorAll('form[data-submitting="true"]').forEach(function(form) {
+                setFormBusy(form, false);
             });
         });
     }
@@ -3560,9 +3616,10 @@ function appendBanner(banner) {
 
         // Add custom bang form
         var addBangForm = document.getElementById('add-custom-bang');
-        if (addBangForm) {
-            addBangForm.addEventListener('submit', function(e) {
-                e.preventDefault();
+        var addBangButton = addBangForm && addBangForm.querySelector('button[type="button"]');
+        if (addBangForm && addBangButton) {
+            addBangButton.addEventListener('click', function() {
+                if (!addBangForm.reportValidity()) return;
                 var shortcutInput = document.getElementById('bang-shortcut');
                 var nameInput = document.getElementById('bang-name');
                 var urlInput = document.getElementById('bang-url');
@@ -3575,12 +3632,14 @@ function appendBanner(banner) {
 
                 if (!shortcut || !name || !url) {
                     showPrefStatus(t('preferences.required_fields_error', 'Please fill in all required fields'), true);
+                    setFormBusy(addBangForm, false);
                     return;
                 }
 
                 if (!url.includes('{query}')) {
                     showPrefStatus(t('preferences.required_fields_error', 'Please fill in all required fields'), true);
                     urlInput.focus();
+                    setFormBusy(addBangForm, false);
                     return;
                 }
                 try {
@@ -3591,12 +3650,14 @@ function appendBanner(banner) {
                 } catch (e) {
                     showPrefStatus(t('preferences.required_fields_error', 'Please fill in all required fields'), true);
                     urlInput.focus();
+                    setFormBusy(addBangForm, false);
                     return;
                 }
 
                 var bangs = JSON.parse(localStorage.getItem(BANGS_KEY) || '[]');
                 if (bangs.some(function(b) { return b.shortcut === shortcut; }) || BUILTIN_BANGS.some(function(b) { return b.shortcut === shortcut; })) {
                     showPrefStatus(t('preferences.bang_shortcut_exists', 'A bang with this shortcut already exists'), true);
+                    setFormBusy(addBangForm, false);
                     return;
                 }
 
@@ -3606,6 +3667,13 @@ function appendBanner(banner) {
                 addBangForm.reset();
                 categoryInput.value = 'custom';
                 showPrefStatus(t('preferences.custom_bang_added', 'Custom bang added!'));
+                setFormBusy(addBangForm, false);
+            });
+            addBangForm.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter' && event.target.tagName !== 'TEXTAREA') {
+                    event.preventDefault();
+                    addBangButton.click();
+                }
             });
         }
 
@@ -3825,6 +3893,8 @@ function appendBanner(banner) {
                 }).then(function(confirmed) {
                     if (confirmed) {
                         form.submit();
+                    } else {
+                        setFormBusy(form, false);
                     }
                 });
             }

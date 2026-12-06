@@ -28,6 +28,7 @@ var (
 	feedEmailPattern    = regexp.MustCompile(`(?i)[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+`)
 	feedStreetPattern   = regexp.MustCompile(`(?i)\b\d+\s+[a-z0-9.'-]+\s+(street|st|avenue|ave|road|rd|lane|ln|drive|dr|blvd|court|way|suite|apt)\b|\bpo\s+box\s+\d+`)
 	feedNumberPattern   = regexp.MustCompile(`\d{9,}`)
+	feedPhonePattern    = regexp.MustCompile(`\+?[0-9][0-9 .()\-]*[0-9]`)
 	feedSSNPattern      = regexp.MustCompile(`\b\d{3}-\d{2}-\d{4}\b`)
 	feedSensitiveURL    = regexp.MustCompile(`(?i)https?://[^\s]*[?&](token|key|password|secret)=`)
 	feedTokenPattern    = regexp.MustCompile(`[A-Za-z0-9+/_=-]{20,}`)
@@ -51,23 +52,7 @@ func safeFeedQuery(query string) bool {
 			return false
 		}
 	}
-	phoneDigits := 0
-	phoneOnlyDigits := true
-	for index, r := range query {
-		switch r {
-		case ' ', '-', '.', '(', ')':
-		default:
-			if r == '+' && index == 0 {
-				continue
-			}
-			if r >= '0' && r <= '9' {
-				phoneDigits++
-			} else {
-				phoneOnlyDigits = false
-			}
-		}
-	}
-	if phoneOnlyDigits && phoneDigits >= 7 || feedNumberPattern.MatchString(query) {
+	if hasFeedPhoneNumber(query) || feedNumberPattern.MatchString(query) {
 		return false
 	}
 	for _, run := range feedCardPattern.FindAllString(query, -1) {
@@ -76,6 +61,21 @@ func safeFeedQuery(query string) bool {
 		}
 	}
 	return true
+}
+
+func hasFeedPhoneNumber(query string) bool {
+	for _, candidate := range feedPhonePattern.FindAllString(query, -1) {
+		digits := 0
+		for _, r := range candidate {
+			if r >= '0' && r <= '9' {
+				digits++
+			}
+		}
+		if digits >= 7 {
+			return true
+		}
+	}
+	return false
 }
 
 func luhnValid(value string) bool {

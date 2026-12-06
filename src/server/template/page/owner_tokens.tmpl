@@ -169,7 +169,7 @@
       <button class="btn btn-danger" type="button" popovertarget="forget-owner-popover">{{t "preferences.owner_tokens.forget_saved_token"}}</button>
       <div id="forget-owner-popover" class="owner-token-confirm popover-panel" popover>
         <p>{{t "preferences.owner_tokens.forget_confirm"}}</p>
-        <form action="/server/preferences/tokens/forget" method="POST">
+        <form action="/server/preferences/token/forget" method="POST">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <div class="actions">
             <button class="btn btn-secondary" type="button" popovertarget="forget-owner-popover" popovertargetaction="hide">{{t "common.cancel"}}</button>

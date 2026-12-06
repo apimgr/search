@@ -10009,7 +10009,21 @@
                             }
                           }
                         },
+                        "badge": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            }
+                          }
+                        },
                         "description": {
+                          "type": "string"
+                        },
+                        "lead_component": {
                           "type": "string"
                         },
                         "sections": {
@@ -10047,6 +10061,23 @@
                                 }
                               },
                               "title": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "stats": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "value": {
                                 "type": "string"
                               }
                             }

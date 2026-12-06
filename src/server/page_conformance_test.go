@@ -33,6 +33,48 @@ func newHTMLPageRequest(method, target string, body io.Reader) *http.Request {
 	return request
 }
 
+func TestSearchFormUsesShareableGETResults(t *testing.T) {
+	s := newTestServer(t)
+	router := s.setupRoutes()
+	pageRequest := newHTMLPageRequest(http.MethodGet, "/", nil)
+	page := httptest.NewRecorder()
+	router.ServeHTTP(page, pageRequest)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET / status = %d, want %d", page.Code, http.StatusOK)
+	}
+	document, err := xhtml.Parse(strings.NewReader(page.Body.String()))
+	if err != nil {
+		t.Fatalf("parse homepage: %v", err)
+	}
+	searchForms := 0
+	var checkForms func(*xhtml.Node)
+	checkForms = func(node *xhtml.Node) {
+		if node.Type == xhtml.ElementNode && node.Data == "form" && htmlNodeAttributeValue(node, "action") == "/search" {
+			searchForms++
+			if !strings.EqualFold(htmlNodeAttributeValue(node, "method"), http.MethodGet) {
+				t.Errorf("search form %d method = %q, want GET", searchForms, htmlNodeAttributeValue(node, "method"))
+			}
+			if findHTMLNode(node, "input", "name", "submit_id") != nil || findHTMLNode(node, "input", "name", "csrf_token") != nil {
+				t.Errorf("search form %d includes state-changing POST fields", searchForms)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			checkForms(child)
+		}
+	}
+	checkForms(document)
+	if searchForms == 0 {
+		t.Fatal("homepage rendered no search forms")
+	}
+
+	request := newHTMLPageRequest(http.MethodGet, "/search?category=general&q=privacy+search", nil)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("GET /search status = %d, want %d; body=%q", response.Code, http.StatusOK, response.Body.String())
+	}
+}
+
 func TestServerPageConformance(t *testing.T) {
 	s := newTestServer(t)
 	previousConsent := s.config.Server.Privacy.Consent
@@ -1610,6 +1652,14 @@ func TestContactTypeSurvivesReviewEdit(t *testing.T) {
 		t.Fatalf("GET DMCA form status = %d, want %d", get.Code, http.StatusOK)
 	}
 	csrfToken := conformanceInputValue(t, get.Body.String(), "csrf_token")
+	contactDocument, err := xhtml.Parse(strings.NewReader(get.Body.String()))
+	if err != nil {
+		t.Fatalf("parse DMCA form page: %v", err)
+	}
+	contactForm := findHTMLNode(contactDocument, "form", "class", "section-card contact-form")
+	if contactForm == nil {
+		t.Fatal("non-committing contact form is missing")
+	}
 	csrfCookieName := s.config.Server.Security.CSRF.CookieName
 	if csrfCookieName == "" {
 		csrfCookieName = "csrf_token"
@@ -1660,6 +1710,7 @@ func TestContactTypeSurvivesReviewEdit(t *testing.T) {
 	if review.Code != http.StatusOK || !strings.Contains(review.Body.String(), "Review your report") {
 		t.Fatalf("POST DMCA submit status/body = %d/%q, want rendered review", review.Code, review.Body.String())
 	}
+	assertContactReviewSteps(t, review.Body.String())
 	editForm := url.Values{}
 	for key, values := range form {
 		editForm[key] = append([]string(nil), values...)
@@ -1672,6 +1723,33 @@ func TestContactTypeSurvivesReviewEdit(t *testing.T) {
 	assertContactPageFormFields(t, edit.Body.String(), []string{"type", "name", "email", "reported_url", "copyrighted_work", "good_faith_statement", "accuracy_statement", "signature", "subject", "message", "captcha_answer"}, []string{"reason", "request_kind"}, []string{"name", "email", "reported_url", "copyrighted_work", "good_faith_statement", "accuracy_statement", "signature", "subject", "message", "captcha_answer"})
 	if !strings.Contains(edit.Body.String(), `value="Example Reporter"`) {
 		t.Error("edited DMCA form did not preserve submitted values")
+	}
+}
+
+func assertContactReviewSteps(t *testing.T, body string) {
+	t.Helper()
+	document, err := xhtml.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("parse contact review: %v", err)
+	}
+	forms := make([]*xhtml.Node, 0, 2)
+	var walk func(*xhtml.Node)
+	walk = func(node *xhtml.Node) {
+		if node.Type == xhtml.ElementNode && node.Data == "form" && htmlNodeAttributeValue(node, "action") == "/server/contact" {
+			forms = append(forms, node)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(document)
+	if len(forms) != 2 {
+		t.Fatalf("contact review has %d forms, want confirm and edit forms", len(forms))
+	}
+	confirm := findHTMLNode(forms[0], "input", "value", "confirm") != nil
+	edit := findHTMLNode(forms[1], "button", "value", "edit") != nil
+	if !confirm || !edit {
+		t.Fatalf("contact review steps are incorrect: confirm=%v edit=%v", confirm, edit)
 	}
 }
 
@@ -1832,7 +1910,20 @@ func assertSharedPageComponents(t *testing.T, path, html string) {
 	var required []string
 	switch path {
 	case "/":
-		required = []string{`class="section-card stack`, `class="search-form"`, `class="search-box"`}
+		required = []string{`class="search-form home-search"`, `class="search-box"`}
+		document, err := xhtml.Parse(strings.NewReader(html))
+		if err != nil {
+			t.Fatalf("parse homepage for tool placement: %v", err)
+		}
+		searchForm := findHTMLClassNode(document, "home-search")
+		if searchForm == nil {
+			t.Fatal("homepage is missing its lead search form")
+		}
+		for parent := searchForm.Parent; parent != nil; parent = parent.Parent {
+			if parent.Type == xhtml.ElementNode && hasClass(htmlNodeAttribute(parent, "class"), "section-card") {
+				t.Fatal("homepage wrapped the search tool in a section card")
+			}
+		}
 	case "/server/about":
 		required = []string{`class="section-card"`, `class="hub-list"`, `class="info-list"`}
 	case "/server/help":
@@ -2318,6 +2409,7 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 	assertBodyChromeConformance(t, path, document)
 	mainCount, h1Count, titleCount, containerCount, breadcrumbCount := 0, 0, 0, 0, 0
 	csrfForms := make([]bool, 0)
+	formsWithSubmitID := make([]bool, 0)
 	labelIDs := make(map[string]bool)
 	tables := make([]*xhtml.Node, 0)
 	cards := make([]*xhtml.Node, 0)
@@ -2388,6 +2480,7 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 					}
 				}
 				csrfForms = append(csrfForms, method != http.MethodPost)
+				formsWithSubmitID = append(formsWithSubmitID, false)
 				inForm = true
 			case "input", "select", "textarea":
 				if inForm {
@@ -2410,6 +2503,14 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 						for index := range csrfForms {
 							if !csrfForms[index] {
 								csrfForms[index] = true
+								break
+							}
+						}
+					}
+					if name == "submit_id" {
+						for index := range formsWithSubmitID {
+							if !formsWithSubmitID[index] {
+								formsWithSubmitID[index] = true
 								break
 							}
 						}
@@ -2500,6 +2601,11 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 	for index, formHasCSRF := range csrfForms {
 		if !formHasCSRF {
 			t.Errorf("%s POST form %d has no csrf_token", path, index+1)
+		}
+	}
+	for index, formHasSubmitID := range formsWithSubmitID {
+		if formHasSubmitID {
+			t.Errorf("%s form %d has a removed submit_id field", path, index+1)
 		}
 	}
 	for _, control := range controls {

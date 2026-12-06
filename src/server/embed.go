@@ -80,6 +80,12 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 	return template.FuncMap{
 		"asset":      assetURL,
 		"buildStamp": buildAssetStamp,
+		"homepageComponent": func(value *string) string {
+			if value == nil {
+				return ""
+			}
+			return *value
+		},
 		// i18n functions - use provided funcs or fallback
 		"t": func(key string, args ...interface{}) string {
 			if i18nFuncs != nil {

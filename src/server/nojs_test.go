@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -206,11 +207,13 @@ func TestRenderJSONSearchResults(t *testing.T) {
 // TestRenderNoJSSearch_NoResults covers the empty results branch.
 func TestRenderNoJSSearch_NoResults(t *testing.T) {
 	s := newTestServer(t)
+	s.Handler()
+	csrfToken := setNoJSTestCSRFSecret(t, s)
 	req := httptest.NewRequest(http.MethodGet, "/search?q=nothing", nil)
 	rec := httptest.NewRecorder()
 
 	data := &SearchPageData{
-		PageData: PageData{Lang: "en"},
+		PageData: PageData{Lang: "en", CSRFToken: csrfToken},
 		Query:    "nothing",
 		Category: "general",
 		Results:  []model.SearchResult{},
@@ -237,11 +240,13 @@ func TestRenderNoJSSearch_NoResults(t *testing.T) {
 // TestRenderNoJSSearch_WithResultsAndPagination covers the results and pagination branches.
 func TestRenderNoJSSearch_WithResultsAndPagination(t *testing.T) {
 	s := newTestServer(t)
+	s.Handler()
+	csrfToken := setNoJSTestCSRFSecret(t, s)
 	req := httptest.NewRequest(http.MethodGet, "/search?q=go&page=2", nil)
 	rec := httptest.NewRecorder()
 
 	data := &SearchPageData{
-		PageData:     PageData{Lang: "en"},
+		PageData:     PageData{Lang: "en", CSRFToken: csrfToken},
 		Query:        "go",
 		Category:     "general",
 		TotalResults: 3,
@@ -385,11 +390,14 @@ func TestRenderNoJSSearchTemplateEscapesDynamicHTMLAndRejectsUnsafeURLs(t *testi
 // TestRenderNoJSHome_Basic confirms the home page renders with title and search form.
 func TestRenderNoJSHome_Basic(t *testing.T) {
 	s := newTestServer(t)
+	s.Handler()
+	csrfToken := setNoJSTestCSRFSecret(t, s)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
 	data := &PageData{
-		Lang: "en",
+		Lang:      "en",
+		CSRFToken: csrfToken,
 		Homepage: api.HomepageResponse{
 			Title:       "Search home",
 			Description: "Homepage description",
@@ -459,14 +467,31 @@ func TestRenderNoJSHome_Basic(t *testing.T) {
 // TestRenderNoJSHome_TaglineRendered confirms the tagline appears when configured.
 func TestRenderNoJSHome_TaglineRendered(t *testing.T) {
 	s := newTestServer(t)
+	s.Handler()
+	csrfToken := setNoJSTestCSRFSecret(t, s)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
-	s.renderNoJSHome(rec, req, &PageData{Lang: "en", Homepage: api.HomepageResponse{Title: "search", Description: "Search without JavaScript"}})
+	s.renderNoJSHome(rec, req, &PageData{Lang: "en", CSRFToken: csrfToken, Homepage: api.HomepageResponse{Title: "search", Description: "Search without JavaScript"}})
 
 	body := rec.Body.String()
 	if !strings.Contains(body, "Search without JavaScript") {
 		t.Error("expected tagline text in no-js home output")
 	}
+}
+
+func setNoJSTestCSRFSecret(t *testing.T, server *Server) string {
+	t.Helper()
+	secret := server.csrf
+	secret.secretMu.Lock()
+	previous := append([]byte(nil), secret.secretKey...)
+	secret.secretKey = bytes.Repeat([]byte{0x5a}, 32)
+	secret.secretMu.Unlock()
+	t.Cleanup(func() {
+		secret.secretMu.Lock()
+		secret.secretKey = previous
+		secret.secretMu.Unlock()
+	})
+	return secret.GenerateToken()
 }
 
 // ---------- nojs.go: renderHTMLToText ----------

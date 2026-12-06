@@ -2,9 +2,12 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"mime"
@@ -20,6 +23,21 @@ import (
 	"github.com/apimgr/search/src/common/version"
 )
 
+type normalizedFormBodyDigestKey struct{}
+
+type formBodyDigestReader struct {
+	io.ReadCloser
+	digest hash.Hash
+}
+
+func (reader *formBodyDigestReader) Read(buffer []byte) (int, error) {
+	n, err := reader.ReadCloser.Read(buffer)
+	if n > 0 {
+		_, _ = reader.digest.Write(buffer[:n])
+	}
+	return n, err
+}
+
 func (s *Server) normalizeRequestInputs(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := normalizeQueryInputs(r); err != nil {
@@ -30,6 +48,9 @@ func (s *Server) normalizeRequestInputs(next http.Handler) http.Handler {
 				s.handleError(w, r, http.StatusBadRequest, message, message)
 			}
 			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/server/contact" && r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxContactBodyBytes)
 		}
 		removeMultipartFiles, err := normalizeFormInputs(r)
 		if removeMultipartFiles != nil {
@@ -85,16 +106,22 @@ func normalizeFormInputs(r *http.Request) (func(), error) {
 	}
 	switch mediaType {
 	case "application/x-www-form-urlencoded":
+		digest := sha256.New()
+		r.Body = &formBodyDigestReader{ReadCloser: r.Body, digest: digest}
 		if err := r.ParseForm(); err != nil {
 			return nil, err
 		}
+		*r = *r.WithContext(context.WithValue(r.Context(), normalizedFormBodyDigestKey{}, digest.Sum(nil)))
 	case "multipart/form-data":
+		digest := sha256.New()
+		r.Body = &formBodyDigestReader{ReadCloser: r.Body, digest: digest}
 		if err := r.ParseMultipartForm(8 << 20); err != nil {
 			if r.MultipartForm == nil {
 				return nil, err
 			}
 			return removeMultipartForm(r.MultipartForm), err
 		}
+		*r = *r.WithContext(context.WithValue(r.Context(), normalizedFormBodyDigestKey{}, digest.Sum(nil)))
 	default:
 		return nil, nil
 	}

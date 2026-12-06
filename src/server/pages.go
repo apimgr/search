@@ -2052,8 +2052,7 @@ func (s *Server) handleError(w http.ResponseWriter, r *http.Request, code int, t
 	baseData := s.newPageData(w, r, title, "error")
 	// Never echo the original request path/query back into an error page body -
 	// it may carry sensitive path segments or one-shot tokens (e.g. security
-	// report tracking IDs). The no-JS theme-switch form falls back to "/" when
-	// RequestPath is empty (see handleThemeSet).
+	// report tracking IDs).
 	baseData.RequestPath = ""
 
 	data := &ErrorPageData{
@@ -2388,7 +2387,7 @@ func (s *Server) clearPreferenceCookies(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// handleAnnouncementDismiss handles POST /announcements/dismiss.
+// handleAnnouncementDismiss handles POST /server/announcements/dismiss.
 // Appends the announcement id to the dismissed_announcements cookie and redirects back.
 // Works with zero JS; the dismiss form POSTs here directly.
 func (s *Server) handleAnnouncementDismiss(w http.ResponseWriter, r *http.Request) {

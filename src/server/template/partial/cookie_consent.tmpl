@@ -17,6 +17,7 @@
       {{ end }}
     </span>
     <div class="cookie-buttons">
+      {{if .CSRFToken}}
       <form class="cookie-consent-form" method="post" action="/server/consent">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
@@ -29,6 +30,7 @@
         <input type="hidden" name="choice" value="accept">
         <button type="submit" class="btn btn-primary btn-sm">{{t "common.accept"}}</button>
       </form>
+      {{end}}
       {{if .CookieConsent.ShowPreferences}}
       <button type="button" class="btn btn-secondary btn-sm" data-action="cookie-preferences">{{default "Manage Preferences" .CookieConsent.PreferencesText}}</button>
       {{end}}
@@ -39,7 +41,7 @@
 {{ end }}
 {{ end }}
 {{ define "public/cookie_consent_dialog" }}
-{{ if and .CookieConsent .CookieConsent.Enabled (ne .Page "preferences") }}
+{{ if and .CookieConsent .CookieConsent.Enabled .CSRFToken (ne .Page "preferences") }}
 <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-title">
   <div class="modal-content">
     <div class="dialog-header modal-header">

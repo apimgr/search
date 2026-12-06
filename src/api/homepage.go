@@ -16,10 +16,24 @@ var homepageSectionIDPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 // HomepageResponse is the canonical homepage data rendered at / and returned
 // by GET /api/{api_version}/homepage.
 type HomepageResponse struct {
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	Actions     []HomepageAction  `json:"actions"`
-	Sections    []HomepageSection `json:"sections"`
+	Title         string            `json:"title"`
+	Description   string            `json:"description"`
+	Badge         *HomepageBadge    `json:"badge"`
+	LeadComponent *string           `json:"lead_component"`
+	Actions       []HomepageAction  `json:"actions"`
+	Stats         []HomepageStat    `json:"stats"`
+	Sections      []HomepageSection `json:"sections"`
+}
+
+type HomepageBadge struct {
+	Label  string `json:"label"`
+	Status string `json:"status"`
+}
+
+type HomepageStat struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // HomepageAction is a stable call to action displayed with the homepage title.
@@ -50,12 +64,14 @@ type HomepageItem struct {
 // DefaultHomepage returns the IDEA-backed homepage values, using the exact
 // AI.md defaults when IDEA.md does not define homepage content.
 func DefaultHomepage() HomepageResponse {
+	leadComponent := "Search form and suggestions"
 	return HomepageResponse{
-		Title:       "search",
-		Description: "Search the web privately with search.",
-		Actions:     []HomepageAction{},
+		Title:         "search",
+		Description:   "Search the web privately with search.",
+		LeadComponent: &leadComponent,
+		Actions:       []HomepageAction{},
+		Stats:         []HomepageStat{},
 		Sections: []HomepageSection{
-			{ID: "search", Title: "Search", Component: "Search form and suggestions"},
 			{ID: "history", Title: "Recent searches", Component: "Search history"},
 			{ID: "widgets", Title: "Homepage Widgets", Component: "Homepage widget shell"},
 		},
@@ -76,12 +92,14 @@ func LocalizedHomepage(manager *i18n.Manager, lang, projectName string) Homepage
 	if lang == "" {
 		lang = manager.DefaultLanguage()
 	}
+	leadComponent := "Search form and suggestions"
 	return HomepageResponse{
-		Title:       manager.Tf(lang, "homepage.title", "project_name", projectName),
-		Description: manager.Tf(lang, "homepage.description", "project_name", projectName),
-		Actions:     []HomepageAction{},
+		Title:         manager.Tf(lang, "homepage.title", "project_name", projectName),
+		Description:   manager.Tf(lang, "homepage.description", "project_name", projectName),
+		LeadComponent: &leadComponent,
+		Actions:       []HomepageAction{},
+		Stats:         []HomepageStat{},
 		Sections: []HomepageSection{
-			{ID: "search", Title: manager.T(lang, "homepage.sections.search.title"), Description: manager.T(lang, "homepage.sections.search.description"), Component: "Search form and suggestions"},
 			{ID: "history", Title: manager.T(lang, "homepage.sections.history.title"), Description: manager.T(lang, "homepage.sections.history.description"), Component: "Search history"},
 			{ID: "widgets", Title: manager.T(lang, "homepage.sections.widgets.title"), Description: manager.T(lang, "homepage.sections.widgets.description"), Component: "Homepage widget shell"},
 		},
@@ -99,6 +117,17 @@ func ValidateHomepage(homepage HomepageResponse) error {
 	}
 	if homepage.Actions == nil {
 		return fmt.Errorf("homepage actions must be an array")
+	}
+	if homepage.Stats == nil {
+		return fmt.Errorf("homepage stats must be an array")
+	}
+	if homepage.Badge != nil {
+		if strings.TrimSpace(homepage.Badge.Label) == "" || (homepage.Badge.Status != "ok" && homepage.Badge.Status != "info" && homepage.Badge.Status != "warning" && homepage.Badge.Status != "neutral") {
+			return fmt.Errorf("homepage badge is invalid")
+		}
+	}
+	if homepage.LeadComponent != nil && !knownHomepageComponent(*homepage.LeadComponent) {
+		return fmt.Errorf("homepage lead component is invalid")
 	}
 	if len(homepage.Actions) > 2 {
 		return fmt.Errorf("homepage may have at most two actions")
@@ -118,6 +147,16 @@ func ValidateHomepage(homepage HomepageResponse) error {
 		if action.Primary && index != 0 {
 			return fmt.Errorf("only the first homepage action may be primary")
 		}
+	}
+	seenStats := make(map[string]struct{}, len(homepage.Stats))
+	for index, stat := range homepage.Stats {
+		if !homepageSectionIDPattern.MatchString(stat.ID) || strings.TrimSpace(stat.Label) == "" || strings.TrimSpace(stat.Value) == "" {
+			return fmt.Errorf("homepage stat %d is invalid", index)
+		}
+		if _, ok := seenStats[stat.ID]; ok {
+			return fmt.Errorf("homepage stat ID %q is duplicated", stat.ID)
+		}
+		seenStats[stat.ID] = struct{}{}
 	}
 	seen := make(map[string]struct{}, len(homepage.Sections))
 	for sectionIndex, section := range homepage.Sections {

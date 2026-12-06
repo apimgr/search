@@ -1,8 +1,13 @@
 {{define "content"}}
 <div class="container stack">
-  <header class="page-header text-center">
+  <header class="page-header text-center stack">
     <h1 class="page-title">{{.Homepage.Title}}</h1>
     <p class="page-lead">{{.Homepage.Description}}</p>
+    <form class="search-form home-search" method="get" action="/search" role="search">
+      <label class="visually-hidden" for="home-search-q">{{index .Labels "search.placeholder"}}</label>
+      <input class="search-input input" id="home-search-q" type="search" name="q" placeholder="{{index .Labels "search.placeholder"}}" required autofocus>
+      <button class="search-btn btn btn-primary" type="submit">{{index .Labels "search.button"}}</button>
+    </form>
     {{if .Homepage.Actions}}
     <div class="cluster">
       {{range .Homepage.Actions}}
@@ -12,18 +17,11 @@
     {{end}}
   </header>
   {{range .Homepage.Sections}}
-  {{if or (eq .Component "Search form and suggestions") (not .Component)}}
+  {{if not .Component}}
   {{$section := .}}
   <section class="section-card stack" id="homepage-section-{{.ID}}" aria-labelledby="homepage-section-title-{{.ID}}">
     <h2 class="section-card-title" id="homepage-section-title-{{.ID}}">{{.Title}}</h2>
     {{if .Description}}<p class="text-muted">{{.Description}}</p>{{end}}
-    {{if eq .Component "Search form and suggestions"}}
-    <form class="search-form" method="GET" action="/search" role="search">
-      <label for="q">{{index $.Labels "search.placeholder"}}</label>
-      <input class="search-input input" id="q" type="search" name="q" required autofocus>
-      <button class="search-btn btn btn-primary" type="submit">{{index $.Labels "search.button"}}</button>
-    </form>
-    {{end}}
     {{if .Items}}
     <ul class="hub-list grid">
       {{range .Items}}

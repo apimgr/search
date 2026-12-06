@@ -58,6 +58,9 @@ func TestSafeFeedQueryDropsSensitiveQueries(t *testing.T) {
 		query string
 	}{
 		{name: "phone", query: "+1 (212) 555-0198"},
+		{name: "phone in text", query: "call Jane at 212-555-0198"},
+		{name: "short phone in text", query: "Jane Doe 555-1234"},
+		{name: "phone with separated digits", query: "contact 212 555 0198"},
 		{name: "email", query: "name@example.com"},
 		{name: "street address", query: "42 Main Street"},
 		{name: "po box", query: "PO Box 123"},
