@@ -166,6 +166,9 @@ search --maintenance restore /path/to/backup.tar.gz
 
 # Initialize first-run configuration or get privileged recovery guidance
 search --maintenance setup
+
+# Rotate the pending first-run operator token (root, interactive terminal)
+search --maintenance setup-token
 ```
 
 After a successful restore, the CLI prints the start command detected for the
