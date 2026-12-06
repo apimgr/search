@@ -177,7 +177,7 @@ The following inventory records product-specific API capabilities and routes dec
 
 ### Page routes
 
-This inventory records the search and alert pages owned by this project and every form action they expose. Shared template pages and actions are defined by AI.md.
+This inventory records the search, alert, and project-specific preferences pages owned by this project and every form action they expose. Shared template pages and actions are defined by AI.md.
 
 | Path | Method | Description |
 |------|--------|-------------|
@@ -191,11 +191,13 @@ This inventory records the search and alert pages owned by this project and ever
 | `/alerts/{token}/update` | POST | Update alert settings; corresponds to `PATCH /api/v1/alerts/{token}` |
 | `/alerts/{token}/pause` | POST | Pause or resume alert; corresponds to `PATCH /api/v1/alerts/{token}` |
 | `/alerts/{token}/delete` | POST | Delete an alert; corresponds to `DELETE /api/v1/alerts/{token}` |
+| `/server/preferences/tools` | GET | Render available search tools and categories |
+| `/server/preferences/widgets` | POST | Save homepage widget order from the browser enhancement |
 
 ### Homepage
 
 - `title`: `app_name` (`search`)
-- `description`: the configured branding tagline
+- `description`: the localized `homepage.description` lead
 - `lead_component`: `Search form and suggestions`
 - `actions`: none
 - `sections`, in order:
@@ -2081,7 +2083,7 @@ used by these features.
 
 | Component | Block and elements | Variants | States |
 |-----------|-------------------|----------|--------|
-| Search form and suggestions | `.search-form`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
+| Search form and suggestions | `.search-form`, `.home-search`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
 | Search categories and controls | `.search-categories`, `.search-engines`, `.category-tabs`, `.filter-btn`, `.category-tab`, `.category-link`, `.cat-icon`, `.tab-icon`, `.tab-text`, `.header-search`, `.header-search-input`, `.header-search-btn`, `.subheader`, `.subheader-form`, `.subheader-input`, `.subheader-btn`, `.subheader-adv-btn`, `.advanced-search-trigger`, `.advanced-search-modal`, `.advanced-search-header`, `.advanced-search-title`, `.advanced-search-content`, `.advanced-search-group`, `.advanced-search-group--half`, `.advanced-search-label`, `.advanced-search-control`, `.advanced-search-row`, `.advanced-search-preview`, `.advanced-search-preview-label`, `.advanced-search-preview-value`, `.advanced-search-footer`, `.advanced-search-fallback`, `.advanced-search-fallback-title`, `.advanced-search-fallback-label`, `.advanced-search-fallback-control`, `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link`, `.results-density-compact`, `.results-density-spacious` | Current category | `[aria-current="page"]`, `[aria-selected="true"]`, expanded, collapsed, `.filter-btn[aria-pressed="true"]` |
 | Search history | `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link` | None | Hidden until local history exists |
 | Search results and pagination | `.results-list`, `.result`, `.result-item`, `.result-body`, `.result-title`, `.result-url`, `.result-url-text`, `.result-description`, `.result-date`, `.result-meta`, `.result-engine`, `.result-favicon`, `.result-favicon-image`, `.result-favicon-placeholder`, `.result-link`, `.result-details`, `.result-details-summary`, `.result-details-more`, `.result-details-less`, `.result-details-list`, `.result-detail`, `.result-detail-url`, `.result-detail-label`, `.result-detail-value`, `.search-info`, `.search-info-sep`, `.pagination`, `.end-of-results`, `.loading-more`, `.infinite-scroll-trigger`, `.create-alert-link` | Result density | Loading, empty, end-of-results, `.is-keyboard-selected`, `.result-details[open]` |
