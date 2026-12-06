@@ -304,8 +304,19 @@ func runMaintenanceToken(action, prefix string) {
 	switch action {
 	case "list", "revoke":
 		// handled below
-	case "help", "--help", "":
+	case "help", "--help":
 		printMaintenanceTokenHelp()
+		return
+	case "":
+		cfg := pgpRequireAuthorized()
+		if cfg == nil {
+			return
+		}
+		token := cfg.Server.Token
+		if len(token) > 4 {
+			token = token[:4] + strings.Repeat("*", len(token)-4)
+		}
+		fmt.Printf("adm_****%s\n", token[max(0, len(token)-4):])
 		return
 	default:
 		fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.unknown_token_action", "action", action))

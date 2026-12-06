@@ -821,7 +821,7 @@ func (ml *Mailer) SendUpdateAvailable(currentVersion, newVersion, releaseDate, r
 	vars["release_date"] = localizeEmailDate(releaseDate, lang)
 	vars["release_notes"] = releaseNotes
 	vars["update_url"] = updateURL
-	vars["channel"] = channel
+	vars["channel"] = i18n.T(lang, "update.channel_"+channel)
 	vars["manual_update_command"] = ""
 	if len(manualCommand) > 0 && strings.TrimSpace(manualCommand[0]) != "" {
 		vars["manual_update_command"] = i18n.Tf(lang, "email.update_available.manual_command", "command", manualCommand[0])
@@ -864,13 +864,14 @@ func (ml *Mailer) SendUpdateInstalled(previousVersion, newVersion string) error 
 
 // SendUpdateFailed notifies admins that a staged update failed and the old
 // binary remains active.
-func (ml *Mailer) SendUpdateFailed(version, reason string) error {
+func (ml *Mailer) SendUpdateFailed(version, stage, reason string) error {
 	if !ml.CanSend() || !ml.config.Events.UpdateFailed {
 		return nil
 	}
 	vars := ml.baseVars()
 	vars["version"] = version
-	vars["error"] = reason
+	vars["stage"] = stage
+	vars["reason"] = sanitizeDatabaseError(reason)
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateUpdateFailed, ml.lang(), vars)
 	if err != nil {
 		return err
@@ -1008,13 +1009,15 @@ func (ml *Mailer) securityReportStatusMessage(recipient, trackingID, status stri
 
 // SendMaintenanceRecovered notifies administrators after self-healing exits
 // maintenance mode. The caller applies server.maintenance.notify.on_exit.
-func (ml *Mailer) SendMaintenanceRecovered(cause string, duration time.Duration) error {
+func (ml *Mailer) SendMaintenanceRecovered(cause string, recoveredAt time.Time, status string) error {
 	if !ml.CanSend() {
 		return nil
 	}
 	vars := ml.baseVars()
-	vars["cause"] = cause
-	vars["duration"] = duration.Round(time.Second).String()
+	lang := ml.lang()
+	vars["cause"] = i18n.T(lang, "email.maintenance.cause_"+cause)
+	vars["recovered_at"] = localizeEmailDate(recoveredAt.Format(time.RFC3339), lang)
+	vars["status"] = i18n.T(lang, "health."+status)
 	subject, body, err := NewEmailTemplate().RenderLocalized(TemplateMaintenanceRecovered, ml.lang(), vars)
 	if err != nil {
 		return err
@@ -1025,7 +1028,8 @@ func (ml *Mailer) SendMaintenanceRecovered(cause string, duration time.Duration)
 func sanitizeDatabaseError(message string) string {
 	message = credentialPattern.ReplaceAllString(message, "$1=xxxxx")
 	message = urlUserInfoPattern.ReplaceAllString(message, "://xxxxx@")
-	return bearerPattern.ReplaceAllString(message, "Bearer xxxxx")
+	message = bearerPattern.ReplaceAllString(message, "Bearer xxxxx")
+	return regexp.MustCompile(`(^|[\s(])(/[A-Za-z0-9._~!$&'()+,;=@%/-]+)`).ReplaceAllString(message, "$1[redacted path]")
 }
 
 // SendBackupCompleted notifies admins that a scheduled or manual backup

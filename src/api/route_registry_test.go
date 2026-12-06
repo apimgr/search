@@ -130,6 +130,7 @@ func TestAPIErrorDebugContextIsDebugOnly(t *testing.T) {
 			previousDebug := mode.IsDebugEnabled()
 			if testCase.debug {
 				mode.SetAppMode("debug")
+				mode.SetDebugEnabled(true)
 			} else {
 				mode.SetAppMode("production")
 			}
@@ -187,6 +188,7 @@ func TestStrictOwnerRateLimitDebugContext(t *testing.T) {
 		mode.SetDebugEnabled(previousDebug)
 	}()
 	mode.SetAppMode("debug")
+	mode.SetDebugEnabled(true)
 	handler := &Handler{strictRateLimit: func(*http.Request) (bool, time.Duration, map[string]any) {
 		return false, 12 * time.Second, map[string]any{
 			"check": "rate_limit", "rate_limit_class": "strict", "rate_limit_count": 11,

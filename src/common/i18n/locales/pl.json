@@ -2380,6 +2380,7 @@
     "install_action": "Zainstaluj"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Przekroczono limit żądań",
       "details": "100 żądań w 10 sekund",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Serwer przywrócony - {app_name}",
-        "body": "SERWER PRZYWRÓCONY\n\nOd: {app_name} ({fqdn})\nCzas: {timestamp}\n\nSerwer opuścił tryb konserwacji.\n\nPrzyczyna: {cause}\nCzas trwania: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERWER PRZYWRÓCONY\n\nOd: {app_name} ({fqdn})\nCzas: {timestamp}\n\nSerwer opuścił tryb konserwacji.\n\nPrzyczyna: {cause}\nCzas trwania: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Mało miejsca na dysku — {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Aktualizacja nie powiodła się - {app_name}",
-        "body": "AKTUALIZACJA NIE POWIODŁA SIĘ\n\nOd: {app_name} ({fqdn})\nCzas: {timestamp}\n\nNie udało się zainstalować aktualizacji {version}.\nPrzyczyna: {error}\n\nPoprzednia wersja nadal działa.\n\n--\n{app_name}\n{app_url}"
+        "body": "AKTUALIZACJA NIE POWIODŁA SIĘ\n\nOd: {app_name} ({fqdn})\nCzas: {timestamp}\n\nNie udało się zainstalować aktualizacji {version}.\nPrzyczyna: {reason} ({stage})\n\nPoprzednia wersja nadal działa.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Aktualizacja przygotowana - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Nie udało się wczytać konfiguracji: {error}",
       "setup_already_completed": "Konfiguracja została już ukończona.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Aby skonfigurować ponownie:",
       "setup_reconfigure_edit": "  1. Edytuj bezpośrednio server.yml i uruchom serwer ponownie",
       "setup_reconfigure_command": "  2. Uruchom jako root: sudo {binary} --maintenance setup",

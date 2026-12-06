@@ -108,9 +108,8 @@
 .btn-icon:focus-visible { box-shadow: var(--focus-ring-offset); outline: none; }
 .btn:disabled,
 .btn-icon:disabled { opacity: var(--opacity-disabled, 0.5); cursor: not-allowed; }
-.btn[aria-busy="true"] { cursor: progress; }
-button[aria-busy="true"] { cursor: progress; pointer-events: none; }
-button[aria-busy="true"]::before {
+.btn[aria-busy="true"] { cursor: progress; pointer-events: none; min-inline-size: var(--btn-hold-width, auto); }
+.btn[aria-busy="true"]::before {
   display: inline-block;
   inline-size: 1em;
   block-size: 1em;
@@ -123,7 +122,7 @@ button[aria-busy="true"]::before {
 }
 @keyframes submit-button-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  button[aria-busy="true"]::before { animation-duration: 2.4s; }
+  .btn[aria-busy="true"]::before { animation-duration: 2.4s; }
 }
 .btn--block { display: flex; inline-size: 100%; justify-content: center; }
 .btn:active:not(:disabled) { transform: translateY(1px); }

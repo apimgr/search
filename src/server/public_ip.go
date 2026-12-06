@@ -11,6 +11,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/apimgr/search/src/common/requestid"
 	"io"
@@ -23,20 +24,25 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	sslresolver "github.com/apimgr/search/src/ssl"
 )
 
 // publicIPProviders is the fallback chain used to discover the server's
 // public IPv4 address. The providers return only an IP literal in the body.
 var publicIPProviders = []string{
-	"https://api.ipify.org",
-	"https://ifconfig.me/ip",
-	"https://icanhazip.com",
+	"http://ifcfg.us",
+	"http://ifconfig.co/ip",
+	"http://ifconfig.me/ip",
+	"http://api.ipify.org",
+	"http://icanhazip.com",
+	"http://checkip.amazonaws.com",
 }
 
 // publicIPCache holds the last known good public IPv4 address.
 type publicIPCache struct {
 	mu        sync.RWMutex
 	ip        string
+	ipv6      string
 	updatedAt time.Time
 }
 
@@ -53,47 +59,100 @@ func (s *Server) GetPublicIP() (string, time.Time) {
 	return publicIP.ip, publicIP.updatedAt
 }
 
+// GetPublicIPv6 returns the most recently discovered global-unicast IPv6 address.
+func (s *Server) GetPublicIPv6() (string, time.Time) {
+	publicIP.mu.RLock()
+	defer publicIP.mu.RUnlock()
+	return publicIP.ipv6, publicIP.updatedAt
+}
+
 func cachedPublicIPv4() string {
 	publicIP.mu.RLock()
 	defer publicIP.mu.RUnlock()
 	return publicIP.ip
 }
 
-// refreshPublicIP queries publicIPProviders in order and returns the first
-// well-formed public IPv4 address. On failure it logs a WARN and leaves the
-// cached value untouched, per AI.md PART 8 step 16.
+// refreshPublicIP queries the provider chain over IPv4 and IPv6 independently.
 func (s *Server) refreshPublicIP(ctx context.Context) error {
 	if len(s.publicIPProviders) == 0 {
-		return nil
+		return fmt.Errorf("no public IP providers configured")
 	}
-	client := commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Second})
+	ipv4, ipv4Err := discoverExternalPublicIP(ctx, s.publicIPProviders, false)
+	ipv6, ipv6Err := discoverExternalPublicIP(ctx, s.publicIPProviders, true)
+	if ipv6Err != nil {
+		ipv6, ipv6Err = discoverPublicIPv6()
+	}
+	publicIP.mu.Lock()
+	previousIPv4, previousIPv6 := publicIP.ip, publicIP.ipv6
+	if ipv4Err == nil {
+		publicIP.ip = ipv4
+	}
+	if ipv6 != "" {
+		publicIP.ipv6 = ipv6
+	}
+	publicIP.updatedAt = time.Now()
+	cachedIPv4, cachedIPv6 := publicIP.ip, publicIP.ipv6
+	publicIP.mu.Unlock()
+	sslresolver.SetDiscoveredPublicIPs(cachedIPv4, cachedIPv6)
+	if previousIPv4 != cachedIPv4 || previousIPv6 != cachedIPv6 {
+		slog.Info("Refreshed public IP addresses")
+	}
+	if ipv4Err != nil {
+		slog.Warn("All IPv4 public IP providers failed, keeping previous value", "err", ipv4Err)
+	}
+	if ipv4Err != nil && cachedIPv4 == "" && cachedIPv6 == "" {
+		return errors.Join(ipv4Err, ipv6Err)
+	}
+	return nil
+}
+
+func discoverExternalPublicIP(ctx context.Context, providers []string, ipv6 bool) (string, error) {
+	network := "tcp4"
+	if ipv6 {
+		network = "tcp6"
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, address)
+	}}
+	defer transport.CloseIdleConnections()
+	client := commonhttputil.RetryingClient(&http.Client{Timeout: 5 * time.Second, Transport: transport})
 	var lastErr error
-	for _, url := range s.publicIPProviders {
-		ip, err := fetchPublicIP(ctx, client, url)
-		if err != nil {
-			lastErr = err
-			continue
+	for _, endpoint := range providers {
+		ip, err := fetchPublicAddress(ctx, client, endpoint, ipv6)
+		if err == nil {
+			return ip, nil
 		}
-		publicIP.mu.Lock()
-		previous := publicIP.ip
-		publicIP.ip = ip
-		publicIP.updatedAt = time.Now()
-		publicIP.mu.Unlock()
-		if previous != ip {
-			slog.Info("Refreshed public IP", "provider", url)
-		}
-		return nil
+		lastErr = err
 	}
-	slog.Warn("All public IP providers failed, keeping previous value", "err", lastErr)
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no public IP providers configured")
 	}
-	return lastErr
+	return "", lastErr
+}
+
+func discoverPublicIPv6() (string, error) {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", fmt.Errorf("read local interface addresses: %w", err)
+	}
+	for _, address := range addresses {
+		ip, _, err := net.ParseCIDR(address.String())
+		if err != nil || ip == nil || ip.To4() != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		return ip.String(), nil
+	}
+	return "", nil
 }
 
 // fetchPublicIP makes a single GET against a "what is my IP" endpoint and
 // validates the response is a public, non-private IPv4 literal.
 func fetchPublicIP(ctx context.Context, client *http.Client, url string) (string, error) {
+	return fetchPublicAddress(ctx, client, url, false)
+}
+
+func fetchPublicAddress(ctx context.Context, client *http.Client, url string, ipv6 bool) (string, error) {
 	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
@@ -114,6 +173,12 @@ func fetchPublicIP(ctx context.Context, client *http.Client, url string) (string
 	parsed := net.ParseIP(ipStr)
 	if parsed == nil {
 		return "", fmt.Errorf("%s: invalid IP %q", url, ipStr)
+	}
+	if ipv6 {
+		if parsed.To4() != nil || !parsed.IsGlobalUnicast() || parsed.IsPrivate() || parsed.IsLinkLocalUnicast() {
+			return "", fmt.Errorf("%s: not a public IPv6 address %q", url, ipStr)
+		}
+		return parsed.String(), nil
 	}
 	ip4 := parsed.To4()
 	if ip4 == nil {

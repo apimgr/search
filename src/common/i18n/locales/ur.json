@@ -2380,6 +2380,7 @@
     "install_action": "انسٹال کریں"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "درخواستوں کی حد سے تجاوز",
       "details": "10 سیکنڈ میں 100 درخواستیں",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "سرور بحال ہو گیا - {app_name}",
-        "body": "سرور بحال ہو گیا\n\nمنجانب: {app_name} ({fqdn})\nوقت: {timestamp}\n\nسرور مینٹیننس موڈ سے بحال ہو گیا۔\n\nوجہ: {cause}\nدورانیہ: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "سرور بحال ہو گیا\n\nمنجانب: {app_name} ({fqdn})\nوقت: {timestamp}\n\nسرور مینٹیننس موڈ سے بحال ہو گیا۔\n\nوجہ: {cause}\nدورانیہ: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "ڈسک کی جگہ کم - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "اپ ڈیٹ ناکام ہو گئی - {app_name}",
-        "body": "اپ ڈیٹ ناکام ہو گئی\n\nمنجانب: {app_name} ({fqdn})\nوقت: {timestamp}\n\nاپ ڈیٹ {version} انسٹال نہیں ہو سکی۔\nوجہ: {error}\n\nپچھلا ورژن اب بھی چل رہا ہے۔\n\n--\n{app_name}\n{app_url}"
+        "body": "اپ ڈیٹ ناکام ہو گئی\n\nمنجانب: {app_name} ({fqdn})\nوقت: {timestamp}\n\nاپ ڈیٹ {version} انسٹال نہیں ہو سکی۔\nوجہ: {reason} ({stage})\n\nپچھلا ورژن اب بھی چل رہا ہے۔\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "اپ ڈیٹ تیار کر دی گئی - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "ناکام:  load ترتیب: {error}",
       "setup_already_completed": "سیٹ اپ پہلے ہی مکمل ہو چکا ہے۔",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "دوبارہ ترتیب دینے کے لیے:",
       "setup_reconfigure_edit": "  1. Edit server.yml directly and دوبارہ شروع the سرور",
       "setup_reconfigure_command": "  2. root کے طور پر چلائیں: sudo {binary} --maintenance setup",

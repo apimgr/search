@@ -345,6 +345,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"update_url":            siteURL + "/update",
 		"scheduled_at":          "2026-06-14 02:00:00 UTC",
 		"duration":              "30 minutes",
+		"stage":                 "replace",
 		"cause":                 previewText("cause"),
 		"reason":                previewText("reason"),
 		"affected_services":     "search, alerts",
@@ -359,6 +360,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		"i2p_address":           "",
 		"tracking_id":           "sec_0123456789abcdef",
 		"status":                i18n.T(lang, "security.report_status_state_triaged"),
+		"recovered_at":          localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation()),
 		"status_url":            siteURL + "/server/security/report/sec_0123456789abcdef?token=sample-one-shot-token",
 	}
 	if templateType == TemplateSecurityAlert {
@@ -379,6 +381,15 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 		vars["label_channel"] = i18n.T(lang, "email.update_available.label_channel")
 		vars["label_release_notes"] = i18n.T(lang, "email.update_available.label_release_notes")
 		vars["label_view_update"] = i18n.T(lang, "email.update_available.label_view_update")
+	}
+	if templateType == TemplateUpdateFailed {
+		vars["stage"] = "replace"
+		vars["reason"] = previewText("reason")
+	}
+	if templateType == TemplateMaintenanceRecovered {
+		vars["cause"] = i18n.T(lang, "email.maintenance.cause_self_healing")
+		vars["recovered_at"] = localizedformat.FormatTimeInZone(time.Now(), lang, localizedformat.ServerLocation())
+		vars["status"] = i18n.T(lang, "health.healthy")
 	}
 	for key, value := range previewVariableNamesForLocale(lang, siteName, siteURL) {
 		if _, exists := vars[key]; !exists {

@@ -2380,6 +2380,7 @@
     "install_action": "Instalar"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Limite de solicitações excedido",
       "details": "100 solicitações em 10 segundos",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Servidor recuperado - {app_name}",
-        "body": "SERVIDOR RECUPERADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nO servidor saiu do modo de manutenção.\n\nCausa: {cause}\nDuração: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERVIDOR RECUPERADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nO servidor saiu do modo de manutenção.\n\nCausa: {cause}\nDuração: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Pouco espaço em disco - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Falha na atualização - {app_name}",
-        "body": "FALHA NA ATUALIZAÇÃO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nNão foi possível instalar a atualização {version}.\nMotivo: {error}\n\nA versão anterior continua em execução.\n\n--\n{app_name}\n{app_url}"
+        "body": "FALHA NA ATUALIZAÇÃO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nNão foi possível instalar a atualização {version}.\nMotivo: {reason} ({stage})\n\nA versão anterior continua em execução.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Atualização preparada - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Falha ao carregar a configuração: {error}",
       "setup_already_completed": "Configuração inicial já concluída.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Para reconfigurar:",
       "setup_reconfigure_edit": "  1. Edite server.yml diretamente e reinicie o servidor",
       "setup_reconfigure_command": "  2. Execute como root: sudo {binary} --maintenance setup",

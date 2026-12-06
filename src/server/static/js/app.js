@@ -2757,14 +2757,13 @@ function appendBanner(banner) {
             buttons.forEach(function(button) {
                 if (!submitButtonStates.has(button)) {
                     submitButtonStates.set(button, {
-                        html: button instanceof HTMLInputElement ? '' : button.innerHTML,
+                        label: button instanceof HTMLInputElement ? button.value : button.textContent,
                         value: button instanceof HTMLInputElement ? button.value : '',
                         name: button instanceof HTMLInputElement ? button.getAttribute('name') : null,
-                        preservedValue: null,
-                        minWidth: button.style.minWidth
+                        preservedValue: null
                     });
                 }
-                button.style.minWidth = button.offsetWidth + 'px';
+                button.style.setProperty('--btn-hold-width', button.offsetWidth + 'px');
                 button.setAttribute('aria-busy', 'true');
                 button.setAttribute('aria-disabled', 'true');
                 const loadingText = button.dataset.loadingText || t('common.submitting', 'Submitting...');
@@ -2792,14 +2791,14 @@ function appendBanner(banner) {
             const state = submitButtonStates.get(button);
             button.removeAttribute('aria-busy');
             button.removeAttribute('aria-disabled');
+            button.style.removeProperty('--btn-hold-width');
             if (!state) return;
-            button.style.minWidth = state.minWidth;
             if (button instanceof HTMLInputElement) {
                 if (state.preservedValue) state.preservedValue.remove();
                 if (state.name !== null) button.setAttribute('name', state.name);
                 button.value = state.value;
             } else {
-                button.innerHTML = state.html;
+                button.textContent = state.label;
             }
             submitButtonStates.delete(button);
         });

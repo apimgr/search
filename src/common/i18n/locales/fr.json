@@ -2380,6 +2380,7 @@
     "install_action": "Installer"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Limite de requêtes dépassée",
       "details": "100 requêtes en 10 secondes",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Serveur rétabli - {app_name}",
-        "body": "SERVEUR RÉTABLI\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLe serveur est sorti du mode maintenance.\n\nCause : {cause}\nDurée : {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERVEUR RÉTABLI\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLe serveur est sorti du mode maintenance.\n\nCause : {cause}\nDurée : {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Espace disque faible - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Échec de la mise à jour - {app_name}",
-        "body": "ÉCHEC DE LA MISE À JOUR\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa mise à jour {version} n’a pas pu être installée.\nMotif : {error}\n\nLa version précédente reste en cours d’exécution.\n\n--\n{app_name}\n{app_url}"
+        "body": "ÉCHEC DE LA MISE À JOUR\n\nDe : {app_name} ({fqdn})\nHeure : {timestamp}\n\nLa mise à jour {version} n’a pas pu être installée.\nMotif : {reason} ({stage})\n\nLa version précédente reste en cours d’exécution.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Mise à jour prête - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Impossible de charger la configuration : {error}",
       "setup_already_completed": "La configuration initiale est déjà terminée.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Pour reconfigurer :",
       "setup_reconfigure_edit": "  1. Modifiez directement server.yml et redémarrez le serveur",
       "setup_reconfigure_command": "  2. Exécutez en tant que root : sudo {binary} --maintenance setup",

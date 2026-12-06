@@ -370,6 +370,8 @@ func TestServerBannerDebugStateUsesConfigMode(t *testing.T) {
 }
 
 func TestApplyLoadedConfigModeUsesFileBackedModeAndDebugState(t *testing.T) {
+	t.Setenv("MODE", "production")
+	mode.FromEnv()
 	previousMode := mode.GetCurrentAppMode()
 	previousDebug := mode.IsDebugEnabled()
 	t.Cleanup(func() {

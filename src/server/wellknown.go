@@ -106,13 +106,15 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	webSecurity := s.config.Web.Security
 	// Contact 1 (REQUIRED per RFC 9116): primary vulnerability-reporting channel
 	if webSecurity.ReportURL != "" {
-		writeResponseFormatted(w, "Contact: %s\n", webSecurity.ReportURL)
+		if _, ok := httputil.BuildAbsoluteURL(r, "/"); ok {
+			writeResponseFormatted(w, "Contact: %s\n", webSecurity.ReportURL)
+		}
 	}
 
 	// Contact 2: rotating report-form URL per AI.md PART 11.
 	if s.config.Server.Pages.Contact.Enabled {
 		securityID := security.GenerateSecurityID(s.config.Server.Security.InstallationSecret, time.Now().Unix())
-		if contactURL := httputil.BuildURL(r, "/server/contact?security_id="+url.QueryEscape(securityID)); contactURL != "" {
+		if contactURL, ok := httputil.BuildAbsoluteURL(r, "/server/contact?security_id="+url.QueryEscape(securityID)); ok {
 			writeResponseFormatted(w, "Contact: %s\n", contactURL)
 		}
 	}
@@ -136,7 +138,9 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 	if strings.Contains(contact, "@") && !strings.HasPrefix(contact, "mailto:") && !strings.HasPrefix(contact, "https://") && !strings.HasPrefix(contact, "tel:") {
 		contact = "mailto:" + contact
 	}
-	writeResponseFormatted(w, "Contact: %s\n", contact)
+	if contact != "" {
+		writeResponseFormatted(w, "Contact: %s\n", contact)
+	}
 
 	// Expires (REQUIRED per RFC 9116)
 	// Must be in ISO 8601 format (YYYY-MM-DDTHH:MM:SSZ)
@@ -167,7 +171,7 @@ func (s *Server) handleSecurityTxtEnhanced(w http.ResponseWriter, r *http.Reques
 
 	// Canonical (OPTIONAL per RFC 9116)
 	// Canonical URL of the security.txt file
-	if canonicalURL := httputil.BuildURL(r, "/.well-known/security.txt"); canonicalURL != "" {
+	if canonicalURL, ok := httputil.BuildAbsoluteURL(r, "/.well-known/security.txt"); ok {
 		writeResponseFormatted(w, "Canonical: %s\n", canonicalURL)
 	}
 }
@@ -245,7 +249,7 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 
 	// API section
 	writeResponseFormatted(w, "## %s\n", localized("api_heading"))
-	if apiURL := httputil.BuildURL(r, "/api/"+apiVersion); apiURL != "" {
+	if apiURL, ok := httputil.BuildAbsoluteURL(r, "/api/"+apiVersion); ok {
 		writeResponseFormatted(w, "%s: %s\n", localized("base_url"), apiURL)
 	}
 	writeResponseFormatted(w, "%s: %s %s %s\n", localized("authentication"), localized("rest_open"), localized("token_ownership"), localized("mcp_bearer"))
@@ -261,7 +265,7 @@ func (s *Server) handleLlmsTxt(w http.ResponseWriter, r *http.Request) {
 	}
 	writeRateLimit(localized("rate_limit_read"), s.config.Server.RateLimit.Read)
 	writeRateLimit(localized("rate_limit_write"), s.config.Server.RateLimit.Write)
-	if mcpURL := httputil.BuildURL(r, "/mcp"); mcpURL != "" {
+	if mcpURL, ok := httputil.BuildAbsoluteURL(r, "/mcp"); ok {
 		writeResponseFormatted(w, "%s: %s (Streamable HTTP; %s)\n", localized("mcp"), mcpURL, localized("mcp_bearer"))
 	}
 	writeResponseText(w, "\n")

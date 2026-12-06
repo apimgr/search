@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -145,23 +146,29 @@ func GenerateSpec(cfg *config.ServerConfig, baseURL string, routes []Route) *Ope
 			Title:       "Search API",
 			Description: "Privacy-respecting metasearch engine API",
 			Version:     config.Version,
-			Contact: &Contact{
-				Name:  "apimgr",
-				URL:   "https://github.com/apimgr/search",
-				Email: "noreply@" + extractHost(baseURL),
-			},
-		},
-		Servers: []Server{
-			{
-				URL:         baseURL,
-				Description: "Search API Server",
-			},
+			Contact:     openAPIContact(baseURL),
 		},
 		Paths:      routePaths(listedRoutes),
 		Components: generateComponents(),
 	}
+	if absoluteURLBase(baseURL) {
+		spec.Servers = []Server{{URL: baseURL, Description: "Search API Server"}}
+	}
 
 	return spec
+}
+
+func openAPIContact(baseURL string) *Contact {
+	contact := &Contact{Name: "apimgr", URL: "https://github.com/apimgr/search"}
+	if absoluteURLBase(baseURL) {
+		contact.Email = "noreply@" + extractHost(baseURL)
+	}
+	return contact
+}
+
+func absoluteURLBase(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.IsAbs() && parsed.Scheme != "" && parsed.Host != ""
 }
 
 // openAPILocalizationKey returns the stable swagger.* catalog key for one
@@ -399,10 +406,16 @@ func SpecHandler(_ *config.ServerConfig) http.HandlerFunc {
 			return
 		}
 		baseURL := buildBaseURL(r)
-		spec.Servers = []Server{{URL: baseURL, Description: "Search API Server"}}
+		spec.Servers = nil
+		if absoluteURLBase(baseURL) {
+			spec.Servers = []Server{{URL: baseURL, Description: "Search API Server"}}
+		}
 		spec.Info.Version = config.Version
 		if spec.Info.Contact != nil {
-			spec.Info.Contact.Email = "noreply@" + extractHost(baseURL)
+			spec.Info.Contact.Email = ""
+			if absoluteURLBase(baseURL) {
+				spec.Info.Contact.Email = "noreply@" + extractHost(baseURL)
+			}
 		}
 		lang, _ := i18n.DetectRequestLocale(r)
 		translateOpenAPISpec(&spec, lang)

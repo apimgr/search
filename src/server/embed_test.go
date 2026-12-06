@@ -54,13 +54,22 @@ func TestMarkdownToHTMLSanitizesRenderedContent(t *testing.T) {
 
 func TestOperatorContentHeadingsStayBelowCardHeading(t *testing.T) {
 	got := string(sanitizeOperatorHTMLWithHeadingFloor("<h1>Page title</h1><h2>Section</h2><h4>Subsection</h4>", false, operatorContentHeadingFloor("about")))
-	for _, want := range []string{"<h3>Page title</h3>", "<h3>Section</h3>", "<h4>Subsection</h4>"} {
+	for _, want := range []string{"<h3>Page title</h3>", "<h4>Section</h4>", "<h5>Subsection</h5>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("operator content heading output %q missing %q", got, want)
 		}
 	}
 	if strings.Contains(got, "<h1>") || strings.Contains(got, "<h2>") {
 		t.Errorf("operator content retained a page or card heading: %s", got)
+	}
+}
+
+func TestOperatorContentHeadingsRelevelFromShallowestWithoutSkipping(t *testing.T) {
+	got := string(sanitizeOperatorHTMLWithHeadingFloor("<h2>First</h2><h5>Deep</h5><h6>Deeper</h6>", false, operatorContentHeadingFloor("privacy")))
+	for _, want := range []string{"<h3>First</h3>", "<h4>Deep</h4>", "<h5>Deeper</h5>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("operator content heading output %q missing %q", got, want)
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ func enableDebugTestMode(t *testing.T) {
 	previousMode := mode.GetCurrentAppMode()
 	previousDebug := mode.IsDebugEnabled()
 	mode.SetAppMode("debug")
+	mode.SetDebugEnabled(true)
 	t.Cleanup(func() {
 		mode.SetAppMode(previousMode.String())
 		mode.SetDebugEnabled(previousDebug)

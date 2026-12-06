@@ -290,6 +290,22 @@ func TestMCPRequiresBearerAuthentication(t *testing.T) {
 	}
 }
 
+func TestMCPRejectsNotificationsBeforeRoutingHeaders(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`))
+	request.Header.Set("Authorization", "Bearer "+cfg.GetServerSettingsSnapshot().Token)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	newMCPTestRouter(cfg).ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+	want := `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}` + "\n"
+	if response.Body.String() != want {
+		t.Fatalf("notification response = %q, want %q", response.Body.String(), want)
+	}
+}
+
 func TestMCPLegacyInitializeIsRejectedWithoutNegotiation(t *testing.T) {
 	cfg := config.DefaultServerConfig()
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":11,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`))

@@ -1978,6 +1978,7 @@ func TestMiddlewareCORSExplicitlyDisabled(t *testing.T) {
 func TestMiddlewareCORSDoesNotUseServerFQDN(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	cfg := config.DefaultServerConfig()
+	cfg.Server.Port = 8080
 	cfg.Server.FQDN = "reference-only.example"
 	cfg.Server.CORS.AllowedOrigins = []string{"https://allowed.example"}
 	mw := NewMiddleware(cfg, nil)
@@ -2022,6 +2023,31 @@ func TestMCPOriginAllowlistUsesResolvedOriginsWithoutWildcard(t *testing.T) {
 	parsed, _ := url.Parse("https://wildcard.example")
 	if middleware.mcpOriginAllowed(nil, parsed) {
 		t.Fatal("wildcard CORS origin must not authorize an MCP origin")
+	}
+}
+
+func TestMCPOwnOriginRequiresConfiguredOrLocalHost(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultServerConfig()
+	cfg.Server.Port = 8080
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/mcp", nil)
+	request.RemoteAddr = "127.0.0.1:53000"
+	for _, test := range []struct {
+		origin string
+		want   bool
+	}{
+		{origin: "http://127.0.0.1:8080", want: true},
+		{origin: "http://localhost:8080", want: true},
+		{origin: "http://attacker.example:8080", want: false},
+		{origin: "http://127.0.0.1:9999", want: false},
+	} {
+		origin, err := url.Parse(test.origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mcpOwnOriginAllowed(cfg, request, origin); got != test.want {
+			t.Errorf("mcpOwnOriginAllowed(%q) = %t, want %t", test.origin, got, test.want)
+		}
 	}
 }
 

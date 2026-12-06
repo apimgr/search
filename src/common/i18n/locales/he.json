@@ -2380,6 +2380,7 @@
     "install_action": "התקנה"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "חריגה ממגבלת הבקשות",
       "details": "100 בקשות בתוך 10 שניות",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "השרת חזר לפעולה - {app_name}",
-        "body": "השרת חזר לפעולה\n\nמאת: {app_name} ({fqdn})\nשעה: {timestamp}\n\nהשרת התאושש ממצב תחזוקה.\n\nסיבה: {cause}\nמשך: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "השרת חזר לפעולה\n\nמאת: {app_name} ({fqdn})\nשעה: {timestamp}\n\nהשרת התאושש ממצב תחזוקה.\n\nסיבה: {cause}\nמשך: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "שטח דיסק נמוך - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "העדכון נכשל - {app_name}",
-        "body": "העדכון נכשל\n\nמאת: {app_name} ({fqdn})\nזמן: {timestamp}\n\nלא ניתן להתקין את העדכון {version}.\nסיבה: {error}\n\nהגרסה הקודמת עדיין פועלת.\n\n--\n{app_name}\n{app_url}"
+        "body": "העדכון נכשל\n\nמאת: {app_name} ({fqdn})\nזמן: {timestamp}\n\nלא ניתן להתקין את העדכון {version}.\nסיבה: {reason} ({stage})\n\nהגרסה הקודמת עדיין פועלת.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "העדכון הוכן - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "טעינת התצורה נכשלה: {error}",
       "setup_already_completed": "ההתקנה כבר הושלמה.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "להגדרה מחדש:",
       "setup_reconfigure_edit": "  1. ערוך את server.yml ישירות והפעל מחדש את השרת",
       "setup_reconfigure_command": "  2. הפעל כ-root: sudo {binary} --maintenance setup",

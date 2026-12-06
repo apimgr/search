@@ -2380,6 +2380,7 @@
     "install_action": "نصب"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "محدودیت درخواست رد شد",
       "details": "۱۰۰ درخواست در ۱۰ ثانیه",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "بازیابی سرور - {app_name}",
-        "body": "سرور بازیابی شد\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nسرور از حالت نگهداری بازیابی شد.\n\nعلت: {cause}\nمدت: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "سرور بازیابی شد\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nسرور از حالت نگهداری بازیابی شد.\n\nعلت: {cause}\nمدت: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "فضای دیسک کم - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "به‌روزرسانی ناموفق بود - {app_name}",
-        "body": "به‌روزرسانی ناموفق بود\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nنصب به‌روزرسانی {version} ناموفق بود.\nدلیل: {error}\n\nنسخهٔ قبلی همچنان در حال اجرا است.\n\n--\n{app_name}\n{app_url}"
+        "body": "به‌روزرسانی ناموفق بود\n\nاز: {app_name} ({fqdn})\nزمان: {timestamp}\n\nنصب به‌روزرسانی {version} ناموفق بود.\nدلیل: {reason} ({stage})\n\nنسخهٔ قبلی همچنان در حال اجرا است.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "به‌روزرسانی آماده شد - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "بارگذاری پیکربندی ناموفق بود: {error}",
       "setup_already_completed": "راه‌اندازی قبلاً انجام شده است.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "برای پیکربندی مجدد:",
       "setup_reconfigure_edit": "  1. فایل server.yml را مستقیم ویرایش و سرور را راه‌اندازی مجدد کنید",
       "setup_reconfigure_command": "  2. به‌عنوان root اجرا کنید: sudo {binary} --maintenance setup",

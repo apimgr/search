@@ -2380,6 +2380,7 @@
     "install_action": "インストール"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "リクエスト制限を超過しました",
       "details": "10 秒間に 100 件のリクエスト",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "サーバーが復旧しました - {app_name}",
-        "body": "サーバーが復旧しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nサーバーはメンテナンスモードから復旧しました。\n\n原因: {cause}\n時間: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "サーバーが復旧しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\nサーバーはメンテナンスモードから復旧しました。\n\n原因: {cause}\n時間: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "ディスク容量が少ない - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "更新に失敗しました - {app_name}",
-        "body": "更新に失敗しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\n更新 {version} をインストールできませんでした。\n理由: {error}\n\n以前のバージョンは引き続き実行されています。\n\n--\n{app_name}\n{app_url}"
+        "body": "更新に失敗しました\n\n送信元: {app_name} ({fqdn})\n時刻: {timestamp}\n\n更新 {version} をインストールできませんでした。\n理由: {reason} ({stage})\n\n以前のバージョンは引き続き実行されています。\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "更新を準備しました - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "設定を読み込めません: {error}",
       "setup_already_completed": "セットアップは完了しています。",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "再設定するには:",
       "setup_reconfigure_edit": "  1. server.yml を直接編集してサーバーを再起動",
       "setup_reconfigure_command": "  2. rootとして実行: sudo {binary} --maintenance setup",

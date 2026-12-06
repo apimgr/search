@@ -1423,6 +1423,42 @@ func TestFetchPublicIP_IPv6Rejected(t *testing.T) {
 	}
 }
 
+func TestFetchPublicIPv6Address(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("2606:4700:4700::1111"))
+	}))
+	defer ts.Close()
+
+	got, err := fetchPublicAddress(context.Background(), ts.Client(), ts.URL, true)
+	if err != nil {
+		t.Fatalf("fetchPublicAddress() error = %v", err)
+	}
+	if got != "2606:4700:4700::1111" {
+		t.Fatalf("fetchPublicAddress() = %q, want IPv6 literal", got)
+	}
+}
+
+func TestDiscoverExternalPublicIPSkipsUnavailableProvider(t *testing.T) {
+	calls := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			http.Error(w, "automated clients refused", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("1.1.1.1"))
+	}))
+	defer ts.Close()
+
+	got, err := discoverExternalPublicIP(context.Background(), []string{ts.URL, ts.URL}, false)
+	if err != nil {
+		t.Fatalf("discoverExternalPublicIP() error = %v", err)
+	}
+	if got != "1.1.1.1" || calls != 2 {
+		t.Fatalf("discoverExternalPublicIP() = %q after %d calls, want fallback result", got, calls)
+	}
+}
+
 // TestGetPublicIP returns empty string on a freshly-initialized cache.
 func TestGetPublicIP(t *testing.T) {
 	// Reset global cache to ensure test isolation

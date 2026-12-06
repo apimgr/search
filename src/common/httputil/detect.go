@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -936,13 +937,13 @@ func GetURLVars(r *http.Request) (proto, fqdn, port string) {
 // Per AI.md PART 12: reverse-proxy headers honored only from trusted proxies.
 func BuildURL(r *http.Request, path string) string {
 	proto, fqdn, port := GetURLVars(r)
-	if fqdn == "" {
-		return ""
-	}
-	baseURL := GetBaseURLFromRequest(r)
 	if path != "" && !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
+	if fqdn == "" {
+		return path
+	}
+	baseURL := GetBaseURLFromRequest(r)
 	var fullPath string
 	if path == "" {
 		fullPath = strings.TrimRight(baseURL, "/")
@@ -959,6 +960,16 @@ func BuildURL(r *http.Request, path string) string {
 		return proto + "://" + urlHost + fullPath
 	}
 	return proto + "://" + urlHost + ":" + port + fullPath
+}
+
+// BuildAbsoluteURL returns an absolute URL when a safe host resolves.
+func BuildAbsoluteURL(r *http.Request, path string) (string, bool) {
+	value := BuildURL(r, path)
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", false
+	}
+	return value, true
 }
 
 // BuildFullURL is a backward-compatible alias for BuildURL.

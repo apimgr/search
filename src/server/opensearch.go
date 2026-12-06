@@ -87,10 +87,10 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 
 	// Build OpenSearch description
 	urls := make([]OpenSearchURL, 0, 2)
-	if searchURL := httputil.BuildURL(r, "/search?q={searchTerms}"); searchURL != "" {
+	if searchURL, ok := httputil.BuildAbsoluteURL(r, "/search?q={searchTerms}"); ok {
 		urls = append(urls, OpenSearchURL{Type: "text/html", Method: "get", Template: searchURL})
 	}
-	if suggestionsURL := httputil.BuildURL(r, api.APIPrefix+"/autocomplete?q={searchTerms}"); suggestionsURL != "" {
+	if suggestionsURL, ok := httputil.BuildAbsoluteURL(r, api.APIPrefix+"/autocomplete?q={searchTerms}"); ok {
 		urls = append(urls, OpenSearchURL{Type: "application/x-suggestions+json", Template: suggestionsURL, Rel: "suggestions"})
 	}
 	osd := &OpenSearchDescription{

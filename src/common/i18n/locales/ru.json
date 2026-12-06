@@ -2380,6 +2380,7 @@
     "install_action": "Установить"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Превышен лимит запросов",
       "details": "100 запросов за 10 секунд",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Сервер восстановлен - {app_name}",
-        "body": "СЕРВЕР ВОССТАНОВЛЕН\n\nОт: {app_name} ({fqdn})\nВремя: {timestamp}\n\nСервер вышел из режима обслуживания.\n\nПричина: {cause}\nДлительность: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "СЕРВЕР ВОССТАНОВЛЕН\n\nОт: {app_name} ({fqdn})\nВремя: {timestamp}\n\nСервер вышел из режима обслуживания.\n\nПричина: {cause}\nДлительность: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Недостаточно места на диске — {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Не удалось обновить - {app_name}",
-        "body": "ОБНОВЛЕНИЕ НЕ УДАЛОСЬ\n\nОт: {app_name} ({fqdn})\nВремя: {timestamp}\n\nНе удалось установить обновление {version}.\nПричина: {error}\n\nПредыдущая версия продолжает работать.\n\n--\n{app_name}\n{app_url}"
+        "body": "ОБНОВЛЕНИЕ НЕ УДАЛОСЬ\n\nОт: {app_name} ({fqdn})\nВремя: {timestamp}\n\nНе удалось установить обновление {version}.\nПричина: {reason} ({stage})\n\nПредыдущая версия продолжает работать.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Обновление подготовлено - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Не удалось загрузить конфигурацию: {error}",
       "setup_already_completed": "Настройка уже завершена.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Для повторной настройки:",
       "setup_reconfigure_edit": "  1. Измените server.yml напрямую и перезапустите сервер",
       "setup_reconfigure_command": "  2. Выполните от root: sudo {binary} --maintenance setup",

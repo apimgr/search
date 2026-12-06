@@ -623,7 +623,10 @@ func (m *Middleware) resolvedCORSOrigins() (origins []string, legacyPolicy bool,
 	return origins, legacyPolicy, false
 }
 
-func (m *Middleware) mcpOriginAllowed(_ *http.Request, origin *url.URL) bool {
+func (m *Middleware) mcpOriginAllowed(r *http.Request, origin *url.URL) bool {
+	if mcpOwnOriginAllowed(m.config, r, origin) {
+		return true
+	}
 	origins, _, disabled := m.resolvedCORSOrigins()
 	if disabled {
 		return false
@@ -642,6 +645,101 @@ func (m *Middleware) mcpOriginAllowed(_ *http.Request, origin *url.URL) bool {
 		}
 	}
 	return false
+}
+
+func mcpOwnOriginAllowed(cfg *config.ServerConfig, r *http.Request, origin *url.URL) bool {
+	if cfg == nil || r == nil || origin == nil {
+		return false
+	}
+	if host := trustedForwardedHost(r, cfg.Server.TrustedProxies.Additional); host != "" {
+		if originMatchesHost(origin, host, httputil.GetProtoFromRequest(r), httputil.GetPortFromRequest(r)) {
+			return true
+		}
+	}
+	domainEntries := strings.Split(os.Getenv("DOMAIN"), ",")
+	for _, domain := range domainEntries {
+		domain = strings.TrimSpace(domain)
+		if domain == "" || strings.HasSuffix(strings.ToLower(domain), ".onion") || strings.HasSuffix(strings.ToLower(domain), ".i2p") {
+			continue
+		}
+		for scheme, ports := range configuredOriginPorts(cfg) {
+			for _, port := range ports {
+				if originMatchesHost(origin, domain, scheme, port) {
+					return true
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(os.Getenv("DOMAIN")) != "" {
+		return false
+	}
+	hosts := map[string]struct{}{"localhost": {}}
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		hosts[strings.ToLower(strings.TrimSuffix(hostname, "."))] = struct{}{}
+	}
+	for _, address := range []string{"127.0.0.1", "::1"} {
+		hosts[address] = struct{}{}
+	}
+	if addresses, err := net.InterfaceAddrs(); err == nil {
+		for _, address := range addresses {
+			ip, _, err := net.ParseCIDR(address.String())
+			if err == nil && ip != nil {
+				hosts[ip.String()] = struct{}{}
+			}
+		}
+	}
+	for host := range hosts {
+		for scheme, ports := range configuredOriginPorts(cfg) {
+			for _, port := range ports {
+				if originMatchesHost(origin, host, scheme, port) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func configuredOriginPorts(cfg *config.ServerConfig) map[string][]string {
+	ports := map[string][]string{}
+	if cfg.Server.IsDualPortMode() {
+		ports["http"] = []string{strconv.Itoa(cfg.Server.GetHTTPPort())}
+		ports["https"] = []string{strconv.Itoa(cfg.Server.GetHTTPSPort())}
+		return ports
+	}
+	port := cfg.Server.GetHTTPPort()
+	if port == 443 {
+		ports["https"] = []string{strconv.Itoa(port)}
+	} else {
+		ports["http"] = []string{strconv.Itoa(port)}
+	}
+	return ports
+}
+
+func originMatchesHost(origin *url.URL, host, scheme, port string) bool {
+	parsed, err := url.Parse("//" + strings.TrimSpace(host))
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Path != "" {
+		return false
+	}
+	wantHost := strings.ToLower(parsed.Hostname())
+	gotHost := strings.ToLower(origin.Hostname())
+	if wantHost == "" || gotHost != wantHost || !strings.EqualFold(origin.Scheme, scheme) {
+		return false
+	}
+	wantPort := parsed.Port()
+	if wantPort == "" {
+		wantPort = port
+	}
+	gotPort := origin.Port()
+	if gotPort == "" {
+		switch origin.Scheme {
+		case "https":
+			gotPort = "443"
+		case "http":
+			gotPort = "80"
+		}
+	}
+	return gotPort != "" && gotPort == wantPort
 }
 
 func trustedForwardedHost(r *http.Request, additional []string) string {
@@ -1266,8 +1364,8 @@ func (c *CSRFMiddleware) validateToken(r *http.Request) (bool, string) {
 }
 
 func csrfOriginMatchesRequest(r *http.Request) bool {
-	resolvedOrigin := httputil.BuildURL(r, "/")
-	if resolvedOrigin == "" {
+	resolvedOrigin, absolute := httputil.BuildAbsoluteURL(r, "/")
+	if !absolute {
 		resolvedOrigin = loopbackRequestOrigin(r)
 	}
 	wantURL, err := url.Parse(resolvedOrigin)

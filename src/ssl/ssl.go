@@ -30,6 +30,7 @@ import (
 
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/mode"
 	"github.com/apimgr/search/src/security"
 )
 
@@ -232,7 +233,7 @@ func NewManagerWithSecretAndHost(cfg *config.SSLConfig, dataDir, secretKey, host
 func newManagerWithKeysAndHost(cfg *config.SSLConfig, dataDir, secretKey, encryptionKey, host string) *Manager {
 	fqdn := strings.TrimSpace(host)
 	if fqdn == "" {
-		fqdn = GetFQDN(config.ProjectName)
+		fqdn = GetFQDN(config.ProjectName, mode.IsAppModeDev())
 	}
 	m := &Manager{
 		config:        cfg,

@@ -2380,6 +2380,7 @@
     "install_action": "Installeren"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Verzoeklimiet overschreden",
       "details": "100 verzoeken in 10 seconden",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Server hersteld - {app_name}",
-        "body": "SERVER HERSTELD\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nDe server is hersteld uit de onderhoudsmodus.\n\nOorzaak: {cause}\nDuur: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERVER HERSTELD\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nDe server is hersteld uit de onderhoudsmodus.\n\nOorzaak: {cause}\nDuur: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Weinig schijfruimte - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Update mislukt - {app_name}",
-        "body": "UPDATE MISLUKT\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nUpdate {version} kon niet worden geïnstalleerd.\nReden: {error}\n\nDe vorige versie blijft actief.\n\n--\n{app_name}\n{app_url}"
+        "body": "UPDATE MISLUKT\n\nVan: {app_name} ({fqdn})\nTijd: {timestamp}\n\nUpdate {version} kon niet worden geïnstalleerd.\nReden: {reason} ({stage})\n\nDe vorige versie blijft actief.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Update klaargezet - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Configuratie laden mislukt: {error}",
       "setup_already_completed": "Installatie is al voltooid.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Opnieuw configureren:",
       "setup_reconfigure_edit": "  1. Bewerk server.yml rechtstreeks en start de server opnieuw",
       "setup_reconfigure_command": "  2. Uitvoeren als root: sudo {binary} --maintenance setup",

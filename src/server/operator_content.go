@@ -299,6 +299,9 @@ func sanitizeOperatorHTMLWithHeadingFloor(source string, strict bool, headingFlo
 	if err != nil {
 		return template.HTML(stdhtml.EscapeString(source))
 	}
+	if headingFloor > 0 {
+		relevelOperatorHeadings(document, headingFloor)
+	}
 	var output strings.Builder
 	var render func(*xhtml.Node)
 	render = func(node *xhtml.Node) {
@@ -341,6 +344,41 @@ func sanitizeOperatorHTMLWithHeadingFloor(source string, strict bool, headingFlo
 	}
 	render(document)
 	return template.HTML(output.String())
+}
+
+func relevelOperatorHeadings(root *xhtml.Node, floor int) {
+	minimum := 7
+	var headings []*xhtml.Node
+	var collect func(*xhtml.Node)
+	collect = func(node *xhtml.Node) {
+		if node.Type == xhtml.ElementNode && len(node.Data) == 2 && node.Data[0] == 'h' && node.Data[1] >= '1' && node.Data[1] <= '6' {
+			level := int(node.Data[1] - '0')
+			if level < minimum {
+				minimum = level
+			}
+			headings = append(headings, node)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			collect(child)
+		}
+	}
+	collect(root)
+	if len(headings) == 0 {
+		return
+	}
+	previous := floor - 1
+	for _, heading := range headings {
+		level := int(heading.Data[1] - '0')
+		releveled := floor + level - minimum
+		if releveled > previous+1 {
+			releveled = previous + 1
+		}
+		if releveled > 6 {
+			releveled = 6
+		}
+		heading.Data = "h" + strconv.Itoa(releveled)
+		previous = releveled
+	}
 }
 
 func operatorAllowedElement(name string, strict bool) bool {

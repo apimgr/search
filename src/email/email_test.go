@@ -1064,15 +1064,27 @@ func TestEmailTemplateRenderUpdateFailedAcrossSupportedLocales(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PreviewTemplateLocalized(): %v", err)
 			}
-			for _, required := range []string{"1.0.0", i18n.T(locale, "email.preview_samples.error")} {
+			for _, required := range []string{"1.0.0", i18n.T(locale, "email.preview_samples.reason"), "replace"} {
 				if !strings.Contains(body, required) {
 					t.Errorf("localized update failure body missing %q", required)
 				}
 			}
-			if subject == "" || strings.Contains(body, "{error}") {
+			if subject == "" || strings.Contains(body, "{reason}") || strings.Contains(body, "{stage}") {
 				t.Fatalf("invalid localized update failure template: subject=%q body=%q", subject, body)
 			}
 		})
+	}
+}
+
+func TestSanitizeDatabaseErrorRedactsPathsAndCredentials(t *testing.T) {
+	got := sanitizeDatabaseError("open /etc/search/server.yml: PASSWORD=secret Bearer abc https://example.test/path")
+	for _, forbidden := range []string{"/etc/search/server.yml", "PASSWORD=secret", "Bearer abc"} {
+		if strings.Contains(got, forbidden) {
+			t.Errorf("sanitizeDatabaseError() retained %q in %q", forbidden, got)
+		}
+	}
+	if !strings.Contains(got, "https://example.test/path") {
+		t.Fatalf("sanitizeDatabaseError() altered the URL: %q", got)
 	}
 }
 
@@ -1082,7 +1094,7 @@ func TestEmailTemplatePreviewSamplesFollowLocale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PreviewTemplateLocalized(): %v", err)
 	}
-	if subject == "" || !strings.Contains(body, i18n.T("es", "email.preview_samples.error")) {
+	if subject == "" || !strings.Contains(body, i18n.T("es", "email.preview_samples.reason")) {
 		t.Fatalf("preview sample did not use Spanish: subject=%q body=%q", subject, body)
 	}
 	if strings.Contains(body, "sample error") {

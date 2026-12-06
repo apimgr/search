@@ -2380,6 +2380,7 @@
     "install_action": "تثبيت"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "تم تجاوز حد الطلبات",
       "details": "100 طلب خلال 10 ثوانٍ",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "تمت استعادة الخادم - {app_name}",
-        "body": "تمت استعادة الخادم\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nاستُعيد الخادم من وضع الصيانة.\n\nالسبب: {cause}\nالمدة: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "تمت استعادة الخادم\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nاستُعيد الخادم من وضع الصيانة.\n\nالسبب: {cause}\nالمدة: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "مساحة القرص منخفضة - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "فشل التحديث - {app_name}",
-        "body": "فشل التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتعذر تثبيت التحديث {version}.\nالسبب: {error}\n\nلا يزال الإصدار السابق قيد التشغيل.\n\n--\n{app_name}\n{app_url}"
+        "body": "فشل التحديث\n\nمن: {app_name} ({fqdn})\nالوقت: {timestamp}\n\nتعذر تثبيت التحديث {version}.\nالسبب: {reason} ({stage})\n\nلا يزال الإصدار السابق قيد التشغيل.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "تم تجهيز التحديث - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "تعذر تحميل الإعدادات: {error}",
       "setup_already_completed": "اكتمل الإعداد بالفعل.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "لإعادة الضبط:",
       "setup_reconfigure_edit": "  1. عدّل server.yml مباشرةً وأعد تشغيل الخادم",
       "setup_reconfigure_command": "  2. شغّل كـ root: sudo {binary} --maintenance setup",

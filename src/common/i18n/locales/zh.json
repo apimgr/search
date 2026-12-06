@@ -2380,6 +2380,7 @@
     "install_action": "安装"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "请求数超出限制",
       "details": "10 秒内 100 个请求",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "服务器已恢复 - {app_name}",
-        "body": "服务器已恢复\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n服务器已从维护模式恢复。\n\n原因：{cause}\n持续时间：{duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "服务器已恢复\n\n来自：{app_name}（{fqdn}）\n时间：{timestamp}\n\n服务器已从维护模式恢复。\n\n原因：{cause}\n持续时间：{recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "磁盘空间不足 - {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "更新失败 - {app_name}",
-        "body": "更新失败\n\n发件方：{app_name} ({fqdn})\n时间：{timestamp}\n\n无法安装更新 {version}。\n原因：{error}\n\n旧版本仍在运行。\n\n--\n{app_name}\n{app_url}"
+        "body": "更新失败\n\n发件方：{app_name} ({fqdn})\n时间：{timestamp}\n\n无法安装更新 {version}。\n原因：{reason} ({stage})\n\n旧版本仍在运行。\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "更新已暂存 - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "加载配置失败：{error}",
       "setup_already_completed": "设置已完成。",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "重新配置：",
       "setup_reconfigure_edit": "  1. 直接编辑 server.yml 并重启服务器",
       "setup_reconfigure_command": "  2. 以 root 运行：sudo {binary} --maintenance setup",

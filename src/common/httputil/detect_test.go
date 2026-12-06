@@ -507,12 +507,24 @@ func TestGetHostFromRequestWildcardRequiresEveryDomainToShareBase(t *testing.T) 
 	}
 }
 
-func TestBuildURLDoesNotBuildFromUnresolvedHost(t *testing.T) {
+func TestBuildURLUsesRelativePathWhenHostIsUnresolved(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	request := httptest.NewRequest(http.MethodGet, "http://placeholder/", nil)
 	request.Host = "localhost:8080"
-	if got := BuildURL(request, "/resource"); got != "" {
-		t.Fatalf("BuildURL() = %q, want empty for an unresolved public host", got)
+	if got := BuildURL(request, "/resource"); got != "/resource" {
+		t.Fatalf("BuildURL() = %q, want relative resource path", got)
+	}
+	if got, ok := BuildAbsoluteURL(request, "/resource"); ok || got != "" {
+		t.Fatalf("BuildAbsoluteURL() = (%q, %t), want empty and false", got, ok)
+	}
+}
+
+func TestBuildAbsoluteURLUsesResolvedHost(t *testing.T) {
+	t.Setenv("DOMAIN", "search.example")
+	request := httptest.NewRequest(http.MethodGet, "https://search.example/", nil)
+	got, ok := BuildAbsoluteURL(request, "/resource")
+	if !ok || got != "https://search.example/resource" {
+		t.Fatalf("BuildAbsoluteURL() = (%q, %t), want absolute resolved URL", got, ok)
 	}
 }
 
@@ -635,7 +647,7 @@ func TestBuildFullURL(t *testing.T) {
 			name:        "plain http localhost with port",
 			requestHost: "localhost:8080",
 			path:        "/search",
-			want:        "",
+			want:        "/search",
 		},
 		{
 			name:           "https via forwarded headers default port omitted",
@@ -672,7 +684,7 @@ func TestBuildFullURL(t *testing.T) {
 			name:        "path without leading slash gets one added",
 			requestHost: "localhost:9000",
 			path:        "search",
-			want:        "",
+			want:        "/search",
 		},
 	}
 

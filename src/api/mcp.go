@@ -22,7 +22,6 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 
-	"github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
 	"github.com/apimgr/search/src/common/output"
 	"github.com/apimgr/search/src/common/version"
@@ -98,12 +97,7 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPError(w, http.StatusUnauthorized, request.ID, -32001, "Unauthorized", i18n.RequestString(r, "errors.unauthorized"))
 		return
 	}
-	if err := h.mcpRequestScopeError(r, request); err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
-		writeMCPError(w, http.StatusForbidden, request.ID, -32003, "InsufficientScope", i18n.RequestString(r, "errors.forbidden"))
-		return
-	}
-	if request.Method == "initialize" && r.Header.Get("MCP-Protocol-Version") == "" && mcpRequestProtocolVersion(request) == "" {
+	if request.Method == "initialize" && mcpRequestProtocolVersion(request) == "" {
 		writeMCPUnsupportedVersion(w, r, request.ID)
 		return
 	}
@@ -112,8 +106,17 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeMCPUnsupportedVersion(w, r, request.ID)
 		return
 	}
+	if len(request.ID) == 0 {
+		writeMCPInvalidNotification(w)
+		return
+	}
 	if mcpHeaderError(r, request) {
 		writeMCPError(w, http.StatusBadRequest, request.ID, -32020, "HeaderMismatch", i18n.RequestString(r, "mcp.errors.header_mismatch"))
+		return
+	}
+	if err := h.mcpRequestScopeError(r, request); err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		writeMCPError(w, http.StatusForbidden, request.ID, -32003, "InsufficientScope", i18n.RequestString(r, "errors.forbidden"))
 		return
 	}
 	w.Header().Set("MCP-Protocol-Version", mcpProtocolVersion)
@@ -142,6 +145,13 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if err := encoder.Encode(output.SanitizeJSON(response, mode.IsAppModeProd())); err != nil {
 		slog.Debug("failed to write MCP response", "error", err)
 	}
+}
+
+func writeMCPInvalidNotification(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = io.WriteString(w, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"}}\n")
 }
 
 func mcpHeaderError(r *http.Request, request mcpRequest) bool {
@@ -522,10 +532,6 @@ func (h *Handler) validMCPOrigin(r *http.Request) bool {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return false
-	}
-	requestURL, err := url.Parse(httputil.BuildURL(r, "/"))
-	if err == nil && sameOrigin(parsed, requestURL) {
-		return true
 	}
 	domains := strings.Split(os.Getenv("DOMAIN"), ",")
 	for _, domain := range domains {

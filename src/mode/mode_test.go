@@ -31,9 +31,10 @@ func TestSetAppMode(t *testing.T) {
 	// Save original
 	orig := currentMode
 	origDebug := debugEnabled
+	origExplicit := debugExplicit
 	defer func() {
 		currentMode = orig
-		debugEnabled = origDebug
+		debugEnabled, debugExplicit = origDebug, origExplicit
 	}()
 
 	tests := []struct {
@@ -68,7 +69,8 @@ func TestSetAppMode(t *testing.T) {
 func TestSetDebugEnabled(t *testing.T) {
 	// Save original
 	orig := debugEnabled
-	defer func() { debugEnabled = orig }()
+	origExplicit := debugExplicit
+	defer func() { debugEnabled, debugExplicit = orig, origExplicit }()
 
 	SetDebugEnabled(true)
 	if !IsDebugEnabled() {
@@ -332,6 +334,27 @@ func TestFromEnvModeNotSet(t *testing.T) {
 	// Mode should remain unchanged when MODE env is empty
 	if currentMode != Development {
 		t.Errorf("FromEnv() with empty MODE should not change currentMode, got %v want %v", currentMode, Development)
+	}
+}
+
+func TestDebugModeDefaultAndExplicitOverride(t *testing.T) {
+	originalMode, originalDebug, originalExplicit := currentMode, debugEnabled, debugExplicit
+	defer func() {
+		currentMode, debugEnabled, debugExplicit = originalMode, originalDebug, originalExplicit
+		updateAppModeProfilingSettings()
+	}()
+
+	debugExplicit = false
+	SetAppMode("debug")
+	if !IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "development [debugging]" {
+		t.Fatalf("debug mode default = (%t, %t, %q), want enabled, dev, development [debugging]", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
+	}
+
+	debugExplicit = false
+	SetDebugEnabled(false)
+	SetAppMode("debug")
+	if IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "development" {
+		t.Fatalf("explicit debug-off override = (%t, %t, %q), want disabled, dev, development", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
 	}
 }
 

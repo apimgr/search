@@ -1807,9 +1807,8 @@ func (s *Server) startSchemaMigrationRetry() {
 					return err
 				}
 				if !manualMaintenance && s.config.Server.Maintenance.Notify.OnExit {
-					duration := time.Since(maintenanceSince)
 					if mailer := s.currentMailer(); mailer != nil {
-						if err := mailer.SendMaintenanceRecovered(reason, duration); err != nil {
+						if err := mailer.SendMaintenanceRecovered("self_healing", time.Now().UTC(), "healthy"); err != nil {
 							slog.Error("maintenance recovery notification failed", "err", err)
 						}
 					}
@@ -1819,7 +1818,7 @@ func (s *Server) startSchemaMigrationRetry() {
 				s.schemaMigrationSince.Store(0)
 				if !manualMaintenance {
 					s.reportedMaintenanceSince.Store(0)
-					slog.Info("Issue resolved, exiting maintenance mode", "reason", reason)
+					slog.Info("Issue resolved, exiting maintenance mode", "reason", reason, "duration", time.Since(maintenanceSince).Round(time.Second))
 				} else {
 					slog.Info("Database recovery succeeded; operator maintenance mode remains enabled")
 				}
@@ -2303,7 +2302,11 @@ func (s *Server) NotifyUpdateFailed(version, reason string) {
 		s.logManager.Audit().LogEvent(logging.AuditAction("update.failed"), logging.AuditCategorySystem, logging.AuditSeverityError, logging.AuditActor{Type: "system", Username: "system"}, nil, "failure", details, reason)
 	}
 	if mailer := s.currentMailer(); mailer != nil {
-		if err := mailer.SendUpdateFailed(version, reason); err != nil {
+		stage := "replace"
+		if strings.Contains(strings.ToLower(reason), "checksum") {
+			stage = "checksum"
+		}
+		if err := mailer.SendUpdateFailed(version, stage, reason); err != nil {
 			slog.Error("failed to send update-failed notification", "err", err)
 		}
 	}

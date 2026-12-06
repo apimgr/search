@@ -350,6 +350,7 @@ func TestCumulativeIncrementalBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Manager{backupDir: backupDir, configDir: configDir, dataDir: dataDir, includeData: true}
+	m.SetSourceDriver("postgres")
 	snapshot := time.Date(2026, 11, 21, 2, 0, 0, 0, time.UTC)
 	fullPath, err := m.CreateAt("search_backup_2026-11-21.tar.gz", snapshot)
 	if err != nil {
@@ -359,7 +360,7 @@ func TestCumulativeIncrementalBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMetadata(full): %v", err)
 	}
-	if fullMetadata.Type != "full" || !fullMetadata.SnapshotAt.Equal(snapshot) || fullMetadata.SHA256 == "" || len(fullMetadata.FileManifest) == 0 {
+	if fullMetadata.Type != "full" || fullMetadata.SourceDriver != "postgres" || !fullMetadata.SnapshotAt.Equal(snapshot) || fullMetadata.SHA256 == "" || len(fullMetadata.FileManifest) == 0 {
 		t.Fatalf("full manifest lacks required snapshot data: %#v", fullMetadata)
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, "changed.txt"), []byte("after"), 0600); err != nil {
@@ -380,7 +381,7 @@ func TestCumulativeIncrementalBackupAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMetadata(incremental): %v", err)
 	}
-	if incMetadata.Type != "incremental" || incMetadata.BaseBackup != filepath.Base(fullPath) || incMetadata.BaseSHA256 == "" || len(incMetadata.Deleted) != 1 || incMetadata.Deleted[0] != "data/deleted.txt" {
+	if incMetadata.Type != "incremental" || incMetadata.SourceDriver != "postgres" || incMetadata.BaseBackup != filepath.Base(fullPath) || incMetadata.BaseSHA256 == "" || len(incMetadata.Deleted) != 1 || incMetadata.Deleted[0] != "data/deleted.txt" {
 		t.Fatalf("incremental manifest missing differential metadata: %#v", incMetadata)
 	}
 	if len(incMetadata.Contents) != 2 {

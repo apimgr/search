@@ -31,6 +31,7 @@ import (
 type BackupMetadata struct {
 	Type         string               `json:"type,omitempty"`
 	SnapshotAt   time.Time            `json:"snapshot_at,omitempty"`
+	SourceDriver string               `json:"source_driver,omitempty"`
 	SHA256       string               `json:"sha256,omitempty"`
 	FileManifest []BackupFileMetadata `json:"-"`
 	BaseBackup   string               `json:"base_backup,omitempty"`
@@ -151,13 +152,14 @@ func (m *BackupMetadata) UnmarshalJSON(data []byte) error {
 
 // Manager handles backup and restore operations
 type Manager struct {
-	backupDir   string
-	configDir   string
-	dataDir     string
-	databaseDir string
-	includeSSL  bool
-	includeData bool
-	serverDB    interface {
+	backupDir    string
+	configDir    string
+	dataDir      string
+	databaseDir  string
+	includeSSL   bool
+	includeData  bool
+	sourceDriver string
+	serverDB     interface {
 		SnapshotTo(context.Context, string) error
 	}
 	beforeRestore          func() error
@@ -176,6 +178,14 @@ func (m *Manager) SetIncludeSSL(include bool) { m.includeSSL = include }
 
 // SetIncludeData controls whether optional data files are archived.
 func (m *Manager) SetIncludeData(include bool) { m.includeData = include }
+
+// SetSourceDriver records the active database driver in new backup manifests.
+func (m *Manager) SetSourceDriver(driver string) {
+	driver = strings.ToLower(strings.TrimSpace(driver))
+	if driver != "" {
+		m.sourceDriver = driver
+	}
+}
 
 // RestoreLimits bounds compressed archives and their cumulative extraction.
 type RestoreLimits struct {
@@ -430,10 +440,11 @@ func (m *Manager) SetRemoteKeyMaterialCheck(check func(context.Context, []byte, 
 // NewManager creates a new backup manager
 func NewManager() *Manager {
 	return &Manager{
-		backupDir:   resolveBackupDir(),
-		configDir:   config.GetConfigDir(),
-		dataDir:     config.GetDataDir(),
-		databaseDir: config.GetDatabaseDir(),
+		backupDir:    resolveBackupDir(),
+		configDir:    config.GetConfigDir(),
+		dataDir:      config.GetDataDir(),
+		databaseDir:  config.GetDatabaseDir(),
+		sourceDriver: "sqlite",
 	}
 }
 
@@ -847,6 +858,7 @@ func (m *Manager) buildArchiveAt(snapshotAt time.Time) ([]byte, error) {
 	metadata := BackupMetadata{
 		Type:         "full",
 		SnapshotAt:   snapshotAt,
+		SourceDriver: m.sourceDriver,
 		SHA256:       overallChecksum,
 		FileManifest: fileManifest,
 		// Manifest format version

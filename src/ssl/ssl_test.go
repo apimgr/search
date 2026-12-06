@@ -1199,7 +1199,7 @@ func TestIsDevTLDCaseInsensitive(t *testing.T) {
 }
 
 func TestGetFQDN(t *testing.T) {
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", false)
 	if strings.EqualFold(fqdn, "localhost") {
 		t.Error("GetFQDN() returned localhost instead of an unresolved empty value")
 	}
@@ -1211,7 +1211,7 @@ func TestGetFQDNWithDomainEnv(t *testing.T) {
 	defer os.Setenv("DOMAIN", original)
 
 	os.Setenv("DOMAIN", "example.com")
-	fqdn := GetFQDN("test")
+	fqdn := GetFQDN("test", false)
 	if fqdn != "example.com" {
 		t.Errorf("GetFQDN() = %q, want 'example.com'", fqdn)
 	}
@@ -1223,7 +1223,7 @@ func TestGetFQDNWithCommaSeparatedDomains(t *testing.T) {
 	defer os.Setenv("DOMAIN", original)
 
 	os.Setenv("DOMAIN", "primary.com, secondary.com, third.com")
-	fqdn := GetFQDN("test")
+	fqdn := GetFQDN("test", false)
 	if fqdn != "primary.com" {
 		t.Errorf("GetFQDN() = %q, want 'primary.com'", fqdn)
 	}
@@ -1241,7 +1241,7 @@ func TestGetFQDNWithHostnameEnv(t *testing.T) {
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "myserver.example.com")
 
-	fqdn := GetFQDN("test")
+	fqdn := GetFQDN("test", false)
 	if fqdn == "localhost" {
 		t.Error("GetFQDN() returned localhost")
 	}
@@ -1258,7 +1258,7 @@ func TestGetFQDNWithLocalhostHostname(t *testing.T) {
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "localhost")
 
-	fqdn := GetFQDN("test")
+	fqdn := GetFQDN("test", false)
 	// Should skip localhost and use a public IP if one is available, otherwise remain unresolved.
 	if strings.EqualFold(fqdn, "localhost") {
 		t.Error("GetFQDN() returned localhost")
@@ -1447,10 +1447,10 @@ func TestCreateDNSProviderMissingCredentials(t *testing.T) {
 		{"godaddy", map[string]string{"api_key": "key"}},
 		// missing key
 		{"godaddy", map[string]string{"api_secret": "secret"}},
-		// missing client_ip
-		{"namecheap", map[string]string{"api_user": "user", "api_key": "key"}},
-		// missing api_key and client_ip
+		// missing api_key
 		{"namecheap", map[string]string{"api_user": "user"}},
+		// missing api_user and api_key
+		{"namecheap", map[string]string{}},
 		// incomplete TSIG credentials
 		{"rfc2136", map[string]string{"nameserver": "ns", "tsig_key": "key"}},
 	}
@@ -1612,12 +1612,12 @@ func TestGetDisplayURL(t *testing.T) {
 
 	// Test with explicit domain
 	os.Setenv("DOMAIN", "example.com")
-	url := GetDisplayURL("testproject", 443, true)
+	url := GetDisplayURL("testproject", 443, true, false)
 	if url != "https://example.com" {
 		t.Errorf("GetDisplayURL() = %q, want 'https://example.com'", url)
 	}
 
-	url = GetDisplayURL("testproject", 8080, false)
+	url = GetDisplayURL("testproject", 8080, false, false)
 	if url != "http://example.com:8080" {
 		t.Errorf("GetDisplayURL() = %q, want 'http://example.com:8080'", url)
 	}
@@ -1629,7 +1629,7 @@ func TestGetDisplayURLWithDevTLD(t *testing.T) {
 
 	// Test with dev TLD - should try to use IP instead
 	os.Setenv("DOMAIN", "app.localhost")
-	url := GetDisplayURL("testproject", 443, true)
+	url := GetDisplayURL("testproject", 443, true, true)
 	if strings.Contains(url, "localhost") || strings.Contains(url, "127.0.0.1") {
 		t.Errorf("GetDisplayURL() returned a loopback URL %q", url)
 	}
@@ -1646,8 +1646,8 @@ func TestGetDisplayURLNoEnv(t *testing.T) {
 	os.Unsetenv("DOMAIN")
 	os.Unsetenv("HOSTNAME")
 
-	url := GetDisplayURL("testproject", 8080, false)
-	if fqdn := GetFQDN("testproject"); fqdn == "" && url != "" {
+	url := GetDisplayURL("testproject", 8080, false, false)
+	if fqdn := GetFQDN("testproject", false); fqdn == "" && url != "" {
 		t.Errorf("GetDisplayURL() = %q, want empty when FQDN is unresolved", url)
 	}
 }
@@ -1724,14 +1724,14 @@ func TestGetHostFromRequest(t *testing.T) {
 			if tt.wantHost != "" {
 				// Set a fallback
 				os.Setenv("DOMAIN", "fallback.com")
-				got := GetHostFromRequest(req, tt.projectName)
+				got := GetHostFromRequest(req, tt.projectName, false)
 				if got != tt.wantHost {
 					t.Errorf("GetHostFromRequest() = %q, want %q", got, tt.wantHost)
 				}
 			} else {
 				// No expected host - just make sure it returns something
 				os.Setenv("DOMAIN", "fallback.com")
-				got := GetHostFromRequest(req, tt.projectName)
+				got := GetHostFromRequest(req, tt.projectName, false)
 				if got == "" {
 					t.Error("GetHostFromRequest() returned empty string")
 				}
@@ -1747,7 +1747,7 @@ func TestGetHostFromRequestNoHeaders(t *testing.T) {
 	os.Setenv("DOMAIN", "example.com")
 	req := httptest.NewRequest("GET", "/", nil)
 
-	got := GetHostFromRequest(req, "test")
+	got := GetHostFromRequest(req, "test", false)
 	if got != "example.com" {
 		t.Errorf("GetHostFromRequest() = %q, want 'example.com'", got)
 	}

@@ -2380,6 +2380,7 @@
     "install_action": "Installieren"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Ratenlimit überschritten",
       "details": "100 Anfragen in 10 Sekunden",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Server wiederhergestellt - {app_name}",
-        "body": "SERVER WIEDERHERGESTELLT\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nDer Server wurde aus dem Wartungsmodus wiederhergestellt.\n\nUrsache: {cause}\nDauer: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERVER WIEDERHERGESTELLT\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nDer Server wurde aus dem Wartungsmodus wiederhergestellt.\n\nUrsache: {cause}\nDauer: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Wenig Speicherplatz – {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Update fehlgeschlagen - {app_name}",
-        "body": "UPDATE FEHLGESCHLAGEN\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nUpdate {version} konnte nicht installiert werden.\nGrund: {error}\n\nDie vorherige Version läuft weiterhin.\n\n--\n{app_name}\n{app_url}"
+        "body": "UPDATE FEHLGESCHLAGEN\n\nVon: {app_name} ({fqdn})\nZeit: {timestamp}\n\nUpdate {version} konnte nicht installiert werden.\nGrund: {reason} ({stage})\n\nDie vorherige Version läuft weiterhin.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Update bereitgestellt - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Konfiguration konnte nicht geladen werden: {error}",
       "setup_already_completed": "Einrichtung bereits abgeschlossen.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Zum Neukonfigurieren:",
       "setup_reconfigure_edit": "  1. Bearbeiten Sie server.yml direkt und starten Sie den Server neu",
       "setup_reconfigure_command": "  2. Als root ausführen: sudo {binary} --maintenance setup",

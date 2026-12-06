@@ -79,7 +79,7 @@ func TestGetFQDNWithDomainEnvVar(t *testing.T) {
 	defer os.Setenv("DOMAIN", original)
 
 	os.Setenv("DOMAIN", "myservice.example.org")
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", false)
 	if fqdn != "myservice.example.org" {
 		t.Errorf("GetFQDN() = %q, want myservice.example.org when DOMAIN is set", fqdn)
 	}
@@ -123,7 +123,7 @@ func TestGetFQDNDomainCommaSeparated(t *testing.T) {
 	defer os.Setenv("DOMAIN", original)
 
 	os.Setenv("DOMAIN", "first.example.com, second.example.com")
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", false)
 	if fqdn != "first.example.com" {
 		t.Errorf("GetFQDN() = %q, want first.example.com when DOMAIN has comma", fqdn)
 	}
@@ -143,7 +143,7 @@ func TestGetFQDNNonLoopbackHostname(t *testing.T) {
 	// Set HOSTNAME to a non-loopback value to exercise branch 3.
 	os.Setenv("HOSTNAME", "myhost.internal")
 
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", true)
 	// The function may return from os.Hostname() (branch 2) before reaching
 	// branch 3 — either way the result must be non-empty.
 	if fqdn == "" {
@@ -163,7 +163,7 @@ func TestGetFQDNUnresolvedReturnsEmpty(t *testing.T) {
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "localhost")
 
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", false)
 	if fqdn == "localhost" {
 		t.Error("GetFQDN() returned localhost instead of empty or a resolved public host")
 	}
@@ -1021,7 +1021,7 @@ func TestGetFQDNUnresolvedDoesNotGuess(t *testing.T) {
 	os.Unsetenv("DOMAIN")
 	os.Setenv("HOSTNAME", "127.0.0.1")
 
-	fqdn := GetFQDN("testproject")
+	fqdn := GetFQDN("testproject", false)
 	if fqdn == "localhost" {
 		t.Error("GetFQDN() returned localhost")
 	}
@@ -1126,5 +1126,20 @@ func TestCreateDNSProviderFromEnvRestoresCredentialEnvironment(t *testing.T) {
 	}
 	if got := os.Getenv("CF_DNS_API_TOKEN"); got != "ambient-value" {
 		t.Fatalf("CF_DNS_API_TOKEN after provider construction = %q, want ambient value restored", got)
+	}
+}
+
+func TestNamecheapProviderUsesDiscoveredPublicIPv4(t *testing.T) {
+	SetDiscoveredPublicIPs("1.1.1.1", "")
+	t.Cleanup(func() { SetDiscoveredPublicIPs("", "") })
+	provider, err := CreateDNSProviderFromEnv("namecheap", map[string]string{
+		"NAMECHEAP_API_USER": "test-user",
+		"NAMECHEAP_API_KEY":  "test-key",
+	})
+	if err != nil {
+		t.Fatalf("CreateDNSProviderFromEnv() error = %v", err)
+	}
+	if provider == nil {
+		t.Fatal("CreateDNSProviderFromEnv() returned a nil provider")
 	}
 }

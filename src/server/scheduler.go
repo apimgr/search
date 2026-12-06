@@ -106,7 +106,7 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 	if info.DownloadURL == "" {
 		err := fmt.Errorf("release %s has no binary for this platform", info.LatestVersion)
 		slog.Error("auto-install skipped", "latest_version", info.LatestVersion, "err", err)
-		s.recordUpdateFailure(info.LatestVersion, err)
+		s.recordUpdateFailure(info.LatestVersion, "replace", err)
 		return err
 	}
 
@@ -115,13 +115,13 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 	downloadPath, err := mgr.DownloadUpdate(info.DownloadURL, nil)
 	if err != nil {
 		slog.Error("auto-install download failed", "latest_version", info.LatestVersion, "err", err)
-		s.recordUpdateFailure(info.LatestVersion, err)
+		s.recordUpdateFailure(info.LatestVersion, "replace", err)
 		return err
 	}
 
 	if err := mgr.StageUpdate(downloadPath, info.AssetName, info.ChecksumURL, info.LatestVersion, info.PublishedAt); err != nil {
 		slog.Error("auto-install staging failed", "latest_version", info.LatestVersion, "err", err)
-		s.recordUpdateFailure(info.LatestVersion, err)
+		s.recordUpdateFailure(info.LatestVersion, "checksum", err)
 		return err
 	}
 	if s.logManager != nil && s.logManager.Audit() != nil {
@@ -139,7 +139,7 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 		sigsvc.SetShutdownExitCode(0)
 		discardErr := mgr.DiscardStagedUpdate()
 		failure := errors.Join(err, discardErr)
-		s.recordUpdateFailure(info.LatestVersion, failure)
+		s.recordUpdateFailure(info.LatestVersion, "replace", failure)
 		return fmt.Errorf("find process for staged update restart: %w", failure)
 	}
 	if err := process.Signal(os.Interrupt); err != nil {
@@ -147,18 +147,18 @@ func (s *Server) installScheduledUpdate(mgr *update.Manager, info *update.Update
 		s.SetShutdownReason("signal")
 		discardErr := mgr.DiscardStagedUpdate()
 		failure := errors.Join(err, discardErr)
-		s.recordUpdateFailure(info.LatestVersion, failure)
+		s.recordUpdateFailure(info.LatestVersion, "replace", failure)
 		return fmt.Errorf("request graceful shutdown for staged update: %w", failure)
 	}
 	return nil
 }
 
-func (s *Server) recordUpdateFailure(version string, cause error) {
+func (s *Server) recordUpdateFailure(version, stage string, cause error) {
 	if s.logManager != nil && s.logManager.Audit() != nil {
 		s.logManager.Audit().LogEvent(logging.AuditAction("update.failed"), logging.AuditCategorySystem, logging.AuditSeverityError, logging.AuditActor{Type: "system", Username: "system"}, nil, "failure", map[string]interface{}{"version": version}, cause.Error())
 	}
 	if mailer := s.currentMailer(); mailer != nil {
-		if err := mailer.SendUpdateFailed(version, cause.Error()); err != nil {
+		if err := mailer.SendUpdateFailed(version, stage, cause.Error()); err != nil {
 			slog.Error("failed to send update-failed notification", "latest_version", version, "err", err)
 		}
 	}
@@ -1047,6 +1047,7 @@ func (s *Server) performScheduledBackup(ctx context.Context, backupType string) 
 		return backupFailure("backup directory", err, "backup.failed")
 	}
 	if s.dbManager != nil && s.dbManager.ServerDB() != nil {
+		mgr.SetSourceDriver(s.dbManager.ServerDB().Driver())
 		if s.dbManager.ServerDB().Driver() == "sqlite" {
 			mgr.SetServerDatabaseSnapshotter(s.dbManager.ServerDB())
 		}

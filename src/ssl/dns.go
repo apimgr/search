@@ -33,6 +33,21 @@ import (
 
 var legoDNSProviderCatalog = appdata.DNSProviderCatalog
 
+var discoveredPublicIPs = struct {
+	sync.RWMutex
+	ipv4 string
+	ipv6 string
+}{}
+
+// SetDiscoveredPublicIPs shares the server's refreshed public addresses with
+// certificate and DNS provider resolution.
+func SetDiscoveredPublicIPs(ipv4, ipv6 string) {
+	discoveredPublicIPs.Lock()
+	discoveredPublicIPs.ipv4 = ipv4
+	discoveredPublicIPs.ipv6 = ipv6
+	discoveredPublicIPs.Unlock()
+}
+
 type legoProviderDefinition struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -136,7 +151,6 @@ func DNSProviders() []DNSProviderInfo {
 			Fields: []Field{
 				{Name: "api_user", Label: "API User", Type: "text", Required: true, Help: "Namecheap API username"},
 				{Name: "api_key", Label: "API Key", Type: "password", Required: true, Help: "Namecheap API key"},
-				{Name: "client_ip", Label: "Client IP", Type: "text", Required: true, Help: "Your whitelisted IP address"},
 			},
 		},
 		{
@@ -261,9 +275,9 @@ func CreateDNSProvider(providerID string, credentials map[string]string) (challe
 	case "namecheap":
 		apiUser := credentials["api_user"]
 		apiKey := credentials["api_key"]
-		clientIP := credentials["client_ip"]
+		clientIP := getGlobalIPv4()
 		if apiUser == "" || apiKey == "" || clientIP == "" {
-			return nil, fmt.Errorf("namecheap: api_user, api_key, and client_ip are required")
+			return nil, fmt.Errorf("namecheap: api_user and api_key are required, and a public IPv4 address must be discoverable")
 		}
 		return namecheap.NewDNSProviderConfig(&namecheap.Config{
 			APIUser:  apiUser,
@@ -310,6 +324,17 @@ func CreateDNSProvider(providerID string, credentials map[string]string) (challe
 func CreateDNSProviderFromEnv(providerID string, credentials map[string]string) (result challenge.Provider, resultErr error) {
 	if GetProviderByID(providerID) == nil {
 		return nil, fmt.Errorf("DNS provider %q is not supported", providerID)
+	}
+	if providerID == "namecheap" {
+		if credentials == nil {
+			credentials = make(map[string]string)
+		}
+		if credentials["NAMECHEAP_CLIENT_IP"] == "" {
+			credentials["NAMECHEAP_CLIENT_IP"] = getGlobalIPv4()
+		}
+		if credentials["NAMECHEAP_CLIENT_IP"] == "" {
+			return nil, fmt.Errorf("namecheap: a public IPv4 address must be discoverable")
+		}
 	}
 	legoProviderEnvMu.Lock()
 	defer legoProviderEnvMu.Unlock()
@@ -597,7 +622,7 @@ var devOnlyTLDs = map[string]bool{
 
 // GetHostFromRequest resolves the host from an HTTP request
 // Per AI.md PART 21: use this for request-time host resolution (preferred)
-func GetHostFromRequest(r *http.Request, projectName string) string {
+func GetHostFromRequest(r *http.Request, projectName string, devMode bool) string {
 	// 1. Reverse proxy headers (highest priority - we prefer to be behind a proxy)
 	for _, header := range []string{"X-Forwarded-Host", "X-Real-Host", "X-Original-Host"} {
 		if host := r.Header.Get(header); host != "" {
@@ -610,35 +635,36 @@ func GetHostFromRequest(r *http.Request, projectName string) string {
 	}
 
 	// 2. Fall back to static resolution
-	return GetFQDN(projectName)
+	return GetFQDN(projectName, devMode)
 }
 
 // GetFQDN resolves the Fully Qualified Domain Name
 // Per AI.md PART 21: use this when no request context available (startup, background tasks)
 // Returns first domain from DOMAIN env var (comma-separated list supported)
-func GetFQDN(projectName string) string {
-	development := isDevelopmentMode(os.Getenv("MODE"))
+func GetFQDN(projectName string, devMode bool) string {
 	// 1. DOMAIN env var (explicit user override, comma-separated)
-	if domain := strings.TrimSpace(os.Getenv("DOMAIN")); domain != "" {
-		// Return first domain as primary
-		if idx := strings.Index(domain, ","); idx > 0 {
-			domain = strings.TrimSpace(domain[:idx])
-		}
-		if hostname, ok := validResolvedHostname(domain, development, projectName); ok {
-			return hostname
+	if domain := os.Getenv("DOMAIN"); domain != "" {
+		for _, candidate := range strings.Split(domain, ",") {
+			candidate = strings.TrimSpace(candidate)
+			if IsOverlayAddress(candidate) {
+				continue
+			}
+			if hostname, ok := validResolvedHostname(candidate, devMode, projectName); ok {
+				return hostname
+			}
 		}
 	}
 
 	// 2. os.Hostname() - cross-platform (Linux, macOS, Windows, BSD)
 	if hostname, err := os.Hostname(); err == nil {
-		if resolved, ok := validResolvedHostname(hostname, development, projectName); ok {
+		if resolved, ok := validResolvedHostname(hostname, devMode, projectName); ok {
 			return resolved
 		}
 	}
 
 	// 3. $HOSTNAME env var (skip loopback)
 	if hostname := os.Getenv("HOSTNAME"); hostname != "" {
-		if resolved, ok := validResolvedHostname(hostname, development, projectName); ok {
+		if resolved, ok := validResolvedHostname(hostname, devMode, projectName); ok {
 			return resolved
 		}
 	}
@@ -681,15 +707,6 @@ func validDNSLabels(host string) bool {
 		}
 	}
 	return true
-}
-
-func isDevelopmentMode(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "dev", "devel", "development":
-		return true
-	default:
-		return false
-	}
 }
 
 // isLoopback checks if a hostname is loopback
@@ -748,6 +765,12 @@ func IsOverlayAddress(host string) bool {
 // getGlobalIPv6 returns first public IPv6 address
 // Excludes: loopback (::1), link-local (fe80::/10), unique local (fc00::/7)
 func getGlobalIPv6() string {
+	discoveredPublicIPs.RLock()
+	cached := discoveredPublicIPs.ipv6
+	discoveredPublicIPs.RUnlock()
+	if cached != "" {
+		return cached
+	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return ""
@@ -767,6 +790,12 @@ func getGlobalIPv6() string {
 // getGlobalIPv4 returns first public IPv4 address
 // Excludes: loopback (127.0.0.0/8), private (10/8, 172.16/12, 192.168/16), link-local (169.254/16)
 func getGlobalIPv4() string {
+	discoveredPublicIPs.RLock()
+	cached := discoveredPublicIPs.ipv4
+	discoveredPublicIPs.RUnlock()
+	if cached != "" {
+		return cached
+	}
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return ""
@@ -832,8 +861,8 @@ func extractBaseDomain(domain string) string {
 
 // GetDisplayURL returns the best URL for display/access
 // Prefers valid FQDN, falls back to global IP if dev TLD
-func GetDisplayURL(projectName string, port int, isHTTPS bool) string {
-	fqdn := GetFQDN(projectName)
+func GetDisplayURL(projectName string, port int, isHTTPS, devMode bool) string {
+	fqdn := GetFQDN(projectName, devMode)
 	if fqdn == "" {
 		return ""
 	}

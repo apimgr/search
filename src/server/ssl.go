@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/apimgr/search/src/config"
+	"github.com/apimgr/search/src/mode"
 	sslresolver "github.com/apimgr/search/src/ssl"
 )
 
@@ -89,7 +90,7 @@ type certLookupResult struct {
 
 // getFQDN returns the resolved public host for certificate lookup.
 func (m *SSLManager) getFQDN() string {
-	return sslresolver.GetFQDN(config.ProjectName)
+	return sslresolver.GetFQDN(config.ProjectName, mode.IsAppModeDev())
 }
 
 // certFileMatchesFQDN parses the PEM certificate at certFile and returns true when it

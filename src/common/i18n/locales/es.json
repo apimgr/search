@@ -2380,6 +2380,7 @@
     "install_action": "Instalar"
   },
   "email": {
+    "maintenance": {"cause_self_healing": "Self-healing", "cause_operator_restart": "Operator restart"},
     "preview_samples": {
       "event": "Límite de solicitudes superado",
       "details": "100 solicitudes en 10 segundos",
@@ -2463,7 +2464,7 @@
       },
       "maintenance_recovered": {
         "subject": "Servidor recuperado - {app_name}",
-        "body": "SERVIDOR RECUPERADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nEl servidor se recuperó del modo de mantenimiento.\n\nCausa: {cause}\nDuración: {duration}\n\n--\n{app_name}\n{app_url}"
+        "body": "SERVIDOR RECUPERADO\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nEl servidor se recuperó del modo de mantenimiento.\n\nCausa: {cause}\nDuración: {recovered_at} ({status})\n\n--\n{app_name}\n{app_url}"
       },
       "disk_low": {
         "subject": "Espacio en disco bajo: {app_name}",
@@ -2511,7 +2512,7 @@
       },
       "update_failed": {
         "subject": "Actualización fallida - {app_name}",
-        "body": "ACTUALIZACIÓN FALLIDA\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nNo se pudo instalar la actualización {version}.\nMotivo: {error}\n\nLa versión anterior sigue en ejecución.\n\n--\n{app_name}\n{app_url}"
+        "body": "ACTUALIZACIÓN FALLIDA\n\nDe: {app_name} ({fqdn})\nHora: {timestamp}\n\nNo se pudo instalar la actualización {version}.\nMotivo: {reason} ({stage})\n\nLa versión anterior sigue en ejecución.\n\n--\n{app_name}\n{app_url}"
       },
       "update_staged": {
         "subject": "Actualización preparada - {app_name}",
@@ -3648,6 +3649,7 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "No se pudo cargar la configuración: {error}",
       "setup_already_completed": "La configuración inicial ya se completó.",
+      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Para volver a configurar:",
       "setup_reconfigure_edit": "  1. Edite server.yml directamente y reinicie el servidor",
       "setup_reconfigure_command": "  2. Ejecute como root: sudo {binary} --maintenance setup",
