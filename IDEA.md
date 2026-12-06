@@ -182,8 +182,7 @@ This inventory records the search and alert pages owned by this project and ever
 | Path | Method | Description |
 |------|--------|-------------|
 | `/` | GET | Search homepage |
-| `/search` | GET | Render search results |
-| `/search` | POST | Search form action; redirects to the shareable GET results page and corresponds to `GET /api/v1/search` |
+| `/search` | GET | Search form action and shareable results page; corresponds to `GET /api/v1/search` |
 | `/direct/{type}/{term}` | GET | Render a direct answer |
 | `/alerts/new` | GET | Render alert creation form |
 | `/alerts` | POST | Create an alert; corresponds to `POST /api/v1/alerts` |
