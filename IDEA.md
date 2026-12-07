@@ -179,20 +179,20 @@ The following inventory records product-specific API capabilities and routes dec
 
 This inventory records the search, alert, and project-specific preferences pages owned by this project and every form action they expose. Shared template pages and actions are defined by AI.md.
 
-| Path | Method | Description |
-|------|--------|-------------|
-| `/` | GET | Search homepage |
-| `/search` | GET | Search form action and shareable results page; corresponds to `GET /api/v1/search` |
-| `/direct/{type}/{term}` | GET | Render a direct answer |
-| `/alerts/new` | GET | Render alert creation form |
-| `/alerts` | POST | Create an alert; corresponds to `POST /api/v1/alerts` |
-| `/alerts/created` | GET | Render one-time alert creation result |
-| `/alerts/manage/{token}` | GET | Render alert management page |
-| `/alerts/{token}/update` | POST | Update alert settings; corresponds to `PATCH /api/v1/alerts/{token}` |
-| `/alerts/{token}/pause` | POST | Pause or resume alert; corresponds to `PATCH /api/v1/alerts/{token}` |
-| `/alerts/{token}/delete` | POST | Delete an alert; corresponds to `DELETE /api/v1/alerts/{token}` |
-| `/server/preferences/tools` | GET | Render available search tools and categories |
-| `/server/preferences/widgets` | POST | Save homepage widget order from the browser enhancement |
+| Method | Path | Page or action | Auth requirement | Purpose | Action fields and paired API route |
+|--------|------|----------------|------------------|---------|-----------------------------------|
+| GET | `/` | Search homepage | None | Render search and homepage widgets | N/A |
+| GET | `/search` | Search results | None | Render shareable search results | N/A; corresponds to `GET /api/v1/search` |
+| GET | `/direct/{type}/{term}` | Direct answer | None | Render a direct answer | N/A |
+| GET | `/alerts/new` | Alert creation form | None | Render alert creation form | N/A |
+| POST | `/alerts` | Create alert | None | Create an accountless alert | `query`, `category`, `language`, `region`, `safe_search`, `frequency`, `email`, `webhook_url`; `POST /api/v1/alerts` |
+| GET | `/alerts/created` | Alert creation result | One-time signed result token | Render the one-time alert creation result | N/A |
+| GET | `/alerts/manage/{token}` | Alert management page | Signed alert token | Render alert management controls | N/A |
+| POST | `/alerts/{token}/update` | Update alert | Signed alert token | Update alert settings | `query`, `category`, `language`, `region`, `safe_search`, `frequency`, `email`, `webhook_url`; `PATCH /api/v1/alerts/{token}` |
+| POST | `/alerts/{token}/pause` | Pause or resume alert | Signed alert token | Change alert paused state | `paused`; `PATCH /api/v1/alerts/{token}` |
+| POST | `/alerts/{token}/delete` | Delete alert | Signed alert token | Delete the alert | No fields; `DELETE /api/v1/alerts/{token}` |
+| GET | `/server/preferences/tools` | Preferences tools page | None | Render available search tools and categories | N/A |
+| POST | `/server/preferences/widgets` | Save widget order | None; CSRF protected | Save homepage widget order from the browser enhancement | Widget order; N/A |
 
 ### Homepage
 

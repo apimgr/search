@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Configuratie laden mislukt: {error}",
       "setup_already_completed": "Installatie is al voltooid.",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Opnieuw configureren:",
       "setup_reconfigure_edit": "  1. Bewerk server.yml rechtstreeks en start de server opnieuw",
       "setup_reconfigure_command": "  2. Uitvoeren als root: sudo {binary} --maintenance setup",

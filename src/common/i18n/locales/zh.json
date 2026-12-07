@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "加载配置失败：{error}",
       "setup_already_completed": "设置已完成。",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "重新配置：",
       "setup_reconfigure_edit": "  1. 直接编辑 server.yml 并重启服务器",
       "setup_reconfigure_command": "  2. 以 root 运行：sudo {binary} --maintenance setup",

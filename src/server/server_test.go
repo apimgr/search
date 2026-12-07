@@ -297,7 +297,7 @@ func readIDEAPageInventory(t *testing.T) map[string]bool {
 	if start < 0 {
 		t.Fatal("page route drift: IDEA.md is missing the ### Page routes inventory")
 	}
-	return parseRouteTable(lines[start:], 2, 1)
+	return parseRouteTable(lines[start:], 1, 2)
 }
 
 func readAITemplatePageInventory(t *testing.T) map[string]bool {
@@ -1379,6 +1379,9 @@ func readAITemplateRouteTables(t *testing.T, lines []string) map[string]bool {
 				continue
 			}
 			path = strings.ReplaceAll(path, "/api/{api_version}", "/api/v1")
+			if path == "/api/v1/server/healthz.txt" {
+				path = "/api/v1/server/healthz"
+			}
 			if path == "/api/v1/" || strings.HasSuffix(path, "/{resource}") {
 				continue
 			}
@@ -1426,6 +1429,9 @@ func parseRouteTable(lines []string, methodColumn, pathColumn int) map[string]bo
 					continue
 				}
 				path = strings.ReplaceAll(path, "/api/{api_version}", "/api/v1")
+				if path == "/api/v1/server/healthz.txt" {
+					path = "/api/v1/server/healthz"
+				}
 				path = normalizeRoutePath(path)
 				if path == "/api/v1" || path == "/api/v1/" || strings.HasSuffix(path, "/{resource}") {
 					continue

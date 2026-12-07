@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "تعذر تحميل الإعدادات: {error}",
       "setup_already_completed": "اكتمل الإعداد بالفعل.",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "لإعادة الضبط:",
       "setup_reconfigure_edit": "  1. عدّل server.yml مباشرةً وأعد تشغيل الخادم",
       "setup_reconfigure_command": "  2. شغّل كـ root: sudo {binary} --maintenance setup",

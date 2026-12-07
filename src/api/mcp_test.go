@@ -295,6 +295,7 @@ func TestMCPRejectsNotificationsBeforeRoutingHeaders(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`))
 	request.Header.Set("Authorization", "Bearer "+cfg.GetServerSettingsSnapshot().Token)
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("MCP-Protocol-Version", mcpProtocolVersion)
 	response := httptest.NewRecorder()
 	newMCPTestRouter(cfg).ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
@@ -303,6 +304,31 @@ func TestMCPRejectsNotificationsBeforeRoutingHeaders(t *testing.T) {
 	want := `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}` + "\n"
 	if response.Body.String() != want {
 		t.Fatalf("notification response = %q, want %q", response.Body.String(), want)
+	}
+}
+
+func TestMCPNotificationWithoutProtocolVersionGetsVersionError(t *testing.T) {
+	cfg := config.DefaultServerConfig()
+	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/cancelled"}`))
+	request.Header.Set("Authorization", "Bearer "+cfg.GetServerSettingsSnapshot().Token)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	newMCPTestRouter(cfg).ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusBadRequest, response.Body.String())
+	}
+	var payload struct {
+		Error struct {
+			Data struct {
+				Name string `json:"name"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Error.Data.Name != "UnsupportedProtocolVersionError" {
+		t.Fatalf("notification without protocol version error = %#v, want UnsupportedProtocolVersionError", payload.Error)
 	}
 }
 

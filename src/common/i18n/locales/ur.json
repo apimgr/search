@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "ناکام:  load ترتیب: {error}",
       "setup_already_completed": "سیٹ اپ پہلے ہی مکمل ہو چکا ہے۔",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "دوبارہ ترتیب دینے کے لیے:",
       "setup_reconfigure_edit": "  1. Edit server.yml directly and دوبارہ شروع the سرور",
       "setup_reconfigure_command": "  2. root کے طور پر چلائیں: sudo {binary} --maintenance setup",

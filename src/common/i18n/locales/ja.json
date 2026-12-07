@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "設定を読み込めません: {error}",
       "setup_already_completed": "セットアップは完了しています。",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "再設定するには:",
       "setup_reconfigure_edit": "  1. server.yml を直接編集してサーバーを再起動",
       "setup_reconfigure_command": "  2. rootとして実行: sudo {binary} --maintenance setup",

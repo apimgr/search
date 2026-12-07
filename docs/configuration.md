@@ -1374,11 +1374,6 @@ Example prompt: Search for recent privacy-preserving search engine projects, the
 | `server.restore.max_expanded_size` | `50GB` |
 | `server.restore.max_files` | `1000000` |
 | `server.restore.max_path_length` | `4096` bytes |
-| `server.import.max_archive_size` | `1G` |
-| `server.import.max_expanded_size` | `4G` |
-| `server.import.max_files` | `10000` |
-| `server.import.max_file_size` | `512M` |
-| `server.import.max_ratio` | `100` |
 | `server.scheduler.catch_up_window` | `1h` |
 | `server.scheduler.tasks.backup_daily.enabled` | `true` |
 | `server.scheduler.tasks.backup_daily.schedule` | `0 2 * * *` |

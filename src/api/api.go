@@ -962,7 +962,7 @@ func (h *Handler) buildHealthResponse() HealthResponse {
 		},
 		// 4. Runtime
 		Uptime:     h.formatDuration(time.Since(h.startTime)),
-		Mode:       h.config.Server.Mode,
+		Mode:       mode.GetAppModeString(),
 		DBType:     "unknown",
 		DBLocality: "unknown",
 		Timestamp:  time.Now().UTC().Truncate(time.Second),
@@ -1241,7 +1241,7 @@ func (h *Handler) Info() InfoResponse {
 	return InfoResponse{
 		Name: h.config.Server.Title, Version: config.Version,
 		Description: h.config.Server.Description,
-		Uptime:      h.formatDuration(time.Since(h.startTime)), Mode: h.config.Server.Mode,
+		Uptime:      h.formatDuration(time.Since(h.startTime)), Mode: mode.GetAppModeString(),
 		Engines: EnginesSummary{Total: total, Enabled: enabled},
 		System:  SystemInfo{GoVersion: runtime.Version(), NumCPU: runtime.NumCPU(), NumGoroutine: runtime.NumGoroutine(), MemAlloc: h.formatBytes(memory.Alloc)},
 		Features: map[string]bool{

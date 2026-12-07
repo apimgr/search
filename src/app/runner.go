@@ -2,11 +2,9 @@ package app
 
 import (
 	"context"
-	cryptoRand "crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -95,7 +93,7 @@ func init() {
 
 	// Commands with optional arguments
 	flag.StringVar(&flagService, "service", "", "Service management: start|stop|restart|reload|--install|--uninstall|--disable|--help")
-	flag.StringVar(&flagMaintenance, "maintenance", "", "Maintenance: backup|restore|update|mode|setup|setup-token|pgp|security|secret|token|data|compliance|email|scheduler|--help")
+	flag.StringVar(&flagMaintenance, "maintenance", "", "Maintenance: backup|restore|update|mode|setup|pgp|security|secret|token|data|compliance|scheduler|email|tor|--help")
 	flag.BoolVar(&flagBackupIncludeSSL, "include-ssl", false, "Include optional SSL files in a maintenance backup")
 	flag.BoolVar(&flagBackupIncludeData, "include-data", false, "Include optional data files in a maintenance backup")
 	flag.StringVar(&flagUpdate, "update", "", "Update management: check|yes|branch")
@@ -2482,38 +2480,6 @@ func runMaintenance(action string) {
 
 		fmt.Println(serverCLITf("server_cli.maintenance.setup_config_path", "path", configPath))
 
-	case "setup-token":
-		stdinInfo, statErr := os.Stdin.Stat()
-		if !config.IsPrivileged() || statErr != nil || stdinInfo.Mode()&os.ModeCharDevice == 0 {
-			fmt.Fprintln(os.Stderr, serverCLIText("server_cli.maintenance.setup_token_requires_root_tty"))
-			exitFunc(1)
-			return
-		}
-		cfg, err := config.InitializeServerConfig()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.setup_config_failed", "error", err))
-			exitFunc(1)
-			return
-		}
-		if !cfg.IsFirstRun() {
-			fmt.Fprintln(os.Stderr, serverCLIText("server_cli.maintenance.setup_already_completed"))
-			exitFunc(1)
-			return
-		}
-		token, err := generateSetupToken()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.setup_config_failed", "error", err))
-			exitFunc(1)
-			return
-		}
-		cfg.Server.Token = token
-		if err := cfg.SaveServerConfigToFile(config.GetConfigPath()); err != nil {
-			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.setup_config_failed", "error", err))
-			exitFunc(1)
-			return
-		}
-		fmt.Println(token)
-
 	case "pgp":
 		// Per AI.md PART 8 and SECURITY.txt spec: PGP keypair management
 		// Subcommands: generate, rotate, publish, export, import, delete
@@ -2946,14 +2912,6 @@ func persistSuccessfulUpdateCheck(info *update.UpdateInfo, branch string) error 
 	})
 }
 
-func generateSetupToken() (string, error) {
-	randomBytes := make([]byte, 16)
-	if _, err := cryptoRand.Read(randomBytes); err != nil {
-		return "", fmt.Errorf("read crypto/rand: %w", err)
-	}
-	return hex.EncodeToString(randomBytes), nil
-}
-
 // buildListenURLs builds the list of URLs the server is listening on
 func buildListenURLs(cfg *config.ServerConfig) []string {
 	var urls []string
@@ -3167,7 +3125,7 @@ _%s_completions() {
             return 0
             ;;
         --maintenance)
-            COMPREPLY=( $(compgen -W "backup restore update mode setup setup-token pgp secret token data compliance email scheduler tor help" -- ${cur}) )
+			COMPREPLY=( $(compgen -W "backup restore update mode setup pgp security secret token data compliance scheduler email tor help" -- ${cur}) )
             return 0
             ;;
         --update)
@@ -3225,7 +3183,7 @@ _%s() {
         '--port[Listen port(s), HTTP or HTTP,HTTPS]:port:'
         '--i2p[Enable the I2P eepsite (default on in application containers)]'
         '--service[Service management]:action:(start stop restart reload --install --uninstall --disable --help)'
-        '--maintenance[Maintenance]:action:(backup restore update mode setup setup-token pgp security secret token data compliance email scheduler tor help)'
+        '--maintenance[Maintenance]:action:(backup restore update mode setup pgp security secret token data compliance scheduler email tor help)'
         '--update[Update management]:action:(check yes branch)'
         '--shell[Shell integration]:subcommand:(completions init --help)'
     )
@@ -3281,7 +3239,7 @@ complete -c %s -l address -d 'Listen address'
 complete -c %s -l port -d 'Listen port(s), HTTP or HTTP,HTTPS'
 complete -c %s -l i2p -d 'Enable the I2P eepsite (default on in application containers)'
 complete -c %s -l service -d 'Service management' -xa 'start stop restart reload --install --uninstall --disable --help'
-complete -c %s -l maintenance -d 'Maintenance' -xa 'backup restore update mode setup setup-token pgp security secret token data compliance email scheduler tor help'
+complete -c %s -l maintenance -d 'Maintenance' -xa 'backup restore update mode setup pgp security secret token data compliance scheduler email tor help'
 complete -c %s -n '__fish_seen_subcommand_from backup' -l include-ssl -d 'Include optional config SSL files'
 complete -c %s -n '__fish_seen_subcommand_from backup' -l include-data -d 'Include optional data files'
 complete -c %s -l update -d 'Update management' -xa 'check yes branch'

@@ -3649,7 +3649,6 @@
       "restore_verification_item": "{error}",
       "setup_config_failed": "Impossibile caricare la configurazione: {error}",
       "setup_already_completed": "Configurazione iniziale già completata.",
-      "setup_token_requires_root_tty": "setup-token requires root and an interactive terminal.",
       "setup_reconfigure": "Per riconfigurare:",
       "setup_reconfigure_edit": "  1. Modificare direttamente server.yml e riavviare il server",
       "setup_reconfigure_command": "  2. Eseguire come root: sudo {binary} --maintenance setup",

@@ -1423,7 +1423,7 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 		},
 		// 4. Runtime info
 		Uptime:     formatDuration(healthSnapshotUptime(s.startTime, healthRegistry)),
-		Mode:       s.config.Server.Mode,
+		Mode:       mode.GetAppModeString(),
 		DBType:     databaseType,
 		DBLocality: databaseLocality,
 		Timestamp:  healthSnapshotTimestamp(healthRegistry),

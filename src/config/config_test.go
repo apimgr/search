@@ -2503,6 +2503,29 @@ func TestLoadInvalidYAML(t *testing.T) {
 	}
 }
 
+func TestInvalidRequestLimitDropInFallsBackToBaseLayer(t *testing.T) {
+	directory := t.TempDir()
+	basePath := filepath.Join(directory, "server.yml")
+	if err := os.WriteFile(basePath, []byte("server:\n  limits:\n    max_body_size: 20MB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropInDirectory := filepath.Join(directory, "server.d")
+	if err := os.Mkdir(dropInDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dropInDirectory, "limits.yml"), []byte("server:\n  limits:\n    max_body_size: invalid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := LoadServerConfigFromFile(basePath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v", err)
+	}
+	if got := loaded.Server.Limits.MaxBodySize; got != "20MB" {
+		t.Fatalf("MaxBodySize = %q, want base-layer value %q", got, "20MB")
+	}
+}
+
 func TestSaveToInvalidPath(t *testing.T) {
 	cfg := DefaultServerConfig()
 

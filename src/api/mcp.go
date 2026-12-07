@@ -102,7 +102,7 @@ func (h *Handler) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	requestedVersion := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))
-	if requestedVersion != "" && requestedVersion != mcpProtocolVersion {
+	if (requestedVersion != "" && requestedVersion != mcpProtocolVersion) || (len(request.ID) == 0 && requestedVersion == "") {
 		writeMCPUnsupportedVersion(w, r, request.ID)
 		return
 	}

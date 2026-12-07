@@ -21,7 +21,7 @@ func effectiveServerLogLevel(cfg *config.ServerConfig) string {
 		return "info"
 	}
 	currentMode := mode.GetCurrentAppMode()
-	if currentMode == mode.Debug || ((cfg.IsAppModeDevelopment() || currentMode == mode.Development) && !cfg.IsLogsLevelExplicit()) {
+	if currentMode == mode.AppModeDebug || ((cfg.IsAppModeDevelopment() || currentMode == mode.AppModeDevelopment) && !cfg.IsLogsLevelExplicit()) {
 		return "debug"
 	}
 	level := strings.TrimSpace(cfg.Server.Logs.Level)

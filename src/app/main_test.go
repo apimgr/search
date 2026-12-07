@@ -393,13 +393,13 @@ func TestApplyLoadedConfigModeUsesFileBackedModeAndDebugState(t *testing.T) {
 	cfg := config.DefaultServerConfig()
 	cfg.Server.Mode = "development"
 	applyLoadedConfigMode(cfg)
-	if mode.GetCurrentAppMode() != mode.Development || mode.IsDebugEnabled() {
+	if mode.GetCurrentAppMode() != mode.AppModeDevelopment || mode.IsDebugEnabled() {
 		t.Fatalf("development config mapped to mode=%s debug=%t", mode.GetCurrentAppMode(), mode.IsDebugEnabled())
 	}
 
 	cfg.Server.Mode = "debug"
 	applyLoadedConfigMode(cfg)
-	if mode.GetCurrentAppMode() != mode.Debug || !mode.IsDebugEnabled() {
+	if mode.GetCurrentAppMode() != mode.AppModeDebug || !mode.IsDebugEnabled() {
 		t.Fatalf("debug config mapped to mode=%s debug=%t", mode.GetCurrentAppMode(), mode.IsDebugEnabled())
 	}
 }
@@ -570,52 +570,6 @@ func TestDetectShell(t *testing.T) {
 			}
 		})
 	}
-}
-
-// ============================================================
-// generateSetupToken
-// ============================================================
-
-func TestGenerateSetupToken(t *testing.T) {
-	t.Run("returns 32-char lowercase hex string", func(t *testing.T) {
-		tok, err := generateSetupToken()
-		if err != nil {
-			t.Fatalf("generateSetupToken() error = %v", err)
-		}
-		if len(tok) != 32 {
-			t.Errorf("generateSetupToken() len = %d, want 32", len(tok))
-		}
-		for _, ch := range tok {
-			if !strings.ContainsRune("0123456789abcdef", ch) {
-				t.Errorf("generateSetupToken() contains non-hex char %q in %q", ch, tok)
-				break
-			}
-		}
-	})
-
-	t.Run("never returns empty string", func(t *testing.T) {
-		tok, err := generateSetupToken()
-		if err != nil {
-			t.Fatalf("generateSetupToken() error = %v", err)
-		}
-		if tok == "" {
-			t.Error("generateSetupToken() returned empty string")
-		}
-	})
-
-	t.Run("two calls produce different tokens", func(t *testing.T) {
-		tok1, err := generateSetupToken()
-		if err != nil {
-			t.Fatalf("generateSetupToken() first call error = %v", err)
-		}
-		tok2, err := generateSetupToken()
-		if err != nil {
-			t.Fatalf("generateSetupToken() second call error = %v", err)
-		}
-		if tok1 == tok2 {
-			t.Errorf("generateSetupToken() returned identical tokens on consecutive calls: %q", tok1)
-		}
-	})
 }
 
 // ============================================================

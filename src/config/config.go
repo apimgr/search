@@ -753,8 +753,6 @@ type ServerSettings struct {
 	Backup BackupConfig `yaml:"backup"`
 	// Restore limits per AI.md PART 21.
 	Restore RestoreConfig `yaml:"restore"`
-	// Import limits for user-supplied archives per AI.md PART 21.
-	Import ImportConfig `yaml:"import"`
 
 	// Compliance configuration per AI.md PART 22
 	Compliance ComplianceConfig `yaml:"compliance"`
@@ -2027,15 +2025,6 @@ type RestoreConfig struct {
 	MaxPathLength   int    `yaml:"max_path_length"`
 }
 
-// ImportConfig bounds extraction of archives supplied by users.
-type ImportConfig struct {
-	MaxArchiveSize  string `yaml:"max_archive_size"`
-	MaxExpandedSize string `yaml:"max_expanded_size"`
-	MaxFiles        int    `yaml:"max_files"`
-	MaxFileSize     string `yaml:"max_file_size"`
-	MaxRatio        int    `yaml:"max_ratio"`
-}
-
 // BackupEncryptionConfig represents backup encryption settings
 // Per AI.md PART 22: Password is NEVER stored - derived on-demand
 type BackupEncryptionConfig struct {
@@ -3181,10 +3170,6 @@ Precise location coordinates are sent only when you explicitly request current-l
 				MaxArchiveSize: "20GB", MaxExpandedSize: "50GB", MaxFiles: 1000000,
 				MaxPathLength: 4096,
 			},
-			Import: ImportConfig{
-				MaxArchiveSize: "1G", MaxExpandedSize: "4G", MaxFiles: 10000,
-				MaxFileSize: "512M", MaxRatio: 100,
-			},
 		},
 		Search: SearchConfig{
 			SafeSearch:        1,
@@ -3500,6 +3485,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		return nil, err
 	}
 	sanitizeInvalidConfigTypes(root, reflect.TypeOf(ServerConfig{}), "", winners, runtimePaths)
+	sanitizeInvalidRequestLimits(root, winners)
 	for index, filePath := range dropInPaths {
 		node, _, err := loadConfigSource(filePath, configSourceDropIn)
 		if err != nil {
@@ -3521,6 +3507,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 			return nil, err
 		}
 		sanitizeInvalidConfigTypes(node, reflect.TypeOf(ServerConfig{}), "", layerWinners, runtimePaths)
+		sanitizeInvalidRequestLimits(node, layerWinners)
 		mergeConfigNodes(root, node, "", filePath, winners)
 		slog.Info("loaded configuration drop-in", "path", filePath)
 	}
@@ -3536,6 +3523,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 			return nil, err
 		}
 		sanitizeInvalidConfigTypes(secretNode, reflect.TypeOf(ServerConfig{}), "", secretWinners, runtimePaths)
+		sanitizeInvalidRequestLimits(secretNode, secretWinners)
 		mergeConfigNodes(root, secretNode, "", secretsPath, winners)
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return nil, fmt.Errorf("stat secrets file %s: %w", secretsPath, statErr)
@@ -4330,6 +4318,46 @@ func sanitizeInvalidConfigNodes(node *yaml.Node, file, path string) bool {
 		}
 	}
 	return false
+}
+
+func sanitizeInvalidRequestLimits(node *yaml.Node, winners map[string]string) {
+	checks := map[string]func(*yaml.Node) bool{
+		"server.limits.max_body_size": func(value *yaml.Node) bool {
+			size, err := parseSizeBytes(value.Value)
+			return value.Kind == yaml.ScalarNode && value.Tag == "!!str" && err == nil && size > 0
+		},
+		"server.limits.read_timeout": func(value *yaml.Node) bool {
+			duration, err := time.ParseDuration(value.Value)
+			return value.Kind == yaml.ScalarNode && value.Tag == "!!str" && err == nil && duration > 0
+		},
+		"server.limits.write_timeout": func(value *yaml.Node) bool {
+			duration, err := time.ParseDuration(value.Value)
+			return value.Kind == yaml.ScalarNode && value.Tag == "!!str" && err == nil && duration > 0
+		},
+		"server.limits.idle_timeout": func(value *yaml.Node) bool {
+			duration, err := time.ParseDuration(value.Value)
+			return value.Kind == yaml.ScalarNode && value.Tag == "!!str" && err == nil && duration > 0
+		},
+		"server.limits.max_active_requests": func(value *yaml.Node) bool {
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!int" {
+				return false
+			}
+			limit, err := strconv.Atoi(value.Value)
+			return err == nil && limit >= 1 && limit <= 65536
+		},
+	}
+	for path, check := range checks {
+		value := configPathValue(node, path)
+		if value == nil || check(value) {
+			continue
+		}
+		file := winners[path]
+		if file == "" {
+			file = "configuration"
+		}
+		warnInvalidConfigValue(file, value.Line, path, "invalid request limit; using the next lower configuration layer")
+		removeConfigPath(node, path)
+	}
 }
 
 func warnInvalidConfigValue(file string, line int, key, reason string) {

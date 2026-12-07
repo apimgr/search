@@ -10,9 +10,9 @@ func TestAppModeString(t *testing.T) {
 		mode AppMode
 		want string
 	}{
-		{Production, "production"},
-		{Development, "development"},
-		{Debug, "debug"},
+		{AppModeProduction, "production"},
+		{AppModeDevelopment, "development"},
+		{AppModeDebug, "debug"},
 		// Invalid mode should return default "production"
 		{AppMode(99), "production"},
 	}
@@ -41,18 +41,18 @@ func TestSetAppMode(t *testing.T) {
 		input string
 		want  AppMode
 	}{
-		{"dev", Development},
-		{"development", Development},
-		{"Development", Development},
-		{"DEV", Development},
-		{"debug", Debug},
-		{"DEBUG", Debug},
-		{"prod", Production},
-		{"production", Production},
-		{"Production", Production},
-		{"PRODUCTION", Production},
-		{"", Production},
-		{"invalid", Production},
+		{"dev", AppModeDevelopment},
+		{"development", AppModeDevelopment},
+		{"Development", AppModeDevelopment},
+		{"DEV", AppModeDevelopment},
+		{"debug", AppModeDebug},
+		{"DEBUG", AppModeDebug},
+		{"prod", AppModeProduction},
+		{"production", AppModeProduction},
+		{"Production", AppModeProduction},
+		{"PRODUCTION", AppModeProduction},
+		{"", AppModeProduction},
+		{"invalid", AppModeProduction},
 	}
 
 	for _, tt := range tests {
@@ -88,14 +88,14 @@ func TestGetCurrentAppMode(t *testing.T) {
 	orig := currentMode
 	defer func() { currentMode = orig }()
 
-	currentMode = Development
-	if GetCurrentAppMode() != Development {
-		t.Error("GetCurrentAppMode() should return Development")
+	currentMode = AppModeDevelopment
+	if GetCurrentAppMode() != AppModeDevelopment {
+		t.Error("GetCurrentAppMode() should return AppModeDevelopment")
 	}
 
-	currentMode = Production
-	if GetCurrentAppMode() != Production {
-		t.Error("GetCurrentAppMode() should return Production")
+	currentMode = AppModeProduction
+	if GetCurrentAppMode() != AppModeProduction {
+		t.Error("GetCurrentAppMode() should return AppModeProduction")
 	}
 }
 
@@ -103,12 +103,12 @@ func TestIsAppModeDev(t *testing.T) {
 	orig := currentMode
 	defer func() { currentMode = orig }()
 
-	currentMode = Development
+	currentMode = AppModeDevelopment
 	if !IsAppModeDev() {
 		t.Error("IsAppModeDev() should return true in development mode")
 	}
 
-	currentMode = Production
+	currentMode = AppModeProduction
 	if IsAppModeDev() {
 		t.Error("IsAppModeDev() should return false in production mode")
 	}
@@ -118,12 +118,12 @@ func TestIsAppModeProd(t *testing.T) {
 	orig := currentMode
 	defer func() { currentMode = orig }()
 
-	currentMode = Production
+	currentMode = AppModeProduction
 	if !IsAppModeProd() {
 		t.Error("IsAppModeProd() should return true in production mode")
 	}
 
-	currentMode = Development
+	currentMode = AppModeDevelopment
 	if IsAppModeProd() {
 		t.Error("IsAppModeProd() should return false in development mode")
 	}
@@ -143,10 +143,12 @@ func TestGetAppModeString(t *testing.T) {
 		debug bool
 		want  string
 	}{
-		{"production without debug", Production, false, "production"},
-		{"production with debug", Production, true, "production [debugging]"},
-		{"development without debug", Development, false, "development"},
-		{"development with debug", Development, true, "development [debugging]"},
+		{"production without debug", AppModeProduction, false, "production"},
+		{"production with debug", AppModeProduction, true, "production [debugging]"},
+		{"development without debug", AppModeDevelopment, false, "development"},
+		{"development with debug", AppModeDevelopment, true, "development [debugging]"},
+		{"debug without debugging", AppModeDebug, false, "debug"},
+		{"debug with debugging", AppModeDebug, true, "debug [debugging]"},
 	}
 
 	for _, tt := range tests {
@@ -185,98 +187,98 @@ func TestFromEnv(t *testing.T) {
 			name:      "no environment variables",
 			modeEnv:   "",
 			debugEnv:  "",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=dev",
 			modeEnv:   "dev",
 			debugEnv:  "",
-			wantMode:  Development,
+			wantMode:  AppModeDevelopment,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=development",
 			modeEnv:   "development",
 			debugEnv:  "",
-			wantMode:  Development,
+			wantMode:  AppModeDevelopment,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=prod",
 			modeEnv:   "prod",
 			debugEnv:  "",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=production",
 			modeEnv:   "production",
 			debugEnv:  "",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: false,
 		},
 		{
 			name:      "DEBUG=true",
 			modeEnv:   "",
 			debugEnv:  "true",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: true,
 		},
 		{
 			name:      "DEBUG=1",
 			modeEnv:   "",
 			debugEnv:  "1",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: true,
 		},
 		{
 			name:      "DEBUG=yes",
 			modeEnv:   "",
 			debugEnv:  "yes",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: true,
 		},
 		{
 			name:      "DEBUG=false (not truthy)",
 			modeEnv:   "",
 			debugEnv:  "false",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=dev and DEBUG=true",
 			modeEnv:   "dev",
 			debugEnv:  "true",
-			wantMode:  Development,
+			wantMode:  AppModeDevelopment,
 			wantDebug: true,
 		},
 		{
 			name:      "MODE=production and DEBUG=1",
 			modeEnv:   "production",
 			debugEnv:  "1",
-			wantMode:  Production,
+			wantMode:  AppModeProduction,
 			wantDebug: true,
 		},
 		{
 			name:      "MODE=debug defaults the debug flag on",
 			modeEnv:   "debug",
 			debugEnv:  "",
-			wantMode:  Debug,
+			wantMode:  AppModeDebug,
 			wantDebug: true,
 		},
 		{
 			name:      "MODE=debug and DEBUG=false runs debug mode with debug off",
 			modeEnv:   "debug",
 			debugEnv:  "false",
-			wantMode:  Debug,
+			wantMode:  AppModeDebug,
 			wantDebug: false,
 		},
 		{
 			name:      "MODE=debug and DEBUG=true",
 			modeEnv:   "debug",
 			debugEnv:  "true",
-			wantMode:  Debug,
+			wantMode:  AppModeDebug,
 			wantDebug: true,
 		},
 	}
@@ -284,7 +286,7 @@ func TestFromEnv(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Reset state before each test
-			currentMode = Production
+			currentMode = AppModeProduction
 			debugEnabled = false
 
 			// Set environment variables; an empty case value means "unset",
@@ -324,7 +326,7 @@ func TestFromEnvModeNotSet(t *testing.T) {
 	}()
 
 	// Test that MODE="" doesn't change existing mode
-	currentMode = Development
+	currentMode = AppModeDevelopment
 	debugEnabled = false
 	os.Setenv("MODE", "")
 	os.Setenv("DEBUG", "")
@@ -332,8 +334,8 @@ func TestFromEnvModeNotSet(t *testing.T) {
 	FromEnv()
 
 	// Mode should remain unchanged when MODE env is empty
-	if currentMode != Development {
-		t.Errorf("FromEnv() with empty MODE should not change currentMode, got %v want %v", currentMode, Development)
+	if currentMode != AppModeDevelopment {
+		t.Errorf("FromEnv() with empty MODE should not change currentMode, got %v want %v", currentMode, AppModeDevelopment)
 	}
 }
 
@@ -346,15 +348,15 @@ func TestDebugModeDefaultAndExplicitOverride(t *testing.T) {
 
 	debugExplicit = false
 	SetAppMode("debug")
-	if !IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "development [debugging]" {
-		t.Fatalf("debug mode default = (%t, %t, %q), want enabled, dev, development [debugging]", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
+	if !IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "debug [debugging]" {
+		t.Fatalf("debug mode default = (%t, %t, %q), want enabled, dev, debug [debugging]", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
 	}
 
 	debugExplicit = false
 	SetDebugEnabled(false)
 	SetAppMode("debug")
-	if IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "development" {
-		t.Fatalf("explicit debug-off override = (%t, %t, %q), want disabled, dev, development", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
+	if IsDebugEnabled() || !IsAppModeDev() || GetAppModeString() != "debug" {
+		t.Fatalf("explicit debug-off override = (%t, %t, %q), want disabled, dev, debug", IsDebugEnabled(), IsAppModeDev(), GetAppModeString())
 	}
 }
 

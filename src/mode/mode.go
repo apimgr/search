@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	currentMode   = Production
+	currentMode   = AppModeProduction
 	debugEnabled  = false
 	debugExplicit = false
 )
@@ -19,16 +19,16 @@ var (
 type AppMode int
 
 const (
-	Production AppMode = iota
-	Development
-	Debug
+	AppModeProduction AppMode = iota
+	AppModeDevelopment
+	AppModeDebug
 )
 
 func (m AppMode) String() string {
 	switch m {
-	case Development:
+	case AppModeDevelopment:
 		return "development"
-	case Debug:
+	case AppModeDebug:
 		return "debug"
 	default:
 		return "production"
@@ -41,12 +41,12 @@ func SetAppMode(m string) {
 	debugDefault := false
 	switch strings.ToLower(m) {
 	case "dev", "devel", "development":
-		currentMode = Development
+		currentMode = AppModeDevelopment
 	case "debug":
-		currentMode = Debug
+		currentMode = AppModeDebug
 		debugDefault = true
 	default:
-		currentMode = Production
+		currentMode = AppModeProduction
 	}
 	setDebugDefault(debugDefault)
 	updateAppModeProfilingSettings()
@@ -89,13 +89,13 @@ func GetCurrentAppMode() AppMode {
 // IsAppModeDev returns true in development mode and in debug mode.
 // Per AI.md PART 1: Intent-revealing names required
 func IsAppModeDev() bool {
-	return currentMode == Development || currentMode == Debug
+	return currentMode == AppModeDevelopment || currentMode == AppModeDebug
 }
 
 // IsAppModeProd returns true if in production mode
 // Per AI.md PART 1: Intent-revealing names required
 func IsAppModeProd() bool {
-	return currentMode == Production
+	return currentMode == AppModeProduction
 }
 
 // IsDebugEnabled returns true if debug mode is enabled (--debug or DEBUG=true)
@@ -106,10 +106,7 @@ func IsDebugEnabled() bool {
 
 // GetAppModeString returns mode string with debug suffix if enabled
 func GetAppModeString() string {
-	s := "production"
-	if currentMode != Production {
-		s = "development"
-	}
+	s := currentMode.String()
 	if debugEnabled {
 		s += " [debugging]"
 	}

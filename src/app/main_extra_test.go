@@ -300,12 +300,12 @@ func TestPrintCompletions(t *testing.T) {
 		},
 		{
 			shell:    "zsh",
-			mustHave: []string{"_arguments", "--service", "--update", "scheduler tor", "production development debug"},
+			mustHave: []string{"_arguments", "--service", "--update", "scheduler email tor", "production development debug"},
 		},
 		{
 			// fish uses -l <name> (no leading --) for long option names
 			shell:    "fish",
-			mustHave: []string{"complete", "-l service", "-l update", "scheduler tor", "production development debug"},
+			mustHave: []string{"complete", "-l service", "-l update", "scheduler email tor", "production development debug"},
 		},
 		{
 			shell:    "powershell",
@@ -477,25 +477,6 @@ func TestPrintShellHelp(t *testing.T) {
 // ============================================================
 // formatBytes edge cases not in main_test.go
 // ============================================================
-
-// ============================================================
-// generateSetupToken — idempotency / entropy
-// ============================================================
-
-func TestGenerateSetupTokenEntropy(t *testing.T) {
-	const runs = 20
-	seen := make(map[string]bool, runs)
-	for i := 0; i < runs; i++ {
-		tok, err := generateSetupToken()
-		if err != nil {
-			t.Fatalf("generateSetupToken() run %d error = %v", i, err)
-		}
-		if seen[tok] {
-			t.Errorf("generateSetupToken() produced duplicate token %q after %d calls", tok, i)
-		}
-		seen[tok] = true
-	}
-}
 
 // ============================================================
 // applyCliOverrides — cache/log/backup directory overrides
