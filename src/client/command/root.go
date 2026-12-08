@@ -1071,8 +1071,7 @@ func executeArgs(args []string) error {
 		return err
 	}
 	if showHelp {
-		printRootHelp()
-		return nil
+		return printRootHelp()
 	}
 	if showVersion {
 		fmt.Print(versionString())
@@ -1136,7 +1135,7 @@ func hasLongFlag(args []string, name string) bool {
 }
 
 // printRootHelp prints the root command usage and flag descriptions.
-func printRootHelp() {
+func printRootHelp() error {
 	fmt.Printf("%s %s - CLI for %s\n\n", getBinaryName(), Version, ProjectName)
 	fmt.Printf("%s\n  %s [args] [flags]\n  %s\n\n%s:\n", localizedCLIText("Usage:"), getBinaryName(), localizedCLIText("Run without arguments for interactive TUI mode."), localizedCLIText("Flags"))
 	shortNames := map[string]string{"help": "h", "version": "v"}
@@ -1145,7 +1144,11 @@ func printRootHelp() {
 		"user": "USER", "output": "FORMAT", "color": "MODE", "shell": "ACTION [SHELL]",
 		"lang": "CODE", "update": "check|yes", "timeout": "SECONDS", "page": "N", "limit": "N",
 	}
+	var writeErr error
 	rootCmd.flags.VisitAll(func(flag *flag.Flag) {
+		if writeErr != nil {
+			return
+		}
 		if flag.Name == "h" || flag.Name == "v" {
 			return
 		}
@@ -1172,8 +1175,11 @@ func printRootHelp() {
 		} else if flag.DefValue != "" && flag.DefValue != "false" && flag.DefValue != "0" && flag.Name != "shell" && flag.Name != "update" {
 			usage += " (default: " + flag.DefValue + ")"
 		}
-		fmt.Fprintf(os.Stdout, "%-40s %s\n", name, usage)
+		_, writeErr = fmt.Fprintf(os.Stdout, "%-40s %s\n", name, usage)
 	})
+	if writeErr != nil {
+		return writeErr
+	}
 	if len(rootCmd.subcommands) > 0 {
 		fmt.Printf("\n%s:\n", localizedCLIText("Commands"))
 		names := make([]string, 0, len(rootCmd.subcommands))
@@ -1186,6 +1192,7 @@ func printRootHelp() {
 			fmt.Printf("  %-12s %s\n", name, localizedCLIText(sub.Short))
 		}
 	}
+	return nil
 }
 
 // initConfig sets defaults, loads the config file, and applies lang/color.
