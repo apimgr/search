@@ -566,7 +566,7 @@ func (m model) renderContent() string {
 	for i, argument := range command.Arguments {
 		label := surface.Text(argument.Label)
 		if argument.Required {
-			label = surface.Text("client.surface.required", label)
+			label = surface.Textf("client.surface.required", "value", label)
 		}
 		sb.WriteString(resultStyle.Render(label))
 		sb.WriteByte('\n')
@@ -589,7 +589,7 @@ func (m model) renderContent() string {
 	sb.WriteString(selectedStyle.Render(runLabel))
 	if m.commandErr != nil {
 		sb.WriteString("\n\n")
-		sb.WriteString(errorStyle.Render(surface.Text("client.surface.command_failed", m.commandErr.Error())))
+		sb.WriteString(errorStyle.Render(surface.Textf("client.surface.command_failed", "error", m.commandErr.Error())))
 	}
 	if m.commandOutput != "" {
 		sb.WriteString("\n\n")

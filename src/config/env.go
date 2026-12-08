@@ -13,29 +13,45 @@ import (
 type EnvConfig struct {
 	// Runtime Variables (Always Checked) - per AI.md PART 5
 	// NO_COLOR and TERM are checked directly where needed (not stored here)
-	Domain string // FQDN override (highest priority for hostname resolution)
-	Mode   string // production (default) or development
-	Port   string // Server port
-	Listen string // Listen address
+	// Domain is the FQDN override (highest priority for hostname resolution).
+	Domain string
+	// Mode is production (default) or development.
+	Mode string
+	// Port is the server port.
+	Port string
+	// Listen is the server listen address.
+	Listen string
 
 	// Init-only variables seed configuration on first run.
-	SMTPHost      string // SMTP server hostname
-	SMTPPort      int    // SMTP server port (default: 587)
-	SMTPUsername  string // SMTP authentication username
-	SMTPPassword  string // SMTP authentication password
-	SMTPFromName  string // Sender name (default: app title)
-	SMTPFromEmail string // Sender email (default: no-reply@{fqdn})
-	SMTPTLS       string // TLS mode: auto, starttls, tls, none
+	// SMTPHost is the SMTP server hostname.
+	SMTPHost string
+	// SMTPPort is the SMTP server port (default: 587).
+	SMTPPort int
+	// SMTPUsername is the SMTP authentication username.
+	SMTPUsername string
+	// SMTPPassword is the SMTP authentication password.
+	SMTPPassword string
+	// SMTPFromName is the sender name (default: app title).
+	SMTPFromName string
+	// SMTPFromEmail is the sender email (default: no-reply@{fqdn}).
+	SMTPFromEmail string
+	// SMTPTLS is the TLS mode: auto, starttls, tls, or none.
+	SMTPTLS string
 	// I2P_ENABLED seeds server.i2p.enabled on first run.
 	I2PEnabled      string
 	I2PFlagOverride *bool
 
 	// Directory Variables (Every Startup) - per AI.md PART 5
-	ConfigDir   string // Configuration directory
-	DataDir     string // Data directory
-	LogDir      string // Log directory
-	DatabaseDir string // SQLite database directory
-	BackupDir   string // Backup directory
+	// ConfigDir is the configuration directory.
+	ConfigDir string
+	// DataDir is the data directory.
+	DataDir string
+	// LogDir is the log directory.
+	LogDir string
+	// DatabaseDir is the SQLite database directory.
+	DatabaseDir string
+	// BackupDir is the backup directory.
+	BackupDir string
 	// Init-Only Variables (First Run Only) - per AI.md PART 5
 	// First-run database driver and host.
 	DatabaseType  string
@@ -46,17 +62,19 @@ type EnvConfig struct {
 	// First-run database connection URL.
 	DatabaseURL string
 	// First-run cache connection URL.
-	CacheURL           string
-	CacheType          string
-	CacheHost          string
-	CachePort          int
-	CachePortSet       bool
-	CacheDB            int
-	CacheDBSet         bool
-	CacheUser          string
-	CachePassword      string
-	ApplicationName    string // Application title
-	ApplicationTagline string // Application description
+	CacheURL      string
+	CacheType     string
+	CacheHost     string
+	CachePort     int
+	CachePortSet  bool
+	CacheDB       int
+	CacheDBSet    bool
+	CacheUser     string
+	CachePassword string
+	// ApplicationName is the application title.
+	ApplicationName string
+	// ApplicationTagline is the application description.
+	ApplicationTagline string
 }
 
 // LoadFromEnv loads configuration from environment variables per AI.md PART 5.

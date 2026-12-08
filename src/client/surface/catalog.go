@@ -90,17 +90,24 @@ var commands = []Command{
 	{Path: []string{"widgets"}, Description: "client.surface.command_description"},
 }
 
-// Text localizes client UI text using SEARCH_LANG or the system locale.
-func Text(key string, args ...interface{}) string {
-	lang := strings.TrimSpace(os.Getenv("SEARCH_LANG"))
-	if lang == "" {
-		lang = strings.TrimSpace(os.Getenv("LANG"))
-	}
+// Text localizes client UI text using the system locale.
+func Text(key string) string {
+	lang := strings.TrimSpace(os.Getenv("LANG"))
 	manager, err := i18n.CachedDefaultManager()
 	if err != nil || manager == nil {
 		return key
 	}
-	return manager.T(manager.ResolveSupportedLanguage(lang), key, args...)
+	return manager.T(manager.ResolveSupportedLanguage(lang), key)
+}
+
+// Textf localizes client UI text with named literal replacements.
+func Textf(key string, args ...interface{}) string {
+	lang := strings.TrimSpace(os.Getenv("LANG"))
+	manager, err := i18n.CachedDefaultManager()
+	if err != nil || manager == nil {
+		return key
+	}
+	return manager.Tf(manager.ResolveSupportedLanguage(lang), key, args...)
 }
 
 // Commands returns the ordered list of screens/views without exposing the
@@ -122,7 +129,7 @@ func (command Command) Name() string { return strings.Join(command.Path, " ") }
 
 // DescriptionText returns a localized description of the command screen.
 func DescriptionText(command Command) string {
-	return Text("client.surface.command_description", command.Name())
+	return Textf("client.surface.command_description", "command", command.Name())
 }
 
 // BuildArgs validates structured field values and converts them to discrete
@@ -134,7 +141,7 @@ func BuildArgs(command Command, values map[string]string) ([]string, error) {
 	}
 	for name := range values {
 		if _, ok := known[name]; !ok {
-			return nil, errors.New(Text("client.surface.unknown_argument", name, command.Name()))
+			return nil, errors.New(Textf("client.surface.unknown_argument", "name", name, "command", command.Name()))
 		}
 	}
 
@@ -143,7 +150,7 @@ func BuildArgs(command Command, values map[string]string) ([]string, error) {
 		value := strings.TrimSpace(values[argument.Name])
 		if value == "" {
 			if argument.Required {
-				return nil, errors.New(Text("client.surface.required_argument", Text(argument.Label)))
+				return nil, errors.New(Textf("client.surface.required_argument", "value", Text(argument.Label)))
 			}
 			continue
 		}

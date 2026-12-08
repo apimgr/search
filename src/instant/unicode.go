@@ -103,7 +103,7 @@ func (h *UnicodeHandler) HandleInstantQuery(ctx context.Context, query string) (
 
 	var content strings.Builder
 	fmt.Fprintf(&content, `<div class="unicode-result">
-<div class="char-display" style="font-size: 48px; text-align: center; padding: 20px;">%s</div>
+<div class="char-display">%s</div>
 <table class="unicode-table">
 <tr><td><strong class="instant-answer-emphasis">Character:</strong></td><td>%s</td></tr>
 <tr><td><strong class="instant-answer-emphasis">Code Point:</strong></td><td>%s (decimal: %d)</td></tr>

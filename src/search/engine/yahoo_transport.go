@@ -37,7 +37,7 @@ type yahooRoundTripper struct {
 // changes between clearnet and Tor.
 func (rt *yahooRoundTripper) CloseIdleConnections() {
 	//lint:ignore SA1019 The HTTP/2 transport must release its uTLS-authenticated connections.
-	//nolint:staticcheck // The HTTP/2 transport must release its uTLS-authenticated connections.
+	//nolint:staticcheck
 	rt.h2Transport.CloseIdleConnections()
 }
 

@@ -26,11 +26,15 @@ import (
 	"golang.org/x/net/html"
 )
 
-// TestMain owns the lifetime of the shared test sites.
+// TestMain owns the lifetime of the dedicated child-process test server.
 func TestMain(m *testing.M) {
+	if os.Getenv("SEARCH_E2E_SERVER_CHILD") == "1" {
+		code := m.Run()
+		shutdownTestSite()
+		os.Exit(code)
+	}
 	code := m.Run()
 	shutdownTestSite()
-	shutdownTrackedSite()
 	os.Exit(code)
 }
 
@@ -740,7 +744,6 @@ func TestSSRNotFoundRendersErrorPage(t *testing.T) {
 
 func TestSSRRecoveredPanicUsesLastResortHTMLAndJSON(t *testing.T) {
 	site := newPanicTestSite(t)
-	t.Cleanup(site.Close)
 	response, err := http.Get(site.URL + "/__e2e/panic")
 	if err != nil {
 		t.Fatal(err)

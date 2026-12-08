@@ -186,6 +186,7 @@ type HealthResult {
   checks: [HealthResultChecksItem]
   dbLocality: String
   dbType: String
+  degradedReasons: [String]
   features: HealthResultFeatures
   goVersion: String
   maintenance: HealthResultMaintenance

@@ -37,8 +37,8 @@ func supportedCLILanguage(value string) string {
 	return "en"
 }
 
-func serverCLIText(key string, args ...interface{}) string {
-	return i18n.T(serverCLILanguage(), key, args...)
+func serverCLIText(key string) string {
+	return i18n.T(serverCLILanguage(), key)
 }
 
 func serverCLITf(key string, args ...interface{}) string {

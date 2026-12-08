@@ -11,14 +11,47 @@ import (
 	searchapi "github.com/apimgr/search/src/api"
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/client/surface"
+	"github.com/gogpu/ui/primitives"
 )
 
 func TestCommandMenuDescriptionIsLocalized(t *testing.T) {
-	t.Setenv("SEARCH_LANG", "es")
+	t.Setenv("LANG", "es")
 	command := surface.Command{Path: []string{"answer"}, Description: "client.surface.command_description"}
 	want := "Ejecuta el comando answer en el servidor configurado."
 	if got := commandMenuDescription(command); got != want {
 		t.Fatalf("commandMenuDescription() = %q, want %q", got, want)
+	}
+}
+
+func TestCalculateGUILayoutUsesResponsiveBreakpoints(t *testing.T) {
+	tests := []struct {
+		width              int
+		mode               string
+		cols               int
+		sidebar            bool
+		workspaceDirection primitives.Direction
+		contentDirection   primitives.Direction
+		commandDirection   primitives.Direction
+	}{
+		{800, "mobile", 1, false, primitives.DirectionVertical, primitives.DirectionVertical, primitives.DirectionVertical},
+		{1279, "mobile", 1, false, primitives.DirectionVertical, primitives.DirectionVertical, primitives.DirectionVertical},
+		{1280, "compact", 1, true, primitives.DirectionVertical, primitives.DirectionVertical, primitives.DirectionVertical},
+		{1920, "standard", 2, true, primitives.DirectionHorizontal, primitives.DirectionVertical, primitives.DirectionVertical},
+		{2560, "wide", 3, true, primitives.DirectionHorizontal, primitives.DirectionHorizontal, primitives.DirectionVertical},
+		{3840, "dashboard", 4, true, primitives.DirectionHorizontal, primitives.DirectionHorizontal, primitives.DirectionHorizontal},
+	}
+	for _, test := range tests {
+		layout := calculateGUILayout(test.width, 900, 96)
+		if layout.mode != test.mode || layout.columns != test.cols || layout.sidebar != test.sidebar || layout.workspaceDirection() != test.workspaceDirection || layout.contentDirection() != test.contentDirection || layout.commandDirection() != test.commandDirection || layout.paneCount() != test.cols {
+			t.Errorf("calculateGUILayout(%d) = (%q, %d, %t, %v, %v, %v, %d panes), want (%q, %d, %t, %v, %v, %v, %d panes)", test.width, layout.mode, layout.columns, layout.sidebar, layout.workspaceDirection(), layout.contentDirection(), layout.commandDirection(), layout.paneCount(), test.mode, test.cols, test.sidebar, test.workspaceDirection, test.contentDirection, test.commandDirection, test.cols)
+		}
+	}
+}
+
+func TestCalculateGUILayoutScalesMinimumsAndSidebarForDPI(t *testing.T) {
+	layout := calculateGUILayout(1920, 1080, 192)
+	if layout.minWidth != 1600 || layout.minHeight != 1200 || layout.sidebarW != 500 || layout.fontScale != 2 {
+		t.Fatalf("calculateGUILayout(HiDPI) = %+v, want scaled minimums/sidebar/fonts", layout)
 	}
 }
 

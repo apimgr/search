@@ -26,15 +26,16 @@ type I2PManager struct {
 	config   *I2PConfig
 	dataDir  string
 	// Loopback address of the clearnet HTTP listener eepsite traffic relays to
-	clearnetAddr  string
-	ctx           context.Context
-	cancel        context.CancelFunc
-	lifecycle     atomic.Value
-	addressLogged atomic.Bool
-	retryDelay    time.Duration
-	nextRetry     time.Time
-	retryNeeded   bool
-	nextSAMProbe  time.Time
+	clearnetAddr         string
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	lifecycle            atomic.Value
+	addressLogged        atomic.Bool
+	retryDelay           time.Duration
+	nextRetry            time.Time
+	retryNeeded          bool
+	nextSAMProbe         time.Time
+	scheduledHealthRetry bool
 }
 
 // NewI2PManager creates a new I2P manager with the given configuration.
@@ -69,20 +70,39 @@ func (im *I2PManager) StartI2PService() error {
 	im.lifecycle.Store("starting")
 	im.mu.Lock()
 	defer im.mu.Unlock()
-	err := im.startLocked()
+	err, exhaustedSAMRetries := im.startWithSAMRetriesLocked()
 	if err != nil {
-		if im.provider == I2PProviderNone {
-			im.lifecycle.Store("no_provider")
-		} else {
-			im.lifecycle.Store("error")
-			im.scheduleRetryForErrorLocked(err)
-		}
+		im.recordStartFailureLocked(err, exhaustedSAMRetries)
 		slog.Warn("I2P eepsite start failed; server will continue", "error", err)
 		return nil
 	}
 	im.clearRetryLocked()
 	im.lifecycle.Store("running")
 	return nil
+}
+
+func (im *I2PManager) startWithSAMRetriesLocked() (error, bool) {
+	err := im.startLocked()
+	if errors.Is(err, errI2PSAMStartupTimeout) {
+		return retryI2PDStartup(im.ctx, waitForI2PRetry, im.startLocked)
+	}
+	return err, false
+}
+
+func (im *I2PManager) recordStartFailureLocked(err error, exhaustedSAMRetries bool) {
+	if im.provider == I2PProviderNone {
+		im.lifecycle.Store("no_provider")
+		im.clearRetryLocked()
+		return
+	}
+	im.lifecycle.Store("error")
+	if exhaustedSAMRetries {
+		im.scheduledHealthRetry = true
+		im.retryNeeded = false
+		im.nextRetry = time.Time{}
+		return
+	}
+	im.scheduleRetryForErrorLocked(err)
 }
 
 func (im *I2PManager) startLocked() error {
@@ -112,6 +132,7 @@ func (im *I2PManager) UpdateConfig(cfg *I2PConfig) error {
 	im.mu.Lock()
 	defer im.mu.Unlock()
 	im.config = cfg
+	im.clearRetryLocked()
 	var closeErr error
 	if im.service != nil {
 		closeErr = im.service.Close()
@@ -124,14 +145,9 @@ func (im *I2PManager) UpdateConfig(cfg *I2PConfig) error {
 		im.clearRetryLocked()
 		return closeErr
 	}
-	startErr := im.startLocked()
+	startErr, exhaustedSAMRetries := im.startWithSAMRetriesLocked()
 	if startErr != nil {
-		if im.provider == I2PProviderNone {
-			im.lifecycle.Store("no_provider")
-		} else {
-			im.lifecycle.Store("error")
-			im.scheduleRetryForErrorLocked(startErr)
-		}
+		im.recordStartFailureLocked(startErr, exhaustedSAMRetries)
 	} else {
 		im.clearRetryLocked()
 		im.lifecycle.Store("running")
@@ -351,21 +367,39 @@ func (im *I2PManager) monitorWithInterval(interval time.Duration) {
 
 // CheckAndRestart validates the active provider and restarts it when unhealthy.
 func (im *I2PManager) CheckAndRestart() error {
+	return im.checkAndRestart(false)
+}
+
+// CheckScheduledHealth lets the ten-minute i2p_health task retry a Model A
+// startup that exhausted its three short backoff attempts.
+func (im *I2PManager) CheckScheduledHealth() error {
+	return im.checkAndRestart(true)
+}
+
+func (im *I2PManager) checkAndRestart(scheduled bool) error {
 	if im == nil || !im.Enabled() {
 		return nil
 	}
 	im.mu.Lock()
 	defer im.mu.Unlock()
 	if im.service == nil {
-		if !im.retryNeeded || time.Now().Before(im.nextRetry) {
+		forceScheduledRetry := false
+		if im.scheduledHealthRetry {
+			if !scheduled {
+				return nil
+			}
+			im.scheduledHealthRetry = false
+			forceScheduledRetry = true
+		}
+		if !forceScheduledRetry && (!im.retryNeeded || time.Now().Before(im.nextRetry)) {
 			return nil
 		}
-		if err := im.startLocked(); err != nil {
-			im.lifecycle.Store("error")
-			im.scheduleRetryForErrorLocked(err)
+		if err, exhaustedSAMRetries := im.startWithSAMRetriesLocked(); err != nil {
+			im.recordStartFailureLocked(err, exhaustedSAMRetries)
 			return err
 		}
 		im.clearRetryLocked()
+		im.scheduledHealthRetry = false
 		im.lifecycle.Store("running")
 		return nil
 	}
@@ -395,6 +429,38 @@ func (im *I2PManager) CheckAndRestart() error {
 	im.lifecycle.Store("error")
 	im.scheduleRetryLocked()
 	return nil
+}
+
+func waitForI2PRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func retryI2PDStartup(
+	ctx context.Context,
+	wait func(context.Context, time.Duration) bool,
+	start func() error,
+) (error, bool) {
+	var lastErr error
+	for _, delay := range [...]time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second} {
+		if !wait(ctx, delay) {
+			return ctx.Err(), false
+		}
+		lastErr = start()
+		if lastErr == nil {
+			return nil, false
+		}
+		if !errors.Is(lastErr, errI2PSAMStartupTimeout) {
+			return lastErr, false
+		}
+	}
+	return lastErr, true
 }
 
 func (im *I2PManager) scheduleRetryLocked() {
@@ -429,6 +495,7 @@ func (im *I2PManager) clearRetryLocked() {
 	im.retryDelay = 0
 	im.nextRetry = time.Time{}
 	im.retryNeeded = false
+	im.scheduledHealthRetry = false
 }
 
 // Close shuts down the provider.

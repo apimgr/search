@@ -415,7 +415,7 @@ output:
   # table, json, or plain
   format: table
   color: auto
-  emoji: true
+  pager: auto
 logging:
   level: warn
   file: ""
@@ -431,15 +431,19 @@ defaults:
 update:
   auto: false
   check_interval: per_invocation
-  channel: stable
 ```
 
-Set `auth.token` for operator-only commands, or set `auth.token_file` to read
-the token from a protected file. Public searches do not require a token. The
-client also accepts `--server`, `--token`, `--token-file`, `--output`, `--page`,
-and `--limit` flags. Explicit token flags take precedence over
-`SEARCH_TOKEN`, then `TOKEN`, then the configured token file and `auth.token`.
-Neither environment variable is saved to `cli.yml`.
+Set `auth.token` in `cli.yml` for protected commands. Public searches do not
+require a token. The client also accepts `--server`, `--token`, `--token-file`,
+`--output`, `--page`, and `--limit` flags. Token lookup uses `--token`,
+`SEARCH_TOKEN`, `TOKEN`, then `auth.token`; `--token-file` is an explicit
+one-run source. A supplied `--token` is saved only after the server confirms it
+with `/api/v1/server/auth/check`, and it replaces a configured token only after
+that token returns `401`. Timeouts, network failures, and other indeterminate
+responses leave the configured token unchanged. Environment and token-file
+values are never saved to `cli.yml`. When an anonymous alert creation returns
+an owner token, the client saves it to `auth.token` with mode `0600` and prints
+the config-file path once to stderr.
 
 CLI logs use the server's default rotation policy: rotate at 00:00 UTC Monday
 or when the file reaches 50 MB, whichever comes first. `keep: none` deletes
@@ -635,14 +639,11 @@ search-cli "!ddg privacy"
 | `SEARCH_SERVER_PRIMARY` | Default server URL when `--server` is omitted |
 | `DOMAIN` | Server hostname or full URL when `SEARCH_SERVER_PRIMARY` is unset |
 | `PORT` | Port appended to a host in `DOMAIN`; ignored for full URLs |
-| `SEARCH_TOKEN` | API token; takes precedence over `TOKEN` |
+| `SEARCH_TOKEN` | API token; takes precedence over `TOKEN`; never saved |
 | `TOKEN` | API token when `SEARCH_TOKEN` is unset; never saved |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
 | `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `on`, `off`, or another truthy/falsey value) |
 | `SEARCH_OUTPUT_EMOJI` | Emoji output override (`true` or `false`) |
-| `SEARCH_PAGE` | Default result page when `--page` is omitted |
-| `SEARCH_LIMIT` | Default results per page when `--limit` is omitted |
-| `SEARCH_LANG` | Output language code (e.g. `en`, `es`, `zh`) |
 | `SEARCH_DEBUG` | Enable debug output unless `--debug` explicitly overrides it |
 | `NO_COLOR` | Disable ANSI colors and emojis when set to any non-empty value |

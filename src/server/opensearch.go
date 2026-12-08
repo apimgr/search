@@ -432,9 +432,6 @@ func defaultGeneralPrefs() GeneralPrefs {
 func (s *Server) handleGeneralPreferencesSave(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	values := r.Form
-	if values.Has("theme") {
-		SetTheme(w, r, values.Get("theme"))
-	}
 	if values.Get("action") == "reset" || values.Get("reset_preferences") == "true" {
 		s.clearPreferenceCookies(w, r)
 		http.SetCookie(w, &http.Cookie{Name: "cookie_consent", Value: "", Path: "/", MaxAge: -1, Expires: time.Unix(1, 0), SameSite: http.SameSiteLaxMode, Secure: s.cookieSecure(r)})
@@ -447,9 +444,6 @@ func (s *Server) handleGeneralPreferencesSave(w http.ResponseWriter, r *http.Req
 		w.Header().Set("Clear-Site-Data", `"storage"`)
 		w.WriteHeader(http.StatusSeeOther)
 		return
-	}
-	if values.Has("theme") && CanSetPreferenceCookie(r) {
-		SetTheme(w, r, values.Get("theme"))
 	}
 	consentForm := values.Get("consent_form") == "1"
 	canSetPreferences := CanSetPreferenceCookie(r)
@@ -471,6 +465,9 @@ func (s *Server) handleGeneralPreferencesSave(w http.ResponseWriter, r *http.Req
 		if !prefEnabled {
 			s.clearPreferenceCookies(w, r)
 		}
+	}
+	if values.Has("theme") && canSetPreferences {
+		SetTheme(w, r, values.Get("theme"))
 	}
 	if canSetPreferences {
 		if values.Has("search_pref_custom_css") && values.Get("search_pref_custom_css") == "" {

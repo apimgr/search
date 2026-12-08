@@ -39,12 +39,12 @@ const (
 // REST error envelope per AI.md PART 14: {"ok":false,"error":"CODE","message":"..."}.
 // Once a query executes, graphql-go's own {data,errors} shape (GraphQL spec)
 // is returned unmodified — that shape is mandated by the GraphQL spec itself.
-func localizedHTTPError(w http.ResponseWriter, r *http.Request, status int, key string, args ...interface{}) {
+func localizedHTTPError(w http.ResponseWriter, r *http.Request, status int, key string) {
 	errorCode := model.ErrorCodeFromHTTP(status)
 	body := map[string]interface{}{
 		"ok":      false,
 		"error":   errorCode,
-		"message": i18n.RequestString(r, key, args...),
+		"message": i18n.RequestString(r, key),
 	}
 	body = output.SanitizeJSON(body, mode.IsAppModeProd()).(map[string]interface{})
 	w.Header().Set("Cache-Control", "private, no-store")

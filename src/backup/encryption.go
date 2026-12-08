@@ -30,9 +30,9 @@ const (
 	backupHeaderFixedLen = 55
 	backupHeaderMaxBase  = 255
 	backupMinMemoryKiB   = 8192
-	backupMaxMemoryKiB   = 1048576
-	backupMaxIterations  = 10
-	backupMaxParallelism = 16
+	backupMaxMemoryKiB   = 65536
+	backupMaxIterations  = 3
+	backupMaxParallelism = 4
 )
 
 var backupMagic = []byte("BKUP1")

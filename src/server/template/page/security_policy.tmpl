@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-md">
   <header class="page-header">
-    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="/server/security">← {{t "security.overview_title"}}</a></nav>
+    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="{{ path "/server/security" }}">← {{t "security.overview_title"}}</a></nav>
     <h1 class="page-title">{{t "security.policy_title"}}</h1>
   </header>
 
@@ -49,7 +49,7 @@
 
   <section class="section-card" aria-labelledby="security-policy-reporting-heading">
     <h2 class="section-card-title" id="security-policy-reporting-heading">{{t "security.policy_reporting_heading"}}</h2>
-    <p>{{t "security.policy_reporting_description"}} <a href="/server/security">{{t "security.overview_title"}}</a></p>
+    <p>{{t "security.policy_reporting_description"}} <a href="{{ path "/server/security" }}">{{t "security.overview_title"}}</a></p>
   </section>
 </div>
 {{end}}

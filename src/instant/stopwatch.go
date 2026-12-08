@@ -184,11 +184,11 @@ func (h *StopwatchHandler) handleTimer(query, durationStr, lang string) (*Answer
 			Type:    AnswerTypeTime,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timer_title"),
-			Content: i18n.T(lang, "instant.timer_parse_error", escapeHTML(durationStr)),
+			Content: i18n.Tf(lang, "instant.timer_parse_error", "duration", escapeHTML(durationStr)),
 		}, nil
 	}
 
-	return h.createTimerAnswer(query, duration, i18n.T(lang, "instant.timer_title"), i18n.T(lang, "instant.timer_set_message", h.formatDurationInLanguage(duration, lang)))
+	return h.createTimerAnswer(query, duration, i18n.T(lang, "instant.timer_title"), i18n.Tf(lang, "instant.timer_set_message", "duration", h.formatDurationInLanguage(duration, lang)))
 }
 
 func (h *StopwatchHandler) createTimerAnswer(query string, duration time.Duration, title, message string) (*Answer, error) {
@@ -218,7 +218,7 @@ func (h *StopwatchHandler) createTimerAnswer(query string, duration time.Duratio
 <button class="timer-reset">Reset</button>
 </div>
 <div class="timer-progress">
-<div class="progress-bar" style="width: 100%%"></div>
+<div class="progress-bar is-full"></div>
 </div>
 </div>`,
 			totalSeconds,

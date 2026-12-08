@@ -81,12 +81,12 @@ type BannerInfo struct {
 	IsHTTPS         bool
 }
 
-func bannerText(info *BannerInfo, key string, args ...interface{}) string {
+func bannerText(info *BannerInfo, key string) string {
 	language := "en"
 	if info != nil && info.Language != "" {
 		language = info.Language
 	}
-	return i18n.T(language, "server_cli.banner."+key, args...)
+	return i18n.T(language, "server_cli.banner."+key)
 }
 
 func bannerTextf(info *BannerInfo, key string, args ...interface{}) string {

@@ -646,7 +646,11 @@ func runServer() {
 			// Trigger the same graceful shutdown path signal handling uses.
 			if !sigsvc.IsShuttingDown() {
 				if p, err := os.FindProcess(os.Getpid()); err == nil {
-					_ = p.Signal(os.Interrupt) //nolint:errcheck
+					if err := p.Signal(os.Interrupt); err != nil {
+						slog.Error("failed to signal Windows service shutdown", "error", err)
+					}
+				} else {
+					slog.Error("failed to find Windows service process", "error", err)
 				}
 			}
 		}); err != nil {
@@ -1011,7 +1015,7 @@ func runServerServiceBody() {
 	cfg, err := config.InitializeServerConfig()
 	if err != nil {
 		slog.Error("Configuration failed", "err", err)
-		exitFunc(1)
+		exitFunc(78)
 		return
 	}
 	if processConfig != nil {
@@ -1033,6 +1037,11 @@ func runServerServiceBody() {
 
 	// Create server (initialises DB, scheduler, etc. — steps 13-16 per AI.md PART 8)
 	srv := server.NewServer(cfg)
+	configWatcherContext, stopConfigWatcher := context.WithCancel(processContext)
+	defer stopConfigWatcher()
+	if err := cfg.StartWatcher(configWatcherContext); err != nil {
+		slog.Error("Configuration file watcher could not start; configuration hot-reload is unavailable", "err", err)
+	}
 	if bootstrapLog != nil {
 		if err := bootstrapLog.Close(); err != nil {
 			slog.Warn("could not close bootstrap server log", "err", err)
@@ -1727,7 +1736,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 	cfg, err := config.InitializeServerConfig()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.main.failed_load_config", "error", err))
-		exitFunc(1)
+		exitFunc(78)
 		return
 	}
 
@@ -1837,7 +1846,7 @@ func runServiceWithRuntime(action string, isContainer func() bool, startServer f
 			exitFunc(1)
 			return
 		}
-		fmt.Println(i18n.TDefault("service.uninstalled_remove_binary", config.GetBinaryPath()))
+		fmt.Println(i18n.TfDefault("service.uninstalled_remove_binary", "binary_path", config.GetBinaryPath()))
 
 	case "start":
 		fmt.Println(serverCLIText("server_cli.main.starting_service"))
@@ -2071,7 +2080,7 @@ func runMaintenance(action string) {
 		cfg, cfgErr := maintenanceBackupConfig(config.InitializeServerConfig)
 		if cfgErr != nil {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.backup_config_failed", "error", cfgErr))
-			exitFunc(1)
+			exitFunc(78)
 			return
 		}
 		dbMgr, dbErr := database.NewDatabaseManager(config.DatabaseRuntimeConfig(cfg.Server.Database, config.GetDatabaseDir()))
@@ -2182,7 +2191,7 @@ func runMaintenance(action string) {
 		authCfg, err := config.InitializeServerConfig()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.restore_config_failed", "error", err))
-			exitFunc(1)
+			exitFunc(78)
 			return
 		}
 		restoreLimits, limitsErr := backup.RestoreLimitsFromConfig(authCfg.Server.Restore)
@@ -2395,12 +2404,16 @@ func runMaintenance(action string) {
 		cfg, err := config.InitializeServerConfig()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.mode_config_failed", "error", err))
-			exitFunc(1)
+			exitFunc(78)
 			return
 		}
 		currentUser, userErr := user.Current()
 		isServiceUser := userErr == nil && currentUser.Username == config.InternalName
-		if !maintenanceModeAuthorized(cfg.Server.Token, config.IsPrivileged(), isServiceUser, os.Getenv("SEARCH_TOKEN")) {
+		presentedToken := ""
+		if isServiceUser && !config.IsPrivileged() {
+			presentedToken = readBackupPassword(serverCLIText("server_cli.maintenance.restore_operator_token_prompt"))
+		}
+		if !maintenanceModeAuthorized(cfg.Server.Token, config.IsPrivileged(), isServiceUser, presentedToken) {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLIText("server_cli.maintenance.mode_denied"))
 			exitFunc(1)
 			return
@@ -2456,7 +2469,7 @@ func runMaintenance(action string) {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.maintenance.setup_config_failed", "error", err))
-			exitFunc(1)
+			exitFunc(78)
 			return
 		}
 		isFirstRun = cfg.IsFirstRun()
@@ -2843,7 +2856,7 @@ func runUpdate(subCmd string) {
 		cfg, err := config.LoadServerConfigFromFile(configPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLITf("server_cli.update.load_config_failed", "path", configPath, "error", err))
-			exitFunc(1)
+			exitFunc(78)
 			return
 		}
 		branch = update.NormalizeBranch(branch)

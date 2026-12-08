@@ -74,9 +74,9 @@ func (s *Server) submitOnce(next http.Handler) http.Handler {
 			if err != nil {
 				var maxBytesError *http.MaxBytesError
 				if errors.As(err, &maxBytesError) {
-					http.Error(w, "Request body too large", http.StatusRequestEntityTooLarge)
+					localizedTextHTTPError(w, r, http.StatusRequestEntityTooLarge, "errors.request_too_large")
 				} else {
-					http.Error(w, "Invalid form submission", http.StatusBadRequest)
+					localizedTextHTTPError(w, r, http.StatusBadRequest, "errors.validation_failed")
 				}
 				return
 			}

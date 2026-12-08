@@ -40,6 +40,26 @@ func TestSetTUIThemeUsesTerminalPalette(t *testing.T) {
 	}
 }
 
+func TestSetTUIThemeSystemUsesColorFGBG(t *testing.T) {
+	t.Setenv("COLORFGBG", "15;0")
+	SetTUITheme("system")
+	if CurrentTUITheme.Name != "dark" {
+		t.Fatalf("system theme with background 0 = %q, want dark", CurrentTUITheme.Name)
+	}
+
+	t.Setenv("COLORFGBG", "0;15")
+	SetTUITheme("system")
+	if CurrentTUITheme.Name != "light" {
+		t.Fatalf("system theme with background 15 = %q, want light", CurrentTUITheme.Name)
+	}
+
+	t.Setenv("COLORFGBG", "bad;16")
+	SetTUITheme("system")
+	if CurrentTUITheme.Name != "dark" {
+		t.Fatalf("system theme with invalid background = %q, want dark fallback", CurrentTUITheme.Name)
+	}
+}
+
 func TestGetSpacingForModeMatchesResponsiveScale(t *testing.T) {
 	tests := []struct {
 		mode terminal.SizeMode

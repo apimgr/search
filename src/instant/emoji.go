@@ -77,20 +77,20 @@ func (h *EmojiHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 			Type:    AnswerTypeEmoji,
 			Query:   query,
 			Title:   fmt.Sprintf("%s: %s", i18n.T(lang, "instant.emoji_search_title"), searchTerm),
-			Content: i18n.T(lang, "instant.emoji_none_found", escapeHTML(searchTerm)),
+			Content: i18n.Tf(lang, "instant.emoji_none_found", "query", escapeHTML(searchTerm)),
 		}, nil
 	}
 
 	// Build content
 	var content strings.Builder
 	content.WriteString("<div class=\"emoji-result\">\n")
-	fmt.Fprintf(&content, "<p>%s</p>\n", i18n.T(lang, "instant.emoji_found_matching", len(matches), escapeHTML(searchTerm)))
-	content.WriteString("<div class=\"emoji-grid\" style=\"display: flex; flex-wrap: wrap; gap: 10px;\">\n")
+	fmt.Fprintf(&content, "<p>%s</p>\n", i18n.Tf(lang, "instant.emoji_found_matching", "count", len(matches), "query", escapeHTML(searchTerm)))
+	content.WriteString("<div class=\"emoji-grid\">\n")
 
 	for _, emoji := range matches {
-		fmt.Fprintf(&content, "<div class=\"emoji-item\" style=\"text-align: center; padding: 10px; border: 1px solid #ddd; border-radius: 8px; min-width: 80px;\">\n"+
-			"<div style=\"font-size: 32px;\">%s</div>\n"+
-			"<div style=\"font-size: 12px;\">%s</div>\n"+
+		fmt.Fprintf(&content, "<div class=\"emoji-item\">\n"+
+			"<div class=\"emoji-item-symbol\">%s</div>\n"+
+			"<div class=\"emoji-item-name\">%s</div>\n"+
 			"</div>\n",
 			emoji.Emoji, emoji.Name)
 	}

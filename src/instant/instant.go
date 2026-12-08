@@ -242,6 +242,7 @@ func NewManager(widgetMgr *widget.Manager) *Manager {
 	m.Register(NewCaseHandler())
 	m.Register(NewSlugHandler())
 	m.Register(NewJSONHandler())
+	m.Register(NewDiffHandler())
 	m.Register(NewYAMLHandler())
 	m.Register(NewEscapeHandler())
 	m.Register(NewBeautifyHandler())

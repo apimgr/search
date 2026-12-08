@@ -79,6 +79,7 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 	}
 	return template.FuncMap{
 		"asset":      assetURL,
+		"path":       func(value string) string { return value },
 		"buildStamp": buildAssetStamp,
 		"homepageComponent": func(value *string) string {
 			if value == nil {
@@ -87,10 +88,13 @@ func (tr *TemplateRenderer) newFuncMap(i18nFuncs template.FuncMap) template.Func
 			return *value
 		},
 		// i18n functions - use provided funcs or fallback
-		"t": func(key string, args ...interface{}) string {
+		"t": func(key string) string {
 			if i18nFuncs != nil {
+				if tFunc, ok := i18nFuncs["t"].(func(string) string); ok {
+					return tFunc(key)
+				}
 				if tFunc, ok := i18nFuncs["t"].(func(string, ...interface{}) string); ok {
-					return tFunc(key, args...)
+					return tFunc(key)
 				}
 			}
 			// Key not found in i18n; return key as-is
@@ -315,6 +319,22 @@ func assetURL(assetPath string) string {
 	return parsed.String()
 }
 
+func prefixPagePath(basePath, value string) string {
+	if value == "" || !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+		return value
+	}
+	basePath = strings.TrimRight(strings.TrimSpace(basePath), "/")
+	if basePath == "" || basePath == "/" {
+		return value
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.IsAbs() || parsed.Host != "" {
+		return value
+	}
+	parsed.Path = basePath + parsed.Path
+	return parsed.String()
+}
+
 func buildAssetStamp() string {
 	commit := config.CommitID
 	if len(commit) > 7 {
@@ -433,7 +453,14 @@ func (tr *TemplateRenderer) RenderContext(ctx context.Context, w io.Writer, name
 	}
 	if requestTemplate, cloneErr := tmpl.Clone(); cloneErr == nil {
 		lang := tr.resolveTemplateLanguage(data)
+		page := pageDataValue(data)
 		tmpl = requestTemplate.Funcs(template.FuncMap{
+			"path": func(value string) string {
+				return prefixPagePath(page.BasePath, value)
+			},
+			"asset": func(value string) string {
+				return prefixPagePath(page.BasePath, assetURL(value))
+			},
 			"formatSearchDate": func(value time.Time) string {
 				if value.IsZero() {
 					return ""
@@ -649,6 +676,7 @@ type PageData struct {
 	BrandingFavicon         string
 	BrandingFaviconVariants []BrandingFaviconVariant
 	APIBasePath             string
+	BasePath                string
 	Page                    string
 	NavigationLinks         []NavigationLink
 	// GalleryContexts contains the four explicit theme and direction samples on the debug gallery.
@@ -845,10 +873,11 @@ type HealthResponse struct {
 	// 1. Project identification (PART 16: branding config)
 	Project ProjectInfo `json:"project"`
 	// 2. Overall status
-	Status         string           `json:"status"`
-	PendingRestart bool             `json:"pending_restart,omitempty"`
-	RestartReason  []string         `json:"restart_reason,omitempty"`
-	Maintenance    *MaintenanceInfo `json:"maintenance,omitempty"`
+	Status          string           `json:"status"`
+	PendingRestart  bool             `json:"pending_restart,omitempty"`
+	RestartReason   []string         `json:"restart_reason,omitempty"`
+	DegradedReasons []string         `json:"degraded_reasons,omitempty"`
+	Maintenance     *MaintenanceInfo `json:"maintenance,omitempty"`
 	// 3. Version & build info (PART 7)
 	Version   string    `json:"version"`
 	GoVersion string    `json:"go_version"`

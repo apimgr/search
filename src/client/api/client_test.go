@@ -16,7 +16,7 @@ import (
 )
 
 func TestAPIDiagnosticUsesCatalogAndPreservesCause(t *testing.T) {
-	t.Setenv("SEARCH_LANG", "en")
+	t.Setenv("LANG", "en")
 	cause := errors.New("malformed JSON detail")
 	err := apiDiagnostic("client.api.invalid_response", cause)
 	if got, want := err.Error(), i18n.T("en", "client.api.invalid_response"); got != want {
@@ -472,14 +472,17 @@ func TestGet(t *testing.T) {
 // Tests for doRequest
 
 func TestDoRequest(t *testing.T) {
+	oldProjectName, oldVersion := ProjectName, Version
+	ProjectName, Version = "search", "1.2.3"
+	t.Cleanup(func() { ProjectName, Version = oldProjectName, oldVersion })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify headers
 		if r.Header.Get("Accept") != "application/json" {
 			t.Errorf("Accept header = %q", r.Header.Get("Accept"))
 		}
 		userAgent := r.Header.Get("User-Agent")
-		if userAgent == "" {
-			t.Error("User-Agent header should be set")
+		if userAgent != "search-cli/1.2.3" {
+			t.Errorf("User-Agent = %q, want fixed project identity", userAgent)
 		}
 
 		w.Write([]byte(`{"status": "ok"}`))
@@ -492,6 +495,28 @@ func TestDoRequest(t *testing.T) {
 		t.Fatalf("doRequest() error = %v", err)
 	}
 	resp.Body.Close()
+}
+
+func TestSearchEncodesUserQueryAsSingleValue(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != version.APIPrefix+"/search" {
+			t.Errorf("path = %q, want %q", r.URL.Path, version.APIPrefix+"/search")
+		}
+		if got := r.URL.Query()["q"]; len(got) != 1 || got[0] != "tea & coffee + 50%? #tag=a/b" {
+			t.Errorf("q values = %#v, want original query as one value", got)
+		}
+		if r.URL.Query().Get("page") != "2" || r.URL.Query().Get("limit") != "7" {
+			t.Errorf("query pagination = %q/%q, want 2/7", r.URL.Query().Get("page"), r.URL.Query().Get("limit"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"results":[],"pagination":{"page":2,"limit":7}}}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", 30)
+	if _, err := client.Search("tea & coffee + 50%? #tag=a/b", 2, 7); err != nil {
+		t.Fatalf("Search() error = %v", err)
+	}
 }
 
 func TestDoRequestWithToken(t *testing.T) {

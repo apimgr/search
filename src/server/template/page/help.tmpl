@@ -339,11 +339,11 @@
     <h2 class="section-card-title" id="api-docs-heading">{{t "help.api.heading"}}</h2>
     <p>{{t "help.api.intro"}}</p>
     <div class="hub-list">
-      <a href="/server/docs/swagger" class="hub-link">
+      <a href="{{ path "/server/docs/swagger" }}" class="hub-link">
         <span class="hub-title">{{t "help.api.openapi_heading"}}</span>
         <span class="hub-desc">{{t "help.api.openapi_desc"}}</span>
       </a>
-      <a href="/server/docs/graphql" class="hub-link">
+      <a href="{{ path "/server/docs/graphql" }}" class="hub-link">
         <span class="hub-title">{{t "help.api.graphql_heading"}}</span>
         <span class="hub-desc">{{t "help.api.graphql_desc"}}</span>
       </a>
@@ -378,30 +378,30 @@
     {{if .ServerURL}}
     <h3>{{t "help.api.example_search"}}</h3>
     <pre class="code-block" tabindex="0"><code># Search for "golang tutorial"
-curl "{{.ServerURL}}{{.APIBasePath}}/search?q=golang+tutorial&category=general&limit=20"
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/search?q=golang+tutorial&category=general&limit=20"
 
 # Image search with strict safe search
-curl "{{.ServerURL}}{{.APIBasePath}}/search?q=nature&category=images&safe_search=2"
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/search?q=nature&category=images&safe_search=2"
 
 # Get related searches
-curl "{{.ServerURL}}{{.APIBasePath}}/search/related?q=golang+tutorial"</code></pre>
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/search/related?q=golang+tutorial"</code></pre>
 
     <h3>{{t "help.api.example_instant"}}</h3>
     <pre class="code-block" tabindex="0"><code># Calculator
-curl "{{.ServerURL}}{{.APIBasePath}}/instant?q=sqrt(144)"
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/instant?q=sqrt(144)"
 
 # Unit conversion
-curl "{{.ServerURL}}{{.APIBasePath}}/instant?q=convert+10+km+to+miles"
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/instant?q=convert+10+km+to+miles"
 
 # IP lookup
-curl "{{.ServerURL}}{{.APIBasePath}}/instant?q=what+is+my+ip"</code></pre>
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/instant?q=what+is+my+ip"</code></pre>
 
     <h3>{{t "help.api.example_direct"}}</h3>
     <pre class="code-block" tabindex="0"><code># HTTP status explanation
-curl "{{.ServerURL}}{{.APIBasePath}}/direct/http/404"
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/direct/http/404"
 
 # Rules of the Internet
-curl "{{.ServerURL}}{{.APIBasePath}}/direct/rules/34"</code></pre>
+curl -q -LSsf "{{.ServerURL}}{{.APIBasePath}}/direct/rules/34"</code></pre>
     {{end}}
   </section>
 
@@ -506,7 +506,7 @@ curl "{{.ServerURL}}{{.APIBasePath}}/direct/rules/34"</code></pre>
   {{/* Need Help */}}
   <section class="section-card" aria-labelledby="need-more-heading">
     <h2 class="section-card-title" id="need-more-heading">{{t "help.need_more.heading"}}</h2>
-    <p>{{t "help.need_more.text_prefix"}} <a href="/server/security">{{t "help.need_more.link"}}</a>{{t "help.need_more.text_suffix"}}</p>
+    <p>{{t "help.need_more.text_prefix"}} <a href="{{ path "/server/security" }}">{{t "help.need_more.link"}}</a>{{t "help.need_more.text_suffix"}}</p>
   </section>
   {{end}}
   {{template "component/pwa_install" .}}

@@ -39,6 +39,7 @@ func NewSynonymHandler() *SynonymHandler {
 			regexp.MustCompile(`(?i)^synonym[s]?\s+for[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^(.+?)\s+synonym[s]?$`),
 			regexp.MustCompile(`(?i)^synonym[s]?[:\s]+(.+)$`),
+			regexp.MustCompile(`(?i)^thesaurus[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^syn[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^similar\s+to[:\s]+(.+)$`),
 			regexp.MustCompile(`(?i)^words?\s+like[:\s]+(.+)$`),

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/apimgr/search/src/client/api"
 	cmd "github.com/apimgr/search/src/client/command"
 	clientupdate "github.com/apimgr/search/src/client/update"
 )
@@ -13,6 +14,7 @@ func main() {
 	cmd.SetBuildInfo(Version, CommitID, BuildEpoch, BuildDate, OfficialSite)
 	cmd.SetRuntimeInitializer(InitCLIRuntime)
 	cmd.SetAuditRecorder(RecordCLIAudit)
+	cmd.SetResponseCacheProvider(func() api.ResponseCache { return Cache() })
 
 	if err := cmd.ExecuteClientCLI(); err != nil {
 		if errors.Is(err, clientupdate.ErrRestartStarted) {

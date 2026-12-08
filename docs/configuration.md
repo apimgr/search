@@ -337,6 +337,10 @@ flat environment-variable-to-string credential map in `dns_credentials`.
 Credential values are encrypted at rest in `secrets.yml`; see AI.md PART 15
 for the provider and credential contract.
 
+Changes to the TLS listener settings (`enabled`, `cert`, `key`, and
+`min_version`) require a server restart. Let's Encrypt settings reload with the
+configuration and apply at the next certificate issuance or renewal.
+
 ### Rate Limiting
 
 ```yaml
@@ -508,6 +512,11 @@ Proxy chains are used only for application-owned provider requests. Visitor
 input cannot select a chain or destination, and Search does not expose an
 inbound proxy endpoint.
 
+If Tor loses its control connection, the server waits 5, 15, and 45 seconds
+between at most three recovery attempts. After those attempts fail, Tor remains
+unavailable until an operator restarts it, its configuration changes, or the
+server restarts; the periodic health task does not bypass that limit.
+
 ### I2P Eepsite
 
 I2P is enabled by default in application containers and disabled by default on
@@ -530,6 +539,11 @@ directory is available, the managed provider stays unavailable and logs the
 reseed verification reason; an external SAM provider is unaffected.
 I2P settings are stored in `server.yml` under `server.i2p`; its address is omitted from
 `/api/autodiscover` unless `server.i2p.expose` is true.
+If managed `i2pd` does not open its SAM port during startup, the server makes
+three additional attempts after 30, 60, and 120 seconds. After those fail, the
+eepsite remains unavailable until the scheduled `i2p_health` task (every ten
+minutes) tries again. Loss of an established SAM session uses its separate
+5-second-to-5-minute exponential recovery schedule.
 When a persisted I2P destination is available, email templates receive it as
 `{i2p_address}` and `http://{i2p_address}` as `{i2p_url}`; both remain empty
 before the destination is available or when I2P is disabled.
@@ -621,6 +635,21 @@ configured Redis or Valkey backend is temporarily unavailable.
 
 The REST API uses its own `limit` parameter (default 250, maximum 250); it does
 not inherit `search.results_per_page`.
+
+Optional reputation providers for the `safe:` direct answer use credentials
+from `secrets.yml`, never environment variables:
+
+```yaml
+# secrets.yml
+search:
+  safe:
+    google_safe_browsing_api_key: "{google_safe_browsing_api_key}"
+    phishtank_api_key: "{phishtank_api_key}"
+```
+
+Configure either provider or both. These keys are hot-reloaded with the
+secrets file. The safe-search result is `Unknown` if a configured provider
+fails or returns an inconclusive response.
 
 ### Search Alert Settings
 
@@ -938,13 +967,12 @@ Client-side (`search-cli` talking to a remote server):
 | Variable | Description |
 |----------|-------------|
 | `SEARCH_SERVER_PRIMARY` | Remote server base URL |
-| `SEARCH_TOKEN` | Operator token for privileged CLI actions |
+| `SEARCH_TOKEN` | Client API token (never saved); takes precedence over `TOKEN` |
+| `TOKEN` | Client API token when `SEARCH_TOKEN` is unset (never saved) |
 | `SEARCH_SERVER_TIMEOUT` | Request timeout in seconds |
 | `SEARCH_OUTPUT_FORMAT` | Default output format (e.g. `table`, `json`) |
 | `SEARCH_OUTPUT_COLOR` | Color output mode (`auto`, `on`, `off`, or another truthy/falsey value) |
 | `SEARCH_OUTPUT_EMOJI` | Emoji output override (`true` or `false`) |
-| `SEARCH_PAGE` | Default client result page when `--page` is omitted |
-| `SEARCH_LIMIT` | Default client results per page when `--limit` is omitted |
 
 ## CLI Flags
 

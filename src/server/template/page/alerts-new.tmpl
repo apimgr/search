@@ -11,7 +11,7 @@
     {{if .Error}}
     <div class="alert alert-danger" role="alert"><p>{{.Error}}</p></div>
     {{end}}
-    <form method="POST" action="/alerts">
+    <form method="POST" action="{{ path "/alerts" }}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="form-group">
         <label for="query" class="form-label">{{t "alerts.search_query_label"}}</label>
@@ -88,7 +88,7 @@
       </div>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{{t "alerts.create_title"}}</button>
-        <a href="/search?q={{urlquery .Query}}&category={{.Category}}&safe_search={{.SafeSearch}}" class="btn btn-secondary">{{t "alerts.back_to_results"}}</a>
+        <a href="{{ path "/search" }}?q={{urlquery .Query}}&category={{.Category}}&safe_search={{.SafeSearch}}" class="btn btn-secondary">{{t "alerts.back_to_results"}}</a>
       </div>
     </form>
   </section>

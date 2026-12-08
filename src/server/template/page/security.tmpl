@@ -25,9 +25,9 @@
       </li>
       {{end}}
       {{if .ContactURL}}
-      <li><a href="/server/contact?type=abuse">{{t "security.report_abuse_link"}}</a></li>
-      <li><a href="/server/contact?type=dmca">{{t "security.report_dmca_link"}}</a></li>
-      <li><a href="/server/contact?type=privacy">{{t "security.report_privacy_link"}}</a></li>
+      <li><a href="{{ path "/server/contact" }}?type=abuse">{{t "security.report_abuse_link"}}</a></li>
+      <li><a href="{{ path "/server/contact" }}?type=dmca">{{t "security.report_dmca_link"}}</a></li>
+      <li><a href="{{ path "/server/contact" }}?type=privacy">{{t "security.report_privacy_link"}}</a></li>
       {{end}}
     </ul>
   </section>
@@ -51,8 +51,8 @@
   <section class="section-card security-section" aria-labelledby="security-links-heading">
     <h2 class="section-card-title" id="security-links-heading">{{t "security.links_heading"}}</h2>
     <ul>
-      <li><a href="/server/security/policy">{{t "security.policy_title"}}</a></li>
-      <li><a href="/server/security/thanks">{{t "security.thanks_title"}}</a></li>
+      <li><a href="{{ path "/server/security/policy" }}">{{t "security.policy_title"}}</a></li>
+      <li><a href="{{ path "/server/security/thanks" }}">{{t "security.thanks_title"}}</a></li>
     </ul>
   </section>
 </div>

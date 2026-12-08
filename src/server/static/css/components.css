@@ -1882,6 +1882,70 @@ dialog.modal.mobile-preferences-sheet .modal-body {
     line-height: 1.6;
 }
 
+.instant-answer-content .status-text--success { color: var(--color-success); }
+.instant-answer-content .status-text--warning { color: var(--color-warning); }
+.instant-answer-content .status-text--error { color: var(--color-error); }
+.instant-answer-content .status-text--info { color: var(--color-info); }
+.instant-answer-content .status-text--muted { color: var(--color-muted); }
+.instant-answer-content .http-code-status {
+    font-size: var(--font-size-2xl);
+    font-weight: var(--font-weight-bold);
+}
+.instant-answer-content .char-display {
+    padding-block: var(--space-5);
+    padding-inline: var(--space-5);
+    font-size: var(--font-size-4xl);
+    text-align: center;
+}
+.instant-answer-content .ascii-art,
+.instant-answer-content .response-headers-table { font-family: var(--font-mono); }
+.instant-answer-content .ascii-art { line-height: 1.2; }
+.instant-answer-content .response-header-name {
+    padding-inline-end: var(--space-3);
+    vertical-align: top;
+}
+.instant-answer-content .entity-table { border-collapse: collapse; }
+.instant-answer-content .entity-table__cell {
+    padding-block: var(--space-1);
+    padding-inline: var(--space-1);
+    border: var(--border-width) solid var(--color-border);
+}
+.instant-answer-content .emoji-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.instant-answer-content .emoji-item {
+    min-inline-size: 5rem;
+    padding-block: var(--space-2);
+    padding-inline: var(--space-2);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-md);
+    text-align: center;
+}
+.instant-answer-content .emoji-item-symbol { font-size: var(--font-size-2xl); }
+.instant-answer-content .emoji-item-name { font-size: var(--font-size-xs); }
+.instant-answer-content .robots-raw-content {
+    max-block-size: 18.75rem;
+    overflow: auto;
+    padding-block: var(--space-2);
+    padding-inline: var(--space-2);
+    background: var(--color-bg-secondary);
+    font-size: var(--font-size-sm);
+}
+.instant-answer-content .timer-progress {
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background: var(--color-bg-secondary);
+}
+.instant-answer-content .progress-bar {
+    inline-size: 0;
+    block-size: var(--space-2);
+    background: var(--color-primary);
+    transition: inline-size 200ms ease;
+}
+.instant-answer-content .progress-bar.is-full { inline-size: 100%; }
+
 .instant-answer-emphasis {
     color: var(--color-info);
 }

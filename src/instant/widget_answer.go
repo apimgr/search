@@ -506,6 +506,7 @@ func translateParams(m []string) map[string]string {
 // and "what is <thing>".
 func wikiPatterns() []widgetPattern {
 	return []widgetPattern{
+		{regexp.MustCompile(`(?i)^wiki[:\s]+(.+)$`), wikiParams},
 		{regexp.MustCompile(`(?i)^wiki(?:pedia)?\s+(.+)$`), wikiParams},
 		{regexp.MustCompile(`(?i)^(.+?)\s+wiki(?:pedia)?$`), wikiParams},
 		{regexp.MustCompile(`(?i)^(?:who|what)\s+is\s+(.+)$`), wikiParams},
@@ -595,11 +596,11 @@ func renderWeather(lang string, data interface{}) (string, string, string, strin
 	unitLabel := escapeHTML(unit)
 	var b strings.Builder
 	b.WriteString("<div class=\"weather-answer\"><p>")
-	b.WriteString(i18n.T(lang, "instant.widget_weather_temperature", formatFloat(d.Temperature, 1), unitLabel))
+	b.WriteString(i18n.Tf(lang, "instant.widget_weather_temperature", "temperature", i18n.FormatNumber(d.Temperature, lang), "unit", unitLabel))
 	b.WriteString("</p><p>")
-	b.WriteString(i18n.T(lang, "instant.widget_weather_feels_like", formatFloat(d.FeelsLike, 1), unitLabel))
+	b.WriteString(i18n.Tf(lang, "instant.widget_weather_feels_like", "temperature", i18n.FormatNumber(d.FeelsLike, lang), "unit", unitLabel))
 	b.WriteString("</p><p>")
-	b.WriteString(i18n.T(lang, "instant.widget_weather_humidity", strconv.Itoa(d.Humidity)))
+	b.WriteString(i18n.Tf(lang, "instant.widget_weather_humidity", "humidity", i18n.FormatNumber(float64(d.Humidity), lang)))
 	b.WriteString("</p>")
 	if d.Description != "" {
 		b.WriteString("<p class=\"weather-condition\">")
@@ -619,7 +620,7 @@ func renderWeather(lang string, data interface{}) (string, string, string, strin
 			b.WriteString("</time><span class=\"weather-day-condition\">")
 			b.WriteString(escapeHTML(day.Description))
 			b.WriteString("</span><span class=\"weather-day-range\">")
-			b.WriteString(i18n.T(lang, "instant.widget_weather_day_range", formatFloat(day.High, 1), formatFloat(day.Low, 1), unitLabel))
+			b.WriteString(i18n.Tf(lang, "instant.widget_weather_day_range", "high", i18n.FormatNumber(day.High, lang), "low", i18n.FormatNumber(day.Low, lang), "unit", unitLabel))
 			b.WriteString("</span></li>")
 		}
 		b.WriteString("</ol></section>")
@@ -641,15 +642,14 @@ func renderCurrency(lang string, data interface{}) (string, string, string, stri
 
 	var content strings.Builder
 	content.WriteString("<div class=\"currency-answer\"><p class=\"currency-conversion\">")
-	content.WriteString(i18n.T(lang, "instant.widget_currency_summary",
-		escapeHTML(d.From), formatFloat(d.Amount, -1), escapeHTML(d.To), formatFloat(d.Result, 2)))
+	content.WriteString(i18n.Tf(lang, "instant.widget_currency_summary", "from_currency", escapeHTML(d.From), "amount", i18n.FormatCurrency(d.Amount, d.From, lang), "to_currency", escapeHTML(d.To), "result", i18n.FormatCurrency(d.Result, d.To, lang)))
 	content.WriteString("</p>")
 	if d.Rate > 0 {
 		content.WriteString("<p class=\"currency-rate\">")
-		content.WriteString(i18n.T(lang, "instant.widget_currency_rate", formatFloat(d.Rate, 4)))
+		content.WriteString(i18n.Tf(lang, "instant.widget_currency_rate", "rate", i18n.FormatNumber(d.Rate, lang)))
 		if validCurrencyHistoryDate(d.RateDate) {
 			content.WriteString(" · ")
-			content.WriteString(i18n.T(lang, "instant.widget_currency_rate_date", escapeHTML(d.RateDate)))
+			content.WriteString(i18n.Tf(lang, "instant.widget_currency_rate_date", "date", escapeHTML(d.RateDate)))
 		}
 		content.WriteString("</p>")
 	}
@@ -671,7 +671,7 @@ func renderCurrency(lang string, data interface{}) (string, string, string, stri
 			content.WriteString("</time><data value=\"")
 			content.WriteString(formatFloat(point.Rate, 8))
 			content.WriteString("\">")
-			content.WriteString(formatFloat(point.Rate, 4))
+			content.WriteString(i18n.FormatNumber(point.Rate, lang))
 			content.WriteString("</data></li>")
 		}
 		content.WriteString("</ol></section>")
@@ -751,35 +751,31 @@ func renderCrypto(lang string, data interface{}) (string, string, string, string
 		if unitPrice <= 0 || math.IsNaN(priceValue) || math.IsInf(priceValue, 0) {
 			continue
 		}
-		price := formatFloat(priceValue, 2)
+		price := i18n.FormatCurrency(priceValue, coin.Currency, lang)
 		if amount != 1 {
 			label := coin.Symbol
 			if label == "" {
 				label = name
 			}
-			name = formatFloat(amount, -1) + " " + label
+			name = i18n.FormatNumber(amount, lang) + " " + label
 		}
-		if symbol := cryptoCurrencySymbol(coin.Currency); symbol != "" {
-			price = symbol + price
-		}
-		b.WriteString(i18n.T(lang, "instant.widget_crypto_quote", escapeHTML(name), price))
+		b.WriteString(i18n.Tf(lang, "instant.widget_crypto_quote", "name", escapeHTML(name), "price", price))
 		if coin.Change24h != 0 {
 			b.WriteString(" ")
-			b.WriteString(i18n.T(lang, "instant.widget_crypto_change", formatFloat(coin.Change24h, 2)))
-			if symbol := cryptoCurrencySymbol(coin.Currency); symbol != "" {
+			b.WriteString(i18n.Tf(lang, "instant.widget_crypto_change", "change", i18n.FormatPercent(coin.Change24h/100, lang)))
+			if coin.Currency != "" {
 				b.WriteString(" (")
-				b.WriteString(symbol)
-				b.WriteString(formatFloat(unitPrice*amount*coin.Change24h/100, 2))
+				b.WriteString(i18n.FormatCurrency(unitPrice*amount*coin.Change24h/100, coin.Currency, lang))
 				b.WriteString(")")
 			}
 		}
 		if coin.MarketCap > 0 {
 			b.WriteString("\nMarket cap: ")
-			b.WriteString(formatCompactCurrency(coin.MarketCap, coin.Currency))
+			b.WriteString(formatCurrencyDisplay(coin.MarketCap, coin.Currency, lang))
 		}
 		if coin.Volume24h > 0 {
 			b.WriteString("\n24h volume: ")
-			b.WriteString(formatCompactCurrency(coin.Volume24h, coin.Currency))
+			b.WriteString(formatCurrencyDisplay(coin.Volume24h, coin.Currency, lang))
 		}
 		if chart := renderMiniPriceChart("crypto-price-chart", coin.Chart); chart != "" {
 			b.WriteString(chart)
@@ -824,19 +820,6 @@ func renderMiniPriceChart(class string, values []float64) string {
 	return `<svg class="` + class + `" viewBox="0 0 100 40" aria-hidden="true"><polyline class="price-history-line" fill="none" points="` + points.String() + `"></polyline></svg>`
 }
 
-func cryptoCurrencySymbol(currency string) string {
-	switch strings.ToUpper(currency) {
-	case "USD":
-		return "$"
-	case "EUR":
-		return "€"
-	case "GBP":
-		return "£"
-	default:
-		return ""
-	}
-}
-
 func renderStocks(lang string, data interface{}) (string, string, string, string, bool) {
 	d, ok := data.(*widget.StocksData)
 	if !ok || d == nil || len(d.Symbols) == 0 {
@@ -849,26 +832,24 @@ func renderStocks(lang string, data interface{}) (string, string, string, string
 		if name == "" {
 			name = q.Symbol
 		}
-		b.WriteString(i18n.T(lang, "instant.widget_stocks_quote",
-			escapeHTML(q.Symbol), escapeHTML(name), formatFloat(q.Price, 2)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_stocks_quote", "symbol", escapeHTML(q.Symbol), "name", escapeHTML(name), "price", i18n.FormatNumber(q.Price, lang)))
 		b.WriteString(" ")
-		b.WriteString(i18n.T(lang, "instant.widget_stocks_change",
-			formatFloat(q.Change, 2), formatFloat(q.ChangePercent, 2)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_stocks_change", "change", i18n.FormatNumber(q.Change, lang), "change_percent", i18n.FormatPercent(q.ChangePercent/100, lang)))
 		if q.Open > 0 {
 			b.WriteString("\nOpen: ")
-			b.WriteString(formatFloat(q.Open, 2))
+			b.WriteString(i18n.FormatNumber(q.Open, lang))
 		}
 		if q.High > 0 {
 			b.WriteString("\nHigh: ")
-			b.WriteString(formatFloat(q.High, 2))
+			b.WriteString(i18n.FormatNumber(q.High, lang))
 		}
 		if q.Low > 0 {
 			b.WriteString("\nLow: ")
-			b.WriteString(formatFloat(q.Low, 2))
+			b.WriteString(i18n.FormatNumber(q.Low, lang))
 		}
 		if q.Volume > 0 {
 			b.WriteString("\nVolume: ")
-			b.WriteString(strconv.FormatInt(q.Volume, 10))
+			b.WriteString(i18n.FormatNumber(float64(q.Volume), lang))
 		}
 		if chart := renderMiniPriceChart("stock-price-chart", q.Chart); chart != "" {
 			b.WriteString(chart)
@@ -888,11 +869,11 @@ func renderTracking(lang string, data interface{}) (string, string, string, stri
 
 	var b strings.Builder
 	if d.Carrier != "" {
-		b.WriteString(i18n.T(lang, "instant.widget_tracking_carrier", escapeHTML(d.Carrier)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_tracking_carrier", "carrier", escapeHTML(d.Carrier)))
 		b.WriteString("\n")
 	}
 	if d.Status != "" {
-		b.WriteString(i18n.T(lang, "instant.widget_tracking_status", escapeHTML(d.Status)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_tracking_status", "status", escapeHTML(d.Status)))
 		b.WriteString("\n")
 	}
 	if d.StatusDescription != "" {
@@ -900,14 +881,14 @@ func renderTracking(lang string, data interface{}) (string, string, string, stri
 		b.WriteString("\n")
 	}
 	if d.EstimatedDelivery != "" {
-		b.WriteString(i18n.T(lang, "instant.widget_tracking_estimated", escapeHTML(d.EstimatedDelivery)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_tracking_estimated", "estimated_delivery", escapeHTML(d.EstimatedDelivery)))
 		b.WriteString("\n")
 	}
 	if b.Len() == 0 {
 		return "", "", "", "", false
 	}
 
-	return i18n.T(lang, "instant.widget_tracking_title", escapeHTML(d.TrackingNumber)), b.String(),
+	return i18n.Tf(lang, "instant.widget_tracking_title", "tracking_number", escapeHTML(d.TrackingNumber)), b.String(),
 		escapeHTML(d.Carrier), escapeHTML(d.CarrierURL), true
 }
 
@@ -919,7 +900,7 @@ func renderTranslate(lang string, data interface{}) (string, string, string, str
 
 	var b strings.Builder
 	b.WriteString(`<div class="translation-answer"><p class="translation-source">`)
-	b.WriteString(i18n.T(lang, "instant.widget_translate_source", escapeHTML(d.SourceText)))
+	b.WriteString(i18n.Tf(lang, "instant.widget_translate_source", "source_text", escapeHTML(d.SourceText)))
 	b.WriteString(`</p><p class="translation-result"><span>`)
 	b.WriteString(escapeHTML(d.TranslatedText))
 	b.WriteString(`</span> <button type="button" class="copy-btn" data-js-copy data-copy="`)
@@ -929,7 +910,7 @@ func renderTranslate(lang string, data interface{}) (string, string, string, str
 	b.WriteString(`</button></p>`)
 	if d.Provider != "" {
 		b.WriteString(`<p class="translation-provider">`)
-		b.WriteString(i18n.T(lang, "instant.widget_translate_via", escapeHTML(d.Provider)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_translate_via", "provider", escapeHTML(d.Provider)))
 		b.WriteString(`</p>`)
 	}
 	b.WriteString(`</div>`)
@@ -953,7 +934,7 @@ func renderWiki(lang string, data interface{}) (string, string, string, string, 
 			related = append(related, escapeHTML(article.Title))
 		}
 		sort.Strings(related)
-		content += "\n\n" + i18n.T(lang, "instant.widget_wiki_related", strings.Join(related, ", "))
+		content += "\n\n" + i18n.Tf(lang, "instant.widget_wiki_related", "articles", strings.Join(related, ", "))
 	}
 	return d.Title, content, i18n.T(lang, "instant.widget_source_wikipedia"), d.URL, true
 }
@@ -970,11 +951,10 @@ func renderSportsInZone(lang string, data interface{}, zone *time.Location) (str
 
 	var b strings.Builder
 	for _, g := range d.Games {
-		b.WriteString(i18n.T(lang, "instant.widget_sports_result",
-			escapeHTML(g.HomeTeam), scoreText(g.HomeScore), scoreText(g.AwayScore), escapeHTML(g.AwayTeam)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_sports_result", "home_team", escapeHTML(g.HomeTeam), "home_score", scoreText(g.HomeScore, lang), "away_score", scoreText(g.AwayScore, lang), "away_team", escapeHTML(g.AwayTeam)))
 		if g.StatusDetail != "" {
 			b.WriteString(" ")
-			b.WriteString(i18n.T(lang, "instant.widget_sports_status", escapeHTML(g.StatusDetail)))
+			b.WriteString(i18n.Tf(lang, "instant.widget_sports_status", "status", escapeHTML(g.StatusDetail)))
 		}
 		if g.Status == widget.GameStatusScheduled && g.StartTime != "" {
 			if start, err := time.Parse(time.RFC3339, g.StartTime); err == nil {
@@ -998,11 +978,11 @@ func renderSportsInZone(lang string, data interface{}, zone *time.Location) (str
 
 // scoreText renders a possibly-absent score, so a nil pointer (the game has
 // not been played) is distinguishable from a real zero.
-func scoreText(score *int) string {
+func scoreText(score *int, lang string) string {
 	if score == nil {
 		return "-"
 	}
-	return strconv.Itoa(*score)
+	return i18n.FormatNumber(float64(*score), lang)
 }
 
 func renderNutrition(lang string, data interface{}) (string, string, string, string, bool) {
@@ -1013,25 +993,25 @@ func renderNutrition(lang string, data interface{}) (string, string, string, str
 
 	var b strings.Builder
 	if d.ServingSize != "" {
-		b.WriteString(i18n.T(lang, "instant.widget_nutrition_serving", escapeHTML(d.ServingSize)))
+		b.WriteString(i18n.Tf(lang, "instant.widget_nutrition_serving", "serving_size", escapeHTML(d.ServingSize)))
 		b.WriteString("\n")
 	}
-	b.WriteString(i18n.T(lang, "instant.widget_nutrition_calories", formatFloat(d.Calories, 0)))
+	b.WriteString(i18n.Tf(lang, "instant.widget_nutrition_calories", "calories", i18n.FormatNumber(d.Calories, lang)))
 	b.WriteString("\n")
 
 	m := d.Macros
 	parts := make([]string, 0, 3)
 	if m.Protein > 0 {
-		parts = append(parts, i18n.T(lang, "instant.widget_nutrition_protein", formatFloat(m.Protein, 1)))
+		parts = append(parts, i18n.Tf(lang, "instant.widget_nutrition_protein", "protein", i18n.FormatNumber(m.Protein, lang)))
 	}
 	if m.Carbohydrates > 0 {
-		parts = append(parts, i18n.T(lang, "instant.widget_nutrition_carbs", formatFloat(m.Carbohydrates, 1)))
+		parts = append(parts, i18n.Tf(lang, "instant.widget_nutrition_carbs", "carbohydrates", i18n.FormatNumber(m.Carbohydrates, lang)))
 	}
 	if m.Fat > 0 {
-		parts = append(parts, i18n.T(lang, "instant.widget_nutrition_fat", formatFloat(m.Fat, 1)))
+		parts = append(parts, i18n.Tf(lang, "instant.widget_nutrition_fat", "fat", i18n.FormatNumber(m.Fat, lang)))
 	}
 	if len(parts) > 0 {
-		b.WriteString(i18n.T(lang, "instant.widget_nutrition_macros", strings.Join(parts, " · ")))
+		b.WriteString(i18n.Tf(lang, "instant.widget_nutrition_macros", "macros", strings.Join(parts, " · ")))
 		b.WriteString("\n")
 	}
 	for _, serving := range d.ServingSizes {
@@ -1041,7 +1021,7 @@ func renderNutrition(lang string, data interface{}) (string, string, string, str
 		b.WriteString("Serving option: ")
 		b.WriteString(escapeHTML(serving.Description))
 		if serving.Calories > 0 {
-			b.WriteString(" (" + formatFloat(serving.Calories, 0) + " kcal)")
+			b.WriteString(" (" + i18n.FormatNumber(serving.Calories, lang) + " kcal)")
 		}
 		b.WriteString("\n")
 	}
@@ -1054,21 +1034,8 @@ func renderNutrition(lang string, data interface{}) (string, string, string, str
 	return d.Name, b.String(), escapeHTML(source), "https://fdc.nal.usda.gov/", true
 }
 
-func formatCompactCurrency(value float64, currency string) string {
-	symbol := cryptoCurrencySymbol(currency)
-	if symbol == "" {
-		symbol = "$"
-	}
-	if math.Abs(value) >= 1_000_000_000_000 {
-		return symbol + formatFloat(value/1_000_000_000_000, 2) + "T"
-	}
-	if math.Abs(value) >= 1_000_000_000 {
-		return symbol + formatFloat(value/1_000_000_000, 2) + "B"
-	}
-	if math.Abs(value) >= 1_000_000 {
-		return symbol + formatFloat(value/1_000_000, 2) + "M"
-	}
-	return symbol + formatFloat(value, 2)
+func formatCurrencyDisplay(value float64, currency, lang string) string {
+	return i18n.FormatCurrency(value, currency, lang)
 }
 
 // formatFloat renders a number at the given precision, with -1 for the

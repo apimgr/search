@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/apimgr/search/src/client/clicfg"
+	clientpath "github.com/apimgr/search/src/client/path"
 
 	"github.com/apimgr/search/src/client/api"
 	"github.com/apimgr/search/src/common/display"
@@ -75,7 +77,7 @@ func TestPaginationDefaultPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("environment wins over config", func(t *testing.T) {
+	t.Run("undeclared pagination environment variables are ignored", func(t *testing.T) {
 		clicfg.Reset()
 		clicfg.SetCLIConfigValue("defaults.page", 4)
 		clicfg.SetCLIConfigValue("defaults.limit", 12)
@@ -85,8 +87,8 @@ func TestPaginationDefaultPrecedence(t *testing.T) {
 		if err := applyPaginationDefaults(nil); err != nil {
 			t.Fatal(err)
 		}
-		if page != 6 || limit != 30 {
-			t.Fatalf("page/limit = %d/%d, want environment 6/30", page, limit)
+		if page != 4 || limit != 12 {
+			t.Fatalf("page/limit = %d/%d, want config 4/12", page, limit)
 		}
 	})
 
@@ -186,6 +188,9 @@ func TestHeadlessWithoutCommandReturnsUsageError(t *testing.T) {
 	err := runInteractive()
 	if err == nil || ExitCodeForError(err) != 2 {
 		t.Fatalf("runInteractive() error = %v, exit code = %d; want usage error (2)", err, ExitCodeForError(err))
+	}
+	if !strings.Contains(err.Error(), localizedCLIText("Usage:")) || !strings.Contains(err.Error(), "[args] [flags]") {
+		t.Fatalf("headless usage error lacks command syntax: %v", err)
 	}
 }
 
@@ -343,67 +348,174 @@ func TestGetTokenFromFile(t *testing.T) {
 	tokenFile = ""
 }
 
-func TestGetTokenFromConfiguredFile(t *testing.T) {
-	clicfg.Reset()
-	token, tokenFile = "", ""
-	t.Setenv("SEARCH_TOKEN", "")
-	file := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(file, []byte("configured-file-token\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	clicfg.SetCLIConfigValue("auth.token_file", file)
-	clicfg.SetCLIConfigValue("auth.token", "config-token")
-
-	got, err := getToken()
-	if err != nil {
-		t.Fatalf("getToken() error = %v", err)
-	}
-	if got != "configured-file-token" {
-		t.Fatalf("getToken() = %q, want configured file token", got)
+func TestValidClientTokenSyntax(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		valid bool
+	}{
+		{"adm_0123456789abcdefghijklmnopqrstuv", true},
+		{"own_0123456789abcdefghijklmnopqrstuv", true},
+		{"adm_short", false},
+		{"other_0123456789abcdefghijklmnopqrstuv", false},
+		{"own_0123456789abcdefghijklmnopqrstuv/", false},
+	} {
+		if got := validClientTokenSyntax(test.value); got != test.valid {
+			t.Errorf("validClientTokenSyntax(%q) = %v, want %v", test.value, got, test.valid)
+		}
 	}
 }
 
-func TestGetTokenDoesNotIgnoreConfiguredFileReadFailure(t *testing.T) {
-	clicfg.Reset()
-	token, tokenFile = "", ""
-	t.Setenv("SEARCH_TOKEN", "")
-	clicfg.SetCLIConfigValue("auth.token_file", filepath.Join(t.TempDir(), "missing-token"))
-	clicfg.SetCLIConfigValue("auth.token", "must-not-fallback")
-
-	if _, err := getToken(); err == nil {
-		t.Fatal("getToken() ignored a configured token-file read failure")
-	}
-}
-
-func TestSaveTokenFlagPersistsOnlyWhenNoConfigTokenSourceExists(t *testing.T) {
-	configFile := filepath.Join(t.TempDir(), "cli.yml")
-	oldToken, oldTokenFile := token, tokenFile
+func TestPersistSuppliedTokenRequiresConfirmedValidity(t *testing.T) {
+	configFile := clientTestConfigFile(t)
+	oldToken := token
 	t.Cleanup(func() {
-		token, tokenFile = oldToken, oldTokenFile
+		token = oldToken
 		clicfg.Reset()
 	})
-	token, tokenFile = "flag-token", ""
+	token = "new-token"
+
+	t.Run("save only after 200", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetConfigFile(configFile)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/server/auth/check" {
+				t.Errorf("auth check path = %q", r.URL.Path)
+			}
+			if r.Header.Get("Authorization") != "Bearer new-token" {
+				t.Errorf("Authorization = %q, want supplied token", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"kind":"owner"}}`))
+		}))
+		defer server.Close()
+
+		if err := persistSuppliedToken(server.URL, 2); err != nil {
+			t.Fatal(err)
+		}
+		if got := clicfg.GetString("auth.token"); got != "new-token" {
+			t.Fatalf("auth.token = %q, want confirmed token", got)
+		}
+	})
+
+	t.Run("do not save on unauthorized or indeterminate response", func(t *testing.T) {
+		for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
+			t.Run(http.StatusText(status), func(t *testing.T) {
+				clicfg.Reset()
+				clicfg.SetConfigFile(configFile)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+				}))
+				defer server.Close()
+				if err := persistSuppliedToken(server.URL, 2); err != nil {
+					t.Fatal(err)
+				}
+				if got := clicfg.GetString("auth.token"); got != "" {
+					t.Fatalf("auth.token = %q, want empty", got)
+				}
+			})
+		}
+	})
+
+	t.Run("replace only after configured token gets 401", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetConfigFile(configFile)
+		clicfg.SetCLIConfigValue("auth.token", "old-token")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Header.Get("Authorization") == "Bearer old-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":{"kind":"operator"}}`))
+		}))
+		defer server.Close()
+		if err := persistSuppliedToken(server.URL, 2); err != nil {
+			t.Fatal(err)
+		}
+		if got := clicfg.GetString("auth.token"); got != "new-token" {
+			t.Fatalf("auth.token = %q, want replacement token", got)
+		}
+	})
+
+	t.Run("keep valid configured token when flag supplies another token", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetConfigFile(configFile)
+		clicfg.SetCLIConfigValue("auth.token", "own_0123456789abcdefghijklmnopqrstuv")
+		requests := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests++
+			if r.Header.Get("Authorization") != "Bearer own_0123456789abcdefghijklmnopqrstuv" {
+				t.Errorf("Authorization = %q, want configured token", r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"kind":"owner"}}`))
+		}))
+		defer server.Close()
+		if err := persistSuppliedToken(server.URL, 2); err != nil {
+			t.Fatal(err)
+		}
+		if requests != 1 {
+			t.Errorf("auth check requests = %d, want only configured-token validation", requests)
+		}
+		if got := clicfg.GetString("auth.token"); got != "own_0123456789abcdefghijklmnopqrstuv" {
+			t.Errorf("auth.token = %q, want valid configured token preserved", got)
+		}
+	})
+
+	t.Run("preserve configured token on indeterminate old-token check", func(t *testing.T) {
+		clicfg.Reset()
+		clicfg.SetConfigFile(configFile)
+		clicfg.SetCLIConfigValue("auth.token", "old-token")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+		if err := persistSuppliedToken(server.URL, 2); err != nil {
+			t.Fatal(err)
+		}
+		if got := clicfg.GetString("auth.token"); got != "old-token" {
+			t.Fatalf("auth.token = %q, want preserved configured token", got)
+		}
+	})
+}
+
+func TestSaveIssuedOwnerTokenStoresOnlyWhenConfigIsEmpty(t *testing.T) {
+	configFile := clientTestConfigFile(t)
 	clicfg.Reset()
 	clicfg.SetConfigFile(configFile)
-	if err := saveTokenFlagIfUnset(); err != nil {
-		t.Fatalf("saveTokenFlagIfUnset() error = %v", err)
+	if err := saveIssuedOwnerToken("own_0123456789abcdefghijklmnopqrstuv"); err != nil {
+		t.Fatalf("saveIssuedOwnerToken() error = %v", err)
 	}
-	clicfg.Reset()
-	clicfg.SetConfigFile(configFile)
-	if err := clicfg.ReadInConfig(); err != nil {
-		t.Fatalf("ReadInConfig() error = %v", err)
+	if got := clicfg.GetString("auth.token"); got != "own_0123456789abcdefghijklmnopqrstuv" {
+		t.Fatalf("auth.token = %q, want issued owner token", got)
 	}
-	if got := clicfg.GetString("auth.token"); got != "flag-token" {
-		t.Fatalf("saved auth.token = %q, want flag token", got)
+	info, err := os.Stat(configFile)
+	if err != nil {
+		t.Fatalf("stat cli.yml: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("cli.yml mode = %o, want 600", info.Mode().Perm())
 	}
 
 	clicfg.SetCLIConfigValue("auth.token", "existing-token")
-	if err := saveTokenFlagIfUnset(); err != nil {
-		t.Fatalf("saveTokenFlagIfUnset(existing) error = %v", err)
+	if err := saveIssuedOwnerToken("own_replacementtokenmustnotreplace"); err != nil {
+		t.Fatal(err)
 	}
 	if got := clicfg.GetString("auth.token"); got != "existing-token" {
-		t.Fatalf("existing auth.token = %q, want it preserved", got)
+		t.Errorf("auth.token = %q, want existing token preserved", got)
 	}
+}
+
+func clientTestConfigFile(t *testing.T) string {
+	t.Helper()
+	dir, err := clientpath.ConfigDir()
+	if err != nil {
+		t.Fatalf("resolve CLI config directory: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatalf("create CLI config directory: %v", err)
+	}
+	return filepath.Join(dir, "cli.yml")
 }
 
 func TestGetTokenFromEnv(t *testing.T) {
@@ -433,7 +545,7 @@ func TestGetTokenFromConfig(t *testing.T) {
 	token = ""
 	tokenFile = ""
 	os.Unsetenv("SEARCH_TOKEN")
-	clicfg.SetCLIConfigValue("server.token", "config-token")
+	clicfg.SetCLIConfigValue("auth.token", "config-token")
 
 	// Set HOME to temp directory per AI.md PART 13 (test data goes to temp dirs)
 	tempDir := t.TempDir()
@@ -450,32 +562,34 @@ func TestGetTokenFromConfig(t *testing.T) {
 	}
 }
 
-func TestGetTokenFromDefaultFile(t *testing.T) {
+func TestGetTokenIgnoresUndeclaredLegacySources(t *testing.T) {
 	clicfg.Reset()
 	token = ""
 	tokenFile = ""
 	os.Unsetenv("SEARCH_TOKEN")
+	os.Unsetenv("TOKEN")
+	clicfg.SetCLIConfigValue("auth.token_file", filepath.Join(t.TempDir(), "legacy-token"))
+	clicfg.SetCLIConfigValue("server.token", "operator-token-is-not-a-client-token")
 
 	// Set HOME to temp directory per AI.md PART 13 (test data goes to temp dirs)
 	tempDir := t.TempDir()
 	os.Setenv("HOME", tempDir)
 	// HOME restored by TestMain
 
-	// Test default token file path
-	// This test may not find the file, which is expected
 	result, err := getToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// May be empty if no token file exists
-	_ = result
+	if result != "" {
+		t.Fatalf("getToken() = %q, want empty; undeclared legacy sources must be ignored", result)
+	}
 }
 
 func TestGetTokenPriority(t *testing.T) {
 	clicfg.Reset()
 	token = "flag-token"
 	os.Setenv("SEARCH_TOKEN", "env-token")
-	clicfg.SetCLIConfigValue("server.token", "config-token")
+	clicfg.SetCLIConfigValue("auth.token", "config-token")
 	defer os.Unsetenv("SEARCH_TOKEN")
 
 	// Set HOME to temp directory per AI.md PART 13 (test data goes to temp dirs)
@@ -714,6 +828,7 @@ func TestCompatibilityVerdictUsesLocalizedLabels(t *testing.T) {
 		want   string
 	}{
 		{name: "matching versions", local: "1.2.3", remote: "1.2.3", want: "compatible"},
+		{name: "minor drift", local: "1.2.3", remote: "1.3.0", want: "compatible"},
 		{name: "patch drift", local: "1.2.3", remote: "1.2.4", want: "compatible"},
 		{name: "major minor drift", local: "1.2.3", remote: "2.0.0", want: "incompatible"},
 		{name: "development version", local: "dev", remote: "1.2.3", want: "unverified"},
@@ -722,6 +837,30 @@ func TestCompatibilityVerdictUsesLocalizedLabels(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if got := compatibilityVerdict(test.local, test.remote); got != localizedCLIText(test.want) {
 				t.Errorf("compatibilityVerdict(%q, %q) = %q, want localized %q", test.local, test.remote, got, test.want)
+			}
+		})
+	}
+}
+
+func TestVersionLessThanUsesPublishedVersionFormats(t *testing.T) {
+	tests := []struct {
+		name   string
+		local  string
+		remote string
+		want   bool
+	}{
+		{name: "stable semver older", local: "1.2.3", remote: "1.2.4", want: true},
+		{name: "stable semver newer", local: "1.2.4", remote: "1.2.3", want: false},
+		{name: "beta timestamp older", local: "20261206120000-beta", remote: "20261207120000-beta", want: true},
+		{name: "matching devel commit", local: "abcdef0", remote: "abcdef0", want: false},
+		{name: "different devel commit", local: "abcdef0", remote: "1234567", want: true},
+		{name: "stable and beta are incomparable", local: "1.2.3", remote: "20261207120000-beta", want: true},
+		{name: "devel sentinel and stable are incomparable", local: "devel", remote: "1.2.3", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := versionLessThan(test.local, test.remote); got != test.want {
+				t.Errorf("versionLessThan(%q, %q) = %v, want %v", test.local, test.remote, got, test.want)
 			}
 		})
 	}
@@ -966,6 +1105,64 @@ func TestExecuteHelp(t *testing.T) {
 
 	// Execute with help flag shouldn't error
 	// Note: This will print help output
+}
+
+func TestRootHelpMatchesClientSpecShape(t *testing.T) {
+	previousStdout := os.Stdout
+	previousArgs := os.Args
+	os.Args = []string{"search-cli"}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create stdout capture: %v", err)
+	}
+	os.Stdout = writer
+	t.Cleanup(func() {
+		os.Stdout = previousStdout
+		os.Args = previousArgs
+		_ = writer.Close()
+		_ = reader.Close()
+	})
+	printRootHelp()
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close stdout capture: %v", err)
+	}
+	os.Stdout = previousStdout
+	output, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read stdout capture: %v", err)
+	}
+	_ = reader.Close()
+	for _, expected := range []string{
+		"search-cli " + Version + " - CLI for search",
+		"Usage:\n  search-cli [args] [flags]",
+		"-h, --help",
+		"-v, --version",
+		"--token-file FILE",
+		"Run without arguments for interactive TUI mode.",
+	} {
+		if !strings.Contains(string(output), expected) {
+			t.Errorf("root help lacks %q", expected)
+		}
+	}
+}
+
+func TestNormalizeBooleanFlagArgumentsUsesProjectTruthyValues(t *testing.T) {
+	tests := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--debug"}, []string{"--debug=true"}},
+		{[]string{"--debug", "yes", "search"}, []string{"--debug=yes", "search"}},
+		{[]string{"--debug", "no", "search"}, []string{"--debug=no", "search"}},
+		{[]string{"--help=off", "search"}, []string{"--help=off", "search"}},
+		{[]string{"-h", "query"}, []string{"-h=true", "query"}},
+	}
+	for _, test := range tests {
+		got := normalizeBooleanFlagArguments(test.args)
+		if strings.Join(got, "\x00") != strings.Join(test.want, "\x00") {
+			t.Errorf("normalizeBooleanFlagArguments(%q) = %q, want %q", test.args, got, test.want)
+		}
+	}
 }
 
 func TestExecuteArgsInitializesRuntimeAfterFlagsAndConfig(t *testing.T) {

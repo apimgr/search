@@ -137,11 +137,28 @@ func TestSurfaceAndOwnerTokenTranslationsExistForEveryLocale(t *testing.T) {
 	}
 }
 
-func TestTextUsesSearchLanguageBeforeSystemLocale(t *testing.T) {
-	t.Setenv("SEARCH_LANG", "es")
-	t.Setenv("LANG", "en_US.UTF-8")
+func TestTextUsesSystemLocale(t *testing.T) {
+	t.Setenv("LANG", "es")
 	if got := Text("client.surface.title"); got != "CLI de Search" {
 		t.Fatalf("Text() = %q, want Spanish translation", got)
+	}
+}
+
+func TestSurfaceNamedTranslationArguments(t *testing.T) {
+	t.Setenv("LANG", "en")
+	command := Command{Path: []string{"search"}}
+	if got, want := DescriptionText(command), "Run the search command on the configured server."; got != want {
+		t.Fatalf("DescriptionText() = %q, want %q", got, want)
+	}
+
+	_, err := BuildArgs(Command{Path: []string{"answer"}, Arguments: []Argument{{Name: "slug", Label: "Slug", Required: true}}}, map[string]string{"extra": "value"})
+	if err == nil || err.Error() != "Unknown argument extra for answer" {
+		t.Fatalf("unknown argument error = %v, want translated argument and command names", err)
+	}
+
+	_, err = BuildArgs(Command{Path: []string{"answer"}, Arguments: []Argument{{Name: "slug", Label: "Slug", Required: true}}}, nil)
+	if err == nil || err.Error() != "Slug is required" {
+		t.Fatalf("required argument error = %v, want translated label", err)
 	}
 }
 

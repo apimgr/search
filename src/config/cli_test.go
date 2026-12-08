@@ -51,3 +51,17 @@ func TestLoadLocalizesAndWrapsArgumentParseErrors(t *testing.T) {
 		t.Fatalf("Load() usage hint = %q, want actual binary help hint", flagErr.UsageHint())
 	}
 }
+
+func TestLoadRejectsUnsafeEnvironmentDirectoryOverrides(t *testing.T) {
+	for _, name := range []string{"CONFIG_DIR", "DATA_DIR", "LOG_DIR", "DATABASE_DIR", "BACKUP_DIR", "CACHE_DIR", "PID_FILE"} {
+		t.Run(name, func(t *testing.T) {
+			for _, other := range []string{"CONFIG_DIR", "DATA_DIR", "LOG_DIR", "DATABASE_DIR", "BACKUP_DIR", "CACHE_DIR", "PID_FILE"} {
+				t.Setenv(other, "")
+			}
+			t.Setenv(name, "../outside")
+			if err := applyProcessOptions(ProcessOptions{}); err == nil {
+				t.Fatalf("applyProcessOptions() accepted unsafe %s", name)
+			}
+		})
+	}
+}

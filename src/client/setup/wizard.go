@@ -61,10 +61,7 @@ func SelectSetupMode(env display.DisplayEnv) SetupMode {
 
 // IsConfigured reports whether a server address is already known.
 func IsConfigured() bool {
-	if strings.TrimSpace(clicfg.GetString("server.primary")) != "" {
-		return true
-	}
-	return strings.TrimSpace(clicfg.GetString("server.address")) != ""
+	return strings.TrimSpace(clicfg.GetString("server.primary")) != ""
 }
 
 // EnsureConfigured runs the setup wizard when no server is configured.
@@ -102,7 +99,7 @@ func RunSetupWizard() error {
 		return runSetupInterface()
 	}
 	if override != "" && override != "auto" && override != "tui" {
-		return fmt.Errorf("%s", surface.Text("client.setup.invalid_display_mode", override))
+		return fmt.Errorf("%s", surface.Textf("client.setup.invalid_display_mode", "mode", override))
 	}
 	switch SelectSetupMode(env) {
 	case SetupModeGUI:
@@ -177,7 +174,7 @@ func runWizard(in io.Reader, out io.Writer) error {
 			if tokenVal != "" {
 				kind, authErr := probe.CheckAuth()
 				if authErr != nil {
-					if _, writeErr := fmt.Fprintln(out, surface.Text("client.setup.auth_failed", authErr)); writeErr != nil {
+					if _, writeErr := fmt.Fprintln(out, surface.Textf("client.setup.auth_failed", "error", authErr)); writeErr != nil {
 						return writeErr
 					}
 					retry, promptErr := promptChoice(reader, out, surface.Text("client.setup.retry_server_token"), "yes", []string{"yes", "no"})
@@ -197,16 +194,16 @@ func runWizard(in io.Reader, out io.Writer) error {
 					}
 					continue
 				}
-				if _, writeErr := fmt.Fprintln(out, surface.Text("client.setup.auth_valid", kind)); writeErr != nil {
+				if _, writeErr := fmt.Fprintln(out, surface.Textf("client.setup.auth_valid", "token_type", kind)); writeErr != nil {
 					return writeErr
 				}
 			}
-			if _, writeErr := fmt.Fprintln(out, surface.Text("client.setup.server_version", discovery.Version)); writeErr != nil {
+			if _, writeErr := fmt.Fprintln(out, surface.Textf("client.setup.server_version", "version", discovery.Version)); writeErr != nil {
 				return writeErr
 			}
 			break
 		} else {
-			if _, err := fmt.Fprintln(out, surface.Text("client.setup.connection_failed", err)); err != nil {
+			if _, err := fmt.Fprintln(out, surface.Textf("client.setup.connection_failed", "error", err)); err != nil {
 				return err
 			}
 			retry, promptErr := promptChoice(reader, out, surface.Text("client.setup.retry_server"), "yes", []string{"yes", "no"})
@@ -234,7 +231,7 @@ func runWizard(in io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", surface.Text("client.setup.resolve_config_failed"), err)
 		}
-		_, err = fmt.Fprint(out, "\n"+surface.Text("client.setup.config_saved", configPath)+"\n")
+		_, err = fmt.Fprint(out, "\n"+surface.Textf("client.setup.config_saved", "path", configPath)+"\n")
 		return err
 	}
 	_, err = fmt.Fprintln(out, "\n"+surface.Text("client.setup.config_not_saved"))
@@ -296,7 +293,7 @@ func promptServer(reader *bufio.Reader, out io.Writer) (string, error) {
 
 // promptChoice asks a question restricted to a set of allowed answers.
 func promptChoice(reader *bufio.Reader, out io.Writer, question, def string, allowed []string) (string, error) {
-	label := surface.Text("client.setup.choice_label", question, strings.Join(allowed, "/"))
+	label := surface.Textf("client.setup.choice_label", "question", question, "choices", strings.Join(allowed, "/"))
 	for {
 		answer, err := prompt(reader, out, label, def)
 		if err != nil {
@@ -314,7 +311,7 @@ func promptChoice(reader *bufio.Reader, out io.Writer, question, def string, all
 				return answer, nil
 			}
 		}
-		if _, err := fmt.Fprintln(out, surface.Text("client.setup.choose_one", strings.Join(allowed, ", "))); err != nil {
+		if _, err := fmt.Fprintln(out, surface.Textf("client.setup.choose_one", "choices", strings.Join(allowed, ", "))); err != nil {
 			return "", err
 		}
 	}
@@ -323,11 +320,11 @@ func promptChoice(reader *bufio.Reader, out io.Writer, question, def string, all
 // prompt reads one line, returning def when the answer is empty.
 func prompt(reader *bufio.Reader, out io.Writer, question, def string) (string, error) {
 	if def != "" {
-		if _, err := fmt.Fprint(out, surface.Text("client.setup.prompt_default", question, def)); err != nil {
+		if _, err := fmt.Fprint(out, surface.Textf("client.setup.prompt_default", "question", question, "default", def)); err != nil {
 			return "", err
 		}
 	} else {
-		if _, err := fmt.Fprint(out, surface.Text("client.setup.prompt", question)); err != nil {
+		if _, err := fmt.Fprint(out, surface.Textf("client.setup.prompt", "question", question)); err != nil {
 			return "", err
 		}
 	}

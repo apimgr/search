@@ -617,9 +617,9 @@ func (s *Server) alertEngineOptions(selected []string) []AlertEngineOption {
 	return options
 }
 
-func (s *Server) renderAlertError(w http.ResponseWriter, r *http.Request, status int, titleKey, messageKey string, args ...interface{}) {
+func (s *Server) renderAlertError(w http.ResponseWriter, r *http.Request, status int, titleKey, messageKey string) {
 	title := i18n.RequestString(r, titleKey)
-	message := i18n.RequestString(r, messageKey, args...)
+	message := i18n.RequestString(r, messageKey)
 	baseData := s.newPageData(w, r, title, "error")
 	baseData.RequestPath = ""
 	data := &ErrorPageData{
@@ -642,8 +642,8 @@ func (s *Server) renderAlertError(w http.ResponseWriter, r *http.Request, status
 	}
 }
 
-func alertRedirectWithMessage(w http.ResponseWriter, r *http.Request, path, queryKey, translationKey string, args ...interface{}) {
-	http.Redirect(w, r, path+"?"+queryKey+"="+urlQueryEscape(i18n.RequestString(r, translationKey, args...)), http.StatusSeeOther)
+func alertRedirectWithMessage(w http.ResponseWriter, r *http.Request, path, queryKey, translationKey string) {
+	http.Redirect(w, r, path+"?"+queryKey+"="+urlQueryEscape(i18n.RequestString(r, translationKey)), http.StatusSeeOther)
 }
 
 func localizeAlertUserError(r *http.Request, err error) string {

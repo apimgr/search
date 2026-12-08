@@ -9,7 +9,7 @@
 
 ## CRITICAL - ALWAYS DO
 - Render pages with Go templates on the server and make all features work without JavaScript.
-- Keep every state-changing form usable without JavaScript, with a random single-use submit ID; record and replay its response for 10 minutes.
+- Keep every state-changing form usable without JavaScript; the server in-flight guard deduplicates matching submissions for the same form request, without a hidden submit ID.
 - Make every submit button show a busy state and reject repeat submits without disabling the button or losing its submitted value.
 - Write specification-based regression tests before implementation; preserve existing behavior while changing its form.
 - Build mobile-first responsive layouts with dark/light/auto themes and accessible markup.

@@ -30,6 +30,42 @@ type countingAtomicRateLimitCache struct {
 	tokenCalls int
 }
 
+type blockingAtomicRateLimitCache struct{}
+
+func (blockingAtomicRateLimitCache) IncrementRateLimit(ctx context.Context, _ string, _, _, _ int64) (cache.RateLimitCounter, bool, int64, error) {
+	<-ctx.Done()
+	return cache.RateLimitCounter{}, false, 0, ctx.Err()
+}
+
+func (blockingAtomicRateLimitCache) GetRateLimit(ctx context.Context, _ string) (cache.RateLimitCounter, error) {
+	<-ctx.Done()
+	return cache.RateLimitCounter{}, ctx.Err()
+}
+
+func (blockingAtomicRateLimitCache) ConsumeTokenBucket(ctx context.Context, _ string, _, _, _ int64) (bool, int64, float64, error) {
+	<-ctx.Done()
+	return false, 0, 0, ctx.Err()
+}
+
+func TestRateLimiterExternalCacheTimeoutFallsBackToMemory(t *testing.T) {
+	limiter := NewRateLimiter(&config.RateLimitConfig{AuthFailures: config.RateLimitEndpointConfig{Requests: 5, Window: 900}})
+	defer limiter.Close()
+	limiter.key = []byte("test-installation-secret")
+	limiter.external = blockingAtomicRateLimitCache{}
+
+	started := time.Now()
+	allowed, _ := limiter.RecordAuthFailure("ip:192.0.2.82")
+	if !allowed {
+		t.Fatal("first authentication failure was unexpectedly limited")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("external cache timeout took %s, want under one second", elapsed)
+	}
+	if got := len(limiter.entries); got != 1 {
+		t.Fatalf("in-memory fallback entries = %d, want one", got)
+	}
+}
+
 func (cacheBackend *countingAtomicRateLimitCache) IncrementRateLimit(_ context.Context, _ string, now, window, _ int64) (cache.RateLimitCounter, bool, int64, error) {
 	cacheBackend.calls++
 	return cache.RateLimitCounter{Count: 1, WindowStart: now / window * window, UpdatedAt: now}, true, window, nil

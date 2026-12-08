@@ -36,6 +36,56 @@ func TestWaitControlPortWaitsForCompleteLoopbackLine(t *testing.T) {
 	}
 }
 
+func TestRetryTorRuntimeLossUsesBoundedBackoff(t *testing.T) {
+	wantDelays := []time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second}
+	var delays []time.Duration
+	var restarts, failures int
+	complete := retryTorRuntimeLoss(context.Background(), func(_ context.Context, delay time.Duration) bool {
+		delays = append(delays, delay)
+		return true
+	}, func() error {
+		restarts++
+		return errors.New("restart failed")
+	}, func(attempt int, err error) {
+		if attempt != failures+1 || err == nil {
+			t.Errorf("failure callback attempt=%d error=%v", attempt, err)
+		}
+		failures++
+	})
+	if complete {
+		t.Fatal("retryTorRuntimeLoss() = true after all retries failed")
+	}
+	if restarts != 3 || failures != 3 {
+		t.Fatalf("restart/failure callbacks = %d/%d, want 3/3", restarts, failures)
+	}
+	if len(delays) != len(wantDelays) {
+		t.Fatalf("delays = %v, want %v", delays, wantDelays)
+	}
+	for index, want := range wantDelays {
+		if delays[index] != want {
+			t.Errorf("delay[%d] = %s, want %s", index, delays[index], want)
+		}
+	}
+}
+
+func TestRetryTorRuntimeLossStopsAfterSuccess(t *testing.T) {
+	var delays []time.Duration
+	restarts := 0
+	complete := retryTorRuntimeLoss(context.Background(), func(_ context.Context, delay time.Duration) bool {
+		delays = append(delays, delay)
+		return true
+	}, func() error {
+		restarts++
+		if restarts == 2 {
+			return nil
+		}
+		return errors.New("restart failed")
+	}, nil)
+	if !complete || restarts != 2 || len(delays) != 2 || delays[0] != 5*time.Second || delays[1] != 15*time.Second {
+		t.Fatalf("recovery result=%v restarts=%d delays=%v", complete, restarts, delays)
+	}
+}
+
 func TestStartTorCommandCapturesOutputAndWaits(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell command fixture is Unix-specific")

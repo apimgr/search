@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # Per AI.md PART 28 "Browser E2E Testing": Docker-wrapped entry point for the
 # browser end-to-end suite (all three tiers). Standalone, developer-initiated
 # (beta testing, pre-release, after major frontend work) — NOT invoked by
 # run_tests.sh and NOT part of the commit gate. No Makefile target exists for
-# it; the seven-target set (PART 25) is fixed.
+# it; the six-target set (PART 25) is fixed.
 #
 # The suite runs `go test -tags e2e ./tests/e2e/...` inside a casjaysdev/go
 # container and drives Chromium through a chromedp/headless-shell sidecar:
@@ -16,6 +16,11 @@ set -eo pipefail
 
 PROJECT_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$PROJECT_ROOT"
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo 'ERROR: Docker is required for the browser E2E suite.' >&2
+  exit 69
+fi
 
 __read_idea_value() {
   [ -r IDEA.md ] || return 0
@@ -39,7 +44,7 @@ INTERNAL_NAME=${INTERNAL_NAME:-$PROJECTNAME}
 __random_suffix() {
   od -An -N4 -tx1 /dev/urandom | tr -d ' \n'
 }
-NET="${PROJECTNAME}-e2e-$(__random_suffix)"
+NET="${PROJECTNAME}-$(__random_suffix)"
 SIDECAR="${PROJECTNAME}-$(__random_suffix)"
 TEST_CONTAINER="${PROJECTNAME}-$(__random_suffix)"
 HOST_TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
@@ -48,7 +53,7 @@ GO_CACHE="${GO_CACHE:-${PROJECT_TMP_DIR}/go/mod}"
 GO_BUILD="${GO_BUILD:-${PROJECT_TMP_DIR}/go/build}"
 mkdir -p "$GO_CACHE" "$GO_BUILD" "${PROJECT_TMP_DIR}/runs"
 
-# Project-scoped temp run directory per AI.md PART 29 for ephemeral output.
+# Project-scoped temp run directory per AI.md PART 28 for ephemeral output.
 E2E_TMP=""
 NETWORK_CREATED=0
 SIDECAR_STARTED=0
@@ -168,6 +173,7 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   -e DATABASE_DIR=/out/database \
   -e CHROMEDP_WS \
   -e "PWA_SCREENSHOT_DIR=${PWA_SCREENSHOT_DIR:+/out/screenshots}" \
+  -e E2E_ARTIFACT_DIR=/out/failures \
   casjaysdev/go:latest \
   go test -tags e2e -timeout "${E2E_TEST_TIMEOUT:-30m}" -count=1 -v "$@" ./tests/e2e/... || EXIT=$?
 

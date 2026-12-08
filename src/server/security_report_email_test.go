@@ -41,7 +41,7 @@ func TestComposeSecurityReportBody_I18nLabels(t *testing.T) {
 	}
 
 	// Format keys interpolate args via i18n.T; check the rendered values.
-	if !strings.Contains(body, i18n.T("en", "email.security_report.days", 90)) {
+	if !strings.Contains(body, i18n.Tf("en", "email.security_report.days", "count", 90)) {
 		t.Error("body missing rendered disclosure days")
 	}
 	if !strings.Contains(body, "true") {

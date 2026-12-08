@@ -125,7 +125,7 @@ func (h *MathHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 			Type:    AnswerTypeMath,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.calculator_title"),
-			Content: i18n.T(lang, "instant.calculator_error", escapeHTML(err.Error())),
+			Content: i18n.Tf(lang, "instant.calculator_error", "error", escapeHTML(err.Error())),
 		}, nil
 	}
 

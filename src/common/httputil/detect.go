@@ -80,7 +80,7 @@ func IsHttpTool(r *http.Request) bool {
 			return true
 		}
 	}
-	return ua == ""
+	return false
 }
 
 // IsNonInteractiveClient detects non-interactive clients (HTTP tools)
@@ -284,14 +284,22 @@ const trustedProxyDNSRefresh = 5 * time.Minute
 // Per AI.md PART 12: loopback, RFC1918, fc00::/7, link-local always trusted.
 var alwaysTrustedCIDRs = func() []*net.IPNet {
 	cidrs := []string{
-		"127.0.0.0/8",    // Loopback IPv4
-		"::1/128",        // Loopback IPv6
-		"10.0.0.0/8",     // RFC 1918
-		"172.16.0.0/12",  // RFC 1918
-		"192.168.0.0/16", // RFC 1918
-		"fc00::/7",       // RFC 4193 unique-local
-		"169.254.0.0/16", // Link-local IPv4
-		"fe80::/10",      // Link-local IPv6
+		// Loopback IPv4.
+		"127.0.0.0/8",
+		// Loopback IPv6.
+		"::1/128",
+		// RFC 1918.
+		"10.0.0.0/8",
+		// RFC 1918.
+		"172.16.0.0/12",
+		// RFC 1918.
+		"192.168.0.0/16",
+		// RFC 4193 unique-local.
+		"fc00::/7",
+		// Link-local IPv4.
+		"169.254.0.0/16",
+		// Link-local IPv6.
+		"fe80::/10",
 	}
 	nets := make([]*net.IPNet, 0, len(cidrs))
 	for _, cidr := range cidrs {

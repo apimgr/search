@@ -12,6 +12,7 @@ internal_org:     apimgr
 # FROZEN — equals project_name on first install, never changes
 internal_name:    search
 app_name:         Search
+# Cookie-name identifier only; this grandfathered value preserves existing browser cookies and is not a credential.
 owner_token:      search_owner_token_xJ5yCXLv
 maintainer_name:  casjay
 maintainer_email: casjay@yahoo.com
@@ -30,7 +31,7 @@ publicly available, with no license or copyright claimed.
 
 ### Product scope & non-goals
 
-`search` aggregates results from primary search engines (Google, Bing, DuckDuckGo, Brave, Yandex, Baidu) plus specialized engines (Wikipedia, YouTube, Reddit, StackOverflow, GitHub, Hacker News, arXiv, PubMed, OpenStreetMap). The full feature inventory lives in `### Features` below. Wolfram Alpha, Qwant, Mojeek, and Startpage are not implemented as search engines — Wolfram Alpha's page is JS-rendered with no open API without a key, Qwant's public API is hard-blocked by DataDome anti-bot (403 CAPTCHA on every request), Mojeek returns an explicit bot-block 403 and only offers a paid commercial Search API, and Startpage serves an Anubis proof-of-work anti-bot challenge page with no public API at all; all four were removed entirely rather than kept as dead code.
+`search` aggregates results from primary search engines (Google, Bing, DuckDuckGo, Brave, Yahoo, Yandex, Baidu) plus specialized engines (Wikipedia, YouTube, Reddit, StackOverflow, GitHub, Hacker News, arXiv, PubMed, OpenStreetMap). The full feature inventory lives in `### Features` below. Wolfram Alpha, Qwant, Mojeek, and Startpage are not implemented as search engines — Wolfram Alpha's page is JS-rendered with no open API without a key, Qwant's public API is hard-blocked by DataDome anti-bot (403 CAPTCHA on every request), Mojeek returns an explicit bot-block 403 and only offers a paid commercial Search API, and Startpage serves an Anubis proof-of-work anti-bot challenge page with no public API at all; all four were removed entirely rather than kept as dead code.
 
 Reddit search uses its OAuth API and requires a registered Reddit application, its client ID and secret, and the operator's Reddit username. Reddit requires explicit approval before API access; commercial use requires written permission and a contract. Review Reddit's current [developer access policy](https://support.reddithelp.com/hc/en-us/articles/14945211791892-Developer-Platform-Accessing-Reddit-Data) and [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) for eligibility, terms, and rate limits. Reddit becomes available automatically when those credentials are configured; there is no manual engine enable/disable setting.
 
@@ -1373,7 +1374,7 @@ safe:some-unknown-site.xyz
 - Phishing indicators
 - Related malicious domains
 **Privacy**: Only domain is checked, not full URLs with parameters
-**Reputation providers**: When `GOOGLE_SAFE_BROWSING_API_KEY` and/or `PHISHTANK_API_KEY` is configured, check only the domain root with Google Safe Browsing and/or PhishTank. A verified, active phishing match is Suspicious. A clean rating requires every configured provider to return a clean result; missing keys, failed requests, and inconclusive matches remain Unknown. Never report a clean result from local heuristics alone.
+**Reputation providers**: When `search.safe.google_safe_browsing_api_key` and/or `search.safe.phishtank_api_key` is configured in `secrets.yml`, check only the domain root with Google Safe Browsing and/or PhishTank. Credentials are never read from environment variables. A verified, active phishing match is Suspicious. A clean rating requires every configured provider to return a clean result; missing keys, failed requests, and inconclusive matches remain Unknown. Never report a clean result from local heuristics alone.
 
 ---
 
@@ -2083,6 +2084,7 @@ used by these features.
 
 | Component | Block and elements | Variants | States |
 |-----------|-------------------|----------|--------|
+| Instant answer renderers | `.http-code-status`, `.char-display`, `.ascii-art`, `.response-headers-table`, `.response-header-name`, `.entity-table`, `.entity-table__cell`, `.emoji-grid`, `.emoji-item`, `.emoji-item-symbol`, `.emoji-item-name`, `.robots-raw-content`, `.timer-progress`, `.progress-bar` | `.status-text--success`, `.status-text--warning`, `.status-text--error`, `.status-text--info`, `.status-text--muted` | `.is-full` |
 | Search form and suggestions | `.search-form`, `.home-search`, `.search-box`, `.search-input`, `.search-btn`, `.search-actions`, `.search-error`, `.autocomplete-dropdown`, `.autocomplete-item`, `.autocomplete-icon`, `.autocomplete-text`, `.autocomplete-bang`, `.autocomplete-bang-category`, `.autocomplete-bang-name`, `.autocomplete-bang-shortcut` | None | `.valid`, `.required`, `.empty`, `.error`, `.success`, `[aria-selected="true"]`, `[aria-busy="true"]` |
 | Search categories and controls | `.search-categories`, `.search-engines`, `.category-tabs`, `.filter-btn`, `.category-tab`, `.category-link`, `.cat-icon`, `.tab-icon`, `.tab-text`, `.header-search`, `.header-search-input`, `.header-search-btn`, `.subheader`, `.subheader-form`, `.subheader-input`, `.subheader-btn`, `.subheader-adv-btn`, `.advanced-search-trigger`, `.advanced-search-modal`, `.advanced-search-header`, `.advanced-search-title`, `.advanced-search-content`, `.advanced-search-group`, `.advanced-search-group--half`, `.advanced-search-label`, `.advanced-search-control`, `.advanced-search-row`, `.advanced-search-preview`, `.advanced-search-preview-label`, `.advanced-search-preview-value`, `.advanced-search-footer`, `.advanced-search-fallback`, `.advanced-search-fallback-title`, `.advanced-search-fallback-label`, `.advanced-search-fallback-control`, `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link`, `.results-density-compact`, `.results-density-spacious` | Current category | `[aria-current="page"]`, `[aria-selected="true"]`, expanded, collapsed, `.filter-btn[aria-pressed="true"]` |
 | Search history | `.search-history`, `.search-history-heading`, `.search-history-title`, `.search-history-list`, `.search-history-link` | None | Hidden until local history exists |
@@ -2290,6 +2292,7 @@ Primary engines with their own indexes - no proxies or metasearch:
 | Bing | web, images, videos, news | Microsoft's index |
 | DuckDuckGo | web, images | Privacy-focused |
 | Brave | web, images, videos, news | Independent index |
+| Yahoo | web, images, news | Yahoo Search results |
 | Yandex | web, images | Russian index (optional); anti-bot block-page detection in place |
 | Baidu | web, images | Chinese index (optional); anti-bot block-page detection in place |
 

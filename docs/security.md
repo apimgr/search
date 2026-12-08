@@ -340,7 +340,7 @@ When running in Docker:
 
 ```bash
 docker run \
-  --name search-app \
+  --name search \
   -p 172.17.0.1:64580:80 \
   -v search_config:/config \
   -v search_data:/data \

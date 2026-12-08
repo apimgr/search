@@ -205,7 +205,7 @@ envelope (with `.txt` variants returning plain text where noted).
 | `/api/v1/server/preferences/tools` | GET | Available tools metadata and browser-local storage declaration |
 | `/api/v1/server/preferences/sync` | GET | Export guest preferences as a URL and short code |
 | `/api/v1/server/preferences/sync/import` | GET | Validate and apply guest preferences from query values or a code |
-| `/api/v1/server/about` | GET | About page source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`); attributes city data to DB-IP and country/ASN data to the Number Resource Organization under CC BY 4.0 |
+| `/api/v1/server/about` | GET | About page source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`); attributes City data to DB-IP (CC BY 4.0), while Country and ASN data use PDDL |
 | `/api/v1/server/privacy` | GET | Structured privacy data: summary, cookie categories, sharing, tracking, retention, third parties, CCPA state, and dynamic content |
 | `/api/v1/server/dpo` | GET | Data Protection Officer contact (`name`, `email`, `privacy_url`) |
 | `/api/v1/server/terms` | GET | Terms source (`title`, localized `content`, `format`: `markdown`, `html`, or `text`) |

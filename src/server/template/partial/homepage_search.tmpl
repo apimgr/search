@@ -1,5 +1,5 @@
 {{define "homepage_search"}}
-<form action="/search" method="GET" class="search-form home-search" id="searchForm">
+<form action="{{ path "/search" }}" method="GET" class="search-form home-search" id="searchForm">
   <noscript class="search-form__fallback">
     <label for="nojs-category">{{t "search.category"}}</label>
     <select id="nojs-category" name="category" class="search-form__fallback-select">
@@ -84,7 +84,7 @@
 </form>
 
 <noscript>
-  <form action="/search" method="GET" class="advanced-search-fallback">
+  <form action="{{ path "/search" }}" method="GET" class="advanced-search-fallback">
     <h2 class="advanced-search-fallback-title">{{t "search.advanced"}}</h2>
     <input type="hidden" name="category" value="general">
     {{if .PrefsQuery}}<input type="hidden" name="prefs" value="{{.PrefsQuery}}">{{end}}

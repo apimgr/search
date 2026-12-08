@@ -89,11 +89,11 @@ func (h *RFCHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	defer closeutil.Close(resp.Body)
 
 	if resp.StatusCode == http.StatusNotFound {
-		return h.errorAnswer(query, rfcNum, lang, i18n.T(lang, "instant.rfc_not_found", rfcNum)), nil
+		return h.errorAnswer(query, rfcNum, lang, i18n.Tf(lang, "instant.rfc_not_found", "number", rfcNum)), nil
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return h.errorAnswer(query, rfcNum, lang, i18n.T(lang, "instant.rfc_bad_status", resp.StatusCode)), nil
+		return h.errorAnswer(query, rfcNum, lang, i18n.Tf(lang, "instant.rfc_bad_status", "status", resp.StatusCode)), nil
 	}
 
 	// Read and parse the RFC text (first few KB for metadata)

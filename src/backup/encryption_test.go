@@ -103,6 +103,27 @@ func TestReadBackupEncryptionHeaderRejectsMalformedHeaders(t *testing.T) {
 				return data
 			},
 		},
+		{
+			name: "memory above specified maximum",
+			edit: func(data []byte) []byte {
+				binary.BigEndian.PutUint32(data[21:25], backupMaxMemoryKiB+1)
+				return data
+			},
+		},
+		{
+			name: "iterations above specified maximum",
+			edit: func(data []byte) []byte {
+				binary.BigEndian.PutUint32(data[25:29], backupMaxIterations+1)
+				return data
+			},
+		},
+		{
+			name: "parallelism above specified maximum",
+			edit: func(data []byte) []byte {
+				binary.BigEndian.PutUint32(data[29:33], backupMaxParallelism+1)
+				return data
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

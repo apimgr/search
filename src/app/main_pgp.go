@@ -43,16 +43,19 @@ const pgpAuditIP = "cli-local"
 
 // pgpAuthorized implements the "server.token OR root" gate required by
 // AI.md PART 5 "Sensitive Operations" for every --maintenance pgp <action>.
-// A caller running as root is always authorized. Otherwise the SEARCH_TOKEN
-// environment variable must hold the current operator bearer token.
-func pgpAuthorized(cfg *config.ServerConfig) bool {
-	if config.IsPrivileged() {
+// A caller running as root is always authorized. Otherwise the current
+// operator bearer token must be entered interactively.
+func pgpAuthorized(cfg *config.ServerConfig, presented string) bool {
+	return pgpAuthorizedWithPrivilege(cfg, presented, config.IsPrivileged())
+}
+
+func pgpAuthorizedWithPrivilege(cfg *config.ServerConfig, presented string, privileged bool) bool {
+	if privileged {
 		return true
 	}
 	if cfg.Server.Token == "" {
 		return false
 	}
-	presented := os.Getenv("SEARCH_TOKEN")
 	if presented == "" {
 		return false
 	}
@@ -70,7 +73,11 @@ func pgpRequireAuthorized() *config.ServerConfig {
 		exitFunc(78)
 		return nil
 	}
-	if !pgpAuthorized(cfg) {
+	presented := ""
+	if !config.IsPrivileged() {
+		presented = readBackupPassword(serverCLIText("server_cli.maintenance.restore_operator_token_prompt"))
+	}
+	if !pgpAuthorized(cfg, presented) {
 		fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLIText("server_cli.pgp.not_authorized"))
 		fmt.Fprintln(os.Stderr, "   "+serverCLIText("server_cli.pgp.requires_operator_auth"))
 		exitFunc(77)
@@ -93,7 +100,7 @@ func pgpReadLine(prompt string) string {
 // delete: re-prompt for the operator token and collect the reason text the
 // operator must supply for the audit entry.
 func pgpSensitiveConfirm(cfg *config.ServerConfig) (reasonText string, exitCode int) {
-	token := pgpReadLine(serverCLIText("server_cli.pgp.reenter_operator_token"))
+	token := readBackupPassword(serverCLIText("server_cli.pgp.reenter_operator_token"))
 	if cfg.Server.Token == "" || token == "" {
 		fmt.Fprintln(os.Stderr, display.Emoji("❌", "[ERROR]")+" "+serverCLIText("server_cli.pgp.token_confirmation_failed"))
 		return "", 77

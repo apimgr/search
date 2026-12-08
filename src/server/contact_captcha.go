@@ -62,7 +62,7 @@ func (s *Server) contactChallenge(r *http.Request, persist bool) (string, string
 			return "", ""
 		}
 	}
-	question := i18n.RequestString(r, "contact.verification_question", strconv.Itoa(aInt), operator, strconv.Itoa(bInt))
+	question := i18n.RequestFormat(r, "contact.verification_question", "a", strconv.Itoa(aInt), "operator", operator, "b", strconv.Itoa(bInt))
 	return id, question
 }
 

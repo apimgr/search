@@ -552,6 +552,41 @@ func (l *Lookup) LastUpdate() time.Time {
 	return l.lastUpdate
 }
 
+// DatabaseInfo returns public-safe metadata for loaded GeoIP database files.
+func (l *Lookup) DatabaseInfo() map[string]any {
+	databases := make([]map[string]any, 0, 4)
+	if l == nil {
+		return map[string]any{"databases": databases}
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	for _, item := range []struct {
+		file   string
+		reader *mmdbReader
+	}{
+		{countryFile, l.countryDB},
+		{asnFile, l.asnDB},
+		{cityIPv4File, l.cityDB4},
+		{cityIPv6File, l.cityDB6},
+	} {
+		metadata := item.reader.metadataSnapshot()
+		if metadata == nil {
+			continue
+		}
+		info, err := os.Stat(filepath.Join(l.dbDir, item.file))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		databases = append(databases, map[string]any{
+			"file":          item.file,
+			"database_type": metadata.DatabaseType,
+			"build_epoch":   metadata.BuildEpoch,
+			"size":          info.Size(),
+		})
+	}
+	return map[string]any{"databases": databases}
+}
+
 // DatabaseHealth reports configured MMDB datasets using only public-safe states.
 func (l *Lookup) DatabaseHealth() map[string]string {
 	result := make(map[string]string)

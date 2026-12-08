@@ -17,9 +17,10 @@ import (
 var samKeyWriteMu sync.Mutex
 
 var (
-	errSAMInvalidKey     = errors.New("SAM rejected the persisted I2P destination key")
-	errSAMDuplicatedDest = errors.New("SAM destination is already in use")
-	errSAMTooOld         = errors.New("SAM 3.1 or newer is required")
+	errSAMInvalidKey        = errors.New("SAM rejected the persisted I2P destination key")
+	errSAMDuplicatedDest    = errors.New("SAM destination is already in use")
+	errSAMTooOld            = errors.New("SAM 3.1 or newer is required")
+	errI2PSAMStartupTimeout = errors.New("i2pd SAM bridge did not become ready")
 )
 
 // samDestination is a SAMv3 destination pair: the binary destination the
@@ -409,7 +410,7 @@ func waitForSAMBridge(ctx context.Context, addr string, exited <-chan struct{}) 
 	for {
 		remaining := time.Until(deadlineAt)
 		if remaining <= 0 {
-			return errors.New("i2pd SAM bridge did not become ready within 60 seconds")
+			return fmt.Errorf("%w within 60 seconds", errI2PSAMStartupTimeout)
 		}
 		dialTimeout := min(time.Second, remaining)
 		conn, err := net.DialTimeout("tcp", addr, dialTimeout)
@@ -434,7 +435,7 @@ func waitForSAMBridge(ctx context.Context, addr string, exited <-chan struct{}) 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return errors.New("i2pd SAM bridge did not become ready within 60 seconds")
+			return fmt.Errorf("%w within 60 seconds", errI2PSAMStartupTimeout)
 		case <-ticker.C:
 		}
 	}

@@ -1,6 +1,25 @@
 package setup
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/apimgr/search/src/client/clicfg"
+)
+
+func TestIsConfiguredUsesCanonicalServerPrimary(t *testing.T) {
+	clicfg.Reset()
+	t.Cleanup(clicfg.Reset)
+
+	clicfg.SetCLIConfigValue("server.address", "https://legacy.example")
+	if IsConfigured() {
+		t.Fatal("IsConfigured() accepted the undeclared server.address alias")
+	}
+
+	clicfg.SetCLIConfigValue("server.primary", "https://primary.example")
+	if !IsConfigured() {
+		t.Fatal("IsConfigured() ignored server.primary")
+	}
+}
 
 func TestNeedsInlineWizard(t *testing.T) {
 	tests := []struct {

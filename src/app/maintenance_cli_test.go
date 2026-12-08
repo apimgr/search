@@ -3,6 +3,7 @@ package app
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -139,6 +140,24 @@ func TestMaintenanceModeAuthorization(t *testing.T) {
 				t.Errorf("maintenanceModeAuthorized() = %t, want %t", got, tt.wantAccess)
 			}
 		})
+	}
+}
+
+func TestMaintenanceModeConfigFailureUsesExitCode78(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config-as-file")
+	if err := os.WriteFile(configPath, []byte("not a directory"), 0o600); err != nil {
+		t.Fatalf("create config path blocker: %v", err)
+	}
+	config.SetConfigDirOverride(configPath)
+	t.Cleanup(func() { config.SetConfigDirOverride("") })
+	withArgs(t, []string{"search", "--maintenance", "mode", "development"})
+
+	_, stderr, exitCode := captureMaintenanceOutput(t, func() { runMaintenance("mode") })
+	if exitCode != 78 {
+		t.Fatalf("config failure exit code = %d, want 78; stderr=%q", exitCode, stderr)
+	}
+	if strings.TrimSpace(stderr) == "" {
+		t.Fatal("config failure did not print a diagnostic to stderr")
 	}
 }
 

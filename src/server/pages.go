@@ -1054,7 +1054,7 @@ func composeSecurityReportBody(lang, trackingID, affectedComponent, affectedEndp
 	stepsToReproduce, impact, suggestedFix, researcherEmail, researcherGPG,
 	creditPreference, creditName string, disclosureDays int, cveRequested bool, researcherNames ...string,
 ) string {
-	t := func(key string, args ...interface{}) string { return i18n.T(lang, key, args...) }
+	t := func(key string) string { return i18n.T(lang, key) }
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", t("email.security_report.label_tracking_id"), trackingID)
 	if len(researcherNames) > 0 && researcherNames[0] != "" {
@@ -1075,7 +1075,7 @@ func composeSecurityReportBody(lang, trackingID, affectedComponent, affectedEndp
 	}
 	fmt.Fprintf(&b, "%s %t\n", t("email.security_report.label_cve"), cveRequested)
 	fmt.Fprintf(&b, "%s %s\n", t("email.security_report.label_disclosure"),
-		t("email.security_report.days", disclosureDays))
+		i18n.Tf(lang, "email.security_report.days", "count", disclosureDays))
 	fmt.Fprintf(&b, "%s %s\n", t("email.security_report.label_credit"), creditPreference)
 	if creditName != "" {
 		fmt.Fprintf(&b, "%s %s\n", t("email.security_report.label_credit_name"), creditName)
@@ -1401,7 +1401,7 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 	// Resolve status once, following the canonical precedence from PART 13.
 	maintenance := s.config.Server.MaintenanceMode || s.schemaMigrationFailed.Load()
 	unhealthy := checks.Database == "error" || checks.Disk == "error" || checks.Scheduler == "error" || dynamicCriticalFailure
-	degraded := databaseFallback || s.config.ConfigurationMigrationDegraded() || checks.Cache == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" || dynamicDegraded
+	degraded := databaseFallback || s.config.ConfigurationMigrationDegraded() || len(s.config.DegradedReasons()) > 0 || checks.Cache == "error" || checks.Tor == "degraded" || checks.I2P == "degraded" || dynamicDegraded
 	status = resolveOverallHealthStatus(s.shuttingDown.Load(), maintenance, unhealthy, degraded, s.config.PendingRestart())
 	databaseType, databaseLocality := serverDatabaseIdentity(s.dbManager)
 
@@ -1413,7 +1413,8 @@ func (s *Server) buildHealthInfoSnapshot() *HealthResponse {
 			Description: s.config.Server.Branding.Description,
 		},
 		// 2. Overall status
-		Status: status,
+		Status:          status,
+		DegradedReasons: s.config.DegradedReasons(),
 		// 3. Version & build info
 		Version:   getVersion(),
 		GoVersion: runtime.Version(),
@@ -1515,6 +1516,7 @@ func (s *Server) cloneHealthResponse(source *HealthResponse) *HealthResponse {
 	}
 	clone := *source
 	clone.RestartReason = append([]string(nil), source.RestartReason...)
+	clone.DegradedReasons = append([]string(nil), source.DegradedReasons...)
 	clone.Checks.Extra = append([]health.Check(nil), source.Checks.Extra...)
 	clone.Stats.Extra = append([]health.Stat(nil), source.Stats.Extra...)
 	clone.Stats.ActiveConns = s.getActiveConnections()
@@ -1612,16 +1614,17 @@ func (s *Server) HealthSnapshot() api.HealthSnapshot {
 	cacheStatus := healthInfo.Checks.Cache
 	cacheFallback := healthRegistryCounter(s.currentHealthRegistry(), "cache_fallback") > 0
 	return api.HealthSnapshot{
-		Status:     healthInfo.Status,
-		Project:    api.ProjectInfo{Name: healthInfo.Project.Name, Tagline: healthInfo.Project.Tagline, Description: healthInfo.Project.Description},
-		Version:    healthInfo.Version,
-		GoVersion:  healthInfo.GoVersion,
-		Build:      api.BuildInfo{Commit: healthInfo.Build.Commit, Date: healthInfo.Build.Date},
-		Uptime:     healthInfo.Uptime,
-		Mode:       healthInfo.Mode,
-		DBType:     healthInfo.DBType,
-		DBLocality: healthInfo.DBLocality,
-		Timestamp:  healthInfo.Timestamp,
+		Status:          healthInfo.Status,
+		DegradedReasons: append([]string(nil), healthInfo.DegradedReasons...),
+		Project:         api.ProjectInfo{Name: healthInfo.Project.Name, Tagline: healthInfo.Project.Tagline, Description: healthInfo.Project.Description},
+		Version:         healthInfo.Version,
+		GoVersion:       healthInfo.GoVersion,
+		Build:           api.BuildInfo{Commit: healthInfo.Build.Commit, Date: healthInfo.Build.Date},
+		Uptime:          healthInfo.Uptime,
+		Mode:            healthInfo.Mode,
+		DBType:          healthInfo.DBType,
+		DBLocality:      healthInfo.DBLocality,
+		Timestamp:       healthInfo.Timestamp,
 		Features: api.FeaturesInfo{
 			Tor:      api.TorInfo{Enabled: healthInfo.Features.Tor.Enabled, Running: healthInfo.Features.Tor.Running, State: healthInfo.Features.Tor.State, Status: healthInfo.Features.Tor.Status, Hostname: healthInfo.Features.Tor.Hostname},
 			I2P:      api.I2PInfo{Enabled: healthInfo.Features.I2P.Enabled, Running: healthInfo.Features.I2P.Running, Status: healthInfo.Features.I2P.Status, State: healthInfo.Features.I2P.State, Hostname: healthInfo.Features.I2P.Hostname, Provider: healthInfo.Features.I2P.Provider},
@@ -1824,7 +1827,7 @@ func (s *Server) respondHealthTextRequest(w http.ResponseWriter, request *http.R
 	if len(languages) > 0 && languages[0] != "" {
 		lang = languages[0]
 	}
-	translate := func(key string, args ...interface{}) string { return s.getI18nManager().T(lang, key, args...) }
+	translate := func(key string) string { return s.getI18nManager().T(lang, key) }
 
 	// Frontend text is intended for people using curl, so keep labels and values
 	// human-readable instead of exposing the API's dotted machine format.
@@ -1843,6 +1846,9 @@ func (s *Server) respondHealthTextRequest(w http.ResponseWriter, request *http.R
 		for _, reason := range health.RestartReason {
 			fmt.Fprintf(&b, "%s: %s\n", translate("health.restart_reason"), reason)
 		}
+	}
+	for _, reason := range health.DegradedReasons {
+		fmt.Fprintf(&b, "%s: %s\n", translate("health.degraded_reason_label"), translate("health.degraded_reason."+reason))
 	}
 	if health.Maintenance != nil {
 		fmt.Fprintf(&b, "\n%s\n  %s: %s\n  %s: %s\n  %s: %s\n  %s: %t\n  %s: %t\n  %s: %d\n  %s: %s\n  %s: %s\n",
@@ -1880,7 +1886,7 @@ func (s *Server) respondHealthTextRequest(w http.ResponseWriter, request *http.R
 		labelKey := "health.check." + check.Key
 		label := translate(labelKey)
 		if label == labelKey {
-			label = translate("health.check.unknown", check.Key)
+			label = s.getI18nManager().Tf(lang, "health.check.unknown", "key", check.Key)
 		}
 		fmt.Fprintf(&b, "  %s: %s\n", label, check.Status)
 	}
@@ -1891,7 +1897,7 @@ func (s *Server) respondHealthTextRequest(w http.ResponseWriter, request *http.R
 		labelKey := "health.stat." + stat.Key
 		label := translate(labelKey)
 		if label == labelKey {
-			label = translate("health.stat.unknown", stat.Key)
+			label = s.getI18nManager().Tf(lang, "health.stat.unknown", "key", stat.Key)
 		}
 		fmt.Fprintf(&b, "  %s: %s\n", label, formatLocalizedCount(stat.Value, lang))
 	}
@@ -2288,7 +2294,8 @@ func (s *Server) handleConsent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	choice := r.FormValue("choice")
-	prefs := r.FormValue("preferences") // optional granular field from prefs form
+	// Preferences carries the optional granular field from the preferences form.
+	prefs := r.FormValue("preferences")
 	analytics := r.FormValue("analytics")
 
 	essential := true

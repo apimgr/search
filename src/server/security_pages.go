@@ -105,7 +105,7 @@ func (s *Server) SecurityPolicy(r *http.Request) interface{} {
 		im := s.getI18nManager()
 		fqdn, domains := securityPolicyDomains(s.config.Server.FQDN, httputil.GetHostFromRequest(r))
 		onion, i2pAddress := s.securityPolicyOverlayAddresses()
-		policy = defaultSecurityPolicyMarkdown(lang, im.T, fqdn, domains, onion, i2pAddress)
+		policy = defaultSecurityPolicyMarkdown(lang, im.Tf, fqdn, domains, onion, i2pAddress)
 	}
 	return output.AllowFields(map[string]any{"policy": policy}, "policy")
 }
@@ -144,20 +144,20 @@ func securityPolicyDomains(configured, requestHost string) (string, []string) {
 }
 
 func defaultSecurityPolicyMarkdown(lang string, translate func(string, string, ...interface{}) string, fqdn string, domains []string, onion, i2p string) string {
-	scope := translate(lang, "security.policy_scope_description", fqdn)
+	scope := translate(lang, "security.policy_scope_description", "fqdn", fqdn)
 	sections := []string{
 		"## " + translate(lang, "security.policy_scope_heading"), scope,
 		"## " + translate(lang, "security.policy_disclosure_window_heading"), translate(lang, "security.policy_disclosure_window_description"),
 		"## " + translate(lang, "security.policy_in_scope_heading"), "- " + translate(lang, "security.policy_in_scope_item_deployed"), "- " + translate(lang, "security.policy_in_scope_item_api"), "- " + translate(lang, "security.policy_in_scope_item_auth"),
 	}
 	for _, domain := range domains {
-		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_host", domain))
+		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_host", "host", domain))
 	}
 	if onion != "" {
-		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_tor", onion))
+		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_tor", "address", onion))
 	}
 	if i2p != "" {
-		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_i2p", i2p))
+		sections = append(sections, "- "+translate(lang, "security.policy_in_scope_item_i2p", "address", i2p))
 	}
 	sections = append(sections,
 		"## "+translate(lang, "security.policy_out_of_scope_heading"),

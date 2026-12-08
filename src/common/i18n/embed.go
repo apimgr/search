@@ -57,12 +57,12 @@ func CachedDefaultManager() (*Manager, error) {
 
 // RequestString translates a key for the current request language using the
 // cached embedded locale manager.
-func RequestString(r *http.Request, key string, args ...interface{}) string {
+func RequestString(r *http.Request, key string) string {
 	manager, err := CachedDefaultManager()
 	if err != nil || manager == nil {
 		return key
 	}
-	return manager.T(manager.DetectLanguage(r), key, args...)
+	return manager.T(manager.DetectLanguage(r), key)
 }
 
 // RequestLanguage returns the language selected by the embedded locale
@@ -87,12 +87,12 @@ func RequestFormat(r *http.Request, key string, args ...interface{}) string {
 // T translates a key using the cached embedded locale manager with the specified language.
 // Use this for non-HTTP contexts (e.g., email notifications, scheduled tasks).
 // Per AI.md PART 30: All user-facing text must use i18n keys.
-func T(lang, key string, args ...interface{}) string {
+func T(lang, key string) string {
 	manager, err := CachedDefaultManager()
 	if err != nil || manager == nil {
 		return key
 	}
-	return manager.T(lang, key, args...)
+	return manager.T(lang, key)
 }
 
 // Tf translates a key using the specified language with named literal replacements.
@@ -107,12 +107,21 @@ func Tf(lang, key string, args ...interface{}) string {
 // TDefault translates a key using the default language.
 // Use this when language preference is unknown (e.g., admin notifications).
 // Per AI.md PART 30: All user-facing text must use i18n keys.
-func TDefault(key string, args ...interface{}) string {
+func TDefault(key string) string {
 	manager, err := CachedDefaultManager()
 	if err != nil || manager == nil {
 		return key
 	}
-	return manager.T(manager.DefaultLanguage(), key, args...)
+	return manager.T(manager.DefaultLanguage(), key)
+}
+
+// TfDefault translates a key and applies named literal replacements using the default language.
+func TfDefault(key string, args ...interface{}) string {
+	manager, err := CachedDefaultManager()
+	if err != nil || manager == nil {
+		return key
+	}
+	return manager.Tf(manager.DefaultLanguage(), key, args...)
 }
 
 // newManagerFromFS creates a new i18n manager from the given filesystem

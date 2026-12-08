@@ -48,8 +48,8 @@
   <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-links-heading" id="{{.IDPrefix}}gallery-links">
     <h2 class="section-card-title" id="{{.IDPrefix}}gallery-links-heading">{{t "component_gallery.link"}}</h2>
     <ul class="hub-list">
-      <li class="hub-item"><a class="hub-link" href="/debug/components">{{t "component_gallery.default_and_hover"}}</a></li>
-      <li class="hub-item"><a class="hub-link" href="/debug/components" aria-current="page">{{t "component_gallery.current_page"}}</a></li>
+      <li class="hub-item"><a class="hub-link" href="{{ path "/debug/components" }}">{{t "component_gallery.default_and_hover"}}</a></li>
+      <li class="hub-item"><a class="hub-link" href="{{ path "/debug/components" }}" aria-current="page">{{t "component_gallery.current_page"}}</a></li>
     </ul>
   </section>
 
@@ -165,14 +165,14 @@
 
   <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-navigation-heading">
     <h2 class="section-card-title" id="{{.IDPrefix}}gallery-navigation-heading">{{t "component_gallery.navigation_header_footer"}}</h2>
-    <nav class="nav-links" aria-label="{{t "component_gallery.example_navigation"}}"><a class="nav-link" href="/">{{t "nav.home"}}</a><a class="nav-link" href="/server/about" aria-current="page">{{t "component_gallery.current_page"}}</a></nav>
-    <div class="site-header"><a class="site-brand" href="/">Search</a><nav class="nav-links" aria-label="{{t "component_gallery.site_links"}}"><a class="site-header-link" href="/server/help">{{t "nav.help"}}</a></nav><div class="site-header-actions"><a class="site-header-link" href="/server/preferences">{{t "preferences.title"}}</a></div></div>
+    <nav class="nav-links" aria-label="{{t "component_gallery.example_navigation"}}"><a class="nav-link" href="{{ path "/" }}">{{t "nav.home"}}</a><a class="nav-link" href="{{ path "/server/about" }}" aria-current="page">{{t "component_gallery.current_page"}}</a></nav>
+    <div class="site-header"><a class="site-brand" href="{{ path "/" }}">Search</a><nav class="nav-links" aria-label="{{t "component_gallery.site_links"}}"><a class="site-header-link" href="{{ path "/server/help" }}">{{t "nav.help"}}</a></nav><div class="site-header-actions"><a class="site-header-link" href="{{ path "/server/preferences" }}">{{t "preferences.title"}}</a></div></div>
     <footer class="site-footer"><span class="footer-row">{{t "component_gallery.footer_content"}}</span><span class="footer-onion">{{t "component_gallery.onion_service"}}</span><span class="footer-i2p">{{t "component_gallery.i2p_service"}}</span></footer>
   </section>
 
   <section class="section-card" aria-labelledby="{{.IDPrefix}}gallery-hub-heading">
     <h2 class="section-card-title" id="{{.IDPrefix}}gallery-hub-heading">{{t "component_gallery.hub_info_list"}}</h2>
-    <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="/server/help"><span class="hub-title">{{t "component_gallery.hub_entry"}}</span><span class="hub-desc">{{t "component_gallery.default_hover_focus"}}</span></a></li></ul>
+    <ul class="hub-list"><li class="hub-item"><a class="hub-link" href="{{ path "/server/help" }}"><span class="hub-title">{{t "component_gallery.hub_entry"}}</span><span class="hub-desc">{{t "component_gallery.default_hover_focus"}}</span></a></li></ul>
     <dl class="info-list"><dt class="info-label">{{t "component_gallery.label"}}</dt><dd class="info-value">{{t "component_gallery.value"}}</dd></dl>
   </section>
 
@@ -192,7 +192,7 @@
     <ul class="feature-list"><li class="feature-enabled">{{t "common.enabled"}}</li><li class="feature-disabled">{{t "common.disabled"}}</li></ul>
     <ul class="node-list"><li class="node-item"><div class="code-block"><code class="code-content">https://node.example.test</code><button type="button" class="copy-btn" data-js-copy data-copy="https://node.example.test" data-copied-label="{{t "common.copied"}}" aria-label="{{t "accessibility.copy_to_clipboard"}}">{{t "common.copy"}}</button></div><span class="status status-ok">{{t "common.enabled"}}</span></li></ul>
     <div class="topbar"><span>{{t "component_gallery.admin_topbar"}}</span><button class="btn" type="button">{{t "component_gallery.notifications"}}</button></div>
-    <nav class="sidebar" aria-label="{{t "component_gallery.admin_navigation"}}"><a class="dropdown-item" href="/server/about">{{t "component_gallery.admin_item"}}</a></nav>
+    <nav class="sidebar" aria-label="{{t "component_gallery.admin_navigation"}}"><a class="dropdown-item" href="{{ path "/server/about" }}">{{t "component_gallery.admin_item"}}</a></nav>
     <footer class="admin-footer">{{t "component_gallery.admin_footer"}}</footer>
     <p class="field-error" role="alert">{{t "component_gallery.field_error"}}</p>
     <a class="skip-link" href="#main-content">{{t "component_gallery.skip_link"}}</a>

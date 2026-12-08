@@ -29,6 +29,15 @@
     {{end}}
   </div>
 
+  {{if .Health.DegradedReasons}}
+  <section class="section-card" aria-labelledby="health-degraded-heading">
+    <h2 class="section-card-title" id="health-degraded-heading">{{t "health.degraded_reasons"}}</h2>
+    <ul>
+      {{range .Health.DegradedReasons}}<li>{{t (printf "health.degraded_reason.%s" .)}}</li>{{end}}
+    </ul>
+  </section>
+  {{end}}
+
   {{if .Health.PendingRestart}}
   <section class="section-card" aria-labelledby="health-restart-heading">
     <h2 class="section-card-title" id="health-restart-heading">{{t "health.pending_restart"}}</h2>

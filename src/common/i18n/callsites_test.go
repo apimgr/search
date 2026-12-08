@@ -188,6 +188,78 @@ func TestGoTranslationKeysExist(t *testing.T) {
 	}
 }
 
+func TestLocaleFilesDoNotUsePrintfPlaceholders(t *testing.T) {
+	files, err := fs.ReadDir(LocalesFS(), "locales")
+	if err != nil {
+		t.Fatal(err)
+	}
+	printfPlaceholder := regexp.MustCompile(`%[#+\- 0]*[0-9]*(\.[0-9]+)?[a-zA-Z]`)
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
+		data, err := fs.ReadFile(LocalesFS(), "locales/"+file.Name())
+		if err != nil {
+			t.Errorf("read %s: %v", file.Name(), err)
+			continue
+		}
+		var raw interface{}
+		if err := json.Unmarshal(data, &raw); err != nil {
+			t.Errorf("parse %s: %v", file.Name(), err)
+			continue
+		}
+		flattened := make(map[string]string)
+		flattenTranslations("", raw, flattened)
+		for key, value := range flattened {
+			if printfPlaceholder.MatchString(value) {
+				t.Errorf("%s: %q contains a printf placeholder; use named tokens", file.Name(), key)
+			}
+		}
+	}
+}
+
+func TestProductionTranslationCallsUseNamedArguments(t *testing.T) {
+	const sourceRoot = "../.."
+	fset := token.NewFileSet()
+	if err := filepath.WalkDir(sourceRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", "node_modules", "vendor", "binaries":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			selector, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || (selector.Sel.Name != "T" && selector.Sel.Name != "RequestString") {
+				return true
+			}
+			if len(call.Args) > 2 {
+				position := fset.Position(call.Pos())
+				t.Errorf("%s: positional translation arguments are forbidden; use Tf/RequestFormat", position)
+			}
+			return true
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("walk production translation call sites: %v", err)
+	}
+}
+
 func isClientCLITranslation(function ast.Expr) bool {
 	identifier, ok := function.(*ast.Ident)
 	return ok && (identifier.Name == "localizedCLIText" || identifier.Name == "localizedCLITextf")

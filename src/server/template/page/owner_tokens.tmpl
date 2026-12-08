@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-lg">
   <header class="page-header">
-    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="/server/preferences">← {{t "preferences.title"}}</a></nav>
+    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="{{ path "/server/preferences" }}">← {{t "preferences.title"}}</a></nav>
     <h1 class="page-title">{{t "preferences.owner_tokens.heading"}}</h1>
   </header>
   {{if index .Data "HasOwner"}}
@@ -19,7 +19,7 @@
       <p>{{tf "preferences.owner_tokens.primary_help" "resources" (index .Data "ResourceLabelPlural")}}</p>
       <footer class="owner-token-actions">
         {{if not (index .Data "PrimaryRevealed")}}
-        <form action="/server/preferences/token/reveal" method="POST">
+        <form action="{{ path "/server/preferences/token/reveal" }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button class="btn btn-secondary" type="submit">{{t "preferences.owner_tokens.reveal"}}</button>
         </form>
@@ -28,7 +28,7 @@
       </footer>
       <div id="rotate-primary-popover" class="owner-token-confirm popover-panel" popover>
         <p>{{t "preferences.owner_tokens.rotate_primary_confirm"}}</p>
-        <form action="/server/preferences/token/rotate" method="POST">
+        <form action="{{ path "/server/preferences/token/rotate" }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="confirm" value="rotate">
           <div class="actions">
@@ -65,7 +65,7 @@
             </dl>
             <footer class="owner-token-actions">
               {{if not .Revealed}}
-              <form action="/server/preferences/tokens/{{.ID}}/reveal" method="POST">
+              <form action="{{ path "/server/preferences/tokens/" }}{{.ID}}/reveal" method="POST">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <button class="btn btn-secondary" type="submit">{{t "preferences.owner_tokens.reveal"}}</button>
               </form>
@@ -73,14 +73,14 @@
               <details id="rotate-token-{{.ID}}" class="owner-token-confirm popover-panel">
                 <summary class="btn btn-secondary">{{t "preferences.owner_tokens.rotate"}}</summary>
                 <p>{{t "preferences.owner_tokens.rotate_linked_confirm"}}</p>
-                <form action="/server/preferences/tokens/{{.ID}}/rotate" method="POST">
+                <form action="{{ path "/server/preferences/tokens/" }}{{.ID}}/rotate" method="POST">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                   <button class="btn btn-danger" type="submit">{{t "preferences.owner_tokens.rotate"}}</button>
                 </form>
               </details>
               <details class="owner-token-edit">
                 <summary class="btn btn-secondary">{{t "common.edit"}}</summary>
-                <form action="/server/preferences/tokens/{{.ID}}/update" method="POST">
+                <form action="{{ path "/server/preferences/tokens/" }}{{.ID}}/update" method="POST">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                   <label for="token-name-{{.ID}}">{{t "preferences.name_label"}}</label>
                   <input id="token-name-{{.ID}}" name="name" value="{{.Name}}" maxlength="64" required>
@@ -104,7 +104,7 @@
               <details id="revoke-token-{{.ID}}" class="owner-token-confirm popover-panel">
                 <summary class="btn btn-danger">{{t "admin.tokens_page.revoke"}}</summary>
                 <p>{{t "preferences.owner_tokens.revoke_linked_confirm"}}</p>
-                <form action="/server/preferences/tokens/{{.ID}}/revoke" method="POST">
+                <form action="{{ path "/server/preferences/tokens/" }}{{.ID}}/revoke" method="POST">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                   <button class="btn btn-danger" type="submit">{{t "admin.tokens_page.revoke"}}</button>
                 </form>
@@ -125,7 +125,7 @@
     </section>
     <section class="section-card owner-token-card responsive-grid-left" id="create-token" aria-labelledby="create-token-heading">
       <h2 class="section-card-title" id="create-token-heading">{{t "preferences.owner_tokens.create_linked"}}</h2>
-      <form action="/server/preferences/tokens" method="POST">
+      <form action="{{ path "/server/preferences/tokens" }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="form-row">
           <div class="form-group">
@@ -169,7 +169,7 @@
       <button class="btn btn-danger" type="button" popovertarget="forget-owner-popover">{{t "preferences.owner_tokens.forget_saved_token"}}</button>
       <div id="forget-owner-popover" class="owner-token-confirm popover-panel" popover>
         <p>{{t "preferences.owner_tokens.forget_confirm"}}</p>
-        <form action="/server/preferences/token/forget" method="POST">
+        <form action="{{ path "/server/preferences/token/forget" }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <div class="actions">
             <button class="btn btn-secondary" type="button" popovertarget="forget-owner-popover" popovertargetaction="hide">{{t "common.cancel"}}</button>
@@ -183,7 +183,7 @@
       <p>{{tf "preferences.owner_tokens.revoke_primary_summary" "linked_count" (index .Data "LinkedCount") "resource_count" (index .Data "ResourceCount") "resources" (index .Data "ResourceLabelPlural")}}</p>
       <button class="btn btn-danger" type="button" popovertarget="revoke-primary-popover">{{t "preferences.owner_tokens.revoke_primary_button"}}</button>
       <div id="revoke-primary-popover" class="owner-token-confirm popover-panel" popover>
-        <form action="/server/preferences/token/revoke" method="POST">
+        <form action="{{ path "/server/preferences/token/revoke" }}" method="POST">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <label for="revoke-primary-confirm">{{tf "preferences.owner_tokens.revoke_primary_confirm" "last4" (index .Data "PrimaryLast4")}}</label>
           <input id="revoke-primary-confirm" name="confirm" type="text" minlength="4" maxlength="4" pattern="[A-Za-z0-9]{4}" autocomplete="off" required>
@@ -199,7 +199,7 @@
   <section class="section-card" id="new-token" aria-labelledby="new-owner-token-heading">
     <h2 class="section-card-title" id="new-owner-token-heading">{{t "preferences.owner_tokens.new_token"}}</h2>
     <p>{{t "preferences.owner_tokens.new_token_help"}}</p>
-    <form action="/server/preferences/token/create" method="POST">
+    <form action="{{ path "/server/preferences/token/create" }}" method="POST">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="actions"><button class="btn btn-primary" type="submit">{{t "preferences.owner_tokens.create"}}</button></div>
     </form>
@@ -208,7 +208,7 @@
     <h2 class="section-card-title" id="restore-owner-heading">{{t "preferences.owner_tokens.restore_existing"}}</h2>
     <details>
       <summary>{{t "preferences.owner_tokens.restore_existing"}}</summary>
-      <form action="/server/preferences/token/restore" method="POST">
+      <form action="{{ path "/server/preferences/token/restore" }}" method="POST">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <label for="restore-owner-token">{{t "preferences.owner_tokens.primary_token"}}</label>
         <p class="form-help" id="restore-owner-token-help">{{t "preferences.owner_tokens.restore_description"}}</p>

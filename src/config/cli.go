@@ -191,6 +191,34 @@ func applyProcessOptions(options ProcessOptions) error {
 		}
 		override.set(cleanPath)
 	}
+	environmentPaths := []struct {
+		name      string
+		flagValue string
+	}{
+		{"CONFIG_DIR", options.ConfigPath},
+		{"DATA_DIR", options.Data},
+		{"LOG_DIR", options.Log},
+		{"DATABASE_DIR", ""},
+		{"BACKUP_DIR", options.Backup},
+		{"CACHE_DIR", options.Cache},
+		{"PID_FILE", options.PID},
+	}
+	for _, envPath := range environmentPaths {
+		if envPath.flagValue != "" {
+			continue
+		}
+		value := os.Getenv(envPath.name)
+		if value == "" {
+			continue
+		}
+		cleanPath, err := SafeDirPath(value)
+		if err != nil {
+			return fmt.Errorf("invalid %s path: %w", envPath.name, err)
+		}
+		if err := os.Setenv(envPath.name, cleanPath); err != nil {
+			return fmt.Errorf("normalize %s path: %w", envPath.name, err)
+		}
+	}
 	if options.Mode != "" {
 		if err := os.Setenv("MODE", options.Mode); err != nil {
 			return err

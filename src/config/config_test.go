@@ -429,6 +429,125 @@ func TestLoadIgnoresAndPreservesUnknownDefinedSectionKeys(t *testing.T) {
 	}
 }
 
+func TestTorConfigurationChangesDoNotRequireServerRestart(t *testing.T) {
+	if requiresRestart("tor.") {
+		t.Fatal("Tor configuration changes should restart Tor in-process, not require a server restart")
+	}
+}
+
+func TestConfigReloadMarksPIDFileChangeAsRestartRequired(t *testing.T) {
+	t.Setenv("PID_FILE", "")
+	t.Setenv("PORT", "")
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 64580\n  pidfile: \"false\"\n"), 0o600); err != nil {
+		t.Fatalf("write initial config: %v", err)
+	}
+	cfg, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("load initial config: %v", err)
+	}
+	cfg.Server.Tor.Enabled = true
+	cfg.Server.Tor.OnionAddress = "runtime.onion"
+	cfg.SetPath(configPath)
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 64580\n  pidfile: \"true\"\n"), 0o600); err != nil {
+		t.Fatalf("write changed config: %v", err)
+	}
+	if err := cfg.Reload(); err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if cfg.Server.PIDFile != "false" {
+		t.Fatalf("PID file setting = %q, want original value false until restart", cfg.Server.PIDFile)
+	}
+	if !cfg.Server.Tor.Enabled || cfg.Server.Tor.OnionAddress != "runtime.onion" {
+		t.Fatalf("Tor runtime state = enabled %t, address %q; reload should preserve it", cfg.Server.Tor.Enabled, cfg.Server.Tor.OnionAddress)
+	}
+	if !cfg.PendingRestart() {
+		t.Fatal("PID file change did not mark restart as required")
+	}
+	if settings := cfg.RestartSettings(); len(settings) != 1 || settings[0] != "server.pidfile" {
+		t.Fatalf("restart settings = %#v, want [server.pidfile]", settings)
+	}
+}
+
+func TestConfigReloadSeparatesTLSListenerAndACMESettings(t *testing.T) {
+	t.Setenv("PORT", "")
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	writeConfig := func(contents string) {
+		t.Helper()
+		if err := os.WriteFile(configPath, []byte(contents), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+	}
+	writeConfig("server:\n  port: 64580\n  ssl:\n    enabled: true\n    min_version: TLS1.2\n    letsencrypt:\n      staging: false\n")
+	cfg, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("load initial config: %v", err)
+	}
+	cfg.SetPath(configPath)
+
+	writeConfig("server:\n  port: 64580\n  ssl:\n    enabled: true\n    min_version: TLS1.2\n    letsencrypt:\n      staging: true\n")
+	if err := cfg.Reload(); err != nil {
+		t.Fatalf("reload ACME config: %v", err)
+	}
+	if cfg.PendingRestart() || !cfg.Server.SSL.LetsEncrypt.Staging {
+		t.Fatalf("ACME setting should hot-reload without pending restart: pending=%t settings=%v staging=%t", cfg.PendingRestart(), cfg.RestartSettings(), cfg.Server.SSL.LetsEncrypt.Staging)
+	}
+
+	writeConfig("server:\n  port: 64580\n  ssl:\n    enabled: true\n    min_version: TLS1.3\n    letsencrypt:\n      staging: true\n")
+	if err := cfg.Reload(); err != nil {
+		t.Fatalf("reload TLS listener config: %v", err)
+	}
+	if !cfg.PendingRestart() || cfg.Server.SSL.MinVersion != "TLS1.2" {
+		t.Fatalf("TLS listener change should be held until restart: pending=%t min_version=%q", cfg.PendingRestart(), cfg.Server.SSL.MinVersion)
+	}
+}
+
+func TestConfigReloadKeepsDatabaseSettingsUntilRestart(t *testing.T) {
+	t.Setenv("PORT", "")
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 64580\n  database:\n    pool:\n      max_open: 10\n"), 0o600); err != nil {
+		t.Fatalf("write initial config: %v", err)
+	}
+	cfg, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("load initial config: %v", err)
+	}
+	cfg.SetPath(configPath)
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 64580\n  database:\n    pool:\n      max_open: 20\n"), 0o600); err != nil {
+		t.Fatalf("write changed config: %v", err)
+	}
+	if err := cfg.Reload(); err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if cfg.Server.Database.Pool.MaxOpen != 10 || !cfg.PendingRestart() {
+		t.Fatalf("database settings should remain active until restart: max_open=%d pending=%t", cfg.Server.Database.Pool.MaxOpen, cfg.PendingRestart())
+	}
+	if settings := cfg.RestartSettings(); len(settings) != 1 || settings[0] != "database." {
+		t.Fatalf("restart settings = %#v, want [database.]", settings)
+	}
+}
+
+func TestConfigReloadKeepsDaemonizeSettingUntilRestart(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  daemonize: false\n"), 0o600); err != nil {
+		t.Fatalf("write initial config: %v", err)
+	}
+	cfg, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("load initial config: %v", err)
+	}
+	cfg.SetPath(configPath)
+	if err := os.WriteFile(configPath, []byte("server:\n  daemonize: true\n"), 0o600); err != nil {
+		t.Fatalf("write changed config: %v", err)
+	}
+	if err := cfg.Reload(); err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if cfg.Server.Daemonize || !cfg.PendingRestart() {
+		t.Fatalf("daemonize should remain false until restart: daemonize=%t pending=%t", cfg.Server.Daemonize, cfg.PendingRestart())
+	}
+}
+
 func TestLoadInvalidNullAndDuplicateKeysDefaultOnlyThoseKeys(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "server.yml")
 	contents := []byte("server:\n  port: 64582\n  title: null\n  mode: development\n  fqdn: first.example\n  fqdn: second.example\n")
@@ -624,8 +743,16 @@ func TestLoadRejectsMalformedAdminTokenWithoutEchoingIt(t *testing.T) {
 	if err := os.WriteFile(secretPath, []byte("server:\n  token: "+malformedToken+"\n"), 0o600); err != nil {
 		t.Fatalf("write secrets: %v", err)
 	}
-	if _, err := LoadServerConfigFromFile(configPath); err == nil || strings.Contains(err.Error(), malformedToken) {
-		t.Fatalf("LoadServerConfigFromFile() error = %v, want redacted malformed-token error", err)
+	loaded, err := LoadServerConfigFromFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadServerConfigFromFile() error = %v, want malformed token to remain loadable", err)
+	}
+	if loaded.Server.Token != malformedToken {
+		t.Fatal("malformed operator token was not preserved")
+	}
+	reasons := loaded.DegradedReasons()
+	if len(reasons) != 1 || reasons[0] != "server_token_invalid" {
+		t.Fatalf("degraded reasons = %#v, want [server_token_invalid]", reasons)
 	}
 }
 

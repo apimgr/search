@@ -12,7 +12,7 @@ The easiest way to run Search is using Docker:
 
 ```bash
 docker run -d \
-  --name search-app \
+  --name search \
   -p 172.17.0.1:64580:80 \
   -v search_data:/data \
   -v search_config:/config \
@@ -161,10 +161,10 @@ IndexedDB for offline access and are removed when site data is reset.
 
 ```bash
 docker pull ghcr.io/apimgr/search:latest
-docker stop search-app
-docker rm search-app
+docker stop search
+docker rm search
 docker run -d \
-  --name search-app \
+  --name search \
   -p 172.17.0.1:64580:80 \
   -v search_data:/data \
   -v search_config:/config \

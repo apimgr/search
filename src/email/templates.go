@@ -374,7 +374,7 @@ func (et *EmailTemplate) PreviewTemplateLocalized(templateType TemplateType, lan
 	if templateType == TemplateUpdateAvailable {
 		vars["subject_prefix"] = i18n.T(lang, "email.update_available.subject_prefix")
 		vars["heading"] = i18n.T(lang, "email.update_available.heading")
-		vars["intro"] = i18n.T(lang, "email.update_available.intro", siteName)
+		vars["intro"] = i18n.Tf(lang, "email.update_available.intro", "app_name", siteName)
 		vars["label_current_version"] = i18n.T(lang, "email.update_available.label_current_version")
 		vars["label_new_version"] = i18n.T(lang, "email.update_available.label_new_version")
 		vars["label_release_date"] = i18n.T(lang, "email.update_available.label_release_date")

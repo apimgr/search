@@ -77,37 +77,50 @@ func TestManagerT(t *testing.T) {
 	})
 	m.LoadFromMap("de", map[string]string{
 		"hello":   "Hallo",
-		"welcome": "Willkommen, %s!",
+		"welcome": "Willkommen, {name}!",
 	})
 
 	tests := []struct {
 		lang string
 		key  string
-		args []interface{}
 		want string
 	}{
-		{"en", "hello", nil, "Hello"},
-		{"de", "hello", nil, "Hallo"},
-		{"en", "welcome", []interface{}{"User"}, "Welcome, User!"},
-		{"de", "welcome", []interface{}{"Benutzer"}, "Willkommen, Benutzer!"},
+		{"en", "hello", "Hello"},
+		{"de", "hello", "Hallo"},
+		{"en", "welcome", "Welcome, {name}!"},
+		{"de", "welcome", "Willkommen, {name}!"},
 		// Missing key returns key
-		{"en", "missing", nil, "missing"},
+		{"en", "missing", "missing"},
 		// Unknown lang falls back to default
-		{"xx", "hello", nil, "Hello"},
+		{"xx", "hello", "Hello"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.lang+":"+tt.key, func(t *testing.T) {
-			var got string
-			if len(tt.args) > 0 {
-				got = m.T(tt.lang, tt.key, tt.args...)
-			} else {
-				got = m.T(tt.lang, tt.key)
-			}
+			got := m.T(tt.lang, tt.key)
 			if got != tt.want {
 				t.Errorf("T(%q, %q) = %q, want %q", tt.lang, tt.key, got, tt.want)
 			}
 		})
+	}
+
+	if got := m.Tf("de", "welcome", "name", "Benutzer"); got != "Willkommen, Benutzer!" {
+		t.Errorf("Tf() = %q, want %q", got, "Willkommen, Benutzer!")
+	}
+}
+
+func TestLocaleNumberFormatting(t *testing.T) {
+	if got := FormatNumber(1234.56, "en"); got != "1,234.56" {
+		t.Errorf("FormatNumber(en) = %q, want %q", got, "1,234.56")
+	}
+	if got := FormatNumber(1234.56, "de"); got != "1.234,56" {
+		t.Errorf("FormatNumber(de) = %q, want %q", got, "1.234,56")
+	}
+	if got := FormatPercent(0.455, "en"); !strings.Contains(got, "45.5") || !strings.Contains(got, "%") {
+		t.Errorf("FormatPercent(en) = %q, want a localized 45.5%%", got)
+	}
+	if got := FormatCurrency(1234.56, "EUR", "de"); !strings.Contains(got, "1.234,56") || !strings.Contains(got, "€") {
+		t.Errorf("FormatCurrency(de) = %q, want localized EUR amount", got)
 	}
 }
 
@@ -445,7 +458,7 @@ func TestManagerTemplateFuncs(t *testing.T) {
 	}
 
 	// Test t function
-	tFunc := funcs["t"].(func(string, ...interface{}) string)
+	tFunc := funcs["t"].(func(string) string)
 	if tFunc("hello") != "Hello" {
 		t.Error("t function should translate")
 	}
@@ -771,7 +784,7 @@ func TestTemplateFuncsWithRTL(t *testing.T) {
 	funcs := m.TemplateFuncs("ar")
 
 	// Test t function
-	tFunc := funcs["t"].(func(string, ...interface{}) string)
+	tFunc := funcs["t"].(func(string) string)
 	if tFunc("hello") != "مرحبا" {
 		t.Error("t function should translate for Arabic")
 	}
@@ -800,20 +813,20 @@ func TestTemplateFuncsTWithArgs(t *testing.T) {
 	m := NewManager("en", []string{"en"})
 	m.LoadFromMap("en", map[string]string{
 		"welcome": "Welcome, {name}!",
-		"count":   "You have %d items",
+		"count":   "You have {count} items",
 	})
 
 	funcs := m.TemplateFuncs("en")
-	tFunc := funcs["t"].(func(string, ...interface{}) string)
+	tFunc := funcs["tf"].(func(string, ...interface{}) string)
 
 	// Test with string argument
-	result := tFunc("welcome", "John")
+	result := tFunc("welcome", "name", "John")
 	if result != "Welcome, John!" {
 		t.Errorf("t(welcome, John) = %q, want %q", result, "Welcome, John!")
 	}
 
 	// Test with int argument
-	result = tFunc("count", 5)
+	result = tFunc("count", "count", 5)
 	if result != "You have 5 items" {
 		t.Errorf("t(count, 5) = %q, want %q", result, "You have 5 items")
 	}

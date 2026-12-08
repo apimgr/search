@@ -1,6 +1,6 @@
 {{define "public/header"}}
 <header class="site-header">
-  <a href="/" class="site-brand">
+  <a href="{{ path "/" }}" class="site-brand">
     {{if .BrandingLogo}}
     <img src="{{.BrandingLogo}}" srcset="{{.BrandingLogoMobile}} 50w, {{.BrandingLogo}} 200w" sizes="(max-width: 600px) 50px, 200px" alt="{{default (t "home.brand_fallback") .Config.Server.Branding.Title}}" class="site-brand-image">
     {{else}}

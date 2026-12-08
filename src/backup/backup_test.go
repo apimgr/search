@@ -1035,11 +1035,11 @@ func TestBackupArgon2HeaderBoundsMatchContract(t *testing.T) {
 		valid                           bool
 	}{
 		{memory: 8192, iterations: 1, parallelism: 1, valid: true},
-		{memory: 1048576, iterations: 10, parallelism: 16, valid: true},
+		{memory: 65536, iterations: 3, parallelism: 4, valid: true},
 		{memory: 8191, iterations: 1, parallelism: 1},
-		{memory: 1048577, iterations: 1, parallelism: 1},
-		{memory: 8192, iterations: 11, parallelism: 1},
-		{memory: 8192, iterations: 1, parallelism: 17},
+		{memory: 65537, iterations: 1, parallelism: 1},
+		{memory: 8192, iterations: 4, parallelism: 1},
+		{memory: 8192, iterations: 1, parallelism: 5},
 	} {
 		err := validateArgon2Params(params.memory, params.iterations, params.parallelism)
 		if (err == nil) != params.valid {

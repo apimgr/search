@@ -30,8 +30,8 @@ func TestServerCLIOutputUsesSelectedLocaleAcrossCommandFamilies(t *testing.T) {
 	}
 
 	got := serverCLITf("server_cli.main.shell_help_heading", "binary", "search")
-	want := i18n.T("es", "server_cli.main.shell_help_heading", "search")
-	if got != want || got == i18n.T("en", "server_cli.main.shell_help_heading", "search") {
+	want := i18n.Tf("es", "server_cli.main.shell_help_heading", "binary", "search")
+	if got != want || got == i18n.Tf("en", "server_cli.main.shell_help_heading", "binary", "search") {
 		t.Errorf("serverCLITf shell heading = %q, want translated Spanish value %q", got, want)
 	}
 }

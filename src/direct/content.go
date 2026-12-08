@@ -342,7 +342,7 @@ func writeWikiArticleDetails(output *strings.Builder, details *wikiArticleDetail
 	output.WriteString(`</button></form>`)
 	if len(details.RelatedArticles) > 0 {
 		output.WriteString(`<p class="wiki-related">`)
-		output.WriteString(escapeHTML(i18n.T(details.Language, "instant.widget_wiki_related", "")))
+		output.WriteString(escapeHTML(i18n.Tf(details.Language, "instant.widget_wiki_related", "articles", "")))
 		for index, article := range details.RelatedArticles {
 			if index > 0 {
 				output.WriteString(`, `)
@@ -3428,7 +3428,7 @@ func isPublicDirectoryIP(ip net.IP) bool {
 func formatDirectoryResults(term, query string, results []DirectoryResult, filters DirectoryFilters, lang string) string {
 	var html strings.Builder
 	html.WriteString("<div class=\"directory-content\">")
-	fmt.Fprintf(&html, "<h1>%s</h1>", escapeHTML(i18n.T(lang, "direct.directory_title", term)))
+	fmt.Fprintf(&html, "<h1>%s</h1>", escapeHTML(i18n.Tf(lang, "direct.directory_title", "query", term)))
 	fmt.Fprintf(&html, "<form class=\"directory-filter-form\" method=\"get\" action=\"/search\" data-query=\"%s\">", escapeHTML(term))
 	fmt.Fprintf(&html, "<input type=\"hidden\" name=\"q\" value=\"%s\">", escapeHTML(directoryQueryString(term, DirectoryFilters{})))
 	fmt.Fprintf(&html, "<fieldset><legend>%s</legend>", escapeHTML(i18n.T(lang, "direct.directory_filter_files")))
@@ -3472,10 +3472,10 @@ func formatDirectoryResults(term, query string, results []DirectoryResult, filte
 				fmt.Fprintf(&html, "<p class=\"directory-metadata\">%s ", escapeHTML(i18n.T(lang, "direct.directory_metadata")))
 				metadata := make([]string, 0, 2)
 				if result.ServerType != "" {
-					metadata = append(metadata, escapeHTML(i18n.T(lang, "direct.directory_server", result.ServerType)))
+					metadata = append(metadata, escapeHTML(i18n.Tf(lang, "direct.directory_server", "server_type", result.ServerType)))
 				}
 				if result.EstimatedFileCount > 0 {
-					metadata = append(metadata, escapeHTML(i18n.T(lang, "direct.directory_estimated_files", result.EstimatedFileCount)))
+					metadata = append(metadata, escapeHTML(i18n.Tf(lang, "direct.directory_estimated_files", "count", result.EstimatedFileCount)))
 				}
 				html.WriteString(strings.Join(metadata, " · "))
 				html.WriteString("</p>")
@@ -3491,18 +3491,18 @@ func formatDirectoryResults(term, query string, results []DirectoryResult, filte
 				if filters.ScanIndex == index+1 {
 					first := filters.ScanOffset + 1
 					last := filters.ScanOffset + result.ScannedFileCount
-					fmt.Fprintf(&html, "<p class=\"directory-file-range\">%s</p>", escapeHTML(i18n.T(lang, "direct.directory_file_range", first, last, result.EstimatedFileCount)))
+					fmt.Fprintf(&html, "<p class=\"directory-file-range\">%s</p>", escapeHTML(i18n.Tf(lang, "direct.directory_file_range", "start", first, "end", last, "total", result.EstimatedFileCount)))
 					if filters.ScanOffset > 0 {
 						previousFilters := filters
 						previousFilters.ScanOffset = max(0, filters.ScanOffset-500)
 						previousQuery := directoryQueryString(term, previousFilters)
-						fmt.Fprintf(&html, "<a class=\"button directory-page-link\" data-page-direction=\"previous\" href=\"/search?q=%s\">%s</a>", url.QueryEscape(previousQuery), escapeHTML(i18n.T(lang, "direct.directory_previous_files", min(500, filters.ScanOffset))))
+						fmt.Fprintf(&html, "<a class=\"button directory-page-link\" data-page-direction=\"previous\" href=\"/search?q=%s\">%s</a>", url.QueryEscape(previousQuery), escapeHTML(i18n.Tf(lang, "direct.directory_previous_files", "count", min(500, filters.ScanOffset))))
 					}
 					if filters.ScanOffset+result.ScannedFileCount < result.EstimatedFileCount && filters.ScanOffset+result.ScannedFileCount <= 9500 {
 						nextFilters := filters
 						nextFilters.ScanOffset += result.ScannedFileCount
 						nextQuery := directoryQueryString(term, nextFilters)
-						fmt.Fprintf(&html, "<a class=\"button directory-page-link\" data-page-direction=\"next\" href=\"/search?q=%s\">%s</a>", url.QueryEscape(nextQuery), escapeHTML(i18n.T(lang, "direct.directory_next_files", min(500, result.EstimatedFileCount-filters.ScanOffset-result.ScannedFileCount))))
+						fmt.Fprintf(&html, "<a class=\"button directory-page-link\" data-page-direction=\"next\" href=\"/search?q=%s\">%s</a>", url.QueryEscape(nextQuery), escapeHTML(i18n.Tf(lang, "direct.directory_next_files", "count", min(500, result.EstimatedFileCount-filters.ScanOffset-result.ScannedFileCount))))
 					}
 				}
 				if len(result.Files) > 0 {

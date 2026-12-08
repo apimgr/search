@@ -72,16 +72,21 @@ func InitLogging() error {
 			logPath = filepath.Join(home, logPath[1:])
 		}
 
-		// Ensure parent directory exists
-		if err := path.EnsureFile(logPath, 0600); err != nil {
-			initErr = fmt.Errorf("create log dir: %w", err)
-			return
-		}
-
 		rotatingWriter, err := newCLILogWriter(logPath, cfg.Rotate, cfg.Keep)
 		if err != nil {
-			initErr = fmt.Errorf("initialize CLI log rotation: %w", err)
-			return
+			if cfg.File == "" {
+				initErr = fmt.Errorf("initialize CLI log rotation: %w", err)
+				return
+			}
+			fmt.Fprintf(os.Stderr, "Warning: cannot use configured log file %q: %v; using the default CLI log file\n", logPath, err)
+			logPath, err = path.LogFile()
+			if err == nil {
+				rotatingWriter, err = newCLILogWriter(logPath, cfg.Rotate, cfg.Keep)
+			}
+			if err != nil {
+				initErr = fmt.Errorf("initialize default CLI log rotation: %w", err)
+				return
+			}
 		}
 		cliLogFile = rotatingWriter
 
@@ -211,12 +216,18 @@ func parseCLILogSize(value string) (int64, error) {
 }
 
 func (w *cliLogWriter) open() error {
+	if !filepath.IsAbs(w.path) {
+		return fmt.Errorf("log file path must be absolute")
+	}
+	parentInfo, err := os.Stat(filepath.Dir(w.path))
+	if err != nil {
+		return fmt.Errorf("inspect log directory: %w", err)
+	}
+	if !parentInfo.IsDir() {
+		return fmt.Errorf("log parent is not a directory")
+	}
 	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
-	}
-	if err := file.Chmod(0600); err != nil {
-		_ = file.Close()
 		return err
 	}
 	w.file = file

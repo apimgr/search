@@ -25,6 +25,7 @@ type publicRoundTripper struct {
 	transport *http.Transport
 	lookup    lookupFunc
 	dial      func(context.Context, string, string) (net.Conn, error)
+	schemes   map[string]struct{}
 }
 
 // NewPublicHTTPSClient returns an HTTPS-only client pinned to validated public IPs.
@@ -33,6 +34,15 @@ func NewPublicHTTPSClient(timeout time.Duration) *http.Client {
 }
 
 func newPublicHTTPSClient(timeout time.Duration, lookup lookupFunc) *http.Client {
+	return newPublicClient(timeout, lookup, "https")
+}
+
+// NewPublicWebClient returns a client pinned to validated public IPs that permits HTTP and HTTPS.
+func NewPublicWebClient(timeout time.Duration) *http.Client {
+	return newPublicClient(timeout, net.DefaultResolver.LookupIPAddr, "http", "https")
+}
+
+func newPublicClient(timeout time.Duration, lookup lookupFunc, schemes ...string) *http.Client {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
@@ -40,7 +50,11 @@ func newPublicHTTPSClient(timeout time.Duration, lookup lookupFunc) *http.Client
 		lookup = net.DefaultResolver.LookupIPAddr
 	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	roundTripper := &publicRoundTripper{lookup: lookup, dial: dialer.DialContext}
+	allowedSchemes := make(map[string]struct{}, len(schemes))
+	for _, scheme := range schemes {
+		allowedSchemes[strings.ToLower(scheme)] = struct{}{}
+	}
+	roundTripper := &publicRoundTripper{lookup: lookup, dial: dialer.DialContext, schemes: allowedSchemes}
 	roundTripper.transport = &http.Transport{
 		Proxy:                  nil,
 		DialContext:            roundTripper.dialContext,
@@ -79,8 +93,11 @@ func (transport *publicRoundTripper) RoundTrip(request *http.Request) (*http.Res
 }
 
 func (transport *publicRoundTripper) resolvePublic(ctx context.Context, target *url.URL) ([]net.IP, error) {
-	if target == nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil || target.Fragment != "" {
-		return nil, fmt.Errorf("URL must be credential-free HTTPS without a fragment")
+	if target == nil || target.Hostname() == "" || target.User != nil || target.Fragment != "" {
+		return nil, fmt.Errorf("URL must have a host and no credentials or fragment")
+	}
+	if _, ok := transport.schemes[strings.ToLower(target.Scheme)]; !ok {
+		return nil, fmt.Errorf("URL scheme is not permitted")
 	}
 	host := canonicalHost(target.Hostname())
 	var addresses []net.IPAddr

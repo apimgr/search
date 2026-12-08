@@ -16,7 +16,7 @@ import (
 // service forwards to, per AI.md PART 31.1 "Circuit-ID Export & PROXY-Protocol
 // Backend Listener". Tor is configured with HiddenServiceExportCircuitID
 // haproxy, so every connection Tor forwards carries a HAProxy PROXY v1 header
-// whose source address encodes the 64-bit rendezvous circuit ID in fc00::/8.
+// whose source address carries the 32-bit rendezvous circuit ID in its low bits.
 // The public clearnet listener must never receive that header, which is why
 // this listener is bound separately from the clearnet HTTP port.
 type torBackend struct {
@@ -138,17 +138,17 @@ func (b *torBackend) Close() error {
 }
 
 // circuitIDFromAddr decodes the rendezvous circuit ID Tor encodes in the PROXY
-// header source address. Tor uses an fc00::/8 IPv6 address whose low 64 bits
-// carry the circuit ID; the value is an opaque per-session token, never an IP
-// and never deanonymizing.
+// header source address. Only the low 32 bits carry the ID; the upper 96 bits
+// are a private prefix that must be ignored. The value is an opaque per-session
+// token, never an IP and never deanonymizing.
 func circuitIDFromAddr(addr net.Addr) string {
 	tcp, ok := addr.(*net.TCPAddr)
 	if !ok || tcp.IP == nil {
 		return "tor:unknown"
 	}
 	ip := tcp.IP.To16()
-	if ip == nil || ip[0] != 0xfc {
+	if ip == nil {
 		return "tor:unknown"
 	}
-	return fmt.Sprintf("tor:%d", binary.BigEndian.Uint64(ip[8:16]))
+	return fmt.Sprintf("tor:%d", binary.BigEndian.Uint32(ip[12:16]))
 }

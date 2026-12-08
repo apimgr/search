@@ -230,7 +230,7 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_title"),
-			Content: i18n.T(lang, "instant.timezone_unknown_location", escapeHTML(location)),
+			Content: i18n.Tf(lang, "instant.timezone_unknown_location", "location", escapeHTML(location)),
 		}, nil
 	}
 
@@ -240,7 +240,7 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_title"),
-			Content: i18n.T(lang, "instant.timezone_load_failed", tzName),
+			Content: i18n.Tf(lang, "instant.timezone_load_failed", "timezone", tzName),
 		}, nil
 	}
 
@@ -256,9 +256,9 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 	if diffHours == 0 {
 		offsetStr = i18n.T(lang, "instant.timezone_same_time")
 	} else if diffHours > 0 {
-		offsetStr = i18n.T(lang, "instant.timezone_hours_ahead", fmt.Sprintf("%.1f", diffHours))
+		offsetStr = i18n.Tf(lang, "instant.timezone_hours_ahead", "hours", fmt.Sprintf("%.1f", diffHours))
 	} else {
-		offsetStr = i18n.T(lang, "instant.timezone_hours_behind", fmt.Sprintf("%.1f", -diffHours))
+		offsetStr = i18n.Tf(lang, "instant.timezone_hours_behind", "hours", fmt.Sprintf("%.1f", -diffHours))
 	}
 
 	// Get the timezone abbreviation
@@ -268,7 +268,7 @@ func (h *TimezoneHandler) handleTimeIn(query, location, lang string) (*Answer, e
 	return &Answer{
 		Type:  AnswerTypeTimezone,
 		Query: query,
-		Title: i18n.T(lang, "instant.timezone_time_in", cases.Title(language.Und, cases.NoLower).String(location)),
+		Title: i18n.Tf(lang, "instant.timezone_time_in", "location", cases.Title(language.Und, cases.NoLower).String(location)),
 		Content: fmt.Sprintf(`<div class="timezone-result">
 <div class="time-display"><strong class="instant-answer-emphasis">%s</strong></div>
 <div class="date-display">%s</div>
@@ -349,7 +349,7 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_conversion_title"),
-			Content: i18n.T(lang, "instant.timezone_unknown_source", fromTZ),
+			Content: i18n.Tf(lang, "instant.timezone_unknown_source", "source_timezone", fromTZ),
 		}, nil
 	}
 
@@ -358,7 +358,7 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_conversion_title"),
-			Content: i18n.T(lang, "instant.timezone_unknown_target", toTZ),
+			Content: i18n.Tf(lang, "instant.timezone_unknown_target", "target_timezone", toTZ),
 		}, nil
 	}
 
@@ -368,7 +368,7 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_conversion_title"),
-			Content: i18n.T(lang, "instant.timezone_load_source_failed", fromTZName),
+			Content: i18n.Tf(lang, "instant.timezone_load_source_failed", "source_timezone", fromTZName),
 		}, nil
 	}
 
@@ -378,7 +378,7 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_conversion_title"),
-			Content: i18n.T(lang, "instant.timezone_load_target_failed", toTZName),
+			Content: i18n.Tf(lang, "instant.timezone_load_target_failed", "target_timezone", toTZName),
 		}, nil
 	}
 
@@ -389,7 +389,7 @@ func (h *TimezoneHandler) handleConversion(query, timeStr, fromTZ, toTZ, lang st
 			Type:    AnswerTypeTimezone,
 			Query:   query,
 			Title:   i18n.T(lang, "instant.timezone_conversion_title"),
-			Content: i18n.T(lang, "instant.timezone_parse_failed", timeStr),
+			Content: i18n.Tf(lang, "instant.timezone_parse_failed", "time", timeStr),
 		}, nil
 	}
 

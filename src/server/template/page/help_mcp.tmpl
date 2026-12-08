@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-md">
   <header class="page-header">
-    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="/server/help">← {{t "help.title"}}</a></nav>
+    <nav class="breadcrumb" aria-label="{{t "accessibility.breadcrumb"}}"><a href="{{ path "/server/help" }}">← {{t "help.title"}}</a></nav>
     <h1 class="page-title">{{t "mcp_help.title"}}</h1>
     <p class="page-lead">{{t "mcp_help.subtitle"}}</p>
   </header>
@@ -46,7 +46,7 @@
     <h2 class="section-card-title" id="mcp-authentication-heading">{{t "mcp_help.authentication_title"}}</h2>
     <p>{{t "mcp_help.authentication_body"}}</p>
     <p>{{t "mcp_help.anonymous_access"}}</p>
-    <p>{{t "mcp_help.linked_token_intro"}} <a href="/server/preferences/tokens">{{t "mcp_help.linked_token_link"}}</a> {{t "mcp_help.linked_token_outro"}}</p>
+    <p>{{t "mcp_help.linked_token_intro"}} <a href="{{ path "/server/preferences/tokens" }}">{{t "mcp_help.linked_token_link"}}</a> {{t "mcp_help.linked_token_outro"}}</p>
     <p>{{t "mcp_help.never_use_operator_token"}}</p>
   </section>
 

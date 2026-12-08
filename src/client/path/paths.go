@@ -101,6 +101,69 @@ func ConfigFile() (string, error) {
 	return filepath.Join(dir, "cli.yml"), nil
 }
 
+// IsWithinConfigDir reports whether a path resolves under the CLI config directory.
+func IsWithinConfigDir(file string) (bool, error) {
+	configDir, err := ConfigDir()
+	if err != nil {
+		return false, err
+	}
+	configRoot, err := resolveExistingPathPrefix(configDir)
+	if err != nil {
+		return false, err
+	}
+	resolvedFile, err := resolveExistingPathPrefix(file)
+	if err != nil {
+		return false, err
+	}
+	relative, err := filepath.Rel(configRoot, resolvedFile)
+	if err != nil {
+		return false, err
+	}
+	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)), nil
+}
+
+// ValidateConfigFileMode rejects group/other-writable config files and reports
+// whether group or other users can read the file.
+func ValidateConfigFileMode(file string) (groupOrOtherReadable bool, err error) {
+	info, err := os.Stat(file)
+	if err != nil {
+		return false, err
+	}
+	if osGetter() == "windows" {
+		return false, nil
+	}
+	permissions := info.Mode().Perm()
+	if permissions&0022 != 0 {
+		return false, fmt.Errorf("configuration file is writable by group or others")
+	}
+	return permissions&0044 != 0, nil
+}
+
+func resolveExistingPathPrefix(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	var suffix []string
+	for candidate := filepath.Clean(absolute); ; candidate = filepath.Dir(candidate) {
+		resolved, resolveErr := filepath.EvalSymlinks(candidate)
+		if resolveErr == nil {
+			for index := len(suffix) - 1; index >= 0; index-- {
+				resolved = filepath.Join(resolved, suffix[index])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !os.IsNotExist(resolveErr) {
+			return "", resolveErr
+		}
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			return "", resolveErr
+		}
+		suffix = append(suffix, filepath.Base(candidate))
+	}
+}
+
 // LogFile returns the CLI log file path.
 func LogFile() (string, error) {
 	dir, err := LogDir()

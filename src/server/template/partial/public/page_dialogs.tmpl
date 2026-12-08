@@ -5,7 +5,7 @@
     <h2 class="advanced-search-fallback-title" id="advanced-search-title">{{t "search.advanced"}}</h2>
     <form method="dialog"><button type="submit" class="close-btn" aria-label="{{t "common.close"}}">&times;</button></form>
   </div>
-  <form action="/search" method="GET" class="dialog-body advanced-search-content">
+  <form action="{{ path "/search" }}" method="GET" class="dialog-body advanced-search-content">
     <input type="hidden" name="category" value="general">
     {{if .PrefsQuery}}<input type="hidden" name="prefs" value="{{.PrefsQuery}}">{{end}}
     <div class="advanced-search-group">

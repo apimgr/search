@@ -1,6 +1,10 @@
 package tui
 
 import (
+	"os"
+	"strconv"
+	"strings"
+
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/apimgr/search/src/common/theme"
@@ -46,7 +50,7 @@ var CurrentTUITheme = TUIThemeDark
 
 // SetTUITheme selects the active TUI theme by name.
 func SetTUITheme(name string) {
-	if name == "light" {
+	if terminalThemeMode(name) == "light" {
 		CurrentTUITheme = TUIThemeLight
 		CurrentStyles = StylesFromTerminalPalette(theme.TerminalPaletteLight)
 	} else {
@@ -54,4 +58,20 @@ func SetTUITheme(name string) {
 		CurrentStyles = StylesFromTerminalPalette(theme.TerminalPaletteDark)
 	}
 	refreshStyles()
+}
+
+func terminalThemeMode(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "light":
+		return "light"
+	case "dark":
+		return "dark"
+	case "system":
+		parts := strings.Split(os.Getenv("COLORFGBG"), ";")
+		background, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-1]))
+		if err == nil && background >= 7 && background <= 15 {
+			return "light"
+		}
+	}
+	return "dark"
 }

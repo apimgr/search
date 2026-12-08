@@ -7,8 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/search/src/config"
 )
 
 func TestDownloadAndInstallRejectsInvalidChecksum(t *testing.T) {
@@ -69,5 +73,29 @@ func TestWriteBoundedAcceptsStreamAtLimit(t *testing.T) {
 	written, err := writeBounded(&dst, strings.NewReader("12345"), digest, 5)
 	if err != nil || written != 5 || dst.String() != "12345" {
 		t.Fatalf("writeBounded() = (%d, %v), body %q; want 5 bytes without error", written, err, dst.String())
+	}
+}
+
+func TestCreateUpdateTempDirUsesProjectScopedRunPath(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	tempDir, err := createUpdateTempDir()
+	if err != nil {
+		t.Fatalf("createUpdateTempDir() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(tempDir); err != nil {
+			t.Errorf("remove update temp directory: %v", err)
+		}
+	})
+	wantParent := filepath.Join(os.Getenv("TMPDIR"), config.ProjectOrg, config.InternalName, "runs")
+	if filepath.Dir(tempDir) != wantParent || !strings.HasPrefix(filepath.Base(tempDir), "run-") {
+		t.Fatalf("update temp dir = %q, want run directory under %q", tempDir, wantParent)
+	}
+	info, err := os.Stat(tempDir)
+	if err != nil {
+		t.Fatalf("stat update temp directory: %v", err)
+	}
+	if info.Mode().Perm() != 0700 {
+		t.Errorf("update temp directory permissions = %04o, want 0700", info.Mode().Perm())
 	}
 }

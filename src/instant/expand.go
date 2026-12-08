@@ -12,6 +12,7 @@ import (
 
 	"github.com/apimgr/search/src/common/closeutil"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
+	"github.com/apimgr/search/src/common/urlutil"
 	"github.com/apimgr/search/src/common/version"
 )
 
@@ -127,11 +128,11 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	if len(hops) > 1 {
 		fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Redirect Chain (%d hops):</strong><br>", len(hops)-1)
 		for i, hop := range hops {
-			statusColor := "green"
+			statusClass := "status-text--success"
 			if hop.StatusCode >= 400 {
-				statusColor = "red"
+				statusClass = "status-text--error"
 			} else if hop.StatusCode >= 300 {
-				statusColor = "orange"
+				statusClass = "status-text--warning"
 			}
 
 			prefix := "&nbsp;&nbsp;"
@@ -139,8 +140,8 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 				prefix = "&nbsp;&nbsp;&#x2192;&nbsp;"
 			}
 
-			fmt.Fprintf(&content, "%s<span style=\"color: %s;\">[%d]</span> %s<br>",
-				prefix, statusColor, hop.StatusCode, escapeHTML(truncateURL(hop.URL, 80)))
+			fmt.Fprintf(&content, "%s<span class=\"status-text %s\">[%d]</span> %s<br>",
+				prefix, statusClass, hop.StatusCode, escapeHTML(truncateURL(hop.URL, 80)))
 		}
 	} else {
 		content.WriteString("<strong class=\"instant-answer-emphasis\">No redirects</strong> - URL points directly to final destination<br>")
@@ -162,7 +163,7 @@ func (h *ExpandHandler) HandleInstantQuery(ctx context.Context, query string) (*
 	// Compare domains
 	originalParsed, _ := url.Parse(urlStr)
 	if originalParsed != nil && finalParsed != nil && originalParsed.Host != finalParsed.Host {
-		fmt.Fprintf(&content, "<br><span style=\"color: orange;\">Note: Domain changed from <strong class=\"instant-answer-emphasis\">%s</strong> to <strong class=\"instant-answer-emphasis\">%s</strong></span>",
+		fmt.Fprintf(&content, "<br><span class=\"status-text status-text--warning\">Note: Domain changed from <strong class=\"instant-answer-emphasis\">%s</strong> to <strong class=\"instant-answer-emphasis\">%s</strong></span>",
 			escapeHTML(originalParsed.Host), escapeHTML(finalParsed.Host))
 	}
 
@@ -190,13 +191,13 @@ func (h *ExpandHandler) followRedirects(ctx context.Context, startURL string) ([
 	currentURL := startURL
 	maxRedirects := 20
 
-	client := commonhttputil.RetryingClient(&http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			// Don't follow redirects automatically - we handle them manually
-			return http.ErrUseLastResponse
-		},
-	})
+	client := commonhttputil.RetryingClient(urlutil.NewPublicWebClient(15 * time.Second))
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 20 {
+			return fmt.Errorf("too many redirects")
+		}
+		return http.ErrUseLastResponse
+	}
 
 	for i := 0; i < maxRedirects; i++ {
 		req, err := requestid.NewRequestWithContext(ctx, "HEAD", currentURL, nil)

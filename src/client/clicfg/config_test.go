@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	clientpath "github.com/apimgr/search/src/client/path"
 )
 
 // reset clears global state between tests so they do not leak into each other.
@@ -29,7 +31,8 @@ func TestCreateConfigIfMissingIsPrivateAndNeverOverwrites(t *testing.T) {
 	reset(t)
 	SetDefault("server.primary", "")
 	SetDefault("output.format", "table")
-	file := filepath.Join(t.TempDir(), "cli.yml")
+	configDir := setTemporaryConfigHome(t)
+	file := filepath.Join(configDir, "cli.yml")
 	created, err := CreateConfigIfMissing(file)
 	if err != nil || !created {
 		t.Fatalf("CreateConfigIfMissing() = (%v, %v), want (true, nil)", created, err)
@@ -246,12 +249,33 @@ func TestReadInConfigBadYAMLErrors(t *testing.T) {
 	}
 }
 
+func TestHasSensitiveConfigValueDoesNotExposeCredential(t *testing.T) {
+	reset(t)
+	file := filepath.Join(t.TempDir(), "external.yml")
+	if err := os.WriteFile(file, []byte("auth:\n  token: private-value\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	SetConfigFile(file)
+	if err := ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if !HasSensitiveConfigValue() {
+		t.Fatal("HasSensitiveConfigValue() did not detect auth.token")
+	}
+	SetConfigFile(filepath.Join(t.TempDir(), "empty.yml"))
+	Reset()
+	if HasSensitiveConfigValue() {
+		t.Fatal("HasSensitiveConfigValue() remained true after reset")
+	}
+}
+
 func TestWriteConfigAsRoundTrip(t *testing.T) {
 	reset(t)
+	configDir := setTemporaryConfigHome(t)
 	SetDefault("client.timeout", 30)
 	SetCLIConfigValue("client.name", "search")
 	SetCLIConfigValue("client.port", 8080)
-	out := filepath.Join(t.TempDir(), "sub", "out.yml")
+	out := filepath.Join(configDir, "sub", "out.yml")
 	if err := WriteConfigAs(out); err != nil {
 		t.Fatalf("WriteConfigAs() error = %v", err)
 	}
@@ -270,6 +294,45 @@ func TestWriteConfigAsRoundTrip(t *testing.T) {
 	if got := GetInt("client.timeout"); got != 30 {
 		t.Errorf("round-trip client.timeout = %d, want 30", got)
 	}
+}
+
+func TestExternalConfigPathsAreReadOnly(t *testing.T) {
+	reset(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("LOCALAPPDATA", home)
+	external := filepath.Join(home, "external", "cli.yml")
+	if err := os.MkdirAll(filepath.Dir(external), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(external, []byte("preserve: me\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	SetConfigFile(external)
+	if err := WriteConfigAs(external); err == nil {
+		t.Fatal("WriteConfigAs() allowed writing an external --config file")
+	}
+	if _, err := CreateConfigIfMissing(filepath.Join(home, "missing", "cli.yml")); err == nil {
+		t.Fatal("CreateConfigIfMissing() created an external config path")
+	}
+	contents, err := os.ReadFile(external)
+	if err != nil || string(contents) != "preserve: me\n" {
+		t.Fatalf("external config changed: contents=%q err=%v", contents, err)
+	}
+}
+
+func setTemporaryConfigHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("LOCALAPPDATA", home)
+	dir, err := clientpath.ConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestResetClearsState(t *testing.T) {

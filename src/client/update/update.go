@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/search/src/common/urlutil"
 	"github.com/apimgr/search/src/common/version"
 	"github.com/apimgr/search/src/config"
 )
@@ -65,10 +66,11 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 	if err != nil || parsedBase.Host == "" || parsedBase.User != nil || parsedBase.Scheme != "https" {
 		return "", fmt.Errorf("client updates require HTTPS")
 	}
-	parsedBase.Path = strings.TrimRight(parsedBase.Path, "/") + version.APIPrefix + "/cli/binaries/" + url.PathEscape(binaryName)
-	parsedBase.RawQuery = ""
-	parsedBase.Fragment = ""
-	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, parsedBase.String(), nil)
+	downloadURL := urlutil.BuildAPIURL(parsedBase.String(), version.APIPrefix+"/cli/binaries/{filename}", map[string]string{"filename": binaryName}, nil)
+	if downloadURL == "" {
+		return "", fmt.Errorf("invalid client binary download URL")
+	}
+	req, err := requestid.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return "", fmt.Errorf("create client update request: %w", err)
 	}
@@ -108,11 +110,7 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 		return "", fmt.Errorf("%w: client update exceeds maximum size of %d bytes", ErrInvalidArtifact, maxClientBinarySize)
 	}
 
-	orgDir := filepath.Join(os.TempDir(), config.ProjectOrg)
-	if err := os.MkdirAll(orgDir, 0700); err != nil {
-		return "", classifiedFileError("create update temp directory", err)
-	}
-	tempDir, err := os.MkdirTemp(orgDir, config.ProjectName+"-")
+	tempDir, err := createUpdateTempDir()
 	if err != nil {
 		return "", classifiedFileError("create update temp directory", err)
 	}
@@ -163,6 +161,25 @@ func DownloadAndInstall(ctx context.Context, client *http.Client, baseURL, token
 		return "", fmt.Errorf("%w: replace client binary %s: %v", ErrIO, currentPath, err)
 	}
 	return currentPath, nil
+}
+
+func createUpdateTempDir() (string, error) {
+	tempRoot := strings.TrimSpace(os.Getenv("TMPDIR"))
+	if tempRoot == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve home for update temp directory: %w", err)
+		}
+		tempRoot = filepath.Join(home, ".local", "tmp")
+	}
+	root := filepath.Join(tempRoot, config.ProjectOrg, config.InternalName, "runs")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", fmt.Errorf("create project update temp root: %w", err)
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		return "", fmt.Errorf("protect project update temp root: %w", err)
+	}
+	return os.MkdirTemp(root, "run-")
 }
 
 func writeBounded(dst io.Writer, src io.Reader, digest hash.Hash, limit int64) (int64, error) {

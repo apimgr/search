@@ -1351,6 +1351,12 @@
                     "db_type": {
                       "type": "string"
                     },
+                    "degraded_reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "features": {
                       "type": "object",
                       "properties": {
@@ -15757,6 +15763,12 @@
                     "db_type": {
                       "type": "string"
                     },
+                    "degraded_reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "features": {
                       "type": "object",
                       "properties": {
@@ -20630,12 +20642,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "ownerBearer": []
-          }
-        ]
+        }
       },
       "delete": {
         "operationId": "deleteApiV1ServerPreferencesTokensPrimary",

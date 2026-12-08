@@ -85,11 +85,11 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	defer closeutil.Close(resp.Body)
 
 	if resp.StatusCode == http.StatusNotFound {
-		return h.errorAnswer(query, command, i18n.T(lang, "instant.man_not_found", command)), nil
+		return h.errorAnswer(query, command, i18n.Tf(lang, "instant.man_not_found", "command", command)), nil
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return h.errorAnswer(query, command, i18n.T(lang, "instant.man_bad_status", resp.StatusCode)), nil
+		return h.errorAnswer(query, command, i18n.Tf(lang, "instant.man_bad_status", "status", resp.StatusCode)), nil
 	}
 
 	// Read content (limit to prevent huge pages)
@@ -109,7 +109,7 @@ func (h *ManHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	// man.cx returns HTTP 200 with a "Search results for ..." page (no NAME/DESCRIPTION
 	// sections) when the command has no man page, so absence of both is the not-found signal.
 	if manInfo.Name == "" && manInfo.Description == "" {
-		return h.errorAnswer(query, command, i18n.T(lang, "instant.man_not_found", command)), nil
+		return h.errorAnswer(query, command, i18n.Tf(lang, "instant.man_not_found", "command", command)), nil
 	}
 
 	// Build HTML content

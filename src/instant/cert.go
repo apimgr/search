@@ -146,14 +146,14 @@ func (h *CertHandler) HandleInstantQuery(ctx context.Context, query string) (*An
 	// Status indicator
 	if isValid {
 		if daysRemaining < 30 {
-			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: orange;\">Valid (expires in %d days)</span><br><br>", daysRemaining)
+			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span class=\"status-text status-text--warning\">Valid (expires in %d days)</span><br><br>", daysRemaining)
 		} else {
-			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: green;\">Valid (%d days remaining)</span><br><br>", daysRemaining)
+			fmt.Fprintf(&content, "<strong class=\"instant-answer-emphasis\">Status:</strong> <span class=\"status-text status-text--success\">Valid (%d days remaining)</span><br><br>", daysRemaining)
 		}
 	} else if now.Before(cert.NotBefore) {
-		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: red;\">Not yet valid</span><br><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span class=\"status-text status-text--error\">Not yet valid</span><br><br>")
 	} else {
-		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span style=\"color: red;\">Expired</span><br><br>")
+		content.WriteString("<strong class=\"instant-answer-emphasis\">Status:</strong> <span class=\"status-text status-text--error\">Expired</span><br><br>")
 	}
 
 	// Subject information

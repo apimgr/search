@@ -18,6 +18,8 @@ import (
 	"github.com/apimgr/search/src/database"
 )
 
+const rateLimitCacheTimeout = 100 * time.Millisecond
+
 type rateCounter struct {
 	Count       int64
 	Previous    int64
@@ -179,7 +181,9 @@ func (rl *RateLimiter) CheckClass(identity, class string, limit, window int) (bo
 	}
 	if rl.external != nil && len(rl.key) > 0 && limit > 0 && window > 0 {
 		key := rl.counterKey(identity, class)
-		counter, allowed, retry, err := rl.external.IncrementRateLimit(context.Background(), key, rl.now().Unix(), int64(window), int64(limit))
+		ctx, cancel := context.WithTimeout(context.Background(), rateLimitCacheTimeout)
+		counter, allowed, retry, err := rl.external.IncrementRateLimit(ctx, key, rl.now().Unix(), int64(window), int64(limit))
+		cancel()
 		if err == nil {
 			rl.fallback.Store(false)
 			rl.mu.Lock()
@@ -233,7 +237,9 @@ func (rl *RateLimiter) AllowBrowserReport(identity string, ratePerMinute, capaci
 	key := rl.counterKey(identity, "browser_reports")
 	now := rl.now()
 	if rl.external != nil && len(rl.key) > 0 {
-		allowed, retryMilliseconds, tokens, err := rl.external.ConsumeTokenBucket(context.Background(), key, now.UnixMilli(), int64(ratePerMinute), int64(capacity))
+		ctx, cancel := context.WithTimeout(context.Background(), rateLimitCacheTimeout)
+		allowed, retryMilliseconds, tokens, err := rl.external.ConsumeTokenBucket(ctx, key, now.UnixMilli(), int64(ratePerMinute), int64(capacity))
+		cancel()
 		if err == nil {
 			rl.fallback.Store(false)
 			if rl.metrics != nil {
@@ -395,7 +401,9 @@ func (rl *RateLimiter) AuthLocked(identity string) (bool, time.Duration) {
 	var allowed bool
 	var retry time.Duration
 	if rl.external != nil && len(rl.key) > 0 {
-		counter, err := rl.external.GetRateLimit(context.Background(), rl.counterKey(identity, "auth_failures"))
+		ctx, cancel := context.WithTimeout(context.Background(), rateLimitCacheTimeout)
+		counter, err := rl.external.GetRateLimit(ctx, rl.counterKey(identity, "auth_failures"))
+		cancel()
 		if err == nil {
 			rl.fallback.Store(false)
 			allowed, retry = weightedCounterAllowed(counter, rl.now().Unix(), cfg.AuthFailures.Requests, cfg.AuthFailures.Window)

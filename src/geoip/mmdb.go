@@ -60,6 +60,19 @@ func openMMDB(path string) (*mmdbReader, error) {
 	return &mmdbReader{reader: r, metadata: meta}, nil
 }
 
+func (r *mmdbReader) metadataSnapshot() *mmdbMetadata {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.metadata == nil {
+		return nil
+	}
+	metadata := *r.metadata
+	return &metadata
+}
+
 // lookupRecord decodes the record for ip into a generic map. Returns nil when
 // the IP has no record or the reader is closed.
 func (r *mmdbReader) lookupRecord(ip net.IP) map[string]interface{} {

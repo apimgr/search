@@ -23,8 +23,6 @@ services:
       MODE: development
       DOMAIN: ${DOMAIN:-}
       TZ: ${TZ:-America/New_York}
-      GOOGLE_SAFE_BROWSING_API_KEY: ${GOOGLE_SAFE_BROWSING_API_KEY:-}
-      PHISHTANK_API_KEY: ${PHISHTANK_API_KEY:-}
     volumes:
       - ${CONFIG_PATH:-./volumes/config}:/config
       - ${DATA_PATH:-./volumes/data}:/data

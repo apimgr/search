@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # Per AI.md PART 28: Integration testing in a Docker alpine container
 set -eo pipefail
 
@@ -42,7 +42,7 @@ random_suffix() {
 
 TEST_SUFFIX=$(random_suffix)
 CONTAINER_NAME="$PROJECTNAME-$TEST_SUFFIX"
-NETWORK_NAME="$PROJECTNAME-test-$TEST_SUFFIX"
+NETWORK_NAME="$PROJECTNAME-$TEST_SUFFIX"
 RUNTIME_DIR=""
 NETWORK_CREATED=0
 
@@ -93,7 +93,7 @@ BUILD_EPOCH=$(date -u +%s)
 BUILD_SITE=$(if [ -r site.txt ]; then tr -d '\r\n' <site.txt; fi)
 # shellcheck disable=SC2016
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
-  --name "$PROJECTNAME-build-$(random_suffix)" \
+  --name "$PROJECTNAME-$(random_suffix)" \
   -v "$PWD:/app" -v "$BIN_PATH:/out" \
   -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
@@ -112,7 +112,7 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
 
 echo "Building the Tor owner SIGKILL integration test into $BIN_DIR..."
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
-  --name "$PROJECTNAME-tor-test-$(random_suffix)" \
+  --name "$PROJECTNAME-$(random_suffix)" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
   --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" \
@@ -192,6 +192,10 @@ echo '=== Initializing Test Configuration ==='
 BOOTSTRAP_PID=$!
 attempt=0
 BASE_URL=http://127.0.0.1:64580
+TEST_CLIENT_IP=2001:db8::1
+curl() {
+    command curl -H "X-Real-IP: $TEST_CLIENT_IP" "$@"
+}
 while ! curl -q -LSsf --max-time 2 -H 'Accept: application/json' "$BASE_URL/api/v1/server/healthz" -o /dev/null 2>/dev/null; do
     if ! kill -0 "$BOOTSTRAP_PID" 2>/dev/null; then
         sed -E -e 's/(Admin token \(shown once\): ).*/\1xxxxx/' -e 's/(Operator Token: ).*/\1xxxxx/' "$BOOTSTRAP_LOG" | tail -40
@@ -225,27 +229,13 @@ fi
 kill "$BOOTSTRAP_PID"
 wait "$BOOTSTRAP_PID" 2>/dev/null || true
 
-mkdir -p "$CONFIG_DIR/server.d"
-cat > "$CONFIG_DIR/server.d/50-integration-test.yml" <<'YAML'
-server:
-  security:
-    allowlist:
-      - cidr: 127.0.0.1/32
-        description: Docker integration test loopback
-      - cidr: ::1/128
-        description: Docker integration test loopback
-YAML
-chown -R search:search "$CONFIG_DIR/server.d"
-chmod 0700 "$CONFIG_DIR/server.d"
-chmod 0600 "$CONFIG_DIR/server.d/50-integration-test.yml"
-
 echo '=== Starting Server for API Tests ==='
 "/app/$PROJECTNAME" --port 64580 >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 attempt=0
 ready=false
 while [ "$attempt" -lt "$TOR_WAIT" ]; do
-    status=$(curl -q -LSs --max-time 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:64580/api/v1/server/healthz 2>/dev/null || true)
+    status=$(curl -q -LSsf --max-time 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:64580/api/v1/server/healthz 2>/dev/null || true)
     case "$status" in
         2??)
             ready=true
@@ -270,7 +260,7 @@ check_http() {
     label=$1
     url=$2
     shift 2
-    status=$(curl -q -LSs --max-time 20 "$@" -o /dev/null -w '%{http_code}' "$url") || status=000
+    status=$(curl -q -LSsf --max-time 20 "$@" -o /dev/null -w '%{http_code}' "$url") || true
     case "$status" in
         2??) printf '✓ %s (%s)\n' "$label" "$status" ;;
         *) printf 'FAILED: %s returned HTTP %s\n' "$label" "$status" >&2; return 1 ;;
@@ -282,7 +272,7 @@ check_status() {
     expected=$2
     url=$3
     shift 3
-    status=$(curl -q -LSs --max-time 10 "$@" -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)
+    status=$(curl -q -LSsf --max-time 10 "$@" -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)
     if [ "$status" != "$expected" ]; then
         printf 'FAILED: %s returned HTTP %s, expected %s\n' "$label" "$status" "$expected" >&2
         return 1
@@ -369,7 +359,7 @@ check_http 'API health JSON' "$BASE_URL/api/v1/server/healthz"
 check_http 'API health plain text' "$BASE_URL/api/v1/server/healthz.txt"
 check_http 'Frontend health JSON negotiation' "$BASE_URL/server/healthz" -H 'Accept: application/json'
 check_http 'Frontend health text negotiation' "$BASE_URL/server/healthz" -H 'Accept: text/plain'
-HTML_HEADERS=$(curl -q -LSs --max-time 20 -H 'Accept: text/html' -D - -o /dev/null -w '\nHTTP status: %{http_code}\n' "$BASE_URL/" 2>&1) || HTML_CURL_STATUS=$?
+HTML_HEADERS=$(curl -q -LSsf --max-time 20 -H 'Accept: text/html' -D - -o /dev/null -w '\nHTTP status: %{http_code}\n' "$BASE_URL/" 2>&1) || HTML_CURL_STATUS=$?
 if [[ "$HTML_HEADERS" =~ [Cc]ontent-[Tt]ype:[[:space:]]*text/html ]]; then
     echo '✓ Browser Accept header receives HTML'
 else
@@ -400,6 +390,81 @@ check_http 'Category catalog API' "$BASE_URL/api/v1/categories"
 check_http 'Bang catalog API' "$BASE_URL/api/v1/bangs"
 check_http 'Instant answer API' "$BASE_URL/api/v1/instant?q=2+2"
 
+echo '=== Canonical API Route Inventory Integration Test ==='
+API_SPEC="$TEST_TMP/openapi.json"
+API_ROUTE_LIST="$TEST_TMP/api-routes.tsv"
+if ! curl -q -LSsf --max-time 20 -H 'Accept: application/json' "$BASE_URL/api/v1/server/swagger" -o "$API_SPEC"; then
+    echo 'FAILED: could not retrieve the running binary OpenAPI route inventory' >&2
+    exit 1
+fi
+jq -r '
+  . as $document
+  | .paths | to_entries[] | . as $path
+  | $path.value | to_entries[]
+  | select(.key as $method | ["get", "post", "put", "patch", "delete"] | index($method))
+  | [.key, $path.key, (((.value.security // $document.security // []) | length) > 0)]
+  | @tsv
+' "$API_SPEC" > "$API_ROUTE_LIST"
+API_ROUTE_COUNT=0
+while IFS="$(printf '\t')" read -r route_method route_template route_secured; do
+    [ -n "$route_method" ] || continue
+    case "$route_template" in
+        */mcp) API_ROUTE_COUNT=$((API_ROUTE_COUNT + 1)); continue ;;
+    esac
+    has_path_parameter=0
+    case "$route_template" in *'{'*) has_path_parameter=1 ;; esac
+    route_path=$(printf '%s' "$route_template" | sed -E 's/\{[^}]+\}/e2e-fixture/g')
+    route_url="$BASE_URL$route_path"
+    route_verb=$(printf '%s' "$route_method" | tr '[:lower:]' '[:upper:]')
+    route_body='{"query":"api inventory fixture","email":"api-inventory@example.invalid","frequency":"daily","deliver_rss":true,"name":"api-inventory","expires":"never","paused":false}'
+    if [ "$route_method" = get ]; then
+        case "$route_template" in
+            */graphql) route_url="$route_url?query=%7Bhealth%7Bstatus%7D%7D" ;;
+            *) route_url="$route_url?q=api+inventory&query=api+inventory&term=2%2B2&format=json&category=general" ;;
+        esac
+        case "$route_template" in
+            */server/auth/check)
+                status=$(curl -q -sS --max-time 20 -H 'Accept: application/json' -H "Authorization: Bearer $API_TOKEN" -o /dev/null -w '%{http_code}' "$BASE_URL$route_template" || true)
+                ;;
+            *) status=$(curl -q -sS --max-time 20 -H 'Accept: application/json' -o /dev/null -w '%{http_code}' "$route_url" || true) ;;
+        esac
+    else
+        status=$(curl -q -sS --max-time 20 -X "$route_verb" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+            -d "$route_body" -o /dev/null -w '%{http_code}' "$route_url" || true)
+    fi
+    API_ROUTE_COUNT=$((API_ROUTE_COUNT + 1))
+    if [ "$route_secured" = true ]; then
+        if [ "$status" != 401 ] && [ "$status" != 429 ]; then
+            printf 'FAILED: protected API route %s %s returned HTTP %s without credentials, expected 401 or rate-limit 429\n' "$route_method" "$route_template" "$status" >&2
+            exit 1
+        fi
+    else
+        case "$status" in
+            2??|400|409|422|429) ;;
+            404)
+                if [ "$route_template" = '/api/v1/server/contact' ]; then
+                    continue
+                fi
+                if [ "$has_path_parameter" -ne 1 ]; then
+                    printf 'FAILED: public API route %s %s returned 404\n' "$route_method" "$route_template" >&2
+                    exit 1
+                fi
+                ;;
+            *)
+                printf 'FAILED: public API route %s %s returned HTTP %s\n' "$route_method" "$route_template" "$status" >&2
+                exit 1
+                ;;
+        esac
+    fi
+done < "$API_ROUTE_LIST"
+if [ "$API_ROUTE_COUNT" -eq 0 ]; then
+    echo 'FAILED: OpenAPI route inventory was empty' >&2
+    exit 1
+fi
+printf '✓ Exercised %s canonical API routes from the running binary\n' "$API_ROUTE_COUNT"
+
+TEST_CLIENT_IP=2001:db8::2
+
 echo '=== Frontend Endpoint Tests ==='
 check_http 'Home page' "$BASE_URL/"
 check_http 'Search page' "$BASE_URL/search?q=test"
@@ -418,14 +483,14 @@ OPERATOR_ROUTE="$BASE_URL/api/v1/alerts"
 check_status 'Operator route without token' 401 "$OPERATOR_ROUTE"
 check_status 'Operator route with wrong token' 401 "$OPERATOR_ROUTE" -H 'Authorization: Bearer adm_invalid_test_token'
 check_status 'Operator route with server token' 200 "$OPERATOR_ROUTE" -H "Authorization: Bearer $API_TOKEN"
-PRIMARY_RESULT=$(curl -q -LSs --max-time 15 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"query":"docker operator auth test","email":"docker-test@example.invalid","frequency":"daily","deliver_rss":"true"}' -w '\n%{http_code}' "$BASE_URL/api/v1/alerts" 2>/dev/null || true)
+PRIMARY_RESULT=$(curl -q -LSsf --max-time 15 -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{"query":"docker operator auth test","email":"docker-test@example.invalid","frequency":"daily","deliver_rss":"true"}' -w '\n%{http_code}' "$BASE_URL/api/v1/alerts" 2>/dev/null || true)
 PRIMARY_STATUS=$(printf '%s\n' "$PRIMARY_RESULT" | tail -n 1)
 PRIMARY_BODY=$(printf '%s\n' "$PRIMARY_RESULT" | sed '$d')
 OWNER_TOKEN=$(printf '%s' "$PRIMARY_BODY" | jq -r '.data.owner_token // empty' 2>/dev/null || true)
 if [ "$PRIMARY_STATUS" = 201 ] && [ -n "$OWNER_TOKEN" ]; then
     printf '✓ Owner token issued for operator-auth coverage (%s)\n' "$PRIMARY_STATUS"
     check_status 'Operator route with valid owner token' 403 "$OPERATOR_ROUTE" -H "Authorization: Bearer $OWNER_TOKEN"
-    LINKED_RESULT=$(curl -q -LSs --max-time 15 -X POST -H 'Accept: application/json' -H "Authorization: Bearer $OWNER_TOKEN" -H 'Content-Type: application/json' -d '{"name":"docker-test","expires":"never"}' -w '\n%{http_code}' "$BASE_URL/api/v1/server/preferences/tokens" 2>/dev/null || true)
+    LINKED_RESULT=$(curl -q -LSsf --max-time 15 -X POST -H 'Accept: application/json' -H "Authorization: Bearer $OWNER_TOKEN" -H 'Content-Type: application/json' -d '{"name":"docker-test","expires":"never"}' -w '\n%{http_code}' "$BASE_URL/api/v1/server/preferences/tokens" 2>/dev/null || true)
     LINKED_STATUS=$(printf '%s\n' "$LINKED_RESULT" | tail -n 1)
     LINKED_BODY=$(printf '%s\n' "$LINKED_RESULT" | sed '$d')
     LINKED_TOKEN=$(printf '%s' "$LINKED_BODY" | jq -r '.data.linked_token // empty' 2>/dev/null || true)
@@ -447,7 +512,7 @@ if [ -z "$ALERT_MANAGE_TOKEN" ] || [ -z "$ALERT_RSS_TOKEN" ]; then
     exit 1
 fi
 check_http 'Alert management page' "$BASE_URL/alerts/manage/$ALERT_MANAGE_TOKEN"
-RSS_STATUS=$(curl -q -LSs --max-time 15 -o "$TEST_TMP/alert.rss" -w '%{http_code}' "$BASE_URL/api/v1/alerts/$ALERT_RSS_TOKEN/rss" 2>/dev/null || true)
+RSS_STATUS=$(curl -q -LSsf --max-time 15 -o "$TEST_TMP/alert.rss" -w '%{http_code}' "$BASE_URL/api/v1/alerts/$ALERT_RSS_TOKEN/rss" 2>/dev/null || true)
 if [ "$RSS_STATUS" = 200 ] && grep -q -- '<rss' "$TEST_TMP/alert.rss"; then
     echo '✓ Private alert RSS feed returns XML'
 else
@@ -459,7 +524,7 @@ check_status 'Pause alert' 200 "$BASE_URL/api/v1/alerts/$ALERT_MANAGE_TOKEN" -X 
 check_status 'Resume alert' 200 "$BASE_URL/api/v1/alerts/$ALERT_MANAGE_TOKEN" -X PATCH -H 'Content-Type: application/json' -d '{"paused":"false"}'
 check_status 'Delete alert' 204 "$BASE_URL/api/v1/alerts/$ALERT_MANAGE_TOKEN" -X DELETE
 check_status 'Deleted alert token is rejected' 404 "$BASE_URL/api/v1/alerts/$ALERT_MANAGE_TOKEN"
-QUERY_STATUS=$(curl -q -LSs --max-time 10 -o /dev/null -w '%{http_code}' "${OPERATOR_ROUTE}?token=${API_TOKEN}" 2>/dev/null || true)
+QUERY_STATUS=$(curl -q -LSsf --max-time 10 -o /dev/null -w '%{http_code}' "${OPERATOR_ROUTE}?token=${API_TOKEN}" 2>/dev/null || true)
 if [ "$QUERY_STATUS" = 401 ]; then
     echo '✓ Query-string operator token rejected (401)'
 else
@@ -528,6 +593,23 @@ if [ -f "/app/$PROJECTNAME-agent" ]; then
     "/app/$PROJECTNAME-agent" --help >/dev/null
 else
     echo 'Agent not built - skipping'
+fi
+
+echo '=== Public API Rate Limit Test ==='
+TEST_CLIENT_IP=2001:db8::3
+RATE_LIMIT_HIT=0
+for _ in $(seq 1 300); do
+    RATE_LIMIT_STATUS=$(curl -q -LSs --max-time 2 -o /dev/null -w '%{http_code}' "$BASE_URL/api/v1/server/healthz" 2>/dev/null || true)
+    if [ "$RATE_LIMIT_STATUS" = 429 ]; then
+        RATE_LIMIT_HIT=1
+        break
+    fi
+done
+if [ "$RATE_LIMIT_HIT" -eq 1 ]; then
+    echo '✓ Public health endpoint returns 429 after the configured burst'
+else
+    echo 'FAILED: public health endpoint did not enforce its request limit' >&2
+    exit 1
 fi
 
 echo '=== Stopping Server ==='

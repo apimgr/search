@@ -18,7 +18,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"golang.org/x/mod/semver"
 	"golang.org/x/term"
 
 	"github.com/apimgr/search/src/client/api"
@@ -63,15 +65,20 @@ var (
 	page        int
 	limit       int
 
-	apiClient          *api.Client
-	runtimeInitializer func() error
-	auditRecorder      func(string, map[string]string) error
+	apiClient             *api.Client
+	responseCacheProvider func() api.ResponseCache
+	runtimeInitializer    func() error
+	auditRecorder         func(string, map[string]string) error
 )
 
 // SetRuntimeInitializer installs the main package's logger/cache initializer.
 // It runs after flags and cli.yml have been parsed, before command execution.
 func SetRuntimeInitializer(initializer func() error) {
 	runtimeInitializer = initializer
+}
+
+func SetResponseCacheProvider(provider func() api.ResponseCache) {
+	responseCacheProvider = provider
 }
 
 // SetAuditRecorder installs the CLI audit writer from the main package.
@@ -110,6 +117,54 @@ type command struct {
 	subcommands map[string]*command
 }
 
+type truthyBoolFlag struct {
+	value *bool
+}
+
+func (flag truthyBoolFlag) String() string {
+	if flag.value == nil {
+		return "false"
+	}
+	return strconv.FormatBool(*flag.value)
+}
+
+func (flag truthyBoolFlag) Set(value string) error {
+	parsed, err := config.ParseBool(value, false)
+	if err != nil {
+		return err
+	}
+	*flag.value = parsed
+	return nil
+}
+
+func normalizeBooleanFlagArguments(args []string) []string {
+	booleanFlags := map[string]bool{
+		"--debug": true, "--help": true, "-h": true, "--version": true, "-v": true,
+	}
+	normalized := make([]string, 0, len(args))
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		flagName, _, hasValue := strings.Cut(argument, "=")
+		if !booleanFlags[flagName] {
+			normalized = append(normalized, argument)
+			continue
+		}
+		if hasValue {
+			normalized = append(normalized, argument)
+			continue
+		}
+		if index+1 < len(args) {
+			if _, err := config.ParseBool(args[index+1], false); err == nil {
+				normalized = append(normalized, argument+"="+args[index+1])
+				index++
+				continue
+			}
+		}
+		normalized = append(normalized, argument+"=true")
+	}
+	return normalized
+}
+
 // PersistentFlags returns the persistent flag set, mirroring the cobra method
 // used by the tests to verify registered flags.
 func (c *command) PersistentFlags() *flag.FlagSet {
@@ -140,7 +195,7 @@ var rootCmd = newRootCommand()
 // no args + interactive terminal = TUI mode.
 func newRootCommand() *command {
 	c := &command{
-		Use:         getBinaryName() + " [query]",
+		Use:         getBinaryName() + " [args] [flags]",
 		Short:       "CLI client for Search API",
 		Long:        `search-cli is a command-line interface for interacting with the Search API server.`,
 		subcommands: make(map[string]*command),
@@ -164,13 +219,13 @@ func newRootCommand() *command {
 	fs.StringVar(&langFlag, "lang", "", "output language code (e.g. en, es, zh, fr, ar, de, ja)")
 	fs.StringVar(&updateFlag, "update", "", "check for or install a client update: check|yes")
 	fs.IntVar(&timeout, "timeout", 0, "request timeout in seconds")
-	fs.BoolVar(&debugMode, "debug", false, "enable debug output")
+	fs.Var(truthyBoolFlag{value: &debugMode}, "debug", "enable debug output")
 	fs.IntVar(&page, "page", 1, "page number")
 	fs.IntVar(&limit, "limit", 20, "results per page")
-	fs.BoolVar(&showHelp, "help", false, "show help")
-	fs.BoolVar(&showHelp, "h", false, "show help")
-	fs.BoolVar(&showVersion, "version", false, "show version")
-	fs.BoolVar(&showVersion, "v", false, "show version")
+	fs.Var(truthyBoolFlag{value: &showHelp}, "help", "show help")
+	fs.Var(truthyBoolFlag{value: &showHelp}, "h", "show help")
+	fs.Var(truthyBoolFlag{value: &showVersion}, "version", "show version")
+	fs.Var(truthyBoolFlag{value: &showVersion}, "v", "show version")
 	c.flags = fs
 
 	// Command-local flags: -h/--help and -v/--version.
@@ -222,8 +277,7 @@ func versionString() string {
 }
 
 // serverVersionLine queries the server version and appends a compatibility
-// verdict. Per AI.md PART 32 the CLI warns when the versions differ
-// significantly, which is any difference in the major or minor component.
+// verdict. Per AI.md PART 32 the CLI warns when the major versions differ.
 func serverVersionLine(serverAddr string) string {
 	api.ProjectName = ProjectName
 	api.Version = Version
@@ -244,37 +298,19 @@ func serverVersionLine(serverAddr string) string {
 const versionProbeTimeout = 3
 
 // compatibilityVerdict compares the local and remote versions.
-// Equal versions are "compatible"; a differing major or minor component is
-// "incompatible"; anything else (patch drift, unparseable dev builds) is
-// "compatible" because the API surface is unchanged.
+// Equal versions are "compatible"; a differing major component is
+// "incompatible"; minor and patch drift do not trigger a warning.
 func compatibilityVerdict(local, remote string) string {
 	if local == remote {
 		return localizedCLIText("compatible")
 	}
-	if local == "dev" || remote == "dev" {
+	if versionKind(local) != "stable" || versionKind(remote) != "stable" {
 		return localizedCLIText("unverified")
 	}
-	l, r := parseSemver(local), parseSemver(remote)
-	if l[0] != r[0] || l[1] != r[1] {
+	if semver.Major(normalizeSemver(local)) != semver.Major(normalizeSemver(remote)) {
 		return localizedCLIText("incompatible")
 	}
 	return localizedCLIText("compatible")
-}
-
-// parseSemver splits a "major.minor.patch" string into its numeric parts.
-func parseSemver(v string) [3]int {
-	v = strings.TrimPrefix(v, "v")
-	parts := strings.SplitN(v, ".", 3)
-	var nums [3]int
-	for i, p := range parts {
-		if i >= 3 {
-			break
-		}
-		if value, err := strconv.Atoi(p); err == nil {
-			nums[i] = value
-		}
-	}
-	return nums
 }
 
 // runInteractive selects the native GUI or terminal UI from display mode.
@@ -315,7 +351,7 @@ func runInteractive() error {
 		}
 		return runTUI()
 	default:
-		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("no search query provided"))
+		return fmt.Errorf("%w: %s\n%s\n  %s [args] [flags]", ErrUsage, localizedCLIText("no search query provided"), localizedCLIText("Usage:"), getBinaryName())
 	}
 }
 
@@ -399,11 +435,6 @@ func initClient() error {
 	if err != nil {
 		return localizedFailure{message: surface.Text("client.api.token_file_failed"), cause: err}
 	}
-	if token != "" {
-		if err := saveTokenFlagIfUnset(); err != nil {
-			return localizedFailure{message: localizedClientSetupText("persist_failed"), cause: err}
-		}
-	}
 
 	// Timeout resolution (highest to lowest): --timeout flag → SEARCH_SERVER_TIMEOUT env → server.timeout config → default.
 	// Per AI.md PART 32: env var mapping {PROJECT_NAME}_SERVER_TIMEOUT.
@@ -423,6 +454,16 @@ func initClient() error {
 	api.ProjectName = ProjectName
 	api.Version = Version
 	apiClient = api.NewClient(serverAddr, tokenVal, timeoutVal)
+	if responseCacheProvider != nil {
+		if responseCache := responseCacheProvider(); responseCache != nil {
+			apiClient.SetResponseCache(responseCache)
+		}
+	}
+	if token != "" {
+		if err := persistSuppliedToken(serverAddr, timeoutVal); err != nil {
+			return localizedFailure{message: localizedClientSetupText("persist_failed"), cause: err}
+		}
+	}
 
 	// Per AI.md PART 32: debug mode enables verbose request/response tracing.
 	apiClient.SetDebug(debugMode)
@@ -792,7 +833,7 @@ func backgroundAutodiscover() error {
 	}
 
 	// Per AI.md PART 32: check cli_min_version — refuse further requests if too old
-	if info.CLIMinVersion != "" && Version != "dev" {
+	if info.CLIMinVersion != "" {
 		if versionLessThan(Version, info.CLIMinVersion) {
 			platformKey := api.CurrentPlatform()
 			if latest, ok := info.CLIVersions[platformKey]; ok && latest.Version != "" && versionLessThan(Version, latest.Version) {
@@ -818,7 +859,7 @@ func backgroundAutodiscover() error {
 	}
 
 	// Per AI.md PART 32: notify user if a newer version is available for this platform
-	if len(info.CLIVersions) == 0 || Version == "dev" {
+	if len(info.CLIVersions) == 0 {
 		return nil
 	}
 	platformKey := api.CurrentPlatform()
@@ -844,19 +885,48 @@ func backgroundAutodiscover() error {
 	return nil
 }
 
-// versionLessThan returns true when a is strictly less than b using semver-style comparison.
-// Handles simple "major.minor.patch" strings; returns false on parse failure.
+// versionLessThan compares the project's three published version formats.
+// Incomparable formats and distinct devel commit IDs require an update.
 func versionLessThan(a, b string) bool {
-	va, vb := parseSemver(a), parseSemver(b)
-	for i := range va {
-		if va[i] < vb[i] {
-			return true
-		}
-		if va[i] > vb[i] {
-			return false
+	kindA, kindB := versionKind(a), versionKind(b)
+	if kindA != kindB {
+		return true
+	}
+	switch kindA {
+	case "stable":
+		return semver.Compare(normalizeSemver(a), normalizeSemver(b)) < 0
+	case "beta":
+		return a < b
+	default:
+		return a != b
+	}
+}
+
+func normalizeSemver(value string) string {
+	if !strings.HasPrefix(value, "v") {
+		return "v" + value
+	}
+	return value
+}
+
+func versionKind(value string) string {
+	if semver.IsValid(normalizeSemver(value)) {
+		return "stable"
+	}
+	if len(value) == 19 && strings.HasSuffix(value, "-beta") {
+		if _, err := time.Parse("20060102150405", value[:14]); err == nil {
+			return "beta"
 		}
 	}
-	return false
+	if len(value) == 7 {
+		for _, character := range value {
+			if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+				return "unknown"
+			}
+		}
+		return "devel"
+	}
+	return "unknown"
 }
 
 // getToken returns the API token following PART 32 priority order
@@ -884,53 +954,80 @@ func getToken() (string, error) {
 		return envToken, nil
 	}
 
-	// 4. Configured token files are an alternative to storing the credential in
-	// cli.yml and therefore precede auth.token at the same config priority.
-	if configuredTokenFile := clicfg.GetString("auth.token_file"); configuredTokenFile != "" {
-		data, err := os.ReadFile(configuredTokenFile)
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(string(data)), nil
-	}
-
-	// 5. Config file: cli.yml -> auth.token
+	// 4. Config file: cli.yml -> auth.token
 	if cfgToken := clicfg.GetString("auth.token"); cfgToken != "" {
 		return cfgToken, nil
-	}
-	// Legacy key retained for existing client configurations.
-	if cfgToken := clicfg.GetString("server.token"); cfgToken != "" {
-		return cfgToken, nil
-	}
-
-	// Existing user token files remain a final fallback when no explicit source
-	// is configured; a present but unreadable credential must not be ignored.
-	configDir, _ := path.ConfigDir()
-	if configDir != "" {
-		tokenPath := filepath.Join(configDir, "token")
-		if data, err := os.ReadFile(tokenPath); err == nil {
-			return strings.TrimSpace(string(data)), nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
 	}
 
 	// No token (anonymous access if allowed)
 	return "", nil
 }
 
-// saveTokenFlagIfUnset persists an explicit --token only when no configured
-// token source already takes precedence. Environment values are never saved.
-func saveTokenFlagIfUnset() error {
-	if clicfg.GetString("auth.token") != "" || clicfg.GetString("auth.token_file") != "" {
+// persistSuppliedToken saves --token only after the server confirms it is
+// valid, and replaces an existing token only after that token is rejected.
+func persistSuppliedToken(serverAddr string, timeout int) error {
+	configuredToken := strings.TrimSpace(clicfg.GetString("auth.token"))
+	if configuredToken != "" && validClientTokenSyntax(configuredToken) {
+		_, configuredErr := api.NewClient(serverAddr, configuredToken, timeout).CheckAuth()
+		if configuredErr == nil {
+			return nil
+		}
+		if !errors.Is(configuredErr, api.ErrAuthentication) {
+			return nil
+		}
+	}
+	if _, err := api.NewClient(serverAddr, token, timeout).CheckAuth(); err != nil {
 		return nil
 	}
-	clicfg.SetCLIConfigValue("auth.token", token)
+	return saveTokenToConfig(token)
+}
+
+// validClientTokenSyntax recognizes the project's operator and owner token
+// formats so an obviously malformed configured value can be replaced without
+// relying on a network response.
+func validClientTokenSyntax(value string) bool {
+	if len(value) != len("own_")+32 {
+		return false
+	}
+	if !strings.HasPrefix(value, "own_") && !strings.HasPrefix(value, "adm_") {
+		return false
+	}
+	for _, character := range value[4:] {
+		if (character < 'a' || character > 'z') && (character < 'A' || character > 'Z') && (character < '0' || character > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// saveTokenToConfig writes a token only to the active cli.yml with private
+// permissions. Environment and token-file credentials never use this helper.
+func saveTokenToConfig(value string) error {
+	clicfg.SetCLIConfigValue("auth.token", value)
 	configFile, err := clicfg.ConfigFilePath()
 	if err != nil {
 		return err
 	}
 	return clicfg.WriteConfigAs(configFile)
+}
+
+// saveIssuedOwnerToken persists the owner identity created by an anonymous
+// resource-creation request and discloses only the config-file location.
+func saveIssuedOwnerToken(value string) error {
+	if strings.TrimSpace(clicfg.GetString("auth.token")) != "" {
+		return nil
+	}
+	configFile, err := clicfg.ConfigFilePath()
+	if err != nil {
+		return err
+	}
+	if err := saveTokenToConfig(value); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(os.Stderr, "Saved your owner token to %s\n", configFile); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ExecuteClientCLI is the CLI entry point. It parses os.Args, applies global
@@ -953,7 +1050,7 @@ func executeArgs(args []string) error {
 			langFlag = strings.TrimPrefix(arg, "--lang=")
 		}
 	}
-	if err := rootCmd.flags.Parse(args); err != nil {
+	if err := rootCmd.flags.Parse(normalizeBooleanFlagArguments(args)); err != nil {
 		return fmt.Errorf("%w: %s", ErrUsage, localizedCLIText("invalid command-line arguments"))
 	}
 
@@ -1009,23 +1106,14 @@ func executeArgs(args []string) error {
 func applyPaginationDefaults(args []string) error {
 	for _, setting := range []struct {
 		flagName string
-		envName  string
 		key      string
 		fallback int
 		value    *int
 	}{
-		{flagName: "page", envName: "SEARCH_PAGE", key: "defaults.page", fallback: 1, value: &page},
-		{flagName: "limit", envName: "SEARCH_LIMIT", key: "defaults.limit", fallback: 20, value: &limit},
+		{flagName: "page", key: "defaults.page", fallback: 1, value: &page},
+		{flagName: "limit", key: "defaults.limit", fallback: 20, value: &limit},
 	} {
 		if hasLongFlag(args, setting.flagName) {
-			continue
-		}
-		if raw := strings.TrimSpace(os.Getenv(setting.envName)); raw != "" {
-			parsed, err := strconv.Atoi(raw)
-			if err != nil || parsed < 1 {
-				return fmt.Errorf("%w: %s", ErrUsage, localizedCLITextf("{variable} must be a positive integer", "variable", setting.envName))
-			}
-			*setting.value = parsed
 			continue
 		}
 		configured := clicfg.GetInt(setting.key)
@@ -1049,20 +1137,42 @@ func hasLongFlag(args []string, name string) bool {
 
 // printRootHelp prints the root command usage and flag descriptions.
 func printRootHelp() {
-	fmt.Printf("%s\n\n%s\n\n%s\n  %s\n\n%s:\n", localizedCLIText(rootCmd.Short), localizedCLIText(rootCmd.Long), localizedCLIText("Usage:"), rootCmd.Use, localizedCLIText("Flags"))
-	rootCmd.flags.SetOutput(os.Stdout)
-	originalUsage := make(map[*flag.Flag]string)
+	fmt.Printf("%s %s - CLI for %s\n\n", getBinaryName(), Version, ProjectName)
+	fmt.Printf("%s\n  %s [args] [flags]\n  %s\n\n%s:\n", localizedCLIText("Usage:"), getBinaryName(), localizedCLIText("Run without arguments for interactive TUI mode."), localizedCLIText("Flags"))
+	shortNames := map[string]string{"help": "h", "version": "v"}
+	argumentNames := map[string]string{
+		"config": "NAME", "server": "URL", "token": "TOKEN", "token-file": "FILE",
+		"user": "USER", "output": "FORMAT", "color": "MODE", "shell": "ACTION [SHELL]",
+		"lang": "CODE", "update": "check|yes", "timeout": "SECONDS", "page": "N", "limit": "N",
+	}
 	rootCmd.flags.VisitAll(func(flag *flag.Flag) {
-		originalUsage[flag] = flag.Usage
-		flag.Usage = localizedCLIText(flag.Usage)
-	})
-	serverFlag := rootCmd.flags.Lookup("server")
-	originalServerDefault := serverFlag.DefValue
-	serverFlag.DefValue = strings.TrimSpace(OfficialSite)
-	rootCmd.flags.PrintDefaults()
-	serverFlag.DefValue = originalServerDefault
-	rootCmd.flags.VisitAll(func(flag *flag.Flag) {
-		flag.Usage = originalUsage[flag]
+		if flag.Name == "h" || flag.Name == "v" {
+			return
+		}
+		name := "--" + flag.Name
+		if short := shortNames[flag.Name]; short != "" {
+			name = "-" + short + ", " + name
+		}
+		if argument := argumentNames[flag.Name]; argument != "" {
+			name += " " + argument
+		}
+		usage := localizedCLIText(flag.Usage)
+		if flag.Name == "server" {
+			if strings.TrimSpace(OfficialSite) != "" {
+				usage += " (default: " + strings.TrimSpace(OfficialSite) + ")"
+			} else {
+				usage += " (default: from cli.yml)"
+			}
+		} else if flag.Name == "output" {
+			usage += " (default: from output.format in cli.yml; table)"
+		} else if flag.Name == "lang" {
+			usage += " (default: auto-detect from LANG)"
+		} else if flag.Name == "timeout" {
+			usage += " (default: from server.timeout in cli.yml)"
+		} else if flag.DefValue != "" && flag.DefValue != "false" && flag.DefValue != "0" && flag.Name != "shell" && flag.Name != "update" {
+			usage += " (default: " + flag.DefValue + ")"
+		}
+		fmt.Fprintf(os.Stdout, "%-40s %s\n", name, usage)
 	})
 	if len(rootCmd.subcommands) > 0 {
 		fmt.Printf("\n%s:\n", localizedCLIText("Commands"))
@@ -1081,11 +1191,8 @@ func printRootHelp() {
 // initConfig sets defaults, loads the config file, and applies lang/color.
 // Per AI.md PART 32: CLI Startup Sequence (NON-NEGOTIABLE).
 func initConfig() error {
-	// Per AI.md PART 8: apply --lang flag (set env so i18n layer picks it up).
+	// Per AI.md PART 8: apply --lang flag through the standard locale variable.
 	if langFlag != "" {
-		if err := os.Setenv("SEARCH_LANG", langFlag); err != nil {
-			slog.Warn("failed to set SEARCH_LANG", "error", err)
-		}
 		if err := os.Setenv("LANG", langFlag); err != nil {
 			slog.Warn("failed to set LANG", "error", err)
 		}
@@ -1121,17 +1228,13 @@ func initConfig() error {
 	clicfg.SetDefault("server.primary", "")
 	clicfg.SetDefault("update.auto", false)
 	clicfg.SetDefault("update.check_interval", "per_invocation")
-	clicfg.SetDefault("update.channel", "stable")
 	clicfg.SetDefault("server.api_version", "v1")
 	clicfg.SetDefault("server.timeout", 30)
 	clicfg.SetDefault("server.retry", 3)
 	clicfg.SetDefault("server.retry_delay", 1)
 
-	// Authentication defaults (legacy keys for backwards compat).
-	clicfg.SetDefault("server.address", "")
-	clicfg.SetDefault("server.token", "")
+	// Authentication defaults.
 	clicfg.SetDefault("auth.token", "")
-	clicfg.SetDefault("auth.token_file", "")
 
 	// Output preferences defaults.
 	clicfg.SetDefault("output.format", "table")
@@ -1163,15 +1266,36 @@ func initConfig() error {
 	// Debug default.
 	clicfg.SetDefault("debug", false)
 
-	if err := clicfg.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Debug("failed to read CLI configuration", "error", err)
-		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
-	}
 	configPath, err := clicfg.ConfigFilePath()
 	if err != nil {
 		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
 	}
+	configReadableByOthers := false
+	if _, statErr := os.Stat(configPath); statErr == nil {
+		configReadableByOthers, err = path.ValidateConfigFileMode(configPath)
+		if err != nil {
+			return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, statErr)}
+	}
+
+	if err := clicfg.ReadInConfig(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Debug("failed to read CLI configuration", "error", err)
+		return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, err)}
+	}
+	if configReadableByOthers && clicfg.HasSensitiveConfigValue() {
+		slog.Warn("CLI configuration contains credentials and is readable by group or others", "path", configPath)
+	}
 	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
+		withinConfigDir, pathErr := path.IsWithinConfigDir(configPath)
+		if pathErr != nil {
+			return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, pathErr)}
+		}
+		if !withinConfigDir {
+			missingConfigErr := fmt.Errorf("explicit config file outside the user config directory must already exist")
+			return localizedFailure{message: surface.Text("client.init.config_invalid"), cause: errors.Join(ErrConfiguration, missingConfigErr)}
+		}
 		if _, err := clicfg.CreateConfigIfMissing(configPath); err != nil {
 			return localizedFailure{message: surface.Text("client.init.config_create_failed"), cause: err}
 		}

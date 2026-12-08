@@ -1124,7 +1124,7 @@ func TestDefaultSecurityPolicyIncludesConfiguredScopeAndRequiredTerms(t *testing
 		}
 	}
 	manager := s.getI18nManager()
-	markdown := defaultSecurityPolicyMarkdown("en", manager.T, "search.example.test", []string{"secondary.example.test"}, "example.onion", "example.b32.i2p")
+	markdown := defaultSecurityPolicyMarkdown("en", manager.Tf, "search.example.test", []string{"secondary.example.test"}, "example.onion", "example.b32.i2p")
 	for _, required := range []string{"example.onion", "example.b32.i2p", "Automated scanner output", "Missing best-practice headers", "/server/security"} {
 		if !strings.Contains(markdown, required) {
 			t.Errorf("API default security policy omitted required content %q", required)
@@ -1157,8 +1157,11 @@ func TestAboutPageKeepsTaglineAndDescriptionDistinct(t *testing.T) {
 	if strings.Contains(body, `tagline">Long-form product description.`) || strings.Contains(body, `<p class="page-lead">Fallback server description.</p>`) {
 		t.Fatal("about page reused or replaced the distinct configured branding fields")
 	}
-	if !strings.Contains(body, `Country and ASN data are licensed under CC BY 4.0 by <a href="https://www.nro.net/">Number Resource Organization (NRO)</a>`) {
-		t.Fatal("about page omitted the NRO CC BY 4.0 attribution for country and ASN data")
+	if !strings.Contains(body, `<a href="https://db-ip.com/">IP Geolocation by DB-IP</a>`) {
+		t.Fatal("about page omitted the required DB-IP attribution")
+	}
+	if strings.Contains(body, "Number Resource Organization") || strings.Contains(body, "CC BY 4.0") {
+		t.Fatal("about page attributed PDDL country and ASN data under an incorrect license")
 	}
 	if !strings.Contains(body, `<strong>Original content:</strong> Search branding assets are owned by the project owner and are public. No license or copyright is claimed.`) {
 		t.Fatal("about page omitted the owner-provided branding asset provenance")
@@ -2130,7 +2133,7 @@ func TestPWARecoveryContractsArePresentInEmbeddedAssets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded service worker: %v", err)
 	}
-	for _, marker := range []string{"FETCH_TIMEOUT_MS = 30000", "BOOT_RECOVERY_TIMEOUT_MS = 10000", "X-Build", "search_recovered", "hasDirtyForm", "Retry-After", "pwa.reconnecting", "getRegistrations()", "window.caches.keys()", "renderBootFailure", "var retryDelay = 1000", "Math.min(30000, retryDelay * 2)", "window.setTimeout(refresh, jitteredDelay)"} {
+	for _, marker := range []string{"FETCH_TIMEOUT_MS = 30000", "BOOT_RECOVERY_TIMEOUT_MS = 10000", "X-Build", "search_recovered", "hasDirtyForm", "Retry-After", "pwa.reconnecting", "getRegistrations()", "window.caches.keys()", "renderBootFailure", "var retryDelay = 1000", "Math.min(30000, retryDelay * 2)", "window.setTimeout(refresh, jitteredDelay)", "function isInstalledApp()", "if (!isInstalledApp())", "worker.postMessage({ type: 'SKIP_WAITING' })", "showUpdateNotification(newWorker)"} {
 		if !strings.Contains(string(app), marker) {
 			t.Errorf("app.js is missing restart recovery marker %q", marker)
 		}
@@ -2162,14 +2165,14 @@ func TestConsentAndCCPACookiesAreServerOwned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded cookie consent template: %v", err)
 	}
-	if !strings.Contains(string(consentTemplate), `method="post" action="/server/consent"`) {
+	if !strings.Contains(string(consentTemplate), `method="post" action="{{ path "/server/consent" }}"`) {
 		t.Fatal("cookie consent choices must use the server-owned POST form")
 	}
 	privacyTemplate, err := EmbeddedFS.ReadFile("template/page/privacy.tmpl")
 	if err != nil {
 		t.Fatalf("read embedded privacy template: %v", err)
 	}
-	if !strings.Contains(string(privacyTemplate), `method="post" action="/server/ccpa"`) {
+	if !strings.Contains(string(privacyTemplate), `method="post" action="{{ path "/server/ccpa" }}"`) {
 		t.Fatal("CCPA choices must use the server-owned POST form")
 	}
 }
@@ -2330,6 +2333,26 @@ func findHTMLNode(root *xhtml.Node, tag, attribute, value string) *xhtml.Node {
 	return nil
 }
 
+func documentElement(root *xhtml.Node, tag string) *xhtml.Node {
+	if root.Type == xhtml.ElementNode && root.Data == tag {
+		return root
+	}
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		if match := documentElement(child, tag); match != nil {
+			return match
+		}
+	}
+	return nil
+}
+
+func renderedPageBasePath(document *xhtml.Node) string {
+	pageRoot := documentElement(document, "html")
+	if pageRoot == nil {
+		return ""
+	}
+	return htmlNodeAttributeValue(pageRoot, "data-base-path")
+}
+
 func hasHTMLAttribute(node *xhtml.Node, name, value string) bool {
 	for _, attribute := range node.Attr {
 		if attribute.Key == name && attribute.Val == value {
@@ -2402,8 +2425,15 @@ func assertServerPageConformance(t *testing.T, path, body string, subpage bool) 
 	if err != nil {
 		t.Fatalf("parse %s HTML: %v", path, err)
 	}
-	if findHTMLNode(document, "html", "data-api-base", version.APIPrefix) == nil {
-		t.Errorf("%s HTML does not expose the configured API base path %q", path, version.APIPrefix)
+	pageRoot := documentElement(document, "html")
+	basePath := renderedPageBasePath(document)
+	wantAPIBase := prefixPagePath(basePath, version.APIPrefix)
+	gotAPIBase := ""
+	if pageRoot != nil {
+		gotAPIBase = htmlNodeAttributeValue(pageRoot, "data-api-base")
+	}
+	if gotAPIBase != wantAPIBase {
+		t.Errorf("%s HTML API base path = %q, want %q", path, gotAPIBase, wantAPIBase)
 	}
 	assertHeaderConformance(t, path, document, false)
 	assertBodyChromeConformance(t, path, document)
@@ -2731,7 +2761,9 @@ func assertHeaderConformance(t *testing.T, path string, document *xhtml.Node, ha
 			actions = append(actions, child)
 		}
 	}
-	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", "/server/preferences") || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "theme-toggle-form") || !hasHTMLAttribute(actions[1], "action", "/server/preferences") {
+	basePath := renderedPageBasePath(document)
+	preferencesPath := prefixPagePath(basePath, "/server/preferences")
+	if len(actions) != 2 || actions[0].Data != "a" || !hasHTMLAttribute(actions[0], "href", preferencesPath) || actions[1].Data != "form" || !hasHTMLAttribute(actions[1], "class", "theme-toggle-form") || !hasHTMLAttribute(actions[1], "action", preferencesPath) {
 		t.Errorf("%s header actions must contain only the preferences link followed by the theme form", path)
 	}
 	if len(actions) == 2 {

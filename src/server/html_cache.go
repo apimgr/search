@@ -72,7 +72,21 @@ func HTMLCacheHeadersWithCSRF(csrfCookieName string, i2pRequestMatchers ...func(
 				}
 			}
 			if capture.header.Get("ETag") == "" {
-				hash := sha256.Sum256(append([]byte(buildAssetStamp()+"\x00"), capture.body.Bytes()...))
+				body := bytes.Clone(capture.body.Bytes())
+				csrfValues := make(map[string]struct{})
+				if cookie, err := r.Cookie(csrfCookieName); err == nil && cookie.Value != "" {
+					csrfValues[cookie.Value] = struct{}{}
+				}
+				response := &http.Response{Header: capture.header}
+				for _, cookie := range response.Cookies() {
+					if cookie.Name == csrfCookieName && cookie.Value != "" {
+						csrfValues[cookie.Value] = struct{}{}
+					}
+				}
+				for value := range csrfValues {
+					body = bytes.ReplaceAll(body, []byte(value), []byte("csrf-token"))
+				}
+				hash := sha256.Sum256(append([]byte(buildAssetStamp()+"\x00"), body...))
 				capture.header.Set("ETag", fmt.Sprintf("\"html-%s-%x\"", buildAssetStamp(), hash[:12]))
 			}
 			status := capture.status

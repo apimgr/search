@@ -592,9 +592,17 @@ func TestGraphQLDocsFormUsesNativeGETQuery(t *testing.T) {
 	if !strings.HasSuffix(formAction, "/api/v1/server/graphql") {
 		t.Fatalf("GraphQL docs form action = %q, want versioned endpoint", formAction)
 	}
-	if !strings.Contains(pageResponse.Body.String(), `src="/static/js/app.js`) || !strings.Contains(pageResponse.Body.String(), `id="graphiql"`) {
+	pageDocument, err := html.Parse(strings.NewReader(pageResponse.Body.String()))
+	if err != nil {
+		t.Fatalf("parse GraphQL docs page: %v", err)
+	}
+	basePath := renderedPageBasePath(pageDocument)
+	appScriptPath := prefixPagePath(basePath, "/static/js/app.js")
+	if !strings.Contains(pageResponse.Body.String(), `src="`+appScriptPath) || !strings.Contains(pageResponse.Body.String(), `id="graphiql"`) {
 		t.Fatal("GraphQL docs page does not bootstrap the self-hosted explorer module")
 	}
+	// Reverse proxies strip the configured deployment prefix before forwarding
+	// requests to the server, so exercise the mounted backend route here.
 	moduleRequest := newHTMLPageRequest(http.MethodGet, "/static/js/docs-graphql.js", nil)
 	moduleResponse := httptest.NewRecorder()
 	handler.ServeHTTP(moduleResponse, moduleRequest)
@@ -1456,6 +1464,20 @@ func (e *queryCaptureEngine) Search(_ context.Context, query *model.Query) ([]mo
 	return []model.SearchResult{{Title: "Fixture", URL: "https://example.test/", Engine: e.Name(), Category: query.Category}}, nil
 }
 
+func TestEqualTorConfigSettingsIgnoresRuntimeFields(t *testing.T) {
+	configured := config.DefaultServerConfig().Server.Tor
+	runtimeState := configured
+	runtimeState.Enabled = true
+	runtimeState.OnionAddress = "exampleonionaddress.onion"
+	if !equalTorConfigSettings(configured, runtimeState) {
+		t.Fatal("runtime Tor status should not count as a configuration change")
+	}
+	runtimeState.UseNetwork = !configured.UseNetwork
+	if equalTorConfigSettings(configured, runtimeState) {
+		t.Fatal("Tor settings change was not detected")
+	}
+}
+
 func TestHandleSearchForwardsAdvancedFilters(t *testing.T) {
 	s := newTestServer(t)
 	previous := s.aggregator
@@ -1502,6 +1524,61 @@ func TestHandleSearchAcceptJSONOverridesHTTPTool(t *testing.T) {
 	payload := decodeJSONTestObject(t, recorder.Body.String())
 	if ok, _ := payload["ok"].(bool); !ok {
 		t.Fatalf("JSON response missing success envelope: %s", recorder.Body.String())
+	}
+}
+
+func TestHandleSearchExplicitExportFormats(t *testing.T) {
+	for _, test := range []struct {
+		format      string
+		contentType string
+		bodyPrefix  string
+	}{
+		{format: "csv", contentType: "text/csv", bodyPrefix: "Title,URL,Content,Engine,Category,Domain,Author,Published,Score"},
+		{format: "rss", contentType: "application/rss+xml", bodyPrefix: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"},
+	} {
+		t.Run(test.format, func(t *testing.T) {
+			s := newTestServer(t)
+			previous := s.aggregator
+			engineConfig := model.NewEngineConfig("export-fixture")
+			engineConfig.Categories = []string{"general"}
+			capture := &queryCaptureEngine{BaseEngine: search.NewBaseEngine(engineConfig), queries: make(chan model.Query, 1)}
+			s.aggregator = search.NewAggregator([]search.Engine{capture}, search.AggregatorConfig{})
+			t.Cleanup(func() { s.aggregator = previous })
+
+			request := httptest.NewRequest(http.MethodGet, "/search?q=privacy&format="+test.format, nil)
+			recorder := httptest.NewRecorder()
+			s.handleSearch(recorder, request)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("handleSearch status = %d, want %d; body: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+			if contentType := recorder.Header().Get("Content-Type"); !strings.HasPrefix(contentType, test.contentType) {
+				t.Fatalf("Content-Type = %q, want prefix %q", contentType, test.contentType)
+			}
+			if !strings.HasPrefix(recorder.Body.String(), test.bodyPrefix) {
+				t.Fatalf("response body = %q, want prefix %q", recorder.Body.String(), test.bodyPrefix)
+			}
+		})
+	}
+}
+
+func TestHandleSearchHEADDoesNotAddToPublicFeed(t *testing.T) {
+	s := newTestServer(t)
+	feedBefore := s.feedEntries()
+	previous := s.aggregator
+	engineConfig := model.NewEngineConfig("head-fixture")
+	engineConfig.Categories = []string{"general"}
+	capture := &queryCaptureEngine{BaseEngine: search.NewBaseEngine(engineConfig), queries: make(chan model.Query, 1)}
+	s.aggregator = search.NewAggregator([]search.Engine{capture}, search.AggregatorConfig{})
+	t.Cleanup(func() { s.aggregator = previous })
+
+	request := httptest.NewRequest(http.MethodHead, "/search?q=head-only-query", nil)
+	recorder := httptest.NewRecorder()
+	s.handleSearch(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("HEAD search status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	if got := s.feedEntries(); len(got) != len(feedBefore) {
+		t.Fatalf("HEAD search added public feed entries: %#v", got)
 	}
 }
 
@@ -2923,9 +3000,12 @@ func TestMetrics(t *testing.T) {
 	origToken := cfg.Server.Metrics.Auth.Tokens.Prometheus
 	origUnauth := cfg.Server.Metrics.Auth.AllowUnauthenticated
 	cfg.Server.Metrics.Auth.Tokens.Prometheus = "secret-token"
+	serverToken := s.config.Server.Metrics.Auth.Tokens.Prometheus
+	s.config.Server.Metrics.Auth.Tokens.Prometheus = "secret-token"
 	cfg.Server.Metrics.Auth.AllowUnauthenticated = false
 	t.Cleanup(func() {
 		cfg.Server.Metrics.Auth.Tokens.Prometheus = origToken
+		s.config.Server.Metrics.Auth.Tokens.Prometheus = serverToken
 		cfg.Server.Metrics.Auth.AllowUnauthenticated = origUnauth
 	})
 
@@ -4598,6 +4678,20 @@ func TestExtractBearerToken(t *testing.T) {
 	}
 }
 
+func TestRejectedCLITokenHashRequiresClientIdentityAndNeverReturnsToken(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/auth/check", nil)
+	request.Header.Set("User-Agent", "search-cli/1.2.3")
+	request.Header.Set("Authorization", "Bearer secret-token")
+	hash, ok := rejectedCLITokenHash(request)
+	if !ok || len(hash) != 8 || hash == "secret-token" {
+		t.Fatalf("rejectedCLITokenHash() = (%q, %t), want an 8-character digest", hash, ok)
+	}
+	request.Header.Set("User-Agent", "other-client/1.2.3")
+	if _, ok := rejectedCLITokenHash(request); ok {
+		t.Fatal("rejectedCLITokenHash accepted a non-CLI User-Agent")
+	}
+}
+
 func TestValidateOperatorToken(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -5486,6 +5580,41 @@ func TestHandleGeneralPreferencesSaveAppliesHeaderThemeForm(t *testing.T) {
 		}
 	}
 	t.Fatal("theme cookie was not set")
+}
+
+func TestHandleGeneralPreferencesSaveDoesNotWriteThemeWithoutConsent(t *testing.T) {
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("theme=light"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	server.handleGeneralPreferencesSave(response, request)
+
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusSeeOther)
+	}
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "theme" {
+			t.Fatal("theme cookie was set without preference-cookie consent")
+		}
+	}
+}
+
+func TestHandleGeneralPreferencesSaveAppliesThemeWhenConsentGranted(t *testing.T) {
+	server := &Server{config: &config.ServerConfig{}, i18nManager: i18n.NewManager("en", []string{"en"})}
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader("theme=light&consent_form=1&consent_preferences=on"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	server.handleGeneralPreferencesSave(response, request)
+
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "theme" {
+			if cookie.Value != "light" {
+				t.Fatalf("theme cookie = %q, want light", cookie.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("theme cookie was not set after preference-cookie consent was granted")
 }
 
 func TestHandleGeneralPreferencesSavePersistsLocalVideoPreviewPreference(t *testing.T) {

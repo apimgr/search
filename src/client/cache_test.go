@@ -66,6 +66,15 @@ func TestGetCacheConfigParsesConfiguredUnits(t *testing.T) {
 	}
 }
 
+func TestCacheSizeRejectsValuesThatOverflowBytes(t *testing.T) {
+	if got := cacheSizeMB("9223372036854775807MB"); got != 0 {
+		t.Fatalf("cacheSizeMB(overflow) = %d, want 0", got)
+	}
+	if got := cacheSizeMB("9223372036854775807GB"); got != 0 {
+		t.Fatalf("cacheSizeMB(large GB) = %d, want 0", got)
+	}
+}
+
 func TestGetCacheConfigDefaults(t *testing.T) {
 	clicfg.Reset()
 
@@ -348,6 +357,60 @@ func TestCLICacheSetDisabled(t *testing.T) {
 	}
 }
 
+func TestCLICacheSetReplacementKeepsSizeAccurate(t *testing.T) {
+	cache := &CLICache{memory: make(map[string]CacheEntry), ttl: time.Minute, maxSize: 20, enabled: true, cacheDir: t.TempDir()}
+	cache.StoreCLIResponseCache("key", []byte("long value"))
+	cache.StoreCLIResponseCache("key", []byte("new"))
+	if cache.totalSize != 3 {
+		t.Fatalf("totalSize after replacement = %d, want 3", cache.totalSize)
+	}
+	if string(cache.memory["key"].Data) != "new" {
+		t.Fatalf("replacement data = %q, want new", cache.memory["key"].Data)
+	}
+}
+
+func TestCLICacheSetSkipsOversizedEntry(t *testing.T) {
+	cache := &CLICache{memory: make(map[string]CacheEntry), ttl: time.Minute, maxSize: 3, enabled: true, cacheDir: t.TempDir()}
+	cache.StoreCLIResponseCache("key", []byte("four"))
+	if len(cache.memory) != 0 || cache.totalSize != 0 {
+		t.Fatalf("oversized entry stored: entries=%d totalSize=%d", len(cache.memory), cache.totalSize)
+	}
+}
+
+func TestCLICacheReconcilesPersistedFilesToConfiguredLimit(t *testing.T) {
+	directory := t.TempDir()
+	now := time.Now()
+	entryData, err := json.Marshal(CacheEntry{Data: make([]byte, 1200), ExpiresAt: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("marshal cache entry: %v", err)
+	}
+	firstPath := filepath.Join(directory, "old.cache")
+	secondPath := filepath.Join(directory, "new.cache")
+	if err := os.WriteFile(firstPath, entryData, 0600); err != nil {
+		t.Fatalf("write first cache entry: %v", err)
+	}
+	if err := os.WriteFile(secondPath, entryData, 0600); err != nil {
+		t.Fatalf("write second cache entry: %v", err)
+	}
+	oldTime := now.Add(-time.Hour)
+	if err := os.Chtimes(firstPath, oldTime, oldTime); err != nil {
+		t.Fatalf("set first cache timestamp: %v", err)
+	}
+
+	cache := &CLICache{memory: make(map[string]CacheEntry), maxSize: int64(len(entryData)) + 1, cacheDir: directory, enabled: true}
+	cache.reconcileDiskCache()
+	files, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("read cache directory: %v", err)
+	}
+	if len(files) != 1 || files[0].Name() != "new.cache" {
+		t.Fatalf("retained cache files = %v, want only new.cache", files)
+	}
+	if cache.diskSize != int64(len(entryData)) {
+		t.Fatalf("diskSize = %d, want %d", cache.diskSize, len(entryData))
+	}
+}
+
 func TestCLICacheSetLargeDataToFile(t *testing.T) {
 	tempDir := t.TempDir()
 	cache := &CLICache{
@@ -574,6 +637,7 @@ func TestCLICacheGetFromFile(t *testing.T) {
 		memory:   make(map[string]CacheEntry),
 		enabled:  true,
 		cacheDir: tempDir,
+		maxSize:  1024 * 1024,
 	}
 
 	// Create a cache file
@@ -671,6 +735,7 @@ func TestCLICacheSaveToFile(t *testing.T) {
 		memory:   make(map[string]CacheEntry),
 		enabled:  true,
 		cacheDir: tempDir,
+		maxSize:  1024 * 1024,
 	}
 
 	entry := CacheEntry{

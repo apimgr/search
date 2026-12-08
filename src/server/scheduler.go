@@ -420,6 +420,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				slog.Error("GeoIP database update failed", "err", err)
 				return err
 			}
+			warmSecurityMetadataCache(ctx, s.cacheBackend, nil, s.geoipLookup)
 			slog.Info("GeoIP database update complete")
 			return nil
 		},
@@ -435,6 +436,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 				slog.Error("blocklist update failed", "err", err)
 				return err
 			}
+			warmSecurityMetadataCache(ctx, s.cacheBackend, s.blocklistManager, nil)
 			ips, nets := s.blocklistManager.Count()
 			slog.Info("blocklist update complete", "blocked_ips", ips, "blocked_nets", nets, "blocked_domains", s.blocklistManager.DomainCount())
 			return nil
@@ -625,6 +627,9 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			}
 			slog.Info("checking Tor health")
 			if s.torService != nil && !s.torService.IsRunning() {
+				if s.torService.RecoveryExhausted() {
+					return nil
+				}
 				slog.Warn("Tor is down, attempting restart")
 				return s.torService.RestartTorService()
 			}
@@ -665,7 +670,7 @@ func (s *Server) createTaskHandlers() *scheduler.TaskHandlers {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			return s.i2pManager.CheckAndRestart()
+			return s.i2pManager.CheckScheduledHealth()
 		}
 	}
 	// Tor is auto-enabled when a binary is discovered. Gate its health task on

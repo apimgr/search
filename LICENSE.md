@@ -26,6 +26,14 @@ SOFTWARE.
 
 GeoIP City database attribution: <a href="https://db-ip.com/">IP Geolocation by DB-IP</a>
 
+### GeoIP Data Sources
+
+| Dataset | License | Source |
+|---------|---------|--------|
+| ASN (`origin-asn.mmdb`) | PDDL | [ip-location-db](https://github.com/sapics/ip-location-db) |
+| Country (`user-country.mmdb`) | PDDL | [ip-location-db](https://github.com/sapics/ip-location-db) |
+| City (`dbip-city-ipv4.mmdb`, `dbip-city-ipv6.mmdb`) | CC BY 4.0 | [DB-IP](https://db-ip.com/) |
+
 | Library | Version | License | Copyright |
 |---------|---------|---------|-----------|
 | axe-core (`tests/e2e/vendor/axe.min.js`) | v4.10.3 | MPL-2.0 | 2015-2025 Deque Systems, Inc. |

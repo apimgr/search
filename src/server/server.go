@@ -161,6 +161,14 @@ type Server struct {
 	shutdownReason atomic.Value
 }
 
+func equalTorConfigSettings(first, second config.TorConfig) bool {
+	first.Enabled = false
+	first.OnionAddress = ""
+	second.Enabled = false
+	second.OnionAddress = ""
+	return first == second
+}
+
 func sameDNSCredentials(oldValues map[string]string, oldKey string, newValues map[string]string, newKey string) bool {
 	if len(oldValues) != len(newValues) {
 		return false
@@ -459,6 +467,25 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	// Create Tor service - auto-enabled if tor binary found per AI.md PART 32
 	// "Auto-enabled if tor binary is installed - no enable flag needed"
 	torSvc := service.NewTorService(cfg)
+	var torConfigMu sync.Mutex
+	var torRestartMu sync.Mutex
+	lastTorConfig := cfg.Server.Tor
+	cfg.OnReload(func(reloaded *config.ServerConfig) {
+		torConfigMu.Lock()
+		changed := !equalTorConfigSettings(lastTorConfig, reloaded.Server.Tor)
+		lastTorConfig = reloaded.Server.Tor
+		torConfigMu.Unlock()
+		if !changed {
+			return
+		}
+		go func() {
+			torRestartMu.Lock()
+			defer torRestartMu.Unlock()
+			if err := torSvc.RestartTorService(); err != nil {
+				slog.Warn("Tor restart after configuration reload failed", "err", err)
+			}
+		}()
+	})
 	mw.SetTorAddressResolver(func() string {
 		if torSvc == nil || !torSvc.IsRunning() {
 			return ""
@@ -587,6 +614,14 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 
 	// Create direct answer manager (full-page results per IDEA.md)
 	directMgr := direct.NewManager()
+	if handler, exists := directMgr.GetHandler(direct.AnswerTypeSafe); exists {
+		if safeHandler, ok := handler.(*direct.SafeHandler); ok {
+			safeHandler.SetReputationAPIKeys(cfg.Search.Safe.GoogleSafeBrowsingAPIKey, cfg.Search.Safe.PhishTankAPIKey)
+			cfg.OnReload(func(reloaded *config.ServerConfig) {
+				safeHandler.SetReputationAPIKeys(reloaded.Search.Safe.GoogleSafeBrowsingAPIKey, reloaded.Search.Safe.PhishTankAPIKey)
+			})
+		}
+	}
 	directMgr.SetDirectorySearcher(func(ctx context.Context, searchText string) ([]direct.DirectoryResult, error) {
 		query := model.NewQuery(searchText)
 		query.Category = model.CategoryGeneral
@@ -964,6 +999,7 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	if err := blocklistMgr.LoadFromDisk(); err != nil {
 		slog.Warn("blocklist load from disk failed", "err", err)
 	}
+	warmSecurityMetadataCache(context.Background(), cacheBackend, blocklistMgr, geoLookup)
 	aggregator.SetBlockedDomainLookup(blocklistMgr.IsBlockedDomain)
 
 	// Create CVE manager per AI.md PART 18.
@@ -1126,6 +1162,11 @@ func newServer(cfg *config.ServerConfig, providers []string, startScheduler bool
 	})
 	apiHandler.SetAuthFailureRecorder(func(r *http.Request) {
 		rl.RecordAuthFailure("ip:" + mw.clientIdentity(r))
+		if tokenHash, ok := rejectedCLITokenHash(r); ok && s.logManager != nil {
+			s.logManager.Audit().LogEventQuiet(logging.AuditAction("cli.token_rejected"), logging.AuditCategorySecurity, logging.AuditSeverityWarning,
+				logging.AuditActor{Type: "anonymous", IP: httputil.GetClientIP(r)}, nil, "failure",
+				map[string]interface{}{"token_prefix_sha256": tokenHash}, "")
+		}
 	})
 	if schemaMigrationErr != nil || databaseInitializationErr != nil {
 		s.schemaMigrationFailed.Store(true)
@@ -2321,12 +2362,19 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 		cfg = config.DefaultServerConfig()
 	}
 	data := NewPageData(cfg, title, page)
+	data.BasePath = httputil.GetBaseURLFromRequest(r)
+	data.APIBasePath = prefixPagePath(data.BasePath, api.APIBasePath())
+	data.BrandingLogo = prefixPagePath(data.BasePath, data.BrandingLogo)
+	data.BrandingLogoMobile = prefixPagePath(data.BasePath, data.BrandingLogoMobile)
 	if s.brandingAssets != nil {
 		var logoVariants map[string]string
 		data.BrandingLogo, logoVariants = s.brandingAssets.resolveVariants(r.Context(), "server.branding.logo", cfg.Server.Branding.Logo, assetURL("/static/images/logo.svg"), "logo")
+		data.BrandingLogo = prefixPagePath(data.BasePath, data.BrandingLogo)
 		data.BrandingLogoMobile = logoVariants["50"]
 		if data.BrandingLogoMobile == "" {
 			data.BrandingLogoMobile = data.BrandingLogo
+		} else {
+			data.BrandingLogoMobile = prefixPagePath(data.BasePath, data.BrandingLogoMobile)
 		}
 		var faviconVariants map[string]string
 		data.BrandingFavicon, faviconVariants = s.brandingAssets.resolveVariants(r.Context(), "server.branding.favicon", cfg.Server.Branding.Favicon, "", "favicon")
@@ -2334,14 +2382,14 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 		for _, size := range faviconSizes {
 			if iconURL := faviconVariants[size]; iconURL != "" {
 				contentType, _ := brandingContentType(filepath.Ext(strings.SplitN(iconURL, "?", 2)[0]))
-				data.BrandingFaviconVariants = append(data.BrandingFaviconVariants, BrandingFaviconVariant{URL: iconURL, Size: size, Type: contentType})
+				data.BrandingFaviconVariants = append(data.BrandingFaviconVariants, BrandingFaviconVariant{URL: prefixPagePath(data.BasePath, iconURL), Size: size, Type: contentType})
 			}
 		}
 		var ogVariants map[string]string
 		ogImage, ogVariants := s.brandingAssets.resolveVariants(r.Context(), "server.seo.og_image", cfg.Server.SEO.OGImage, assetURL("/static/icons/icon-512.svg"), "og")
-		data.SEO.OpenGraphImage = ogVariants["1200x630"]
+		data.SEO.OpenGraphImage = prefixPagePath(data.BasePath, ogVariants["1200x630"])
 		if data.SEO.OpenGraphImage == "" {
-			data.SEO.OpenGraphImage = ogImage
+			data.SEO.OpenGraphImage = prefixPagePath(data.BasePath, ogImage)
 		}
 	}
 	data.MCPEnabled = true
@@ -2402,6 +2450,9 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request, title, page
 	// never a bare /path — set once here so every page template can build full URLs.
 	data.ServerURL = httputil.BuildURL(r, "")
 	data.SEO = buildSEOPageData(cfg, r, data)
+	if cfg.Server.SEO.NoIndex {
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+	}
 	if prefs.DefaultCategory != "" {
 		data.Category = prefs.DefaultCategory.String()
 	}
@@ -3034,6 +3085,17 @@ func (s *Server) resolveWeatherUnits(r *http.Request) string {
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	responseFormat := httputil.GetPreferredFormat(r)
+	requestedFormat := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	switch requestedFormat {
+	case "html":
+		responseFormat = "text/html"
+	case "json":
+		responseFormat = "application/json"
+	case "rss":
+		responseFormat = "application/rss+xml"
+	case "csv":
+		responseFormat = "text/csv"
+	}
 	prefs := parseSearchPreferences(r.URL.Query().Get("prefs"))
 
 	// Sanitize and validate input
@@ -3078,7 +3140,9 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		s.handleError(w, r, http.StatusBadRequest, i18n.RequestString(r, "search.error_title"), i18n.RequestString(r, "search.empty_query"))
 		return
 	}
-	s.recordFeedQuery(queryStr, time.Now().UTC())
+	if r.Method != http.MethodHead && !isHEADOnlyRequest(r) {
+		s.recordFeedQuery(queryStr, time.Now().UTC())
+	}
 
 	// Check for bang commands
 	if s.config.Search.Bangs.Enabled {
@@ -3175,6 +3239,11 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadGateway, i18n.RequestString(r, "errors.server_error_message"))
 			return
 		}
+		if responseFormat == "application/rss+xml" || responseFormat == "text/csv" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			writeResponseText(w, i18n.RequestString(r, "errors.server_error_message")+"\n")
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		s.renderSearchError(w, r, queryStr, err)
 		return
@@ -3182,6 +3251,20 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	if responseFormat == "application/json" {
 		s.renderJSONSearchResults(w, results)
+		return
+	}
+	if responseFormat == "application/rss+xml" {
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		if err := results.ToRSS(w, httputil.BuildURL(r, r.URL.RequestURI())); err != nil {
+			slog.Error("search: failed to encode RSS results", "err", err)
+		}
+		return
+	}
+	if responseFormat == "text/csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		if err := results.ToCSV(w); err != nil {
+			slog.Error("search: failed to encode CSV results", "err", err)
+		}
 		return
 	}
 

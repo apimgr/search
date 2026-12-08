@@ -142,7 +142,7 @@ func TestIsHttpTool(t *testing.T) {
 		{"insomnia/2021.3.0", true},
 		{"Mozilla/5.0 Chrome", false},
 		{"Lynx/2.8.9", false},
-		{"", true},
+		{"", false},
 	}
 
 	for _, tt := range tests {
@@ -168,6 +168,11 @@ func TestIsNonInteractiveClient(t *testing.T) {
 	if IsNonInteractiveClient(req) {
 		t.Error("Chrome should be interactive")
 	}
+
+	req.Header.Del("User-Agent")
+	if IsNonInteractiveClient(req) {
+		t.Error("an empty User-Agent should default to an interactive browser")
+	}
 }
 
 func TestIsBrowser(t *testing.T) {
@@ -176,6 +181,7 @@ func TestIsBrowser(t *testing.T) {
 		accept    string
 		want      bool
 	}{
+		{"", "", true},
 		{"Mozilla/5.0 Chrome/91.0", "", true},
 		{"Mozilla/5.0 Firefox/89.0", "", true},
 		{"Mozilla/5.0 Safari/605.1", "", true},
@@ -276,8 +282,8 @@ func TestGetPreferredFormat(t *testing.T) {
 		{"our cli", version.APIPrefix + "/status", "search-cli/1.0.0", "", "application/json"},
 		{"http tool", version.APIPrefix + "/status", "curl/7.68.0", "", "text/plain"},
 		{"browser", "/page", "Mozilla/5.0 Chrome", "", "text/html"},
-		{"api path without User-Agent", version.APIPrefix + "/status", "", "", "text/plain"},
-		{"frontend without User-Agent", "/page", "", "", "text/plain"},
+		{"api path without User-Agent", version.APIPrefix + "/status", "", "", "application/json"},
+		{"frontend without User-Agent", "/page", "", "", "text/html"},
 	}
 
 	for _, tt := range tests {

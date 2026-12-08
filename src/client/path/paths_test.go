@@ -204,6 +204,57 @@ func TestConfigFile(t *testing.T) {
 	}
 }
 
+func TestIsWithinConfigDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configDir, err := ConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(configDir, "profile.yml")
+	if within, err := IsWithinConfigDir(inside); err != nil || !within {
+		t.Fatalf("IsWithinConfigDir(%q) = (%t, %v), want inside", inside, within, err)
+	}
+
+	external := filepath.Join(home, "external.yml")
+	if within, err := IsWithinConfigDir(external); err != nil || within {
+		t.Fatalf("IsWithinConfigDir(%q) = (%t, %v), want outside", external, within, err)
+	}
+
+	if runtime.GOOS != "windows" {
+		if err := os.MkdirAll(configDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(configDir, "external-link")
+		if err := os.Symlink(home, link); err != nil {
+			t.Fatal(err)
+		}
+		if within, err := IsWithinConfigDir(filepath.Join(link, "external.yml")); err != nil || within {
+			t.Fatalf("IsWithinConfigDir() followed symlink outside config dir: (%t, %v)", within, err)
+		}
+	}
+}
+
+func TestValidateConfigFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits do not apply to Windows ACLs")
+	}
+	file := filepath.Join(t.TempDir(), "cli.yml")
+	if err := os.WriteFile(file, []byte("auth:\n  token: value\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	readable, err := ValidateConfigFileMode(file)
+	if err != nil || !readable {
+		t.Fatalf("ValidateConfigFileMode() = (%t, %v), want readable warning", readable, err)
+	}
+	if err := os.Chmod(file, 0660); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateConfigFileMode(file); err == nil {
+		t.Fatal("ValidateConfigFileMode() accepted group-writable config")
+	}
+}
+
 // Tests for LogFile
 
 func TestLogFile(t *testing.T) {

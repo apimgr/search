@@ -18,11 +18,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -1105,6 +1105,7 @@ func formatExpandContent(original, final string, redirects []string) string {
 
 // SafeHandler handles safe:{url} queries (URL safety check)
 type SafeHandler struct {
+	reputationKeyMu    sync.RWMutex
 	client             *http.Client
 	apiKey             string
 	reputationEndpoint string
@@ -1133,11 +1134,23 @@ func NewSafeHandler() *SafeHandler {
 	}
 	return &SafeHandler{
 		client:             client,
-		apiKey:             os.Getenv("GOOGLE_SAFE_BROWSING_API_KEY"),
 		reputationEndpoint: "https://safebrowsing.googleapis.com/v4/threatMatches:find",
-		phishTankAPIKey:    os.Getenv("PHISHTANK_API_KEY"),
 		phishTankEndpoint:  "https://checkurl.phishtank.com/checkurl/",
 	}
+}
+
+// SetReputationAPIKeys updates the optional URL reputation credentials.
+func (h *SafeHandler) SetReputationAPIKeys(googleSafeBrowsing, phishTank string) {
+	h.reputationKeyMu.Lock()
+	defer h.reputationKeyMu.Unlock()
+	h.apiKey = googleSafeBrowsing
+	h.phishTankAPIKey = phishTank
+}
+
+func (h *SafeHandler) reputationAPIKeys() (string, string) {
+	h.reputationKeyMu.RLock()
+	defer h.reputationKeyMu.RUnlock()
+	return h.apiKey, h.phishTankAPIKey
 }
 
 // SetDomainBlacklistLookup connects the configured local domain blocklists to
@@ -1228,8 +1241,9 @@ func (h *SafeHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 	}
 	reputationProviders, reputationResponses := 0, 0
 	reputationSafe := true
+	googleSafeBrowsingKey, phishTankKey := h.reputationAPIKeys()
 	if localChecksPassed {
-		if h.apiKey != "" {
+		if googleSafeBrowsingKey != "" {
 			reputationProviders++
 			known, safe := h.checkGoogleSafeBrowsing(ctx, checkedURL)
 			if known {
@@ -1246,7 +1260,7 @@ func (h *SafeHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 			}
 			checks = append(checks, safetyCheck{Name: "Google Safe Browsing", Passed: safe, Known: known, Details: details})
 		}
-		if h.phishTankAPIKey != "" {
+		if phishTankKey != "" {
 			reputationProviders++
 			known, safe, detail := h.checkPhishTank(ctx, checkedURL)
 			if known {
@@ -1309,7 +1323,8 @@ func (h *SafeHandler) HandleDirectQuery(ctx context.Context, term string) (*Answ
 }
 
 func (h *SafeHandler) checkGoogleSafeBrowsing(ctx context.Context, targetURL string) (bool, bool) {
-	if h.apiKey == "" || h.client == nil || h.reputationEndpoint == "" {
+	apiKey, _ := h.reputationAPIKeys()
+	if apiKey == "" || h.client == nil || h.reputationEndpoint == "" {
 		return false, false
 	}
 	endpoint, err := url.Parse(h.reputationEndpoint)
@@ -1317,7 +1332,7 @@ func (h *SafeHandler) checkGoogleSafeBrowsing(ctx context.Context, targetURL str
 		return false, false
 	}
 	query := endpoint.Query()
-	query.Set("key", h.apiKey)
+	query.Set("key", apiKey)
 	endpoint.RawQuery = query.Encode()
 	body, err := json.Marshal(map[string]interface{}{
 		"client": map[string]string{"clientId": "apimgr-search", "clientVersion": "1.0"},
@@ -1422,7 +1437,8 @@ func relatedBlacklistedDomains(domain string, lookup func(string) bool, known bo
 }
 
 func (h *SafeHandler) checkPhishTank(ctx context.Context, targetURL string) (bool, bool, string) {
-	if h.phishTankAPIKey == "" || h.client == nil || h.phishTankEndpoint == "" {
+	_, apiKey := h.reputationAPIKeys()
+	if apiKey == "" || h.client == nil || h.phishTankEndpoint == "" {
 		return false, false, "PhishTank reputation is unavailable"
 	}
 	parsedTarget, err := url.Parse(targetURL)
@@ -1436,7 +1452,7 @@ func (h *SafeHandler) checkPhishTank(ctx context.Context, targetURL string) (boo
 	form := url.Values{
 		"url":     {targetURL},
 		"format":  {"json"},
-		"app_key": {h.phishTankAPIKey},
+		"app_key": {apiKey},
 	}
 	request, err := requestid.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
 	if err != nil {

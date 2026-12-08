@@ -18,13 +18,13 @@
     </span>
     <div class="cookie-buttons">
       {{if .CSRFToken}}
-      <form class="cookie-consent-form" method="post" action="/server/consent">
+      <form class="cookie-consent-form" method="post" action="{{ path "/server/consent" }}">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="decline">
         <button type="submit" class="btn btn-secondary btn-sm">{{t "common.decline"}}</button>
       </form>
-      <form class="cookie-consent-form" method="post" action="/server/consent">
+      <form class="cookie-consent-form" method="post" action="{{ path "/server/consent" }}">
         <input type="hidden" name="csrf_token" value="{{ .CSRFToken }}">
         <input type="hidden" name="return_to" value="{{ .RequestPath }}">
         <input type="hidden" name="choice" value="accept">
@@ -48,7 +48,7 @@
       <h2 id="cookie-preferences-title" class="modal-title">{{t "privacy.cookies_heading"}}</h2>
       <button type="button" class="modal-close" data-action="cookie-preferences-close" aria-label="{{t "common.close"}}">×</button>
     </div>
-    <form id="cookie-preferences-form" method="post" action="/server/consent">
+    <form id="cookie-preferences-form" method="post" action="{{ path "/server/consent" }}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="return_to" value="{{.RequestPath}}">
       <input type="hidden" name="choice" value="save">

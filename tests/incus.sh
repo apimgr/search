@@ -65,13 +65,11 @@ mkdir -p "$BIN_DIR"
 GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
 GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
 export TMP_BASE PROJECT_TMP_DIR GO_CACHE GO_BUILD
-INCUS_NETWORK="${PROJECT_NAME}-test-${CONTAINER_PREFIX##*-}"
-NETWORK_CREATED=0
 
 # Incus images, one per init system: systemd uses the latest Debian stable, OpenRC uses the
 # latest stable Alpine release (update both when new stable releases ship)
 INCUS_IMAGE_SYSTEMD="images:debian/trixie"
-INCUS_IMAGE_OPENRC="images:alpine/3.24"
+INCUS_IMAGE_OPENRC="images:alpine/3.25"
 
 # Resource caps for every instance (the counterparts of DOCKER_CPUS and DOCKER_MEM); override from the environment
 INCUS_CPUS="${INCUS_CPUS:-2}"
@@ -88,9 +86,6 @@ INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 cleanup() {
   local c
   for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
-  if [ "$NETWORK_CREATED" -eq 1 ]; then
-    incus network delete "$INCUS_NETWORK" 2>/dev/null || true
-  fi
   case "$INCUS_TMP" in
     "$RUNS_DIR/$INTERNAL_NAME-"*) rm -rf -- "$INCUS_TMP" ;;
     *)
@@ -109,7 +104,7 @@ BUILD_EPOCH=$(date -u +%s)
 BUILD_SITE=$(if [ -r site.txt ]; then tr -d '\r\n' <site.txt; fi)
 # shellcheck disable=SC2016
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
-  --name "${PROJECT_NAME}-build-$(random_suffix)" \
+  --name "${PROJECT_NAME}-$(random_suffix)" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
   --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" -v "$BIN_DIR:/out" \
@@ -132,7 +127,7 @@ case "$BIN_DIR" in
 esac
 echo "Building the Tor owner SIGKILL integration test into $BIN_DIR..."
 timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
-  --name "${PROJECT_NAME}-tor-test-$(random_suffix)" \
+  --name "${PROJECT_NAME}-$(random_suffix)" \
   --memory="${DOCKER_MEM:-4g}" --cpus="${DOCKER_CPUS:-2}" \
   --cpu-shares="${DOCKER_CPU_SHARES:-256}" \
   -v "$PWD:/app" \
@@ -141,9 +136,6 @@ timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
   -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
   casjaysdev/go:latest go test -c -tags=integration -o /out/tor-owner.test ./src/service
-
-incus network create "$INCUS_NETWORK" >/dev/null
-NETWORK_CREATED=1
 
 REMOTE_LIB=$(
   cat <<'REMOTE_LIB_EOF'
@@ -174,6 +166,61 @@ CONFIG_FILE="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/server.yml"
 port() { awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+port:/ {v=$2; gsub(/[^0-9,]/, "", v); sub(/,.*/, "", v); print v; exit}' "$CONFIG_FILE" 2>/dev/null; }
 api() { echo "http://localhost:$(port)/api/v1/server/healthz"; }
 api_base() { echo "http://localhost:$(port)/api/v1"; }
+api_route_inventory() {
+    local base root spec_file route_file count=0 method path secured verb request_url request_path has_parameter body status
+    base=$(api_base)
+    root="http://localhost:$(port)"
+    spec_file="$TEST_TMP/openapi.json"
+    route_file="$TEST_TMP/api-routes.tsv"
+    if ! curl -q -LSsf --max-time 20 -H 'Accept: application/json' "$base/server/swagger" -o "$spec_file"; then
+        fail "running binary OpenAPI route inventory is unavailable"
+        return 1
+    fi
+    jq -r '
+      . as $document
+      | .paths | to_entries[] | . as $path
+      | $path.value | to_entries[]
+      | select(.key as $method | ["get", "post", "put", "patch", "delete"] | index($method))
+      | [.key, $path.key, (((.value.security // $document.security // []) | length) > 0)]
+      | @tsv
+    ' "$spec_file" > "$route_file" || { fail "could not decode running binary OpenAPI routes"; return 1; }
+    while IFS="$(printf '\t')" read -r method path secured; do
+        [ -n "$method" ] || continue
+        case "$path" in
+            */mcp) count=$((count + 1)); continue ;;
+        esac
+        has_parameter=0
+        case "$path" in *'{'*) has_parameter=1 ;; esac
+        request_path=$(printf '%s' "$path" | sed -E 's/\{[^}]+\}/e2e-fixture/g')
+        request_url="$root$request_path"
+        verb=$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')
+        body='{"query":"api inventory fixture","email":"api-inventory@example.invalid","frequency":"daily","deliver_rss":true,"name":"api-inventory","expires":"never","paused":false}'
+        if [ "$method" = get ]; then
+            case "$path" in
+                */graphql) request_url="$root$request_path?query=%7Bhealth%7Bstatus%7D%7D" ;;
+                *) request_url="$root$request_path?q=api+inventory&query=api+inventory&term=2%2B2&format=json&category=general" ;;
+            esac
+            status=$(curl -q -sS --max-time 20 -H 'Accept: application/json' -o /dev/null -w '%{http_code}' "$request_url" || true)
+        else
+            status=$(curl -q -sS --max-time 20 -X "$verb" -H 'Accept: application/json' -H 'Content-Type: application/json' \
+                -d "$body" -o /dev/null -w '%{http_code}' "$request_url" || true)
+        fi
+        count=$((count + 1))
+        if [ "$secured" = true ]; then
+            [ "$status" = 401 ] || fail "protected route $verb $path returned HTTP $status without credentials, expected 401"
+            continue
+        fi
+        case "$status" in
+            2??|400|409|422) ;;
+            404)
+                [ "$has_parameter" -eq 1 ] || fail "public route $verb $path returned 404"
+                ;;
+            *) fail "public route $verb $path returned HTTP $status" ;;
+        esac
+    done < "$route_file"
+    [ "$count" -gt 0 ] || fail "running binary OpenAPI route inventory was empty"
+    pass "exercised $count canonical API routes from the running binary"
+}
 # The health helper asks for JSON: without an Accept header a curl client gets plain text and every jq check below would fail
 healthz() { curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$(api)"; }
 healthz_up() { healthz | jq -e '.status' >/dev/null; }
@@ -254,6 +301,21 @@ curl -q -LSsf -H 'Accept: application/json' http://localhost:$(port)/server/heal
 # Accept: text/plain
 curl -q -LSsf -H 'Accept: text/plain' http://localhost:$(port)/server/healthz || fail "Accept text/plain"
 
+echo "=== Public API Rate Limit Test ==="
+RATE_LIMIT_HIT=0
+for _ in $(seq 1 300); do
+    RATE_LIMIT_STATUS=$(curl -q -LSs --max-time 2 -o /dev/null -w '%{http_code}' "$(api)" 2>/dev/null || true)
+    if [ "$RATE_LIMIT_STATUS" = 429 ]; then
+        RATE_LIMIT_HIT=1
+        break
+    fi
+done
+if [ "$RATE_LIMIT_HIT" -eq 1 ]; then
+    pass "Public health endpoint returns 429 after the configured burst"
+else
+    fail "Public health endpoint did not enforce its request limit"
+fi
+
 echo "=== Operator-token Authentication Tests ==="
 SECRETS_FILE="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}/secrets.yml"
 OPERATOR_TOKEN=$(awk '/^server:/ {s=1; next} /^[^[:space:]#]/ {s=0} s && /^[[:space:]]+token:/ {sub(/^[[:space:]]+token:[[:space:]]*/, ""); gsub(/^\047|\047$|^\042|\042$/, ""); print; exit}' "$SECRETS_FILE")
@@ -261,9 +323,9 @@ OPERATOR_ROUTE="$(api_base)/alerts"
 http_status() {
     local label="$1" want="$2" url="$3" token="${4:-}" status
     if [ -n "$token" ]; then
-        status=$(curl -q -LSs --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$url" 2>/dev/null || true)
+        status=$(curl -q -LSsf --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$url" 2>/dev/null || true)
     else
-        status=$(curl -q -LSs --max-time 10 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)
+        status=$(curl -q -LSsf --max-time 10 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null || true)
     fi
     printf '%s\n' "$status"
     if [ "$status" = "$want" ]; then pass "$label ($status)"; else fail "$label returned HTTP $status, expected $want"; fi
@@ -272,14 +334,14 @@ check "operator token was loaded from secrets.yml" test -n "$OPERATOR_TOKEN"
 http_status "missing operator token rejected" 401 "$OPERATOR_ROUTE" >/dev/null
 http_status "wrong operator token rejected" 401 "$OPERATOR_ROUTE" "adm_invalid_test_token" >/dev/null
 http_status "operator token accepted" 200 "$OPERATOR_ROUTE" "$OPERATOR_TOKEN" >/dev/null
-PRIMARY_RESULT=$(curl -q -LSs --max-time 15 -H 'Content-Type: application/json' -d '{"query":"incus operator auth test","email":"incus-test@example.invalid","frequency":"daily","deliver_rss":"true"}' -w '\n%{http_code}' "$(api_base)/alerts" 2>/dev/null || true)
+PRIMARY_RESULT=$(curl -q -LSsf --max-time 15 -H 'Content-Type: application/json' -d '{"query":"incus operator auth test","email":"incus-test@example.invalid","frequency":"daily","deliver_rss":"true"}' -w '\n%{http_code}' "$(api_base)/alerts" 2>/dev/null || true)
 PRIMARY_STATUS=${PRIMARY_RESULT##*$'\n'}
 PRIMARY_BODY=${PRIMARY_RESULT%$'\n'*}
 OWNER_TOKEN=$(printf '%s' "$PRIMARY_BODY" | jq -r '.data.owner_token // empty' 2>/dev/null || true)
 if [ "$PRIMARY_STATUS" = "201" ] && [ -n "$OWNER_TOKEN" ]; then
     pass "owner token issued by the test alert for authorization coverage (201)"
     http_status "valid owner token forbidden on operator route" 403 "$OPERATOR_ROUTE" "$OWNER_TOKEN" >/dev/null
-    LINKED_RESULT=$(curl -q -LSs --max-time 15 -X POST -H "Authorization: Bearer $OWNER_TOKEN" -H 'Content-Type: application/json' -d '{"name":"incus-test","expires":"never"}' -w '\n%{http_code}' "$(api_base)/server/preferences/tokens" 2>/dev/null || true)
+    LINKED_RESULT=$(curl -q -LSsf --max-time 15 -X POST -H "Authorization: Bearer $OWNER_TOKEN" -H 'Content-Type: application/json' -d '{"name":"incus-test","expires":"never"}' -w '\n%{http_code}' "$(api_base)/server/preferences/tokens" 2>/dev/null || true)
     LINKED_STATUS=${LINKED_RESULT##*$'\n'}
     LINKED_BODY=${LINKED_RESULT%$'\n'*}
     LINKED_TOKEN=$(printf '%s' "$LINKED_BODY" | jq -r '.data.linked_token // empty' 2>/dev/null || true)
@@ -300,7 +362,7 @@ else
     curl -q -LSsf --max-time 20 "http://localhost:$(port)/alerts/manage/$ALERT_MANAGE_TOKEN" -o /dev/null \
         && pass "Alert management page renders" \
         || fail "Alert management page"
-    RSS_STATUS=$(curl -q -LSs --max-time 15 -o "$TEST_TMP/alert.rss" -w '%{http_code}' \
+    RSS_STATUS=$(curl -q -LSsf --max-time 15 -o "$TEST_TMP/alert.rss" -w '%{http_code}' \
         "http://localhost:$(port)/api/v1/alerts/$ALERT_RSS_TOKEN/rss" 2>/dev/null || true)
     if [ "$RSS_STATUS" = "200" ] && grep -q -- '<rss' "$TEST_TMP/alert.rss"; then
         pass "private alert RSS feed returns XML"
@@ -308,18 +370,18 @@ else
         fail "private alert RSS feed returned HTTP $RSS_STATUS or invalid XML"
     fi
     http_status "read alert by management token" 200 "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" >/dev/null
-    PATCH_STATUS=$(curl -q -LSs --max-time 10 -X PATCH -H 'Content-Type: application/json' \
+    PATCH_STATUS=$(curl -q -LSsf --max-time 10 -X PATCH -H 'Content-Type: application/json' \
         -d '{"paused":"true"}' -o /dev/null -w '%{http_code}' "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
     if [ "$PATCH_STATUS" = "200" ]; then pass "pause alert"; else fail "pause alert returned HTTP $PATCH_STATUS"; fi
-    PATCH_STATUS=$(curl -q -LSs --max-time 10 -X PATCH -H 'Content-Type: application/json' \
+    PATCH_STATUS=$(curl -q -LSsf --max-time 10 -X PATCH -H 'Content-Type: application/json' \
         -d '{"paused":"false"}' -o /dev/null -w '%{http_code}' "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
     if [ "$PATCH_STATUS" = "200" ]; then pass "resume alert"; else fail "resume alert returned HTTP $PATCH_STATUS"; fi
-    DELETE_STATUS=$(curl -q -LSs --max-time 10 -X DELETE -o /dev/null -w '%{http_code}' \
+    DELETE_STATUS=$(curl -q -LSsf --max-time 10 -X DELETE -o /dev/null -w '%{http_code}' \
         "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" 2>/dev/null || true)
     if [ "$DELETE_STATUS" = "204" ]; then pass "delete alert"; else fail "delete alert returned HTTP $DELETE_STATUS"; fi
     http_status "deleted alert token is rejected" 404 "$(api_base)/alerts/$ALERT_MANAGE_TOKEN" >/dev/null
 fi
-QUERY_STATUS=$(curl -q -LSs --max-time 10 -o /dev/null -w '%{http_code}' "${OPERATOR_ROUTE}?token=${OPERATOR_TOKEN}" 2>/dev/null || true)
+QUERY_STATUS=$(curl -q -LSsf --max-time 10 -o /dev/null -w '%{http_code}' "${OPERATOR_ROUTE}?token=${OPERATOR_TOKEN}" 2>/dev/null || true)
 if [ "$QUERY_STATUS" = "401" ]; then pass "query-string operator token rejected (401)"; else fail "query-string operator token returned HTTP $QUERY_STATUS"; fi
 
 echo "=== Project-Specific Endpoint Tests ==="
@@ -331,6 +393,7 @@ curl -q -LSsf --max-time 20 "$(api_base)/search/related?q=test" -o /dev/null || 
 curl -q -LSsf --max-time 20 "$(api_base)/categories" -o /dev/null || fail "Category catalog API"
 curl -q -LSsf --max-time 20 "$(api_base)/bangs" -o /dev/null || fail "Bang catalog API"
 curl -q -LSsf --max-time 20 "$(api_base)/instant?q=2+2" -o /dev/null || fail "Instant answer API"
+api_route_inventory || true
 
 echo "=== Frontend Content Negotiation Tests ==="
 HTML_HEADERS=$(curl -q -LSsf --max-time 20 -H 'Accept: text/html' -D - -o /dev/null "http://localhost:$(port)/")
@@ -598,7 +661,7 @@ run_mode() {
   CONTAINERS+=("$container")
 
   echo "=== [$init] Launching Incus container ($image) ==="
-  incus launch "$image" "$container" --network "$INCUS_NETWORK" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
+  incus launch "$image" "$container" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
   wait_boot "$container" "$init"
 
   echo "=== [$init] Installing test tools, tor and i2pd ==="

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/apimgr/search/src/common/closeutil"
 	commonhttputil "github.com/apimgr/search/src/common/httputil"
 	"github.com/apimgr/search/src/common/i18n"
+	"github.com/apimgr/search/src/common/urlutil"
 )
 
 // Sentinel errors used by callers (see cmd.ExitCodeForError) to select the
@@ -126,11 +129,25 @@ type Client struct {
 	BaseURL string
 	Token   string
 	// Per AI.md PART 32: --user flag for user/org context
-	UserContext string
-	HTTPClient  *http.Client
+	UserContext   string
+	HTTPClient    *http.Client
+	responseCache ResponseCache
 	// Debug enables verbose request/response tracing to stderr.
 	// Per AI.md PART 32 debug-mode example: log.Printf-style diagnostics.
 	Debug bool
+}
+
+// ResponseCache stores only public, successful GET responses for reuse by CLI requests.
+type ResponseCache interface {
+	GetCLIResponseCache(key string) ([]byte, bool)
+	StoreCLIResponseCache(key string, data []byte)
+	StoreCLIResponseCacheWithTTL(key string, data []byte, ttl time.Duration)
+	Clear()
+}
+
+// SetResponseCache attaches the user-scoped CLI cache to this client.
+func (c *Client) SetResponseCache(cache ResponseCache) {
+	c.responseCache = cache
 }
 
 // NewClient creates a new API client
@@ -320,6 +337,7 @@ type Preferences struct {
 type Alert struct {
 	// Core alert data nested under "alert" key in the API response
 	AlertData   map[string]interface{} `json:"alert,omitempty"`
+	OwnerToken  string                 `json:"owner_token,omitempty"`
 	ManageToken string                 `json:"manage_token,omitempty"`
 	ManageURL   string                 `json:"manage_url,omitempty"`
 	RSSToken    string                 `json:"rss_token,omitempty"`
@@ -359,12 +377,10 @@ type UpdateAlertRequest struct {
 
 // Search performs a search query
 func (c *Client) Search(query string, page, perPage int) (*SearchResponse, error) {
-	params := url.Values{}
-	params.Set("q", query)
-	params.Set("page", fmt.Sprintf("%d", page))
-	params.Set("limit", fmt.Sprintf("%d", perPage))
-
-	resp, err := c.get(searchapi.APIPrefix + "/search?" + params.Encode())
+	searchURL := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/search", nil, map[string]string{
+		"q": query, "page": strconv.Itoa(page), "limit": strconv.Itoa(perPage),
+	})
+	resp, err := c.get(searchURL)
 	if err != nil {
 		return nil, err
 	}
@@ -456,10 +472,8 @@ func (c *Client) CheckAuth() (string, error) {
 
 // GetRelatedSearches returns related search suggestions from GET /api/v1/search/related
 func (c *Client) GetRelatedSearches(query string) ([]string, error) {
-	params := url.Values{}
-	params.Set("q", query)
-
-	resp, err := c.get(searchapi.APIPrefix + "/search/related?" + params.Encode())
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/search/related", nil, map[string]string{"q": query})
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -481,10 +495,8 @@ func (c *Client) GetRelatedSearches(query string) ([]string, error) {
 
 // GetAutocomplete returns autocomplete suggestions from GET /api/v1/autocomplete
 func (c *Client) GetAutocomplete(query string) ([]string, error) {
-	params := url.Values{}
-	params.Set("q", query)
-
-	resp, err := c.get(searchapi.APIPrefix + "/autocomplete?" + params.Encode())
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/autocomplete", nil, map[string]string{"q": query})
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +536,8 @@ func (c *Client) GetEngines() ([]EngineStatus, error) {
 
 // GetEngineByID returns status information for a specific engine from GET /api/v1/engines/{id}
 func (c *Client) GetEngineByID(id string) (*EngineStatus, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/engines/" + url.PathEscape(id))
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/engines/{id}", map[string]string{"id": id}, nil)
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -608,7 +621,7 @@ func (c *Client) GetWidgets() ([]Widget, error) {
 
 // GetWidgetData fetches data for a specific widget from GET /api/v1/widgets/{name}
 func (c *Client) GetWidgetData(name string, params url.Values) (*WidgetData, error) {
-	path := searchapi.APIPrefix + "/widgets/" + url.PathEscape(name)
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/widgets/{name}", map[string]string{"name": name}, nil)
 	if len(params) > 0 {
 		path += "?" + params.Encode()
 	}
@@ -633,10 +646,8 @@ func (c *Client) GetWidgetData(name string, params url.Values) (*WidgetData, err
 
 // GetInstantAnswer fetches an instant answer for a query from GET /api/v1/instant
 func (c *Client) GetInstantAnswer(query string) (*InstantAnswer, error) {
-	params := url.Values{}
-	params.Set("q", query)
-
-	resp, err := c.get(searchapi.APIPrefix + "/instant?" + params.Encode())
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/instant", nil, map[string]string{"q": query})
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +667,8 @@ func (c *Client) GetInstantAnswer(query string) (*InstantAnswer, error) {
 
 // GetDirectAnswer fetches a direct answer for a slug from GET /api/v1/direct/{slug}
 func (c *Client) GetDirectAnswer(slug string) (*DirectAnswer, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/direct/" + url.PathEscape(slug))
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/direct/{slug}", map[string]string{"slug": slug}, nil)
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -726,7 +738,8 @@ func (c *Client) CreateAlert(req *CreateAlertRequest) (*Alert, error) {
 
 // GetAlert retrieves a search alert by manage token via GET /api/v1/alerts/{manageToken}
 func (c *Client) GetAlert(manageToken string) (*Alert, error) {
-	resp, err := c.get(searchapi.APIPrefix + "/alerts/" + url.PathEscape(manageToken))
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/alerts/{token}", map[string]string{"token": manageToken}, nil)
+	resp, err := c.get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -746,7 +759,8 @@ func (c *Client) GetAlert(manageToken string) (*Alert, error) {
 
 // UpdateAlert updates a search alert by manage token via PATCH /api/v1/alerts/{manageToken}
 func (c *Client) UpdateAlert(manageToken string, req *UpdateAlertRequest) (*Alert, error) {
-	resp, err := c.doRequest("PATCH", searchapi.APIPrefix+"/alerts/"+url.PathEscape(manageToken), req)
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/alerts/{token}", map[string]string{"token": manageToken}, nil)
+	resp, err := c.doRequest("PATCH", path, req)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +780,8 @@ func (c *Client) UpdateAlert(manageToken string, req *UpdateAlertRequest) (*Aler
 
 // DeleteAlert deletes a search alert by manage token via DELETE /api/v1/alerts/{manageToken}
 func (c *Client) DeleteAlert(manageToken string) error {
-	resp, err := c.doRequest("DELETE", searchapi.APIPrefix+"/alerts/"+url.PathEscape(manageToken), nil)
+	path := urlutil.BuildAPIURL("", searchapi.APIPrefix+"/alerts/{token}", map[string]string{"token": manageToken}, nil)
+	resp, err := c.doRequest("DELETE", path, nil)
 	if err != nil {
 		return err
 	}
@@ -879,12 +894,12 @@ func (c *Client) get(path string) (*http.Response, error) {
 	return c.doRequest("GET", path, nil)
 }
 
-// acceptLanguage resolves the Accept-Language header value from the --lang flag
-// (exported as SEARCH_LANG by cmd.initConfig) or the POSIX locale environment.
+// acceptLanguage resolves the Accept-Language header from the --lang flag as
+// the POSIX locale environment.
 // It normalizes locale strings such as "en_US.UTF-8" to the BCP 47 form "en-US"
 // and returns "" when no usable language is set.
 func acceptLanguage() string {
-	for _, key := range []string{"SEARCH_LANG", "LC_ALL", "LANG"} {
+	for _, key := range []string{"LC_ALL", "LANG"} {
 		v := strings.TrimSpace(os.Getenv(key))
 		if v == "" || v == "C" || v == "POSIX" {
 			continue
@@ -914,7 +929,11 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 		bodyReader = strings.NewReader(string(bodyBytes))
 	}
 
-	req, err := http.NewRequest(method, c.BaseURL+path, bodyReader)
+	requestURL := urlutil.BuildAPIURL(c.BaseURL, path, nil, nil)
+	if requestURL == "" {
+		return nil, apiDiagnostic("client.api.request_failed", ErrInvalidServerURL)
+	}
+	req, err := http.NewRequest(method, requestURL, bodyReader)
 	if err != nil {
 		return nil, apiDiagnostic("client.api.request_failed", err)
 	}
@@ -933,6 +952,19 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	cacheKey := responseCacheKey(req)
+	cacheAllowed := c.responseCache != nil && responseCacheRequestAllowed(req) && !c.clientWillSendCookies(req)
+	if method == http.MethodGet && cacheAllowed {
+		if cachedBody, found := c.responseCache.GetCLIResponseCache(cacheKey); found {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     http.StatusText(http.StatusOK),
+				Header:     http.Header{"Cache-Control": []string{"public"}},
+				Body:       io.NopCloser(bytes.NewReader(cachedBody)),
+				Request:    req,
+			}, nil
+		}
 	}
 
 	if c.Debug {
@@ -972,5 +1004,84 @@ func (c *Client) doRequest(method, path string, body interface{}) (*http.Respons
 		}
 	}
 
+	if c.responseCache != nil {
+		if method != http.MethodGet && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
+			c.responseCache.Clear()
+		} else if method == http.MethodGet && cacheAllowed && cacheablePublicResponse(req, resp) {
+			responseBody, readErr := io.ReadAll(resp.Body)
+			if readErr != nil {
+				closeutil.Close(resp.Body)
+				return nil, apiDiagnostic("client.api.invalid_response", readErr)
+			}
+			closeutil.Close(resp.Body)
+			resp.Body = io.NopCloser(bytes.NewReader(responseBody))
+			if maxAge, found := responseMaxAge(resp.Header); found {
+				c.responseCache.StoreCLIResponseCacheWithTTL(cacheKey, responseBody, time.Duration(maxAge)*time.Second)
+			} else {
+				c.responseCache.StoreCLIResponseCache(cacheKey, responseBody)
+			}
+		}
+	}
 	return resp, nil
+}
+
+func responseMaxAge(headers http.Header) (int64, bool) {
+	for _, directive := range strings.Split(strings.ToLower(headers.Get("Cache-Control")), ",") {
+		name, value, hasValue := strings.Cut(strings.TrimSpace(directive), "=")
+		if name != "max-age" || !hasValue {
+			continue
+		}
+		seconds, err := strconv.ParseInt(strings.Trim(strings.TrimSpace(value), `"`), 10, 64)
+		maximumSeconds := int64(^uint64(0)>>1) / int64(time.Second)
+		if err == nil && seconds >= 0 && seconds <= maximumSeconds {
+			return seconds, true
+		}
+	}
+	return 0, false
+}
+
+func (c *Client) clientWillSendCookies(request *http.Request) bool {
+	if request.Header.Get("Cookie") != "" {
+		return true
+	}
+	return c.HTTPClient != nil && c.HTTPClient.Jar != nil
+}
+
+func responseCacheKey(request *http.Request) string {
+	canonicalURL := *request.URL
+	canonicalURL.RawQuery = canonicalURL.Query().Encode()
+	return request.Method + "\n" + canonicalURL.String() + "\n" + request.Header.Get("Accept") + "\n" + request.Header.Get("Accept-Language")
+}
+
+func responseCachePathAllowed(path string) bool {
+	for _, segment := range strings.Split(strings.ToLower(path), "/") {
+		switch segment {
+		case "server", "admin", "setup", "preferences", "alerts", "token", "captcha", "owner", "autodiscover":
+			return false
+		}
+	}
+	return true
+}
+
+func cacheablePublicResponse(request *http.Request, response *http.Response) bool {
+	if request.Method != http.MethodGet || !responseCacheRequestAllowed(request) || response.StatusCode != http.StatusOK {
+		return false
+	}
+	if len(response.Header.Values("Set-Cookie")) > 0 {
+		return false
+	}
+	sharedCacheAllowed := false
+	for _, directive := range strings.Split(strings.ToLower(response.Header.Get("Cache-Control")), ",") {
+		switch strings.TrimSpace(directive) {
+		case "public":
+			sharedCacheAllowed = true
+		case "private", "no-store", "no-cache":
+			return false
+		}
+	}
+	return sharedCacheAllowed
+}
+
+func responseCacheRequestAllowed(request *http.Request) bool {
+	return request.Method == http.MethodGet && request.Header.Get("Authorization") == "" && request.Header.Get("Cookie") == "" && responseCachePathAllowed(request.URL.Path)
 }

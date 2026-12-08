@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,10 +103,55 @@ func newBrowserContextWithConsent(t *testing.T, timeout time.Duration, grantEsse
 	}
 
 	t.Cleanup(cancelBrowser)
+	captureFailureArtifacts(t, ctx)
 
 	tctx, tcancel := context.WithTimeout(ctx, timeout)
 	t.Cleanup(tcancel)
 	return tctx
+}
+
+func captureFailureArtifacts(t *testing.T, ctx context.Context) {
+	artifactRoot := strings.TrimSpace(os.Getenv("E2E_ARTIFACT_DIR"))
+	if artifactRoot == "" {
+		return
+	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		if err := os.MkdirAll(artifactRoot, 0700); err != nil {
+			t.Logf("create E2E failure artifact directory: %v", err)
+			return
+		}
+		name := strings.NewReplacer("/", "_", "\\", "_", " ", "_").Replace(t.Name())
+		var pageHTML string
+		if err := chromedp.Run(ctx, chromedp.OuterHTML("html", &pageHTML)); err != nil {
+			t.Logf("capture failed-test page HTML: %v", err)
+		} else if pageHTML != "" {
+			if err := os.WriteFile(filepath.Join(artifactRoot, name+".html"), []byte(pageHTML), 0600); err != nil {
+				t.Logf("write failed-test page HTML: %v", err)
+			}
+		}
+		var screenshot []byte
+		if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&screenshot)); err != nil {
+			t.Logf("capture failed-test screenshot: %v", err)
+		} else if len(screenshot) > 0 {
+			if err := os.WriteFile(filepath.Join(artifactRoot, name+".png"), screenshot, 0600); err != nil {
+				t.Logf("write failed-test screenshot: %v", err)
+			}
+		}
+		if logRoot := strings.TrimSpace(os.Getenv("LOG_DIR")); logRoot != "" {
+			for _, logName := range []string{"server.log", "error.log"} {
+				logData, err := os.ReadFile(filepath.Join(logRoot, logName))
+				if err != nil {
+					continue
+				}
+				if err := os.WriteFile(filepath.Join(artifactRoot, name+"-"+logName), logData, 0600); err != nil {
+					t.Logf("copy E2E server log: %v", err)
+				}
+			}
+		}
+	})
 }
 
 func clickAndWaitForMainFrameNavigation(ctx context.Context, selector string) error {

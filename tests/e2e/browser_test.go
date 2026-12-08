@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -195,9 +194,7 @@ func TestBrowserVideoSearchRendersPeerTubePreviewMetadata(t *testing.T) {
 }
 
 func TestBrowserServiceWorkerServesOfflineFallback(t *testing.T) {
-	sharedSite := newTestSite(t)
-	site := httptest.NewServer(sharedSite.Config.Handler)
-	t.Cleanup(site.Close)
+	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	var controlled bool
 	var stored bool
@@ -218,7 +215,6 @@ func TestBrowserServiceWorkerServesOfflineFallback(t *testing.T) {
 	if !stored {
 		t.Fatal("page did not store translated offline strings for the service worker")
 	}
-	site.Close()
 	if err := chromedp.Run(ctx,
 		network.Enable(),
 		network.OverrideNetworkState(true, 0, -1, -1),
@@ -234,44 +230,12 @@ func TestBrowserServiceWorkerServesOfflineFallback(t *testing.T) {
 }
 
 func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *testing.T) {
-	sharedSite := newTestSite(t)
-	var retryRequests atomic.Int32
-	var unavailableRequests atomic.Int32
-	var timeoutRequests atomic.Int32
-	closeRequest := func(writer http.ResponseWriter) {
-		hijacker, ok := writer.(http.Hijacker)
-		if !ok {
-			t.Error("test server response writer does not support connection hijacking")
-			return
-		}
-		connection, _, err := hijacker.Hijack()
-		if err != nil {
-			t.Errorf("hijack failed navigation: %v", err)
-			return
-		}
-		_ = connection.Close()
+	site := newTestSite(t)
+	resetResponse, err := http.Post(site.URL+"/__e2e/reset", "", nil)
+	if err != nil {
+		t.Fatalf("reset E2E browser fixture counters: %v", err)
 	}
-	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/__e2e/retry-navigation":
-			if retryRequests.Add(1) == 1 {
-				closeRequest(writer)
-				return
-			}
-			writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = io.WriteString(writer, `<!doctype html><html lang="en"><head><title>Retry succeeded</title></head><body><main><h1>Retry succeeded</h1></main></body></html>`)
-		case "/__e2e/unavailable-navigation":
-			unavailableRequests.Add(1)
-			closeRequest(writer)
-		case "/__e2e/timeout-navigation":
-			timeoutRequests.Add(1)
-			<-request.Context().Done()
-		default:
-			sharedSite.Config.Handler.ServeHTTP(writer, request)
-		}
-	})
-	site := httptest.NewServer(handler)
-	t.Cleanup(site.Close)
+	_ = resetResponse.Body.Close()
 	ctx := newBrowserContext(t)
 	var controlled bool
 	var title string
@@ -293,8 +257,9 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 	); err != nil {
 		t.Fatalf("service worker did not recover on its navigation retry: %v", err)
 	}
-	if title != "Retry succeeded" || retryRequests.Load() != 2 {
-		t.Fatalf("navigation retries = %d and title = %q; want a retry followed by the page", retryRequests.Load(), title)
+	counts := readE2EBrowserFixtureCounts(t, site)
+	if title != "Retry succeeded" || counts["retry"] != 2 {
+		t.Fatalf("navigation retries = %d and title = %q; want a retry followed by the page", counts["retry"], title)
 	}
 	if err := chromedp.Run(ctx,
 		chromedp.Navigate(site.URL+"/__e2e/unavailable-navigation"),
@@ -303,8 +268,9 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 	); err != nil {
 		t.Fatalf("service worker unavailable fallback: %v", err)
 	}
-	if unavailableRequests.Load() < 2 {
-		t.Fatalf("failed navigation requests = %d, want initial attempt and one retry", unavailableRequests.Load())
+	counts = readE2EBrowserFixtureCounts(t, site)
+	if counts["unavailable"] < 2 {
+		t.Fatalf("failed navigation requests = %d, want initial attempt and one retry", counts["unavailable"])
 	}
 	for _, marker := range []string{"The site did not respond", `name="color-scheme" content="dark light"`, `http-equiv="refresh" content="10"`} {
 		if !strings.Contains(document, marker) && !strings.Contains(body, marker) {
@@ -317,15 +283,28 @@ func TestBrowserServiceWorkerRetriesAndDistinguishesUnavailableFromOffline(t *te
 	); err != nil {
 		t.Fatalf("service worker timeout fallback: %v", err)
 	}
-	if timeoutRequests.Load() != 1 || !strings.Contains(body, "The site did not respond") {
-		t.Fatalf("timed out navigation requests = %d and body = %q, want no retry and the unavailable fallback", timeoutRequests.Load(), body)
+	counts = readE2EBrowserFixtureCounts(t, site)
+	if counts["timeout"] != 1 || !strings.Contains(body, "The site did not respond") {
+		t.Fatalf("timed out navigation requests = %d and body = %q, want no retry and the unavailable fallback", counts["timeout"], body)
 	}
 }
 
+func readE2EBrowserFixtureCounts(t *testing.T, site *httptest.Server) map[string]int32 {
+	t.Helper()
+	response, err := http.Get(site.URL + "/__e2e/state")
+	if err != nil {
+		t.Fatalf("read E2E browser fixture counters: %v", err)
+	}
+	defer response.Body.Close()
+	var counts map[string]int32
+	if err := json.NewDecoder(response.Body).Decode(&counts); err != nil {
+		t.Fatalf("decode E2E browser fixture counters: %v", err)
+	}
+	return counts
+}
+
 func TestBrowserServiceWorkerLeavesAPIAliasesNetworkOnly(t *testing.T) {
-	sharedSite := newTestSite(t)
-	site := httptest.NewServer(sharedSite.Config.Handler)
-	t.Cleanup(site.Close)
+	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	var controlled bool
 	var results string
@@ -339,8 +318,9 @@ func TestBrowserServiceWorkerLeavesAPIAliasesNetworkOnly(t *testing.T) {
 	if !controlled {
 		t.Fatal("page did not become controlled by the service worker")
 	}
-	site.Close()
 	if err := chromedp.Run(ctx,
+		network.Enable(),
+		network.OverrideNetworkState(true, 0, -1, -1),
 		chromedp.Poll(`Promise.all([
 			'/api/v1/server/healthz', '/graphql', '/api/graphql', '/mcp', '/api/mcp'
 		].map(path => {
@@ -358,9 +338,7 @@ func TestBrowserServiceWorkerLeavesAPIAliasesNetworkOnly(t *testing.T) {
 }
 
 func TestBrowserServiceWorkerCachesPublicPageByThemeLanguageAndConsent(t *testing.T) {
-	sharedSite := newTestSite(t)
-	site := httptest.NewServer(sharedSite.Config.Handler)
-	t.Cleanup(site.Close)
+	site := newTestSite(t)
 	ctx := newBrowserContext(t)
 	setVariantCookies := func(theme string) chromedp.Action {
 		return chromedp.Tasks{
@@ -407,7 +385,6 @@ func TestBrowserServiceWorkerCachesPublicPageByThemeLanguageAndConsent(t *testin
 	if variants != 2 {
 		t.Fatalf("cached public page variants = %d, want separate dark and light entries", variants)
 	}
-	site.Close()
 	var document string
 	if err := chromedp.Run(ctx,
 		network.OverrideNetworkState(true, 0, -1, -1),
@@ -2450,7 +2427,6 @@ func TestBrowserErrorPageNoConsoleErrors(t *testing.T) {
 
 func TestBrowserRecoveredPanicShowsLastResortErrorPage(t *testing.T) {
 	site := newPanicTestSite(t)
-	t.Cleanup(site.Close)
 	ctx := newBrowserContext(t)
 	pf := watchForFailures(ctx)
 	var html string

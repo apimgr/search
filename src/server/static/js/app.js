@@ -1,4 +1,5 @@
 const API_BASE_PATH = document.documentElement.dataset.apiBase;
+const SITE_BASE_PATH = (document.documentElement.dataset.basePath || '').replace(/\/+$/, '');
 
 function appendBodyDialog(dialog) {
     const bodyScript = Array.from(document.body.children).find(function(child) {
@@ -559,7 +560,7 @@ function appendBanner(banner) {
         var prefs = getActiveSearchPreferences();
         var urlPrefs = getURLPreferenceString();
 
-        document.querySelectorAll('form[action="/search"]').forEach(function(form) {
+        document.querySelectorAll('form[action$="/search"]').forEach(function(form) {
             upsertHiddenField(form, 'safe_search', prefs.safe_search);
             upsertHiddenField(form, 'per_page', prefs.results_per_page);
             if (urlPrefs) {
@@ -809,7 +810,7 @@ function appendBanner(banner) {
     // COOKIE CONSENT
     // ========================================================================
     function initCCPA() {
-        document.querySelectorAll('form[action="/server/ccpa"]').forEach(function(form) {
+        document.querySelectorAll('form[action$="/server/ccpa"]').forEach(function(form) {
             form.addEventListener('submit', function(event) {
                 event.preventDefault();
                 submitServerOwnedForm(form);
@@ -1795,7 +1796,7 @@ function appendBanner(banner) {
             // Focus search with / and open preferences with s.
             if (e.key === 's' && !isInputFocused()) {
                 e.preventDefault();
-                window.location.assign('/server/preferences');
+                window.location.assign(SITE_BASE_PATH + '/server/preferences');
                 return;
             }
 
@@ -2901,7 +2902,7 @@ function appendBanner(banner) {
                     }
                     newWorker.addEventListener('statechange', function() {
                         if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                            showUpdateNotification();
+                            showUpdateNotification(newWorker);
                         }
                     });
                 });
@@ -2919,7 +2920,15 @@ function appendBanner(banner) {
     // Show the PWA update banner. Per AI.md PART 16 the overlay stacking order is
     // cookie consent -> announcements -> PWA update; the update banner sits above
     // the cookie banner via its z-index (see .update-banner in public.css).
-    function showUpdateNotification() {
+    function isInstalledApp() {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+
+    function showUpdateNotification(worker) {
+        if (!isInstalledApp()) {
+            if (worker) worker.postMessage({ type: 'SKIP_WAITING' });
+            return;
+        }
         if (document.querySelector('.update-banner')) {
             return;
         }
@@ -4382,7 +4391,8 @@ function appendBanner(banner) {
             } catch (error) {
                 return;
             }
-            if (destination.origin !== window.location.origin || destination.pathname !== '/server/preferences' || window.location.pathname === '/server/preferences') return;
+            var preferencesPath = SITE_BASE_PATH + '/server/preferences';
+            if (destination.origin !== window.location.origin || destination.pathname !== preferencesPath || window.location.pathname === preferencesPath) return;
 
             event.preventDefault();
             activeURL = destination.href;
@@ -4821,7 +4831,7 @@ function appendBanner(banner) {
         widgets.forEach(function(wt) {
             params.append('widget', wt);
         });
-        return window.fetchWithTimeout('/server/preferences/widgets', {
+        return window.fetchWithTimeout(SITE_BASE_PATH + '/server/preferences/widgets', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: params.toString(),
@@ -7349,7 +7359,7 @@ function appendBanner(banner) {
                 '</summary>' +
                 '<div class="paa-answer">' +
                     (q.answer ? '<p>' + escapeHtml(q.answer) + '</p>' : '<p class="paa-loading">' + escapeHtml(t('common.loading', 'Loading...')) + '</p>') +
-                    '<a href="/search?q=' + encodeURIComponent(q.question) + '" class="paa-link">' + escapeHtml(t('search.search_for_this', 'Search for this')) + '</a>' +
+                    '<a href="' + escapeHtml(SITE_BASE_PATH + '/search?q=' + encodeURIComponent(q.question)) + '" class="paa-link">' + escapeHtml(t('search.search_for_this', 'Search for this')) + '</a>' +
                 '</div>' +
             '</details>';
         });

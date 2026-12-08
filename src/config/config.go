@@ -89,6 +89,8 @@ type ServerConfig struct {
 	// needsSave records normalization performed while loading a config file.
 	needsSave               bool
 	configMigrationDegraded bool
+	secretsUnreadable       bool
+	serverTokenInvalid      bool
 	generatedSecretPaths    []string
 	serverTokenRegenerated  bool
 	legacyAppSecretValues   map[string]string
@@ -325,6 +327,23 @@ func (c *ServerConfig) MarkConfigurationMigrationDegraded() {
 	c.configMigrationDegraded = true
 }
 
+// DegradedReasons returns public-safe reasons that do not have a component check.
+func (c *ServerConfig) DegradedReasons() []string {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var reasons []string
+	if c.serverTokenInvalid {
+		reasons = append(reasons, "server_token_invalid")
+	}
+	if c.secretsUnreadable {
+		reasons = append(reasons, "secrets_unreadable")
+	}
+	return reasons
+}
+
 // ServerTokenRegenerated reports whether loading this configuration generated
 // a replacement operator token during the current initialization.
 func (c *ServerConfig) ServerTokenRegenerated() bool {
@@ -366,9 +385,12 @@ var restartRequiredSettings = []string{
 	"server.port",
 	"server.address",
 	"server.daemonize",
-	"ssl.",
+	"server.pidfile",
+	"ssl.enabled",
+	"ssl.cert",
+	"ssl.key",
+	"ssl.min_version",
 	"database.",
-	"tor.",
 }
 
 func requiresRestart(setting string) bool {
@@ -378,6 +400,23 @@ func requiresRestart(setting string) bool {
 		}
 	}
 	return false
+}
+
+func tlsListenerRestartSettings(first, second SSLConfig) []string {
+	var changed []string
+	if first.Enabled != second.Enabled {
+		changed = append(changed, "ssl.enabled")
+	}
+	if first.CertFile != second.CertFile {
+		changed = append(changed, "ssl.cert")
+	}
+	if first.KeyFile != second.KeyFile {
+		changed = append(changed, "ssl.key")
+	}
+	if first.MinVersion != second.MinVersion {
+		changed = append(changed, "ssl.min_version")
+	}
+	return changed
 }
 
 // SetPath sets the config file path for reload
@@ -436,6 +475,8 @@ func (c *ServerConfig) Reload() error {
 		c.runtimeOverrides = newCfg.runtimeOverrides
 		c.logsLevelExplicit = newCfg.logsLevelExplicit
 		c.serverTokenRegenerated = newCfg.serverTokenRegenerated
+		c.secretsUnreadable = newCfg.secretsUnreadable
+		c.serverTokenInvalid = newCfg.serverTokenInvalid
 
 		// Snapshot the restart-required values before overwriting, then copy
 		// all reloadable settings and categorize changes (AI.md PART 12:
@@ -443,9 +484,11 @@ func (c *ServerConfig) Reload() error {
 		oldServer := c.Server
 		portChanged := newCfg.Server.Port != oldServer.Port
 		addressChanged := newCfg.Server.Address != oldServer.Address
+		pidFileChanged := newCfg.Server.PIDFile != oldServer.PIDFile
 		oldSSL := c.Server.SSL
 		oldDatabase := c.Server.Database
-		oldTor := c.Server.Tor
+		newCfg.Server.Tor.Enabled = oldServer.Tor.Enabled
+		newCfg.Server.Tor.OnionAddress = oldServer.Tor.OnionAddress
 
 		c.Server = newCfg.Server
 		c.Output = newCfg.Output
@@ -455,7 +498,7 @@ func (c *ServerConfig) Reload() error {
 		c.Web = newCfg.Web
 		c.TorOverlay = newCfg.TorOverlay
 
-		// Restore port/address if changed (require restart)
+		// Restore startup-only settings if changed (require restart).
 		var needsRestart []string
 		if portChanged {
 			if requiresRestart("server.port") {
@@ -469,17 +512,24 @@ func (c *ServerConfig) Reload() error {
 			}
 			c.Server.Address = oldServer.Address
 		}
+		if pidFileChanged && requiresRestart("server.pidfile") {
+			needsRestart = append(needsRestart, "server.pidfile")
+			c.Server.PIDFile = oldServer.PIDFile
+		}
 		if c.Server.Daemonize != oldServer.Daemonize && requiresRestart("server.daemonize") {
 			needsRestart = append(needsRestart, "server.daemonize")
+			c.Server.Daemonize = oldServer.Daemonize
 		}
-		if !reflect.DeepEqual(c.Server.SSL, oldSSL) && requiresRestart("ssl.") {
-			needsRestart = append(needsRestart, "ssl.")
+		if tlsSettings := tlsListenerRestartSettings(oldSSL, c.Server.SSL); len(tlsSettings) > 0 {
+			needsRestart = append(needsRestart, tlsSettings...)
+			c.Server.SSL.Enabled = oldSSL.Enabled
+			c.Server.SSL.CertFile = oldSSL.CertFile
+			c.Server.SSL.KeyFile = oldSSL.KeyFile
+			c.Server.SSL.MinVersion = oldSSL.MinVersion
 		}
 		if !reflect.DeepEqual(c.Server.Database, oldDatabase) && requiresRestart("database.") {
 			needsRestart = append(needsRestart, "database.")
-		}
-		if !reflect.DeepEqual(c.Server.Tor, oldTor) && requiresRestart("tor.") {
-			needsRestart = append(needsRestart, "tor.")
+			c.Server.Database = oldDatabase
 		}
 		if len(needsRestart) > 0 {
 			c.pendingRestart = true
@@ -2451,6 +2501,13 @@ type SearchConfig struct {
 	OpenSearch        OpenSearchConfig `yaml:"opensearch"`
 	Widgets           WidgetsConfig    `yaml:"widgets"`
 	Alerts            AlertsConfig     `yaml:"alerts"`
+	Safe              SafeSearchConfig `yaml:"safe"`
+}
+
+// SafeSearchConfig holds optional URL reputation provider credentials.
+type SafeSearchConfig struct {
+	GoogleSafeBrowsingAPIKey string `yaml:"google_safe_browsing_api_key,omitempty"`
+	PhishTankAPIKey          string `yaml:"phishtank_api_key,omitempty"`
 }
 
 type AlertsConfig struct {
@@ -3513,11 +3570,13 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	}
 	i2pEnabledExplicit := configPathPresent(root, "server.i2p.enabled")
 	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	secretsUnreadable := false
 	if _, statErr := os.Stat(secretsPath); statErr == nil {
-		secretNode, _, secretErr := loadConfigSource(secretsPath, configSourceSecrets)
+		secretNode, malformed, secretErr := loadConfigSource(secretsPath, configSourceSecrets)
 		if secretErr != nil {
 			return nil, secretErr
 		}
+		secretsUnreadable = malformed
 		secretWinners := make(map[string]string)
 		if err := recordConfigSources(secretNode, "", secretsPath, secretWinners, false); err != nil {
 			return nil, err
@@ -3596,6 +3655,7 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 	cfg := DefaultServerConfig()
 	cfg.needsSave = portWasNormalized
 	cfg.configMigrationDegraded = migrationDegraded
+	cfg.secretsUnreadable = secretsUnreadable
 	cfg.logsLevelExplicit = configPathPresent(root, "server.logs.level")
 	cfg.i2pEnabledExplicit = i2pEnabledExplicit
 	cfg.firstRun = false
@@ -3621,9 +3681,12 @@ func LoadServerConfigFromFile(path string) (*ServerConfig, error) {
 		cfg.Server.Cache.Type = cacheType
 	}
 	cfg.ApplyRuntimeEnv(runtimeEnv)
+	serverTokenInvalid := false
 	if token := strings.TrimSpace(cfg.Server.Token); token != "" && !isValidAdminToken(token) {
-		return nil, fmt.Errorf("invalid server.token in %s: expected adm_ plus 32 base62 characters; value redacted", winners["server.token"])
+		slog.Warn("invalid server operator token; token remains unusable until corrected", "source", winners["server.token"])
+		serverTokenInvalid = true
 	}
+	cfg.serverTokenInvalid = serverTokenInvalid
 	if configPathPresent(root, "server.branding.title") {
 		cfg.Server.Title = cfg.Server.Branding.Title
 	}
@@ -4862,7 +4925,7 @@ func configPathValue(document *yaml.Node, dottedPath string) *yaml.Node {
 
 func configSecretPath(path string) bool {
 	switch path {
-	case "server.token", "server.security.encryption_key", "server.security.encryption_key_version", "server.notifications.email.smtp.password", "server.cache.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "data.cve.api_key", "server.backup.encryption_password", "server.metrics.auth.tokens":
+	case "server.token", "server.security.encryption_key", "server.security.encryption_key_version", "server.notifications.email.smtp.password", "server.cache.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "data.cve.api_key", "server.backup.encryption_password", "server.metrics.auth.tokens", "search.safe.google_safe_browsing_api_key", "search.safe.phishtank_api_key":
 		return true
 	}
 	parts := strings.Split(path, ".")
@@ -6757,7 +6820,7 @@ func containsLanguage(languages []string, target string) bool {
 	return false
 }
 
-// LogValidationWarnings prints validation warnings to stdout
+// LogValidationWarnings prints validation warnings to stderr.
 // Per AI.md PART 12: Warn and use defaults, not error
 func LogValidationWarnings(warnings []ValidationWarning) {
 	if len(warnings) == 0 {

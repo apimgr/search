@@ -106,7 +106,7 @@ func (h *URLHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	return &Answer{
 		Type:    AnswerTypeURL,
 		Query:   query,
-		Title:   i18n.T(lang, "instant.url_operation_title", operation),
+		Title:   i18n.Tf(lang, "instant.url_operation_title", "operation", operation),
 		Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">Input:</strong> %s<br><br><strong class=\"instant-answer-emphasis\">%s:</strong> <code>%s</code> <button class=\"copy-btn\" data-js-copy data-copy=\"%s\">Copy</button>", escapeHTML(text), operation, escapeHTML(result), escapeHTML(result)),
 	}, nil
 }

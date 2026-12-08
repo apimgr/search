@@ -20,6 +20,28 @@ func TestFormatSearchDate(t *testing.T) {
 	}
 }
 
+func TestPrefixPagePath(t *testing.T) {
+	tests := []struct {
+		name     string
+		basePath string
+		value    string
+		want     string
+	}{
+		{name: "no prefix", value: "/search?q=go", want: "/search?q=go"},
+		{name: "root prefix", basePath: "/", value: "/search", want: "/search"},
+		{name: "configured prefix", basePath: "/search-app/", value: "/search?q=go#results", want: "/search-app/search?q=go#results"},
+		{name: "external URL", basePath: "/search-app", value: "https://example.com/search", want: "https://example.com/search"},
+		{name: "protocol-relative URL", basePath: "/search-app", value: "//example.com/search", want: "//example.com/search"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := prefixPagePath(test.basePath, test.value); got != test.want {
+				t.Errorf("prefixPagePath(%q, %q) = %q, want %q", test.basePath, test.value, got, test.want)
+			}
+		})
+	}
+}
+
 func TestFormatSearchFileSize(t *testing.T) {
 	for _, test := range []struct {
 		size int64

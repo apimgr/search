@@ -108,10 +108,12 @@ type TorService struct {
 	backendPort  int
 	backendReady chan<- int
 	// Last startup failure, surfaced as status "error:{message}"
-	lastError     string
-	starting      atomic.Bool
-	addressLogged atomic.Bool
-	eventFailed   atomic.Bool
+	lastError         string
+	starting          atomic.Bool
+	addressLogged     atomic.Bool
+	eventFailed       atomic.Bool
+	recoveryExhausted atomic.Bool
+	monitorStarted    atomic.Bool
 }
 
 // NewTorService creates a new Tor service manager
@@ -726,8 +728,11 @@ func (t *TorService) startTorProcess() error {
 		t.logAddressOnce(t.onionAddr)
 	}
 
-	// Start monitoring goroutine
-	go t.monitorTor()
+	// A single monitor loop survives process restarts and follows the current
+	// control connection, avoiding duplicate supervisors after recovery.
+	if t.monitorStarted.CompareAndSwap(false, true) {
+		go t.monitorTor()
+	}
 
 	return nil
 }
@@ -816,10 +821,38 @@ func (t *TorService) BackendPort() int {
 
 // Restart stops and starts Tor (used for config changes, recovery)
 func (t *TorService) RestartTorService() error {
+	t.recoveryExhausted.Store(false)
+	return t.restartTorService()
+}
+
+func (t *TorService) restartTorService() error {
 	if err := t.StopTorService(); err != nil {
 		return err
 	}
 	return t.StartTorService()
+}
+
+// RecoveryExhausted reports whether runtime-loss recovery used all of its
+// bounded attempts. The scheduled health task must not restart Tor afterward.
+func (t *TorService) RecoveryExhausted() bool {
+	return t != nil && t.recoveryExhausted.Load()
+}
+
+func (t *TorService) recoverRuntimeLoss(trigger string) {
+	if t.recoveryExhausted.Load() {
+		return
+	}
+	if retryTorRuntimeLoss(t.ctx, waitForTorRetry, func() error {
+		return t.restartTorService()
+	}, func(attempt int, err error) {
+		slog.Warn("Tor runtime recovery attempt failed", "trigger", trigger, "attempt", attempt, "err", err)
+	}) {
+		return
+	}
+	if t.ctx.Err() == nil {
+		t.recoveryExhausted.Store(true)
+		slog.Error("Tor remains unavailable after three runtime recovery attempts", "trigger", trigger)
+	}
 }
 
 // IsRunning returns whether Tor is running
@@ -994,16 +1027,12 @@ func (t *TorService) monitorTorWithInterval(interval time.Duration) {
 				select {
 				case eventErr := <-eventDone:
 					slog.Warn("Tor control event stream lost, restarting", "err", eventErr)
-					if err := t.RestartTorService(); err != nil {
-						slog.Error("Tor failed to restart after control event stream loss", "err", err)
-					}
+					t.recoverRuntimeLoss("control event stream loss")
 					continue
 				default:
 					if t.eventFailed.Load() {
 						slog.Warn("Tor control event stream lost, restarting")
-						if err := t.RestartTorService(); err != nil {
-							slog.Error("Tor failed to restart after control event stream loss", "err", err)
-						}
+						t.recoverRuntimeLoss("control event stream loss")
 						continue
 					}
 				}
@@ -1012,9 +1041,7 @@ func (t *TorService) monitorTorWithInterval(interval time.Duration) {
 			// Check if Tor is still responsive via control connection
 			if _, err := controlConn.GetInfo("version"); err != nil {
 				slog.Warn("Tor process unresponsive, restarting", "err", err)
-				if err := t.RestartTorService(); err != nil {
-					slog.Error("Tor failed to restart", "err", err)
-				}
+				t.recoverRuntimeLoss("control connection loss")
 			}
 		}
 	}

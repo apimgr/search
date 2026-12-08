@@ -6,7 +6,7 @@
     {{if eq .PrivacySignal "gpc"}}<p class="notice notice-info" role="status">{{t "privacy.gpc_signal_notice"}}</p>{{else if eq .PrivacySignal "dnt"}}<p class="notice notice-info" role="status">{{t "privacy.dnt_signal_notice"}}</p>{{end}}
   </header>
 
-  <form action="/server/preferences" method="POST" id="general-settings" class="preferences-form">
+  <form action="{{ path "/server/preferences" }}" method="POST" id="general-settings" class="preferences-form">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
     <section class="section-card preferences-section" data-preference-tab="privacy" aria-labelledby="cookie-preferences-heading">
@@ -343,7 +343,7 @@
       <p>{{t "preferences.reset_confirm_title"}}</p>
       <p>{{t "preferences.reset_everything_warning"}}</p>
       <button class="btn btn-secondary" type="button" popovertarget="reset-preferences" popovertargetaction="hide">{{t "form.cancel"}}</button>
-      <button class="btn btn-danger" type="submit" form="general-settings" formaction="/server/preferences?action=reset">{{t "preferences.erase_everything"}}</button>
+      <button class="btn btn-danger" type="submit" form="general-settings" formaction="{{ path "/server/preferences" }}?action=reset">{{t "preferences.erase_everything"}}</button>
     </div>
   </form>
 

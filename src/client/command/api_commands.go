@@ -725,6 +725,12 @@ func runAlertCreate(args []string) error {
 		if err != nil {
 			return err
 		}
+		if alert.OwnerToken != "" && c.Token == "" {
+			if err := saveIssuedOwnerToken(alert.OwnerToken); err != nil {
+				return err
+			}
+			alert.OwnerToken = ""
+		}
 		return renderAlert(alert)
 	})
 }

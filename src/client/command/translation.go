@@ -13,9 +13,6 @@ import (
 func cliLanguage() string {
 	lang := strings.TrimSpace(langFlag)
 	if lang == "" {
-		lang = strings.TrimSpace(os.Getenv("SEARCH_LANG"))
-	}
-	if lang == "" {
 		lang = strings.TrimSpace(os.Getenv("LANG"))
 	}
 	manager, err := i18n.CachedDefaultManager()

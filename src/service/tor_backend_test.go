@@ -20,9 +20,9 @@ import (
 // the wrong string is a privacy bug, not a cosmetic one — and the token must
 // never be an IP.
 func TestCircuitIDFromAddr(t *testing.T) {
-	// Tor builds the source address as an fc00::/8 IPv6 address whose low 64
-	// bits carry the circuit ID. These are the byte patterns that encoding
-	// produces, written out so the test does not depend on strconv parsing.
+	// Tor builds the source address as an fc00::/8 IPv6 address whose low 32
+	// bits carry the circuit ID. The upper bits are intentionally varied so the
+	// test proves the decoder ignores them.
 	allOnes := func() (net.IP, net.Addr) {
 		ip := net.ParseIP("fc00:0000:0000:0000:ffff:ffff:ffff:ffff")
 		return ip, &net.TCPAddr{IP: ip, Port: 12345}
@@ -34,7 +34,7 @@ func TestCircuitIDFromAddr(t *testing.T) {
 		addr net.Addr
 		want string
 	}{
-		{"max circuit id", addr, "tor:18446744073709551615"},
+		{"max circuit id", addr, "tor:4294967295"},
 		{"low bits set", &net.TCPAddr{
 			IP:   net.ParseIP("fc00:0000:0000:0000:0000:0000:0000:2a"),
 			Port: 1,
@@ -43,34 +43,22 @@ func TestCircuitIDFromAddr(t *testing.T) {
 			IP:   net.ParseIP("fc00:0000:0000:0000:0000:0000:0000:8000"),
 			Port: 1,
 		}, "tor:32768"},
-		{"low 32 bits only", &net.TCPAddr{
-			IP:   circuitAddr(0x0000ffff00000000),
+		{"upper 96 bits ignored", &net.TCPAddr{
+			IP:   net.ParseIP("fcab:1234:5678:9abc:def0:1122:0000:002a"),
 			Port: 1,
-		}, "tor:281470681743360"},
-		// A value whose bits straddle the 32-bit boundary is the one a
-		// hand-converted IPv6 literal gets wrong, so the address is built
-		// from the ID rather than parsed from text.
-		{"bits straddling 32-bit boundary", &net.TCPAddr{
-			IP:   circuitAddr(0x00000001_00000001),
-			Port: 1,
-		}, "tor:4294967297"},
+		}, "tor:42"},
 		{"zero circuit id", &net.TCPAddr{
 			IP:   net.ParseIP("fc00::"),
 			Port: 1,
 		}, "tor:0"},
 
-		// Everything outside fc00::/8 is not a Tor circuit export. These must
-		// all fall back to the sentinel rather than being decoded as a
-		// circuit ID, or an arbitrary address becomes a usable identity.
-		{"plain loopback", &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 1}, "tor:unknown"},
-		{"public v4", &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 1}, "tor:unknown"},
-		{"public v6", &net.TCPAddr{IP: net.ParseIP("2001:db8::1"), Port: 1}, "tor:unknown"},
-		// fd00::/8 (ULA) is the wrong /8; only fc00::/8 is Tor's range.
-		{"fd00 unique local", &net.TCPAddr{IP: net.ParseIP("fd00::2a"), Port: 1}, "tor:unknown"},
+		// The spec says the upper 96-bit prefix is private metadata, not an
+		// address-validation signal. Decode the low 32 bits regardless of it.
+		{"upper prefix is not validated", &net.TCPAddr{IP: net.ParseIP("fd00::2a"), Port: 1}, "tor:42"},
+		{"arbitrary prefix is ignored", &net.TCPAddr{IP: net.ParseIP("2001:db8::2a"), Port: 1}, "tor:42"},
 		{"unrelated unix socket", &net.UnixAddr{Name: "/tmp/tor.sock", Net: "unix"}, "tor:unknown"},
 
-		// A v4-mapped address has a 16-byte form whose first byte is not 0xfc.
-		{"v4 mapped", &net.TCPAddr{IP: net.ParseIP("::ffff:203.0.113.7"), Port: 1}, "tor:unknown"},
+		{"v4 mapped prefix ignored", &net.TCPAddr{IP: net.ParseIP("::ffff:203.0.113.7"), Port: 1}, "tor:3405803783"},
 	}
 
 	for _, tt := range tests {
@@ -178,7 +166,7 @@ func TestTorrcDefaultVirtualPort(t *testing.T) {
 // RemoteAddr — if that key were the downstream address instead, every lookup
 // would miss and every Tor user would be bucketed under the "tor" sentinel.
 func TestTorBackendRelaysAndResolvesCircuitID(t *testing.T) {
-	const wantCircuit = uint64(0xdeadbeefcafebabe)
+	const wantCircuit = uint64(0xcafebabe)
 
 	// The stand-in for the clearnet HTTP listener.
 	var (
@@ -207,7 +195,7 @@ func TestTorBackendRelaysAndResolvesCircuitID(t *testing.T) {
 	t.Cleanup(func() { backend.Close() })
 
 	// Speak PROXY v1 the way Tor does: TCP6, an fc00::/8 source address
-	// carrying the circuit ID in its low 64 bits.
+	// carrying the circuit ID in its low 32 bits.
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", backendPort))
 	if err != nil {
 		t.Fatalf("dial backend: %v", err)
@@ -273,13 +261,17 @@ func TestCircuitIDUnknownForNonTorRemoteAddr(t *testing.T) {
 }
 
 // circuitAddr builds the fc00::/8 IPv6 address Tor uses to export a circuit ID,
-// placing the ID in the low 64 bits.
+// placing the ID in the low 32 bits.
 func circuitAddr(circuit uint64) net.IP {
 	ip := make(net.IP, 16)
 	ip[0] = 0xfc
-	for i := 0; i < 8; i++ {
-		ip[8+i] = byte(circuit >> (56 - 8*i))
+	for i := 8; i < 12; i++ {
+		ip[i] = byte(0xa0 + i)
 	}
+	ip[12] = byte(circuit >> 24)
+	ip[13] = byte(circuit >> 16)
+	ip[14] = byte(circuit >> 8)
+	ip[15] = byte(circuit)
 	return ip
 }
 

@@ -162,6 +162,13 @@ tests/incus.sh [systemd|openrc|all]  # Incus service integration suite; default:
 tests/e2e.sh         # browser end-to-end, on demand
 ```
 
+The Docker and Incus binary suites read the running server's OpenAPI document.
+They request every declared API method/path and check public dispatch plus the
+unauthenticated response for protected routes. The browser suite starts one
+dedicated child-process server on port 64000–64999, records its PID and log,
+and stops and waits for that process during teardown. Its local `httptest`
+servers are limited to provider and page fixtures.
+
 Set `PWA_SCREENSHOT_DIR=1` when invoking `tests/e2e.sh` to capture the PWA
 install-dialog screenshots. The script writes them under its project-scoped
 temporary output directory and removes them when it exits.
@@ -206,7 +213,8 @@ limits in seconds (defaults: 300 and 600).
 temporary directory, uses the shared Go module/build caches, and keeps runtime
 config/data under `$PROJECT_TMP_DIR/runs/`. It runs the Tor owner SIGKILL check
 in each Tor-equipped systemd/OpenRC container and removes the temporary runtime
-directory, private bridge, and test instances on exit. Its optional first
+directory and test instances on exit. It uses the shared Incus default profile,
+`incusbr0` network, and default storage pool. Its optional first
 argument selects `systemd`, `openrc`, or `all` (the default). `INCUS_CPUS` (default `2`),
 `INCUS_MEM` (default `4GiB`), and `INCUS_CPU_PRIORITY` (default `2`) set
 container resources. `INCUS_OP_TIMEOUT`, `INCUS_INSTALL_TIMEOUT`, and
@@ -301,6 +309,16 @@ stage gates prevent either scheduled run from repeating the other job. Main
 branch pushes still run both. Stable and beta release workflows verify that the
 triggering tag exists and points to the checked-out commit before building or
 publishing; release tags are never moved or recreated.
+
+CI jobs that build images or otherwise touch runner state must use ephemeral
+runners. Do not use a developer machine or a persistent self-hosted runner;
+configure Gitea, Forgejo, and Jenkins workers to be disposable for each job.
+
+For Jenkins, install and enable the SCM Skip plugin so commit messages ending
+in `[skip ci]` skip the pipeline as required for markdown-only changes. Set
+`GIT_FQDN`, `GIT_CREDENTIALS_ID`, and `REGISTRY` for the selected provider in
+the `Jenkinsfile`. Jenkins binds that credential only inside trusted Docker
+publishing stages, so fork pull request builds receive no registry token.
 
 ## Documentation
 

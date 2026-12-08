@@ -98,12 +98,12 @@ func (h *HTMLEntityHandler) HandleInstantQuery(ctx context.Context, query string
 		entities := h.extractEntities(text)
 		if len(entities) > 0 {
 			content.WriteString("<strong class=\"instant-answer-emphasis\">Entities found:</strong><br>")
-			content.WriteString("<table class=\"entity-table\" style=\"border-collapse: collapse;\">")
-			content.WriteString("<tr><th style=\"padding: 5px; border: 1px solid #ddd;\">Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Character</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Code Point</th></tr>")
+			content.WriteString("<table class=\"entity-table\">")
+			content.WriteString("<tr><th class=\"entity-table__cell\">Entity</th><th class=\"entity-table__cell\">Character</th><th class=\"entity-table__cell\">Code Point</th></tr>")
 			for _, ent := range entities {
 				decoded := h.decodeHTMLEntities(ent)
 				r, _ := utf8.DecodeRuneInString(decoded)
-				fmt.Fprintf(&content, "<tr><td style=\"padding: 5px; border: 1px solid #ddd;\"><code>%s</code></td><td style=\"padding: 5px; border: 1px solid #ddd;\">%s</td><td style=\"padding: 5px; border: 1px solid #ddd;\">U+%04X</td></tr>",
+				fmt.Fprintf(&content, "<tr><td class=\"entity-table__cell\"><code>%s</code></td><td class=\"entity-table__cell\">%s</td><td class=\"entity-table__cell\">U+%04X</td></tr>",
 					html.EscapeString(ent), html.EscapeString(decoded), r)
 			}
 			content.WriteString("</table>")
@@ -131,15 +131,15 @@ func (h *HTMLEntityHandler) HandleInstantQuery(ctx context.Context, query string
 
 	// Show character breakdown
 	content.WriteString("<strong class=\"instant-answer-emphasis\">Character breakdown:</strong><br>")
-	content.WriteString("<table class=\"entity-table\" style=\"border-collapse: collapse;\">")
-	content.WriteString("<tr><th style=\"padding: 5px; border: 1px solid #ddd;\">Char</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Named Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Numeric Entity</th><th style=\"padding: 5px; border: 1px solid #ddd;\">Hex Entity</th></tr>")
+	content.WriteString("<table class=\"entity-table\">")
+	content.WriteString("<tr><th class=\"entity-table__cell\">Char</th><th class=\"entity-table__cell\">Named Entity</th><th class=\"entity-table__cell\">Numeric Entity</th><th class=\"entity-table__cell\">Hex Entity</th></tr>")
 
 	for _, r := range text {
 		namedEntity := "-"
 		if name, ok := h.reverse[r]; ok {
 			namedEntity = fmt.Sprintf("&%s;", name)
 		}
-		fmt.Fprintf(&content, "<tr><td style=\"padding: 5px; border: 1px solid #ddd;\">%s</td><td style=\"padding: 5px; border: 1px solid #ddd;\"><code>%s</code></td><td style=\"padding: 5px; border: 1px solid #ddd;\"><code>&#%d;</code></td><td style=\"padding: 5px; border: 1px solid #ddd;\"><code>&#x%X;</code></td></tr>",
+		fmt.Fprintf(&content, "<tr><td class=\"entity-table__cell\">%s</td><td class=\"entity-table__cell\"><code>%s</code></td><td class=\"entity-table__cell\"><code>&#%d;</code></td><td class=\"entity-table__cell\"><code>&#x%X;</code></td></tr>",
 			html.EscapeString(string(r)), namedEntity, r, r)
 	}
 	content.WriteString("</table>")

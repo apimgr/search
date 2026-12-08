@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/apimgr/search/src/common/i18n"
 )
 
 func newSubmitOnceRequest(server *Server, path, body string) *http.Request {
@@ -118,6 +121,39 @@ func TestSubmitOnceKeyIncludesIdentityMethodPathAndBody(t *testing.T) {
 		if got := server.submitOnceKey(testCase.request, sha256.Sum256([]byte(testCase.body))); got == key {
 			t.Errorf("%s did not change submit key", name)
 		}
+	}
+}
+
+type submitOnceReadError struct{}
+
+func (submitOnceReadError) Read([]byte) (int, error) { return 0, fmt.Errorf("read failure") }
+
+func TestSubmitOnceReadErrorsUseLocalizedMessages(t *testing.T) {
+	server := newTestServer(t)
+	for _, test := range []struct {
+		name       string
+		path       string
+		body       io.ReadCloser
+		status     int
+		messageKey string
+	}{
+		{name: "invalid form body", path: "/preferences", body: io.NopCloser(submitOnceReadError{}), status: http.StatusBadRequest, messageKey: "errors.validation_failed"},
+		{name: "oversized contact body", path: "/server/contact", body: io.NopCloser(strings.NewReader(strings.Repeat("x", int(maxContactBodyBytes+1)))), status: http.StatusRequestEntityTooLarge, messageKey: "errors.request_too_large"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, test.path, nil)
+			request.Body = test.body
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			server.submitOnce(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(response, request)
+			if response.Code != test.status {
+				t.Fatalf("status = %d, want %d", response.Code, test.status)
+			}
+			want := i18n.RequestString(request, test.messageKey) + "\n"
+			if response.Body.String() != want {
+				t.Errorf("error message = %q, want localized response %q", response.Body.String(), want)
+			}
+		})
 	}
 }
 

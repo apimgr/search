@@ -17,6 +17,7 @@ type LoremHandler struct {
 
 func NewLoremHandler() *LoremHandler {
 	return &LoremHandler{patterns: []*regexp.Regexp{
+		regexp.MustCompile(`(?i)^lorem:\s*(.+)$`),
 		regexp.MustCompile(`(?i)^(?:lorem(?:\s+ipsum)?|placeholder\s+text|dummy\s+text)(?:\s+(.*))?$`),
 	}}
 }

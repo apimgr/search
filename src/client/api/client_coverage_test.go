@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apimgr/search/src/common/urlutil"
 	"github.com/apimgr/search/src/common/version"
 )
 
@@ -991,7 +992,7 @@ func TestCreateAlert(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %q, want POST", r.Method)
 		}
-		alert := Alert{ManageToken: "manage-tok-123", ManageURL: "https://example.com/alerts/manage-tok-123"}
+		alert := Alert{OwnerToken: "own_0123456789abcdefghijklmnopqrstuv", ManageToken: "manage-tok-123", ManageURL: "https://example.com/alerts/manage-tok-123"}
 		w.WriteHeader(http.StatusCreated)
 		w.Write(apiOKResp(t, alert))
 	}))
@@ -1013,6 +1014,9 @@ func TestCreateAlert(t *testing.T) {
 	}
 	if result.ManageToken != "manage-tok-123" {
 		t.Errorf("result.ManageToken = %q, want 'manage-tok-123'", result.ManageToken)
+	}
+	if result.OwnerToken != "own_0123456789abcdefghijklmnopqrstuv" {
+		t.Errorf("result.OwnerToken = %q, want issued owner token", result.OwnerToken)
 	}
 }
 
@@ -1062,11 +1066,11 @@ func TestCreateAlertInvalidDataJSON(t *testing.T) {
 // Tests for GetAlert
 
 func TestGetAlert(t *testing.T) {
-	const manageToken = "manage-token-abc"
+	const manageToken = "manage/token ?&=#%+"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wantPath := version.APIPrefix + "/alerts/" + url.PathEscape(manageToken)
-		if r.URL.Path != wantPath {
-			t.Errorf("path = %q, want %q", r.URL.Path, wantPath)
+		wantPath := version.APIPrefix + "/alerts/" + urlutil.EncodePathSegment(manageToken)
+		if r.URL.EscapedPath() != wantPath {
+			t.Errorf("escaped path = %q, want %q", r.URL.EscapedPath(), wantPath)
 		}
 		if r.Method != http.MethodGet {
 			t.Errorf("method = %q, want GET", r.Method)

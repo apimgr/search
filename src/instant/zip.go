@@ -98,7 +98,7 @@ func (h *ZIPHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 		return answer, nil
 	}
 	if result == nil {
-		answer.Content = fmt.Sprintf(`<p>%s</p>`, escapeHTML(i18n.T(lang, "instant.zip_lookup_not_found", zipCode)))
+		answer.Content = fmt.Sprintf(`<p>%s</p>`, escapeHTML(i18n.Tf(lang, "instant.zip_lookup_not_found", "zip_code", zipCode)))
 		return answer, nil
 	}
 

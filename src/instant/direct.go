@@ -334,30 +334,30 @@ func (h *HTTPCodeHandler) HandleInstantQuery(ctx context.Context, query string) 
 		}, nil
 	}
 
-	categoryColor := "#666"
+	categoryClass := "status-text--muted"
 	switch {
 	case code >= 100 && code < 200:
 		// info blue
-		categoryColor = "#17a2b8"
+		categoryClass = "status-text--info"
 	case code >= 200 && code < 300:
 		// success green
-		categoryColor = "#28a745"
+		categoryClass = "status-text--success"
 	case code >= 300 && code < 400:
 		// redirect yellow
-		categoryColor = "#ffc107"
+		categoryClass = "status-text--warning"
 	case code >= 400 && code < 500:
 		// client error orange
-		categoryColor = "#fd7e14"
+		categoryClass = "status-text--warning"
 	case code >= 500:
 		// server error red
-		categoryColor = "#dc3545"
+		categoryClass = "status-text--error"
 	}
 
 	content := fmt.Sprintf(`<div class="http-code-result">
-<span style="color: %s; font-size: 1.5em; font-weight: bold;">%d %s</span><br><br>
+<span class="http-code-status %s">%d %s</span><br><br>
 <strong class="instant-answer-emphasis">Category:</strong> %s<br><br>
 <strong class="instant-answer-emphasis">Description:</strong><br>%s
-</div>`, categoryColor, code, info.Name, info.Category, info.Description)
+	</div>`, categoryClass, code, info.Name, info.Category, info.Description)
 
 	return &Answer{
 		Type:      AnswerTypeHTTPCode,
@@ -1347,7 +1347,7 @@ func (h *JWTHandler) HandleInstantQuery(ctx context.Context, query string) (*Ans
 	if exp, ok := payload["exp"].(float64); ok {
 		expTime := time.Unix(int64(exp), 0)
 		if time.Now().After(expTime) {
-			claimsInfo.WriteString("<span style=\"color: red;\">&#9888; Token is EXPIRED</span><br>")
+			claimsInfo.WriteString("<span class=\"status-text status-text--error\">&#9888; Token is EXPIRED</span><br>")
 		}
 		fmt.Fprintf(&claimsInfo, "<strong class=\"instant-answer-emphasis\">Expires:</strong> %s<br>", expTime.Format(time.RFC3339))
 	}

@@ -3950,7 +3950,7 @@ func TestNewFuncMap_i18nFallback(t *testing.T) {
 	tr := &TemplateRenderer{}
 	fm := tr.newFuncMap(nil)
 
-	tFn, ok := fm["t"].(func(string, ...interface{}) string)
+	tFn, ok := fm["t"].(func(string) string)
 	if !ok {
 		t.Fatal("newFuncMap()['t'] not callable as func(string, ...interface{}) string")
 	}
@@ -4553,7 +4553,7 @@ func TestNewFuncMap_i18nWithRealFuncs(t *testing.T) {
 	}
 	fm := tr.newFuncMap(provided)
 
-	tFn := fm["t"].(func(string, ...interface{}) string)
+	tFn := fm["t"].(func(string) string)
 	if got := tFn("hello.world"); got != "translated:hello.world" {
 		t.Errorf("t() with real funcs: got %q", got)
 	}

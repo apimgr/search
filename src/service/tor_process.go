@@ -42,6 +42,36 @@ type torControlSession struct {
 	eventCtrl *control.Conn
 }
 
+func waitForTorRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func retryTorRuntimeLoss(
+	ctx context.Context,
+	wait func(context.Context, time.Duration) bool,
+	restart func() error,
+	onFailure func(int, error),
+) bool {
+	for attempt, delay := range [...]time.Duration{5 * time.Second, 15 * time.Second, 45 * time.Second} {
+		if !wait(ctx, delay) {
+			return false
+		}
+		if err := restart(); err == nil {
+			return true
+		} else if onFailure != nil {
+			onFailure(attempt+1, err)
+		}
+	}
+	return false
+}
+
 func authenticateTorProcessWithRetry(
 	dataDir string,
 	launch func() (*torProcess, *lockedBuffer, string, error),

@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="container container-lg">
   <h1 class="page-title">{{.Title}}</h1>
-  <form class="search-form" method="GET" action="/search" role="search">
+  <form class="search-form" method="GET" action="{{ path "/search" }}" role="search">
     <label for="q">{{index .Labels "search.placeholder"}}</label>
     <input class="search-input input" id="q" type="search" name="q" value="{{.Search.Query}}" required autofocus>
     <input type="hidden" name="category" value="{{.Search.Category}}">
@@ -11,7 +11,7 @@
     <ul class="hub-list">
       {{range .Categories}}
       <li class="hub-item">
-        <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{.Key}}"{{if eq .Key $.Search.Category}} aria-current="page"{{end}}>{{.Label}}</a>
+        <a class="hub-link" href="{{ path "/search" }}?q={{urlquery $.Search.Query}}&amp;category={{.Key}}"{{if eq .Key $.Search.Category}} aria-current="page"{{end}}>{{.Label}}</a>
       </li>
       {{end}}
     </ul>
@@ -41,7 +41,7 @@
     </svg>
     <h2 class="empty-state-title">{{.NoResults}}</h2>
     <p class="empty-state-message">{{index .Labels "search.no_results_hint"}}</p>
-    <a class="btn btn-secondary" href="/search?q={{urlquery .Search.Query}}">{{index .Labels "common.clear"}}</a>
+    <a class="btn btn-secondary" href="{{ path "/search" }}?q={{urlquery .Search.Query}}">{{index .Labels "common.clear"}}</a>
   </div>
   {{else}}
   <ol class="results-list">
@@ -93,17 +93,17 @@
     <ul class="hub-list">
       {{if .Pagination.HasPrev}}
       <li class="hub-item">
-        <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.PrevPage}}" rel="prev">{{index .Labels "search.prev_page"}}</a>
+        <a class="hub-link" href="{{ path "/search" }}?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.PrevPage}}" rel="prev">{{index .Labels "search.prev_page"}}</a>
       </li>
       {{end}}
       {{range .Pagination.Pages}}
       <li class="hub-item">
-        <a class="hub-link" href="/search?q={{urlquery $.Search.Query}}&amp;category={{$.Search.Category}}&amp;page={{.}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
+        <a class="hub-link" href="{{ path "/search" }}?q={{urlquery $.Search.Query}}&amp;category={{$.Search.Category}}&amp;page={{.}}"{{if eq . $.Pagination.CurrentPage}} aria-current="page"{{end}}>{{.}}</a>
       </li>
       {{end}}
       {{if .Pagination.HasNext}}
       <li class="hub-item">
-        <a class="hub-link" href="/search?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.NextPage}}" rel="next">{{index .Labels "search.next_page"}}</a>
+        <a class="hub-link" href="{{ path "/search" }}?q={{urlquery .Search.Query}}&amp;category={{.Search.Category}}&amp;page={{.Pagination.NextPage}}" rel="next">{{index .Labels "search.next_page"}}</a>
       </li>
       {{end}}
     </ul>

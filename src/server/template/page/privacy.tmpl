@@ -59,7 +59,7 @@
       {{end}}
       {{end}}
       <p>{{t "privacy.cookies_followup"}}</p>
-      <p>{{if .CookieConsent}}<button type="button" class="btn btn-secondary" data-action="cookie-preferences">{{default "Manage Preferences" .CookieConsent.PreferencesText}}</button> {{end}}<a href="/server/preferences#privacy">{{t "preferences.title"}}</a></p>
+      <p>{{if .CookieConsent}}<button type="button" class="btn btn-secondary" data-action="cookie-preferences">{{default "Manage Preferences" .CookieConsent.PreferencesText}}</button> {{end}}<a href="{{ path "/server/preferences" }}#privacy">{{t "preferences.title"}}</a></p>
     </section>
 
     <section class="section-card privacy-section" aria-labelledby="privacy-data-collection-heading">
@@ -170,7 +170,7 @@
     {{end}}
     <section class="section-card" aria-labelledby="privacy-page-title-heading">
       <h2 class="section-card-title" id="privacy-page-title-heading">{{t "contact.page_title"}}</h2>
-      <p>{{t "privacy.contact_prefix"}} {{if .Config.Server.Contact.DPO.Email}}<a href="mailto:{{.Config.Server.Contact.DPO.Email}}">{{.Config.Server.Contact.DPO.Email}}</a>{{else}}<a href="/server/security">{{t "contact.title"}}</a>{{end}}{{t "privacy.contact_suffix"}}</p>
+      <p>{{t "privacy.contact_prefix"}} {{if .Config.Server.Contact.DPO.Email}}<a href="mailto:{{.Config.Server.Contact.DPO.Email}}">{{.Config.Server.Contact.DPO.Email}}</a>{{else}}<a href="{{ path "/server/security" }}">{{t "contact.title"}}</a>{{end}}{{t "privacy.contact_suffix"}}</p>
     </section>
     {{if .DataSold}}
     <section class="section-card privacy-section ccpa-section" id="ccpa-opt-out" aria-labelledby="privacy-ccpa-heading">
@@ -178,14 +178,14 @@
       <p>{{t "privacy.ccpa_opt_out_description"}}</p>
       {{if .CCPAOptedOut}}
       <p class="ccpa-status">{{t "privacy.ccpa_opt_out_status_active"}}</p>
-      <form method="post" action="/server/ccpa">
+      <form method="post" action="{{ path "/server/ccpa" }}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="action" value="opt-in">
         <input type="hidden" name="optout" value="false">
         <button type="submit" class="btn">{{t "privacy.ccpa_opt_in_button"}}</button>
       </form>
       {{else}}
-      <form method="post" action="/server/ccpa">
+      <form method="post" action="{{ path "/server/ccpa" }}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="action" value="opt-out">
         <input type="hidden" name="optout" value="true">

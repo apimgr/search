@@ -45,10 +45,12 @@ type BlocklistManager struct {
 
 // BlocklistSource defines a blocklist download source.
 type BlocklistSource struct {
-	Name    string
-	URL     string
-	Type    string // "ip" or "domain"
-	Format  string // "auto", "plain", "cidr", or "hosts"
+	Name string
+	URL  string
+	// Type is "ip" or "domain".
+	Type string
+	// Format is "auto", "plain", "cidr", or "hosts".
+	Format  string
 	Enabled bool
 }
 
@@ -648,6 +650,69 @@ func (m *BlocklistManager) Count() (ips, nets int) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.blockedIPs), len(m.blockedNets)
+}
+
+// CacheSummary returns aggregate blocklist metadata without exposing rule values.
+func (m *BlocklistManager) CacheSummary() map[string]any {
+	if m == nil {
+		return map[string]any{"sources": []map[string]any{}, "total_rules": 0}
+	}
+	type sourceSummary struct {
+		ID        string `json:"id"`
+		RuleCount int    `json:"rule_count"`
+		UpdatedAt string `json:"updated_at,omitempty"`
+	}
+	sources := make([]sourceSummary, 0)
+	totalRules := 0
+	for _, source := range m.sourceSnapshot() {
+		if !source.Enabled || !blocklistSourceNamePattern.MatchString(source.Name) {
+			continue
+		}
+		path := filepath.Join(m.blocklistDir(), source.Name+".txt")
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > blocklistMaxDownloadBytes {
+			continue
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		var ruleCount int
+		var parseErr error
+		if source.Type == "domain" {
+			var entries map[string]bool
+			entries, parseErr = parseDomainBlocklist(file)
+			if parseErr == nil {
+				ruleCount = len(entries)
+			}
+		} else {
+			format := source.Format
+			if format == "" {
+				format = "auto"
+			}
+			var ips map[string]bool
+			var nets []*net.IPNet
+			ips, nets, parseErr = m.parseBlocklistFormat(file, source.Type, format)
+			if parseErr == nil {
+				ruleCount = len(ips) + len(nets)
+			}
+		}
+		if parseErr != nil {
+			slog.Warn("could not summarize blocklist metadata", "source", source.Name, "error", parseErr)
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			slog.Warn("could not close blocklist metadata file", "source", source.Name, "error", closeErr)
+			continue
+		}
+		if parseErr != nil || ruleCount == 0 {
+			continue
+		}
+		sources = append(sources, sourceSummary{
+			ID: source.Name, RuleCount: ruleCount, UpdatedAt: info.ModTime().UTC().Format(time.RFC3339),
+		})
+		totalRules += ruleCount
+	}
+	return map[string]any{"sources": sources, "total_rules": totalRules}
 }
 
 // DomainCount returns the number of unique blocked domain entries.

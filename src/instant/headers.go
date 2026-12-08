@@ -127,7 +127,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 
 	// Response headers sorted alphabetically
 	content.WriteString("<strong class=\"instant-answer-emphasis\">Response Headers:</strong><br>")
-	content.WriteString("<table style=\"font-family: monospace; font-size: 0.9em;\">")
+	content.WriteString("<table class=\"response-headers-table\">")
 
 	// Sort header names
 	var headerNames []string
@@ -139,7 +139,7 @@ func (h *HeadersHandler) HandleInstantQuery(ctx context.Context, query string) (
 	for _, name := range headerNames {
 		values := resp.Header[name]
 		for _, value := range values {
-			fmt.Fprintf(&content, "<tr><td style=\"vertical-align: top; padding-right: 10px;\"><strong class=\"instant-answer-emphasis\">%s:</strong></td><td>%s</td></tr>",
+			fmt.Fprintf(&content, "<tr><td class=\"response-header-name\"><strong class=\"instant-answer-emphasis\">%s:</strong></td><td>%s</td></tr>",
 				escapeHTML(name), escapeHTML(value))
 		}
 	}
@@ -182,38 +182,38 @@ func analyzeSecurityHeaders(headers http.Header) []string {
 		critical bool
 	}{
 		"Strict-Transport-Security": {
-			present:  "<span style=\"color: green;\">HSTS enabled</span>",
-			missing:  "<span style=\"color: orange;\">HSTS not set (recommended)</span>",
+			present:  "<span class=\"status-text status-text--success\">HSTS enabled</span>",
+			missing:  "<span class=\"status-text status-text--warning\">HSTS not set (recommended)</span>",
 			critical: true,
 		},
 		"Content-Security-Policy": {
-			present:  "<span style=\"color: green;\">CSP configured</span>",
-			missing:  "<span style=\"color: orange;\">CSP not set (recommended)</span>",
+			present:  "<span class=\"status-text status-text--success\">CSP configured</span>",
+			missing:  "<span class=\"status-text status-text--warning\">CSP not set (recommended)</span>",
 			critical: true,
 		},
 		"X-Frame-Options": {
-			present:  "<span style=\"color: green;\">Clickjacking protection enabled</span>",
-			missing:  "<span style=\"color: orange;\">X-Frame-Options not set</span>",
+			present:  "<span class=\"status-text status-text--success\">Clickjacking protection enabled</span>",
+			missing:  "<span class=\"status-text status-text--warning\">X-Frame-Options not set</span>",
 			critical: false,
 		},
 		"X-Content-Type-Options": {
-			present:  "<span style=\"color: green;\">MIME type sniffing protection enabled</span>",
-			missing:  "<span style=\"color: orange;\">X-Content-Type-Options not set</span>",
+			present:  "<span class=\"status-text status-text--success\">MIME type sniffing protection enabled</span>",
+			missing:  "<span class=\"status-text status-text--warning\">X-Content-Type-Options not set</span>",
 			critical: false,
 		},
 		"X-XSS-Protection": {
-			present:  "<span style=\"color: green;\">XSS protection header present</span>",
-			missing:  "<span style=\"color: gray;\">X-XSS-Protection not set (deprecated)</span>",
+			present:  "<span class=\"status-text status-text--success\">XSS protection header present</span>",
+			missing:  "<span class=\"status-text status-text--muted\">X-XSS-Protection not set (deprecated)</span>",
 			critical: false,
 		},
 		"Referrer-Policy": {
-			present:  "<span style=\"color: green;\">Referrer policy configured</span>",
-			missing:  "<span style=\"color: orange;\">Referrer-Policy not set</span>",
+			present:  "<span class=\"status-text status-text--success\">Referrer policy configured</span>",
+			missing:  "<span class=\"status-text status-text--warning\">Referrer-Policy not set</span>",
 			critical: false,
 		},
 		"Permissions-Policy": {
-			present:  "<span style=\"color: green;\">Permissions policy configured</span>",
-			missing:  "<span style=\"color: gray;\">Permissions-Policy not set</span>",
+			present:  "<span class=\"status-text status-text--success\">Permissions policy configured</span>",
+			missing:  "<span class=\"status-text status-text--muted\">Permissions-Policy not set</span>",
 			critical: false,
 		},
 	}
@@ -228,12 +228,12 @@ func analyzeSecurityHeaders(headers http.Header) []string {
 
 	// Check for server header (information disclosure)
 	if server := headers.Get("Server"); server != "" {
-		analysis = append(analysis, fmt.Sprintf("<span style=\"color: orange;\">Server header exposed: %s</span>", escapeHTML(server)))
+		analysis = append(analysis, fmt.Sprintf("<span class=\"status-text status-text--warning\">Server header exposed: %s</span>", escapeHTML(server)))
 	}
 
 	// Check for X-Powered-By (information disclosure)
 	if powered := headers.Get("X-Powered-By"); powered != "" {
-		analysis = append(analysis, fmt.Sprintf("<span style=\"color: orange;\">X-Powered-By exposed: %s</span>", escapeHTML(powered)))
+		analysis = append(analysis, fmt.Sprintf("<span class=\"status-text status-text--warning\">X-Powered-By exposed: %s</span>", escapeHTML(powered)))
 	}
 
 	sort.Strings(analysis)

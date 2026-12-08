@@ -93,6 +93,22 @@ func IsSet(key string) bool {
 	return ok
 }
 
+// HasSensitiveConfigValue reports whether the loaded file contains a non-empty
+// credential value without exposing the value to callers.
+func HasSensitiveConfigValue() bool {
+	global.mu.RLock()
+	defer global.mu.RUnlock()
+	for key, value := range global.loaded {
+		name := strings.ToLower(key)
+		if strings.HasSuffix(name, ".token") || strings.HasSuffix(name, ".password") || strings.HasSuffix(name, ".secret") || strings.HasSuffix(name, ".api_key") {
+			if strings.TrimSpace(fmt.Sprint(value)) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // get resolves a key with priority overrides > loaded > defaults.
 func (s *store) get(key string) (any, bool) {
 	k := normalizeKey(key)
@@ -235,6 +251,13 @@ func ReadInConfig() error {
 // WriteConfigAs writes the current merged configuration to the given path as
 // YAML, mirroring viper.WriteConfigAs. Parent directories are created first.
 func WriteConfigAs(file string) error {
+	withinConfigDir, err := path.IsWithinConfigDir(file)
+	if err != nil {
+		return err
+	}
+	if !withinConfigDir {
+		return fmt.Errorf("configuration path outside the user config directory is read-only")
+	}
 	global.mu.RLock()
 	merged := global.mergedNested()
 	global.mu.RUnlock()
@@ -258,6 +281,13 @@ func WriteConfigAs(file string) error {
 // The temporary file is placed beside the destination so linking is atomic on
 // the same filesystem.
 func CreateConfigIfMissing(file string) (created bool, err error) {
+	withinConfigDir, err := path.IsWithinConfigDir(file)
+	if err != nil {
+		return false, err
+	}
+	if !withinConfigDir {
+		return false, fmt.Errorf("configuration file outside the user config directory must already exist")
+	}
 	global.mu.RLock()
 	nested := global.mergedNested()
 	global.mu.RUnlock()
@@ -320,6 +350,13 @@ func SaveServerConfiguration(server, token string, save, setDefault bool) error 
 	if err != nil {
 		return err
 	}
+	withinConfigDir, err := path.IsWithinConfigDir(currentFile)
+	if err != nil {
+		return err
+	}
+	if !withinConfigDir {
+		return fmt.Errorf("selected configuration file is outside the user config directory and is read-only")
+	}
 	if err := WriteConfigAs(currentFile); err != nil {
 		return err
 	}
@@ -344,6 +381,13 @@ func SaveServerConfiguration(server, token string, save, setDefault bool) error 
 // UpdateConfigFile merges dotted-key values into an existing configuration
 // without replacing unrelated settings.
 func UpdateConfigFile(file string, values map[string]any) error {
+	withinConfigDir, err := path.IsWithinConfigDir(file)
+	if err != nil {
+		return err
+	}
+	if !withinConfigDir {
+		return fmt.Errorf("configuration path outside the user config directory is read-only")
+	}
 	nested := make(map[string]any)
 	data, err := os.ReadFile(file)
 	if err != nil && !os.IsNotExist(err) {

@@ -1363,41 +1363,46 @@ func calculateNextRunAfter(schedule string, loc *time.Location, base time.Time) 
 	}
 
 	// minute 0-59, hour 0-23, dom 1-31, month 1-12, dow 0-6 (0=Sunday)
-	minBits, err0 := parseCronField(fields[0], 0, 59)
-	hrBits, err1 := parseCronField(fields[1], 0, 23)
-	domBits, err2 := parseCronField(fields[2], 1, 31)
-	monBits, err3 := parseCronField(fields[3], 1, 12)
-	dowBits, err4 := parseCronField(fields[4], 0, 6)
+	minuteBits, minuteErr := parseCronField(fields[0], 0, 59)
+	hourBits, hourErr := parseCronField(fields[1], 0, 23)
+	dayOfMonthBits, dayOfMonthErr := parseCronField(fields[2], 1, 31)
+	monthBits, monthErr := parseCronField(fields[3], 1, 12)
+	dayOfWeekBits, dayOfWeekErr := parseCronField(fields[4], 0, 6)
 
-	for _, err := range []error{err0, err1, err2, err3, err4} {
-		if err != nil {
-			slog.Warn("Invalid cron field", "schedule", schedule, "err", err)
+	for _, parseErr := range []error{minuteErr, hourErr, dayOfMonthErr, monthErr, dayOfWeekErr} {
+		if parseErr != nil {
+			slog.Warn("Invalid cron field", "schedule", schedule, "err", parseErr)
 			return now.Add(time.Hour)
 		}
 	}
 
 	// Walk forward minute by minute from now+1 (max ~1 year = 525600 minutes).
-	t := now.Truncate(time.Minute).Add(time.Minute)
+	candidateTime := now.Truncate(time.Minute).Add(time.Minute)
 	for range 525600 {
-		mo := int(t.Month())   // 1-12
-		d := t.Day()           // 1-31
-		dw := int(t.Weekday()) // 0=Sunday
-		h := t.Hour()          // 0-23
-		mi := t.Minute()       // 0-59
+		// Month is 1 through 12.
+		month := int(candidateTime.Month())
+		// Day is 1 through 31.
+		dayOfMonth := candidateTime.Day()
+		// Weekday is 0 for Sunday.
+		dayOfWeek := int(candidateTime.Weekday())
+		// Hour is 0 through 23.
+		hour := candidateTime.Hour()
+		// Minute is 0 through 59.
+		minute := candidateTime.Minute()
 
 		// Skip invalid days-of-month (e.g., Feb 30) — jump to next month.
-		if d > 28 {
-			lastDay := time.Date(t.Year(), t.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-			if d > lastDay {
-				t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
+		if dayOfMonth > 28 {
+			lastDay := time.Date(candidateTime.Year(), candidateTime.Month()+1, 0, 0, 0, 0, 0, loc).Day()
+			if dayOfMonth > lastDay {
+				candidateTime = time.Date(candidateTime.Year(), candidateTime.Month()+1, 1, 0, 0, 0, 0, loc)
 				continue
 			}
 		}
 
-		if monBits[mo-1] && domBits[d-1] && dowBits[dw] && hrBits[h] && minBits[mi] {
-			return t
+		if monthBits[month-1] && dayOfMonthBits[dayOfMonth-1] && dayOfWeekBits[dayOfWeek] && hourBits[hour] && minuteBits[minute] {
+			return candidateTime
 		}
-		t = t.Add(time.Minute)
+		candidateTime = candidateTime.Add(time.Minute)
 	}
 
 	slog.Warn("Could not determine next run within 1 year", "schedule", schedule)

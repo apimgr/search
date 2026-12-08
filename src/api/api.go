@@ -90,25 +90,26 @@ type AuthMetrics interface {
 }
 
 type HealthSnapshot struct {
-	Status         string
-	Project        ProjectInfo
-	Version        string
-	GoVersion      string
-	Build          BuildInfo
-	Uptime         string
-	Mode           string
-	DBType         string
-	DBLocality     string
-	Timestamp      time.Time
-	Features       FeaturesInfo
-	CacheFallback  bool
-	PendingRestart bool
-	RestartReason  []string
-	Maintenance    *MaintenanceInfo
-	Checks         ChecksInfo
-	RequestsTotal  int64
-	Requests24h    int64
-	StatsExtra     []health.Stat
+	Status          string
+	DegradedReasons []string
+	Project         ProjectInfo
+	Version         string
+	GoVersion       string
+	Build           BuildInfo
+	Uptime          string
+	Mode            string
+	DBType          string
+	DBLocality      string
+	Timestamp       time.Time
+	Features        FeaturesInfo
+	CacheFallback   bool
+	PendingRestart  bool
+	RestartReason   []string
+	Maintenance     *MaintenanceInfo
+	Checks          ChecksInfo
+	RequestsTotal   int64
+	Requests24h     int64
+	StatsExtra      []health.Stat
 }
 
 type HealthProvider interface {
@@ -497,8 +498,9 @@ type HealthResponse struct {
 	// true if restart needed
 	PendingRestart bool `json:"pending_restart,omitempty"`
 	// settings that changed
-	RestartReason []string         `json:"restart_reason,omitempty"`
-	Maintenance   *MaintenanceInfo `json:"maintenance,omitempty"`
+	RestartReason   []string         `json:"restart_reason,omitempty"`
+	DegradedReasons []string         `json:"degraded_reasons,omitempty"`
+	Maintenance     *MaintenanceInfo `json:"maintenance,omitempty"`
 
 	// 3. Version & build info (PART 7: binary requirements)
 	// SemVer "1.0.0"
@@ -827,6 +829,9 @@ func formatHealthText(health HealthResponse) string {
 		for _, reason := range health.RestartReason {
 			fmt.Fprintf(&text, "restart_reason: %s\n", reason)
 		}
+	}
+	if len(health.DegradedReasons) > 0 {
+		fmt.Fprintf(&text, "degraded_reasons: %s\n", strings.Join(health.DegradedReasons, ", "))
 	}
 	if health.Maintenance != nil {
 		fmt.Fprintf(&text, "maintenance.reason: %s\nmaintenance.message: %s\nmaintenance.since: %s\nmaintenance.self_healing.enabled: %t\nmaintenance.self_healing.exhausted: %t\nmaintenance.self_healing.attempts: %d\nmaintenance.self_healing.last_attempt: %s\nmaintenance.self_healing.next_attempt: %s\n",
@@ -2642,7 +2647,7 @@ func (h *Handler) handleServerAbout(w http.ResponseWriter, r *http.Request) {
 		description = "Search aggregates results directly from primary and specialized search engines without tracking users."
 	}
 	builtIn := fmt.Sprintf("# %s\n\n%s\n\n## About\n\n%s\n\n## Features\n\n- Private metasearch across primary and specialized sources.\n- Search categories, bangs, instant answers and direct answers.\n- Server-rendered pages that work without JavaScript.\n- Optional accountless alerts and private RSS feeds.\n\n## Links\n\n- [Project site](https://scour.li)\n- [Source code](https://github.com/apimgr/search)\n- [Documentation](https://search.readthedocs.io)\n", appName, tagline, description)
-	builtIn += "\n## Third-party attribution\n\n[IP Geolocation by DB-IP](https://db-ip.com/)\n\n" + geoIPAttributionText + "\n"
+	builtIn += "\n## Third-party attribution\n\n[IP Geolocation by DB-IP](https://db-ip.com/)\n"
 	content, format := h.brandingPageContent("about", builtIn, r)
 	metadata := map[string]string{
 		"version":    config.Version,
@@ -3776,11 +3781,3 @@ func (h *Handler) writeOperatorAuthError(w http.ResponseWriter, r *http.Request,
 	w.Header().Set("WWW-Authenticate", `Bearer realm="operator"`)
 	h.errorResponse(w, http.StatusUnauthorized, "Invalid credentials", "", r)
 }
-
-// GeoIP attribution notices required verbatim by AI.md PART 19. Both are
-// required together: the DB-IP notice does not cover the NRO-sourced country
-// data, and the NRO notice does not cover the DB-IP city data.
-const (
-	geoIPAttributionHTML = `<a href="https://db-ip.com/">IP Geolocation by DB-IP</a>`
-	geoIPAttributionText = "Country and ASN data licensed CC BY 4.0 by the Number Resource Organization (NRO)."
-)

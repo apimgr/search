@@ -16,6 +16,7 @@ package server
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -68,6 +69,18 @@ func extractBearerToken(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return tok, true
+}
+
+func rejectedCLITokenHash(r *http.Request) (string, bool) {
+	if r == nil || !strings.HasPrefix(strings.ToLower(r.UserAgent()), "search-cli/") {
+		return "", false
+	}
+	token, ok := extractBearerToken(r)
+	if !ok {
+		return "", false
+	}
+	digest := sha256.Sum256([]byte(token))
+	return fmt.Sprintf("%x", digest[:4]), true
 }
 
 // RequireOperator wraps an http.HandlerFunc and rejects requests that do not

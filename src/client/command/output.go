@@ -1,12 +1,17 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"text/tabwriter"
+
+	"github.com/apimgr/search/src/client/clicfg"
+	"golang.org/x/term"
 )
 
 // view is the format-agnostic description of a command result.
@@ -28,7 +33,62 @@ type view struct {
 
 // render writes v in the requested format to stdout.
 func render(format string, v view) error {
-	return renderTo(os.Stdout, format, v)
+	var output bytes.Buffer
+	if err := renderTo(&output, format, v); err != nil {
+		return err
+	}
+	if shouldUsePager(clicfg.GetString("output.pager"), output.String(), os.Stdout.Fd()) {
+		pager, args, err := findPager()
+		if err == nil {
+			command := exec.Command(pager, args...)
+			command.Stdin = bytes.NewReader(output.Bytes())
+			command.Stdout = os.Stdout
+			command.Stderr = os.Stderr
+			if err := command.Run(); err == nil {
+				return nil
+			}
+		}
+		fmt.Fprintln(os.Stderr, "Warning: no usable pager; writing output directly")
+	}
+	_, err := os.Stdout.Write(output.Bytes())
+	return err
+}
+
+func shouldUsePager(mode, output string, stdoutFD uintptr) bool {
+	if !term.IsTerminal(int(stdoutFD)) {
+		return false
+	}
+	_, height, err := term.GetSize(int(stdoutFD))
+	if err != nil {
+		return false
+	}
+	return shouldPage(mode, strings.Count(output, "\n"), height, true)
+}
+
+func shouldPage(mode string, lineCount, height int, interactive bool) bool {
+	if !interactive {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "never":
+		return false
+	case "always":
+		return true
+	case "", "auto":
+		return height >= 2 && lineCount >= height
+	default:
+		return false
+	}
+}
+
+func findPager() (string, []string, error) {
+	if pager, err := exec.LookPath("less"); err == nil {
+		return pager, []string{"-R"}, nil
+	}
+	if pager, err := exec.LookPath("more"); err == nil {
+		return pager, nil, nil
+	}
+	return "", nil, fmt.Errorf("no pager executable found")
 }
 
 // renderTo writes v in the requested format to w.

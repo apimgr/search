@@ -24,7 +24,7 @@ Run these deployment commands on the host yourself — not by AI.
 
     ```bash
     docker run -d \
-      --name search-app \
+      --name search \
       -p 172.17.0.1:64580:80 \
       -v search_config:/config \
       -v search_data:/data \

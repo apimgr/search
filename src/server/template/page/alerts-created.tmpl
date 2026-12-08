@@ -13,7 +13,7 @@
     {{else}}
     <code class="copy-value">{{.OwnerTokenMasked}}</code>
     {{end}}
-    <p><a href="/server/preferences/tokens">{{t "preferences.owner_tokens.heading"}}</a></p>
+    <p><a href="{{ path "/server/preferences/tokens" }}">{{t "preferences.owner_tokens.heading"}}</a></p>
   </section>
   {{end}}
   <section class="section-card" aria-labelledby="alert-created-heading">

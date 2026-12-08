@@ -140,7 +140,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong><br><br>%s", i18n.T(lang, "instant.robots_not_found_label"), i18n.T(lang, "instant.robots_not_found_detail", escapeHTML(domain))),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s</strong><br><br>%s", i18n.T(lang, "instant.robots_not_found_label"), i18n.Tf(lang, "instant.robots_not_found_detail", "domain", escapeHTML(domain))),
 			Data: map[string]interface{}{
 				"domain":      domain,
 				"status_code": resp.StatusCode,
@@ -154,7 +154,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 			Type:    AnswerTypeRobots,
 			Query:   query,
 			Title:   fmt.Sprintf("robots.txt: %s", domain),
-			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s", i18n.T(lang, "instant.robots_error_label"), i18n.T(lang, "instant.robots_bad_status", resp.StatusCode)),
+			Content: fmt.Sprintf("<strong class=\"instant-answer-emphasis\">%s:</strong> %s", i18n.T(lang, "instant.robots_error_label"), i18n.Tf(lang, "instant.robots_bad_status", "status", resp.StatusCode)),
 			Data: map[string]interface{}{
 				"domain":      domain,
 				"status_code": resp.StatusCode,
@@ -205,11 +205,11 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 				icon := ""
 				switch directive.Type {
 				case "disallow":
-					icon = "<span style=\"color: red;\">Disallow:</span>"
+					icon = "<span class=\"status-text status-text--error\">Disallow:</span>"
 				case "allow":
-					icon = "<span style=\"color: green;\">Allow:</span>"
+					icon = "<span class=\"status-text status-text--success\">Allow:</span>"
 				case "crawl-delay":
-					icon = "<span style=\"color: blue;\">Crawl-Delay:</span>"
+					icon = "<span class=\"status-text status-text--info\">Crawl-Delay:</span>"
 				default:
 					icon = directive.Type + ":"
 				}
@@ -220,7 +220,7 @@ func (h *RobotsHandler) HandleInstantQuery(ctx context.Context, query string) (*
 
 	// Raw content (truncated)
 	content.WriteString("<br><strong class=\"instant-answer-emphasis\">Raw Content:</strong><br>")
-	content.WriteString("<pre style=\"max-height: 300px; overflow-y: auto; background: #f5f5f5; padding: 10px; font-size: 0.85em;\">")
+	content.WriteString("<pre class=\"robots-raw-content\">")
 	rawContent := robotsContent
 	if len(rawContent) > 5000 {
 		rawContent = rawContent[:5000] + "\n... (truncated)"

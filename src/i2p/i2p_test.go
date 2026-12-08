@@ -1028,6 +1028,24 @@ func TestManagerCheckAndRestartNoopsWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestManagerDefersExhaustedManagedStartupToScheduledHealth(t *testing.T) {
+	cfg := DefaultI2PConfig()
+	cfg.Enabled = true
+	manager := NewI2PManager(context.Background(), &cfg, "127.0.0.1:8080")
+	manager.mu.Lock()
+	manager.scheduledHealthRetry = true
+	manager.mu.Unlock()
+	if err := manager.CheckAndRestart(); err != nil {
+		t.Fatalf("background monitor retry = %v, want nil", err)
+	}
+	manager.mu.Lock()
+	deferred := manager.scheduledHealthRetry
+	manager.mu.Unlock()
+	if !deferred {
+		t.Fatal("background monitor consumed the scheduled-health retry")
+	}
+}
+
 func TestManagerRetryBackoffIsCapped(t *testing.T) {
 	manager := NewI2PManager(context.Background(), &I2PConfig{Enabled: true}, "127.0.0.1:8080")
 	for _, want := range []time.Duration{5, 10, 20, 40, 80, 160, 300, 300} {
@@ -1044,6 +1062,65 @@ func TestManagerRetryBackoffIsCapped(t *testing.T) {
 	if !manager.retryNeeded || time.Until(manager.nextRetry) <= 0 {
 		t.Fatal("retry scheduling did not set a future retry time")
 	}
+}
+
+func TestRetryI2PDStartupUsesSpecificBoundedBackoff(t *testing.T) {
+	wantDelays := []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second}
+	var delays []time.Duration
+	starts := 0
+	err, exhausted := retryI2PDStartup(context.Background(), func(_ context.Context, delay time.Duration) bool {
+		delays = append(delays, delay)
+		return true
+	}, func() error {
+		starts++
+		return errI2PSAMStartupTimeout
+	})
+	if !errors.Is(err, errI2PSAMStartupTimeout) || !exhausted {
+		t.Fatalf("retryI2PDStartup() = (%v, %v), want startup timeout and exhausted", err, exhausted)
+	}
+	if starts != 3 || len(delays) != len(wantDelays) {
+		t.Fatalf("starts=%d delays=%v, want three starts and %v", starts, delays, wantDelays)
+	}
+	for index, want := range wantDelays {
+		if delays[index] != want {
+			t.Errorf("delay[%d] = %s, want %s", index, delays[index], want)
+		}
+	}
+}
+
+func TestRetryI2PDStartupStopsOnSuccessOrDifferentFailure(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		var delays []time.Duration
+		starts := 0
+		err, exhausted := retryI2PDStartup(context.Background(), func(_ context.Context, delay time.Duration) bool {
+			delays = append(delays, delay)
+			return true
+		}, func() error {
+			starts++
+			if starts == 1 {
+				return errI2PSAMStartupTimeout
+			}
+			return nil
+		})
+		if err != nil || exhausted || starts != 2 || len(delays) != 2 || delays[0] != 30*time.Second || delays[1] != 60*time.Second {
+			t.Fatalf("retry result=%v exhausted=%v starts=%d delays=%v", err, exhausted, starts, delays)
+		}
+	})
+	t.Run("non-timeout failure", func(t *testing.T) {
+		wantErr := errors.New("i2pd exited")
+		var delays []time.Duration
+		starts := 0
+		err, exhausted := retryI2PDStartup(context.Background(), func(_ context.Context, delay time.Duration) bool {
+			delays = append(delays, delay)
+			return true
+		}, func() error {
+			starts++
+			return wantErr
+		})
+		if !errors.Is(err, wantErr) || exhausted || starts != 1 || len(delays) != 1 {
+			t.Fatalf("retry result=%v exhausted=%v starts=%d delays=%v", err, exhausted, starts, delays)
+		}
+	})
 }
 
 func TestManagerRetryPolicyForSAMSessionErrors(t *testing.T) {

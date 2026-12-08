@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,8 +14,6 @@ import (
 	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
 )
-
-var printfDirective = regexp.MustCompile(`%[#+\- 0]*[0-9]*(\.[0-9]+)?[a-zA-Z]`)
 
 // Manager handles translations and language detection
 type Manager struct {
@@ -106,8 +103,8 @@ func (m *Manager) LoadFromMap(lang string, translations map[string]string) {
 	m.translations[lang] = translations
 }
 
-// T translates a key and applies the legacy printf-style arguments.
-func (m *Manager) T(lang, key string, args ...interface{}) string {
+// T translates a key without interpreting the translated text as a format string.
+func (m *Manager) T(lang, key string) string {
 	m.mu.RLock()
 	value := key
 	if translations, ok := m.translations[lang]; ok {
@@ -123,24 +120,6 @@ func (m *Manager) T(lang, key string, args ...interface{}) string {
 		}
 	}
 	m.mu.RUnlock()
-	if len(args) == 0 {
-		return value
-	}
-	if printfDirective.MatchString(value) {
-		return fmt.Sprintf(value, args...)
-	}
-	for _, arg := range args {
-		start := strings.IndexByte(value, '{')
-		if start < 0 {
-			break
-		}
-		end := strings.IndexByte(value[start+1:], '}')
-		if end < 0 {
-			break
-		}
-		end += start + 1
-		value = value[:start] + fmt.Sprint(arg) + value[end+1:]
-	}
 	return value
 }
 
@@ -376,8 +355,8 @@ func (m *Manager) NewTranslator(lang string) *Translator {
 }
 
 // T translates a key
-func (t *Translator) T(key string, args ...interface{}) string {
-	return t.manager.T(t.lang, key, args...)
+func (t *Translator) T(key string) string {
+	return t.manager.T(t.lang, key)
 }
 
 // Tf translates a key with named literal replacements.
@@ -463,8 +442,8 @@ func (m *Manager) PluralTranslator(lang string) func(string, int) string {
 func (m *Manager) TemplateFuncs(lang string) template.FuncMap {
 	t := m.NewTranslator(lang)
 	return template.FuncMap{
-		"t": func(key string, args ...interface{}) string {
-			return t.T(key, args...)
+		"t": func(key string) string {
+			return t.T(key)
 		},
 		"tf": func(key string, kv ...interface{}) string {
 			return t.Tf(key, kv...)

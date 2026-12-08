@@ -75,6 +75,16 @@ func TestGetLogConfigDefaults(t *testing.T) {
 	}
 }
 
+func TestLogWriterDoesNotCreateSelectedParentDirectory(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "missing", "cli.log")
+	if _, err := newCLILogWriter(logPath, "weekly,50MB", "none"); err == nil {
+		t.Fatal("newCLILogWriter() accepted a log path whose parent does not exist")
+	}
+	if _, err := os.Stat(filepath.Dir(logPath)); !os.IsNotExist(err) {
+		t.Fatalf("selected parent directory stat error = %v, want not-exist", err)
+	}
+}
+
 // Tests for InitLogging
 
 func TestInitLogging(t *testing.T) {
@@ -189,10 +199,12 @@ func TestInitLoggingWithTilde(t *testing.T) {
 	loggerOnce = sync.Once{}
 	clicfg.Reset()
 
-	// Get home directory for comparison
-	home, _ := os.UserHomeDir()
-
-	tempSubDir := "test-cli-log-" + filepath.Base(t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tempSubDir := "test-cli-log"
+	if err := os.Mkdir(filepath.Join(home, tempSubDir), 0700); err != nil {
+		t.Fatalf("create log directory: %v", err)
+	}
 	logPath := "~/" + tempSubDir + "/test.log"
 	clicfg.SetCLIConfigValue("logging.file", logPath)
 
@@ -201,8 +213,6 @@ func TestInitLoggingWithTilde(t *testing.T) {
 		t.Fatalf("InitLogging() error = %v", err)
 	}
 
-	// Clean up
-	os.RemoveAll(filepath.Join(home, tempSubDir))
 }
 
 func TestInitLoggingDefaultRotation(t *testing.T) {

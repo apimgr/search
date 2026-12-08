@@ -77,7 +77,7 @@ search --port 64080
 
 ```bash
 docker run -d \
-  --name search-app \
+  --name search \
   -p 172.17.0.1:64580:80 \
   -v search-config:/config \
   -v search-data:/data \
@@ -156,7 +156,7 @@ sudo mv search-cli-linux-amd64 /usr/local/bin/search-cli
 
 ```bash
 # Connect to a server URL supplied by the operator
-search-cli config --server https://YOUR_SERVER --token YOUR_API_TOKEN
+search-cli --server https://YOUR_SERVER --token YOUR_API_TOKEN search golang
 
 # Or via environment variables
 export SEARCH_SERVER_PRIMARY="https://YOUR_SERVER"
@@ -171,11 +171,13 @@ The CLI checks server candidates in this order: `--server`,
 `SEARCH_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary` in
 `cli.yml`, then the embedded official-site URL. It accepts a candidate only
 when `GET /api/autodiscover` identifies the Search project. `SEARCH_TOKEN`
-takes precedence over `TOKEN`; neither environment value is saved. An invalid
-explicit address reports an error. Invalid configured defaults are skipped;
-if no candidate identifies a Search server, the CLI starts its setup wizard.
-Autodiscovery is performed without an API token, and only a verified address
-may be saved as `server.primary`.
+takes precedence over `TOKEN`; neither environment value is saved. An explicit
+`--token` is saved only after the server confirms it at
+`/api/v1/server/auth/check`; an existing token is replaced only after it gets
+`401`. An invalid explicit address reports an error. Invalid configured
+defaults are skipped; if no candidate identifies a Search server, the CLI
+starts its setup wizard. Autodiscovery is performed without an API token, and
+only a verified address may be saved as `server.primary`.
 
 ### Usage
 
@@ -187,7 +189,7 @@ search-cli search "golang tutorials"
 search-cli search --category images "cute cats"
 
 # Interactive TUI mode
-search-cli tui
+search-cli
 
 # Show help
 search-cli --help
@@ -209,6 +211,11 @@ non-secret setting may be stored in `server.yml` or an ordered `server.d/`
 drop-in. The server does not split files or move ordinary settings between
 them. Existing `yaml.d/` directories are renamed to `server.d/` at startup
 when the new directory does not exist.
+
+Optional URL reputation providers for `safe:` direct answers are configured
+under `search.safe` in `secrets.yml`: `google_safe_browsing_api_key` and
+`phishtank_api_key`. These credentials are not read from environment
+variables.
 
 **Config file locations:**
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# @@License : WTFPL
+# @@License : MIT
 # Verify the required runtime tools and Tor health contract for a built image.
 set -eo pipefail
 
@@ -85,7 +85,7 @@ fi
 health_url="http://127.0.0.1:$health_port/api/v1/server/healthz"
 
 fetch_health() {
-  curl -q -LSs --max-time 10 -H 'Accept: application/json' "$health_url" 2>/dev/null
+  curl -q -LSsf --max-time 10 -H 'Accept: application/json' "$health_url" 2>/dev/null
 }
 
 health=''

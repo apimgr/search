@@ -213,16 +213,16 @@ func (m *setupModel) testConnection() (string, bool) {
 	client := api.NewClient(address, strings.TrimSpace(m.inputs[setupToken].Value()), 10)
 	discovery, err := client.VerifyProjectServer()
 	if err != nil {
-		return surface.Text("client.setup.connection_failed", err), false
+		return surface.Textf("client.setup.connection_failed", "error", err), false
 	}
 	if strings.TrimSpace(m.inputs[setupToken].Value()) != "" {
 		kind, authErr := client.CheckAuth()
 		if authErr != nil {
-			return surface.Text("client.setup.auth_failed", authErr), false
+			return surface.Textf("client.setup.auth_failed", "error", authErr), false
 		}
-		return surface.Text("client.setup.auth_valid", kind) + " " + surface.Text("client.setup.server_version", discovery.Version), true
+		return surface.Textf("client.setup.auth_valid", "token_type", kind) + " " + surface.Textf("client.setup.server_version", "version", discovery.Version), true
 	}
-	return surface.Text("client.setup.connection_ready") + " " + surface.Text("client.setup.server_version", discovery.Version), true
+	return surface.Text("client.setup.connection_ready") + " " + surface.Textf("client.setup.server_version", "version", discovery.Version), true
 }
 
 func normalizeSetupURL(value string) string {

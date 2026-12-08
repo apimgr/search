@@ -65,7 +65,7 @@ func (h *ASCIIHandler) HandleInstantQuery(ctx context.Context, query string) (*A
 
 	content := fmt.Sprintf(`<div class="ascii-result">
 <strong class="instant-answer-emphasis">Input:</strong> %s<br><br>
-<pre style="font-family: monospace; line-height: 1.2;">%s</pre>
+<pre class="ascii-art">%s</pre>
 </div>`, escapeHTML(text), art)
 
 	return &Answer{

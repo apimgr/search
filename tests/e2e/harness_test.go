@@ -6,9 +6,8 @@
 // ./tests/e2e.sh rather than a Makefile target — PART 25 fixes the target set
 // at six and forbids a seventh.
 //
-// The suite runs against the real router (server.Server.Handler) wrapped in an
-// httptest.Server, not against a compiled binary, so it exercises the exact
-// middleware chain, templates, and handlers a deployed service uses.
+// The suite runs against one dedicated child-process server in the reserved
+// E2E port range. Local httptest servers are only provider/browser fixtures.
 package e2e
 
 import (
@@ -24,9 +23,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,24 +47,27 @@ import (
 const e2eOperatorToken = "e2e-operator-token-do-not-use-in-production"
 
 var (
-	sharedOnce     sync.Once
-	sharedHTTP     *httptest.Server
 	sharedTitle    string
 	sharedDescr    string
 	sharedGeoIPDir string
+	e2eApplication http.Handler
+	e2eAppServer   *server.Server
+	e2eServerOnce  sync.Once
+	e2eServerCmd   *exec.Cmd
+	e2eServerPID   int
+	e2eServerDone  chan error
+	e2eServerURL   string
+	e2eServerErr   error
 
-	coreSearchOnce         sync.Once
-	coreSearchHTTP         *httptest.Server
-	coreSearchServer       *server.Server
 	coreSearchOriginalDial func(context.Context, string, string) (net.Conn, error)
 	coreSearchOriginalTLS  *tls.Config
-	coreSearchSecurityDir  string
 
-	trackedOnce          sync.Once
-	trackedHTTP          *httptest.Server
 	e2eOriginalTransport http.RoundTripper
 	e2eHTTPSFixture      *httptest.Server
 	e2eDNSServer         *dns.Server
+	e2eRetryRequests     atomic.Int32
+	e2eUnavailable       atomic.Int32
+	e2eTimeoutRequests   atomic.Int32
 )
 
 // localInstantAnswerPages lists deterministic instant answers backed by local
@@ -808,6 +814,40 @@ func setE2ERateLimitBudget(cfg *config.ServerConfig) {
 	cfg.Server.RateLimit.GlobalBurst = requests
 }
 
+func e2eRuntimeDirectory(envName, child string) (string, error) {
+	root := strings.TrimSpace(os.Getenv(envName))
+	if root == "" {
+		return "", fmt.Errorf("E2E runtime root %s is not configured", envName)
+	}
+	directory := filepath.Join(root, child)
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return "", fmt.Errorf("create E2E runtime directory %s: %w", directory, err)
+	}
+	return directory, nil
+}
+
+func TestE2ERuntimeDirectoryUsesConfiguredRoot(t *testing.T) {
+	root := strings.TrimSpace(os.Getenv("CACHE_DIR"))
+	if root == "" {
+		t.Fatal("CACHE_DIR is not configured")
+	}
+	directory, err := e2eRuntimeDirectory("CACHE_DIR", "e2e-runtime-dir-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	if directory != filepath.Join(root, "e2e-runtime-dir-test") {
+		t.Fatalf("runtime directory = %q, want child of configured root %q", directory, root)
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatalf("stat E2E runtime directory: %v", err)
+	}
+	if info.Mode().Perm() != 0700 {
+		t.Fatalf("runtime directory permissions = %04o, want 0700", info.Mode().Perm())
+	}
+}
+
 func configureE2EOfflineProviders(cfg *config.ServerConfig) {
 	cfg.Search.Timeout = 2
 	for _, name := range []string{"CONFIG_DIR", "DATA_DIR", "LOG_DIR", "CACHE_DIR", "BACKUP_DIR", "DATABASE_DIR"} {
@@ -826,13 +866,9 @@ func configureE2EOfflineProviders(cfg *config.ServerConfig) {
 		cfg.Engines[name] = engineConfig
 	}
 	if sharedGeoIPDir == "" {
-		geoIPRoot := filepath.Join(os.TempDir(), config.ProjectOrg)
-		if err := os.MkdirAll(geoIPRoot, 0700); err != nil {
-			panic(fmt.Errorf("create E2E GeoIP temp root: %w", err))
-		}
-		geoIPDir, err := os.MkdirTemp(geoIPRoot, config.InternalName+"-e2e-geoip-")
+		geoIPDir, err := e2eRuntimeDirectory("CACHE_DIR", "e2e-geoip")
 		if err != nil {
-			panic(fmt.Errorf("create E2E GeoIP directory: %w", err))
+			panic(err)
 		}
 		sharedGeoIPDir = geoIPDir
 		for _, name := range []string{"user-country.mmdb", "origin-asn.mmdb", "dbip-city-ipv4.mmdb", "dbip-city-ipv6.mmdb"} {
@@ -844,30 +880,115 @@ func configureE2EOfflineProviders(cfg *config.ServerConfig) {
 	cfg.Server.GeoIP.Dir = sharedGeoIPDir
 }
 
-// newTestSite boots the application once per run and returns a live
-// httptest.Server in front of the real handler.
-//
-// The underlying server.Server is expensive to construct (logging managers,
-// database, widget/bang/direct managers, engine registry), so it is built once
-// and shared. Each caller still gets its own cookie jar via newSession, so
-// theme and CSRF state never leaks between tests.
+// newTestSite returns a handle to the one child-process server. Each caller
+// still gets its own cookie jar via newSession, so browser state stays isolated.
 func newTestSite(t *testing.T) *httptest.Server {
 	t.Helper()
+	ensureE2EServer(t)
+	return &httptest.Server{
+		URL:    e2eServerURL,
+		Client: http.DefaultClient,
+	}
+}
 
-	sharedOnce.Do(func() {
+func ensureE2EServer(t *testing.T) {
+	t.Helper()
+	e2eServerOnce.Do(func() {
+		artifactDir := os.Getenv("E2E_ARTIFACT_DIR")
+		if artifactDir == "" {
+			e2eServerErr = fmt.Errorf("E2E_ARTIFACT_DIR must be set for the isolated server process")
+			return
+		}
+		if err := os.MkdirAll(artifactDir, 0700); err != nil {
+			e2eServerErr = fmt.Errorf("create E2E artifact directory: %w", err)
+			return
+		}
+		logFile, err := os.OpenFile(filepath.Join(artifactDir, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			e2eServerErr = fmt.Errorf("create E2E server log: %w", err)
+			return
+		}
+		portFile := filepath.Join(artifactDir, "server.port")
+		e2eServerCmd = exec.Command(os.Args[0], "-test.run=^TestE2EServerProcess$")
+		e2eServerCmd.Env = append(os.Environ(), "SEARCH_E2E_SERVER_CHILD=1", "SEARCH_E2E_SERVER_PORT_FILE="+portFile)
+		e2eServerCmd.Stdout = logFile
+		e2eServerCmd.Stderr = logFile
+		if err := e2eServerCmd.Start(); err != nil {
+			_ = logFile.Close()
+			e2eServerErr = fmt.Errorf("start E2E server process: %w", err)
+			return
+		}
+		_ = logFile.Close()
+		e2eServerDone = make(chan error, 1)
+		e2eServerPID = e2eServerCmd.Process.Pid
+		go func() { e2eServerDone <- e2eServerCmd.Wait() }()
+		deadline := time.Now().Add(30 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case waitErr := <-e2eServerDone:
+				e2eServerErr = fmt.Errorf("E2E server process exited before readiness (%v); see %s", waitErr, filepath.Join(artifactDir, "server.log"))
+				e2eServerCmd = nil
+				e2eServerPID = 0
+				e2eServerDone = nil
+				return
+			default:
+			}
+			if portData, readErr := os.ReadFile(portFile); readErr == nil {
+				port, parseErr := strconv.Atoi(strings.TrimSpace(string(portData)))
+				if parseErr == nil && port >= 64000 && port <= 64999 {
+					candidate := "http://127.0.0.1:" + strconv.Itoa(port)
+					probeClient := &http.Client{Timeout: 2 * time.Second}
+					response, requestErr := probeClient.Get(candidate + "/server/healthz")
+					if requestErr == nil {
+						_ = response.Body.Close()
+						if response.StatusCode == http.StatusOK {
+							e2eServerURL = candidate
+							cfg := config.DefaultServerConfig()
+							sharedTitle = cfg.Server.Title
+							sharedDescr = cfg.Server.Description
+							return
+						}
+					}
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		e2eServerErr = fmt.Errorf("E2E server process did not become ready; see %s", filepath.Join(artifactDir, "server.log"))
+		_ = e2eServerCmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-e2eServerDone:
+		case <-time.After(5 * time.Second):
+			_ = e2eServerCmd.Process.Kill()
+			<-e2eServerDone
+		}
+		e2eServerCmd = nil
+		e2eServerPID = 0
+		e2eServerDone = nil
+	})
+	if e2eServerErr != nil {
+		t.Fatal(e2eServerErr)
+	}
+}
+
+// buildE2EHandler runs only in the dedicated E2E server child process.
+func buildE2EHandler(t *testing.T) http.Handler {
+	t.Helper()
+
+	{
 		cfg := config.DefaultServerConfig()
 		mode.SetDebugEnabled(true)
 		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 		// Known operator token for the RequireOperator-gated routes.
 		cfg.Server.Token = e2eOperatorToken
+		cfg.Server.Healthz.Root.Enabled = true
 
 		// Keep rate limiting active while preventing page crawls from exercising
 		// limits that have separate coverage in src/server.
 		setE2ERateLimitBudget(cfg)
 		// The isolated browser network cannot reach external data providers.
 		configureE2EOfflineProviders(cfg)
-		// The suite serves the application over httptest's HTTP listener, so
+		// The suite serves the application over its isolated HTTP listener, so
 		// CSP must not upgrade same-origin browser form/fetch requests to HTTPS.
 		cfg.Server.Security.Headers.ContentSecurityPolicy = strings.ReplaceAll(
 			cfg.Server.Security.Headers.ContentSecurityPolicy,
@@ -875,6 +996,33 @@ func newTestSite(t *testing.T) *httptest.Server {
 		)
 		cfg.Search.Widgets.Enabled = true
 		cfg.Search.Widgets.Sports.Enabled = true
+		cfg.Server.Tracking = config.TrackingConfig{Type: "plausible", ID: trackingMarker}
+		securityDir, err := e2eRuntimeDirectory("DATA_DIR", "e2e-security")
+		if err != nil {
+			panic(fmt.Errorf("create E2E security directory: %w", err))
+		}
+		cfg.Data.SecurityDir = securityDir
+		blocklistDir := filepath.Join(cfg.Data.SecurityDir, "blocklists")
+		if err := os.MkdirAll(blocklistDir, 0700); err != nil {
+			panic(fmt.Errorf("create E2E blocklist directory: %w", err))
+		}
+		if err := os.WriteFile(filepath.Join(blocklistDir, "e2e.txt"), []byte("blocked.example.test\n"), 0600); err != nil {
+			panic(fmt.Errorf("write E2E blocklist: %w", err))
+		}
+		blocklistEnabled := true
+		cfg.Server.Security.ExtraSources = []config.BlocklistSourceConfig{{ID: "e2e", URL: "https://blocklist.example.test/domains.txt", Type: "domain", Enabled: &blocklistEnabled}}
+		for name, engineConfig := range cfg.Engines {
+			engineConfig.Categories = []string{}
+			cfg.Engines[name] = engineConfig
+		}
+		for _, name := range []string{"duckduckgo", "google", "wikipedia"} {
+			engineConfig := cfg.Engines[name]
+			engineConfig.Categories = []string{"general"}
+			cfg.Engines[name] = engineConfig
+		}
+		peerTubeConfig := cfg.Engines["peertube"]
+		peerTubeConfig.Categories = []string{"videos"}
+		cfg.Engines["peertube"] = peerTubeConfig
 		e2eOriginalTransport = http.DefaultTransport
 		http.DefaultTransport = providerFixtureTransport{fallback: e2eOriginalTransport}
 		var directoryListing strings.Builder
@@ -1012,150 +1160,131 @@ func newTestSite(t *testing.T) *httptest.Server {
 		sharedTitle = cfg.Server.Title
 		sharedDescr = cfg.Server.Description
 
-		sharedHTTP = httptest.NewServer(server.NewServerWithPublicIPProviders(cfg, []string{}).Handler())
-	})
+		e2eAppServer = server.NewServerWithPublicIPProviders(cfg, []string{})
+		panicBoundary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/__e2e/panic" {
+				panic("e2e panic sentinel")
+			}
+			if serveE2EBrowserFixture(w, r) {
+				return
+			}
+			e2eAppServer.Handler().ServeHTTP(w, r)
+		})
+		e2eApplication = server.NewMiddleware(cfg, nil).Recovery(panicBoundary)
+	}
 
-	return sharedHTTP
+	return e2eApplication
+}
+
+func serveE2EBrowserFixture(writer http.ResponseWriter, request *http.Request) bool {
+	switch request.URL.Path {
+	case "/__e2e/retry-navigation":
+		if e2eRetryRequests.Add(1) == 1 {
+			closeE2EFixtureConnection(writer)
+			return true
+		}
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(writer, `<!doctype html><html lang="en"><head><title>Retry succeeded</title></head><body><main><h1>Retry succeeded</h1></main></body></html>`)
+		return true
+	case "/__e2e/unavailable-navigation":
+		e2eUnavailable.Add(1)
+		closeE2EFixtureConnection(writer)
+		return true
+	case "/__e2e/timeout-navigation":
+		e2eTimeoutRequests.Add(1)
+		<-request.Context().Done()
+		return true
+	case "/__e2e/reset":
+		e2eRetryRequests.Store(0)
+		e2eUnavailable.Store(0)
+		e2eTimeoutRequests.Store(0)
+		writer.WriteHeader(http.StatusNoContent)
+		return true
+	case "/__e2e/state":
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(map[string]int32{
+			"retry":       e2eRetryRequests.Load(),
+			"unavailable": e2eUnavailable.Load(),
+			"timeout":     e2eTimeoutRequests.Load(),
+		})
+		return true
+	default:
+		return false
+	}
+}
+
+func closeE2EFixtureConnection(writer http.ResponseWriter) {
+	hijacker, ok := writer.(http.Hijacker)
+	if !ok {
+		return
+	}
+	connection, _, err := hijacker.Hijack()
+	if err == nil {
+		_ = connection.Close()
+	}
 }
 
 func newCoreSearchTestSite(t *testing.T) *httptest.Server {
-	t.Helper()
-	newTestSite(t)
-
-	coreSearchOnce.Do(func() {
-		cfg := config.DefaultServerConfig()
-		cfg.Server.Security.EncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-		cfg.Server.Token = e2eOperatorToken
-		configureE2EOfflineProviders(cfg)
-		securityRoot := filepath.Join(os.TempDir(), config.ProjectOrg)
-		if err := os.MkdirAll(securityRoot, 0700); err != nil {
-			panic(fmt.Errorf("create E2E temp root: %w", err))
-		}
-		securityBase, err := os.MkdirTemp(securityRoot, config.InternalName+"-")
-		if err != nil {
-			panic(fmt.Errorf("create E2E security directory: %w", err))
-		}
-		coreSearchSecurityDir = securityBase
-		cfg.Data.SecurityDir = securityBase
-		blocklistDir := filepath.Join(securityBase, "blocklists")
-		if err := os.MkdirAll(blocklistDir, 0700); err != nil {
-			panic(fmt.Errorf("create E2E blocklist directory: %w", err))
-		}
-		if err := os.WriteFile(filepath.Join(blocklistDir, "e2e.txt"), []byte("blocked.example.test\n"), 0600); err != nil {
-			panic(fmt.Errorf("write E2E blocklist: %w", err))
-		}
-		e2eBlocklistEnabled := true
-		cfg.Server.Security.ExtraSources = []config.BlocklistSourceConfig{{ID: "e2e", URL: "https://blocklist.example.test/domains.txt", Type: "domain", Enabled: &e2eBlocklistEnabled}}
-		setE2ERateLimitBudget(cfg)
-		cfg.Server.Security.Headers.ContentSecurityPolicy = strings.ReplaceAll(
-			cfg.Server.Security.Headers.ContentSecurityPolicy,
-			"upgrade-insecure-requests;", "",
-		)
-		for name, engineConfig := range cfg.Engines {
-			engineConfig.Categories = []string{}
-			cfg.Engines[name] = engineConfig
-		}
-		for _, name := range []string{"duckduckgo", "google", "wikipedia"} {
-			engineConfig := cfg.Engines[name]
-			engineConfig.Categories = []string{"general"}
-			cfg.Engines[name] = engineConfig
-		}
-		peerTubeConfig := cfg.Engines["peertube"]
-		peerTubeConfig.Categories = []string{"videos"}
-		cfg.Engines["peertube"] = peerTubeConfig
-		coreSearchServer = server.NewServerWithPublicIPProviders(cfg, []string{})
-		coreSearchHTTP = httptest.NewServer(coreSearchServer.Handler())
-	})
-	return coreSearchHTTP
+	return newTestSite(t)
 }
 
 func newPanicTestSite(t *testing.T) *httptest.Server {
-	t.Helper()
-	application := newTestSite(t)
-	panicBoundary := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/__e2e/panic" {
-			panic("e2e panic sentinel")
-		}
-		application.Config.Handler.ServeHTTP(w, r)
-	})
-	boundary := server.NewMiddleware(config.DefaultServerConfig(), nil).Recovery(panicBoundary)
-	return httptest.NewServer(boundary)
+	return newTestSite(t)
 }
 
-// newTrackedSite boots a second application instance with an analytics
-// provider configured, so the consent gate can be exercised end to end: the
-// snippet must be absent before consent and present after it.
-//
-// It is a separate server from newTestSite because server.tracking is process
-// configuration — toggling it on the shared site would leak tracking into every
-// other test and make the "no consent, no tracker" assertion meaningless.
+// newTrackedSite uses the shared application configured with a consent-gated
+// analytics provider. Tests isolate consent through their individual cookies.
 func newTrackedSite(t *testing.T) *httptest.Server {
-	t.Helper()
-
-	trackedOnce.Do(func() {
-		cfg := config.DefaultServerConfig()
-		cfg.Server.Token = e2eOperatorToken
-		setE2ERateLimitBudget(cfg)
-		configureE2EOfflineProviders(cfg)
-		cfg.Search.Widgets.Enabled = false
-		cfg.Server.Tracking = config.TrackingConfig{
-			Type: "plausible",
-			ID:   trackingMarker,
-		}
-		trackedHTTP = httptest.NewServer(server.NewServerWithPublicIPProviders(cfg, []string{}).Handler())
-	})
-
-	return trackedHTTP
+	return newTestSite(t)
 }
 
-// shutdownTrackedSite closes the tracked listener. Called from TestMain.
-func shutdownTrackedSite() {
-	if trackedHTTP != nil {
-		trackedHTTP.Close()
-		trackedHTTP = nil
-	}
-}
-
-// shutdownTestSite closes the shared listener once the whole package is done.// Called from TestMain in ssr_test.go.
+// shutdownTestSite stops the exact child process captured by TestMain and
+// cleans the child-owned fixtures before exiting.
 func shutdownTestSite() {
-	if coreSearchHTTP != nil {
-		coreSearchHTTP.Close()
-		coreSearchHTTP = nil
+	if os.Getenv("SEARCH_E2E_SERVER_CHILD") == "1" {
+		if e2eAppServer != nil {
+			_ = e2eAppServer.Shutdown(context.Background())
+			e2eAppServer = nil
+		}
+		if sharedGeoIPDir != "" {
+			_ = os.RemoveAll(sharedGeoIPDir)
+			sharedGeoIPDir = ""
+		}
+		if e2eOriginalTransport != nil {
+			http.DefaultTransport = e2eOriginalTransport
+			e2eOriginalTransport = nil
+		}
+		if e2eHTTPSFixture != nil {
+			e2eHTTPSFixture.Close()
+			e2eHTTPSFixture = nil
+		}
+		if e2eDNSServer != nil {
+			_ = e2eDNSServer.Shutdown()
+			e2eDNSServer = nil
+		}
+		if coreSearchOriginalDial != nil || coreSearchOriginalTLS != nil {
+			engine.SharedTransport.CloseIdleConnections()
+			engine.SharedTransport.DialContext = coreSearchOriginalDial
+			engine.SharedTransport.TLSClientConfig = coreSearchOriginalTLS
+			coreSearchOriginalDial = nil
+			coreSearchOriginalTLS = nil
+		}
+		return
 	}
-	if coreSearchServer != nil {
-		_ = coreSearchServer.Shutdown(context.Background())
-		coreSearchServer = nil
-	}
-	if coreSearchSecurityDir != "" {
-		_ = os.RemoveAll(coreSearchSecurityDir)
-		coreSearchSecurityDir = ""
-	}
-	if coreSearchOriginalDial != nil || coreSearchOriginalTLS != nil {
-		engine.SharedTransport.CloseIdleConnections()
-		engine.SharedTransport.DialContext = coreSearchOriginalDial
-		engine.SharedTransport.TLSClientConfig = coreSearchOriginalTLS
-		coreSearchOriginalDial = nil
-		coreSearchOriginalTLS = nil
-	}
-	if sharedHTTP != nil {
-		sharedHTTP.Close()
-		sharedHTTP = nil
-	}
-	if sharedGeoIPDir != "" {
-		_ = os.RemoveAll(sharedGeoIPDir)
-		sharedGeoIPDir = ""
-	}
-	if e2eOriginalTransport != nil {
-		http.DefaultTransport = e2eOriginalTransport
-		e2eOriginalTransport = nil
-	}
-	if e2eHTTPSFixture != nil {
-		e2eHTTPSFixture.Close()
-		e2eHTTPSFixture = nil
-	}
-	if e2eDNSServer != nil {
-		_ = e2eDNSServer.Shutdown()
-		e2eDNSServer = nil
+	if e2eServerCmd != nil && e2eServerCmd.Process != nil && e2eServerDone != nil {
+		if e2eServerCmd.Process.Pid == e2eServerPID {
+			_ = e2eServerCmd.Process.Signal(syscall.SIGTERM)
+		}
+		select {
+		case <-e2eServerDone:
+		case <-time.After(5 * time.Second):
+			_ = e2eServerCmd.Process.Kill()
+			<-e2eServerDone
+		}
+		e2eServerCmd = nil
+		e2eServerPID = 0
+		e2eServerDone = nil
+		e2eServerURL = ""
 	}
 }
 
